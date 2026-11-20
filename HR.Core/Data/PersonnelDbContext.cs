@@ -716,8 +716,9 @@ namespace HR.Data
                 entity.HasKey(e => e.AppUserId);
                 entity.Property(e => e.Username).HasMaxLength(64).IsRequired();
                 entity.Property(e => e.DisplayName).HasMaxLength(100);
-                entity.Property(e => e.PasswordHash).HasMaxLength(64).IsRequired();
-                entity.Property(e => e.PasswordSalt).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.PasswordEncoded).HasMaxLength(128);
+                entity.Property(e => e.PasswordHash).HasMaxLength(64);
+                entity.Property(e => e.PasswordSalt).HasMaxLength(32);
                 entity.HasIndex(e => e.Username).IsUnique();
                 entity.HasOne(e => e.Employee).WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.SetNull);
             });

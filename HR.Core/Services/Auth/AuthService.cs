@@ -6,7 +6,17 @@ namespace HR.Services.Auth
 {
     public sealed class AuthService : IDisposable
     {
-        public const int MinimumPasswordLength = 8;
+        public const int MinimumPasswordLength = 12;
+        public const int MaximumPasswordLength = 128;
+
+        // رایج‌ترین رمزها؛ جلوی «Password1234» را می‌گیرد بدون تحمیل قاعدهٔ پیچیدگی.
+        private static readonly HashSet<string> CommonPasswords = new(StringComparer.Ordinal)
+        {
+            "password", "password1", "password123", "passw0rd", "p@ssw0rd", "12345678901",
+            "123456789012", "1234567890123", "qwertyuiop", "qwerty123456", "administrator",
+            "iloveyou123", "welcome12345", "letmein12345", "abc123456789", "1qaz2wsx3edc",
+            "asdfghjkl123", "changeme1234", "iran12345678", "admin1234567"
+        };
 
         private readonly PersonnelDbContext _db;
         private readonly bool _ownsContext;
@@ -58,8 +68,8 @@ namespace HR.Services.Auth
         public async Task ResetPasswordAsync(Guid userId, string password)
         {
             AccessGuard.RequireAdmin();
-            ValidatePassword(password);
             var user = await RequireUserAsync(userId);
+            ValidatePassword(password, user.Username);
             ApplyPassword(user, password);
             user.FailedAttemptCount = 0;
             user.LockoutEndUtc = null;
@@ -143,7 +153,15 @@ namespace HR.Services.Auth
                 .Include(item => item.Roles).ThenInclude(link => link.Role)
                 .FirstOrDefaultAsync(item => item.Username == name);
 
-            var matches = user != null && PasswordHasher.Verify(password, user.PasswordHash, user.PasswordSalt, user.Iterations);
+            // نام کاربری ناموجود هم باید همان هزینهٔ محاسباتی را بپردازد،
+            // وگرنه زمان پاسخ لو می‌دهد کدام نام‌ها وجود دارند.
+            var verify = user is null
+                ? VerifyUnknownUser(password)
+                : PasswordHasher.Verify(
+                    password, user.PasswordEncoded, user.PasswordHash, user.PasswordSalt, user.Iterations);
+
+            var matches = verify is PasswordVerifyResult.Success or PasswordVerifyResult.SuccessNeedsRehash;
+
             var decision = LoginPolicy.Evaluate(
                 user != null,
                 user?.IsActive ?? false,
@@ -157,7 +175,13 @@ namespace HR.Services.Auth
                 user.FailedAttemptCount = decision.FailedAttemptCount;
                 user.LockoutEndUtc = decision.LockoutEndUtc;
                 if (decision.Outcome == LoginOutcome.Success)
+                {
                     user.LastLoginAt = DateTime.UtcNow;
+
+                    // هش قدیمی PBKDF2 همین‌جا به Argon2id ارتقا می‌یابد؛ رمز را در دست داریم.
+                    if (verify == PasswordVerifyResult.SuccessNeedsRehash)
+                        ApplyPassword(user, password);
+                }
                 await _db.SaveChangesAsync();
             }
             else if (user != null && decision.LockoutEndUtc != user.LockoutEndUtc)
@@ -184,7 +208,7 @@ namespace HR.Services.Auth
             var name = (username ?? string.Empty).Trim();
             if (name.Length < 3)
                 throw new InvalidOperationException("نام کاربری باید حداقل ۳ نویسه باشد.");
-            ValidatePassword(password);
+            ValidatePassword(password, name);
 
             if (await _db.AppUsers.AnyAsync(user => user.Username == name))
                 throw new InvalidOperationException("این نام کاربری قبلاً ثبت شده است.");
@@ -229,18 +253,38 @@ namespace HR.Services.Auth
             => await _db.AppUsers.FirstOrDefaultAsync(user => user.AppUserId == userId)
                ?? throw new InvalidOperationException("کاربر یافت نشد.");
 
-        private static void ValidatePassword(string password)
+        private static PasswordVerifyResult VerifyUnknownUser(string? password)
         {
-            if (string.IsNullOrWhiteSpace(password) || password.Length < MinimumPasswordLength)
+            PasswordHasher.BurnComparableTime(password);
+            return PasswordVerifyResult.Failed;
+        }
+
+        private static void ValidatePassword(string? password, string? username)
+        {
+            var value = password ?? string.Empty;
+
+            if (value.Length < MinimumPasswordLength)
                 throw new InvalidOperationException($"رمز عبور باید حداقل {MinimumPasswordLength} نویسه باشد.");
+
+            if (value.Length > MaximumPasswordLength)
+                throw new InvalidOperationException($"رمز عبور نباید بیشتر از {MaximumPasswordLength} نویسه باشد.");
+
+            if (string.IsNullOrWhiteSpace(value))
+                throw new InvalidOperationException("رمز عبور نباید فقط فاصله باشد.");
+
+            if (username is not null && string.Equals(value, username.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("رمز عبور نباید با نام کاربری یکسان باشد.");
+
+            if (CommonPasswords.Contains(value))
+                throw new InvalidOperationException("این رمز عبور بسیار رایج است؛ رمز دیگری انتخاب کنید.");
         }
 
         private static void ApplyPassword(AppUser user, string password)
         {
-            var hashed = PasswordHasher.Create(password);
-            user.PasswordHash = hashed.Hash;
-            user.PasswordSalt = hashed.Salt;
-            user.Iterations = hashed.Iterations;
+            user.PasswordEncoded = PasswordHasher.Hash(password);
+            user.PasswordHash = null;
+            user.PasswordSalt = null;
+            user.Iterations = 0;
         }
 
         public static CurrentUser ToCurrent(AppUser user)
