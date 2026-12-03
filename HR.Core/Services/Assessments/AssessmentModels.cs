@@ -1,3 +1,5 @@
+using HR.Data.Entities;
+
 namespace HR.Services.Assessments
 {
     public sealed class AssessmentRecord
@@ -11,6 +13,7 @@ namespace HR.Services.Assessments
         public bool NormalizeTo100 { get; set; } = true;
         public int EstimatedMinutes { get; set; }
         public int QuestionsPerPage { get; set; } = 2;
+        public LevelComparisonBasis LevelComparisonBasis { get; set; } = LevelComparisonBasis.RoundedScore;
         public List<DimensionRecord> Dimensions { get; set; } = new();
         public List<LevelRecord> Levels { get; set; } = new();
         public List<QuestionRecord> Questions { get; set; } = new();
@@ -27,6 +30,8 @@ namespace HR.Services.Assessments
     {
         public double MinScore { get; set; }
         public double MaxScore { get; set; }
+        public bool MinInclusive { get; set; } = true;
+        public bool MaxInclusive { get; set; } = true;
         public string Label { get; set; } = string.Empty;
         public string ColorHex { get; set; } = "#94A3B8";
     }

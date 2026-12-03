@@ -161,14 +161,17 @@ namespace HR.Services.Assessments
             }
 
             if (normalize) total = Math.Clamp(total, 0, 100);
-            total = Math.Round(total, 1);
-            var level = ResolveLevel(assessment.Levels, total);
+            var storedTotal = Math.Round(total, 1);
+            var compared = LevelComparisonBasisRules.ForScoring(assessment.LevelComparisonBasis) == LevelComparisonBasis.UnroundedScore
+                ? total
+                : storedTotal;
+            var level = ResolveLevel(assessment.Levels, compared);
 
             return new ScoredAttempt
             {
-                TotalScore = total,
+                TotalScore = storedTotal,
                 LevelLabel = level ?? "—",
-                Summary = BuildSummary(assessment, total, level, dimensions),
+                Summary = BuildSummary(assessment, storedTotal, level, dimensions),
                 Answers = stored
             };
         }
@@ -228,14 +231,38 @@ namespace HR.Services.Assessments
         {
             var list = levels?.Where(item => item != null).ToList() ?? new List<AssessmentLevel>();
             if (list.Count == 0) return null;
-            var exact = list.FirstOrDefault(item => total >= item.MinScore && total <= item.MaxScore);
+            var exact = list.FirstOrDefault(item => Contains(item, total));
             if (exact != null) return exact.Label;
             return list
-                .OrderBy(item => total < item.MinScore ? item.MinScore - total
-                    : total > item.MaxScore ? total - item.MaxScore
-                    : 0)
+                .OrderBy(item => OutsideDistance(item, total))
                 .First()
                 .Label;
+        }
+
+        private static bool Contains(AssessmentLevel level, double total)
+        {
+            var minOk = level.MinInclusive ? total >= level.MinScore : total > level.MinScore;
+            var maxOk = level.MaxInclusive ? total <= level.MaxScore : total < level.MaxScore;
+            return minOk && maxOk;
+        }
+
+        private static double OutsideDistance(AssessmentLevel level, double total)
+        {
+            var below = level.MinInclusive ? total < level.MinScore : total <= level.MinScore;
+            var above = level.MaxInclusive ? total > level.MaxScore : total >= level.MaxScore;
+            if (below)
+            {
+                var distance = level.MinScore - total;
+                return distance > 0 ? distance : double.Epsilon;
+            }
+
+            if (above)
+            {
+                var distance = total - level.MaxScore;
+                return distance > 0 ? distance : double.Epsilon;
+            }
+
+            return 0;
         }
 
         private static string BuildSummary(Assessment assessment, double total, string? level, Dictionary<string, double> dimensions)

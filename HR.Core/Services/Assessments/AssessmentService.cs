@@ -67,12 +67,22 @@ namespace HR.Services.Assessments
 
         public async Task EnsureSelfAssessmentAsync()
         {
-            if (await _db.Assessments.AnyAsync(item => item.Code == SelfAssessmentCatalog.Code))
+            var existing = await _db.Assessments
+                .Include(item => item.Levels)
+                .FirstOrDefaultAsync(item => item.Code == SelfAssessmentCatalog.Code);
+            if (existing == null)
+            {
+                _db.Assessments.Add(ToEntity(SelfAssessmentCatalog.Create(), AuthSession.ActorName));
+                await _db.SaveChangesAsync();
                 return;
+            }
 
-            _db.Assessments.Add(ToEntity(SelfAssessmentCatalog.Create(), AuthSession.ActorName));
-            await _db.SaveChangesAsync();
+            if (SelfAssessmentCatalog.ApplyStoredLevels(existing))
+                await _db.SaveChangesAsync();
         }
+
+        public static bool LoadsStoredLevels(string? assessmentCode)
+            => string.Equals(assessmentCode, SelfAssessmentCatalog.Code, StringComparison.OrdinalIgnoreCase);
 
         public async Task RecordSelfAssessmentAsync(Guid employeeId, SelfAssessmentScores scores, DateTime? when = null)
         {
@@ -183,6 +193,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord> CreateAsync(AssessmentRecord draft)
         {
+            LevelComparisonBasisRules.RequireDefined(draft.LevelComparisonBasis);
             AccessGuard.RequirePeopleManagement();
             if (string.IsNullOrWhiteSpace(draft.Title))
                 throw new InvalidOperationException("عنوان آزمون الزامی است.");
@@ -215,8 +226,12 @@ namespace HR.Services.Assessments
             if (!await _db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
-            var assessment = await _db.Assessments
-                .Include(item => item.Questions).ThenInclude(question => question.Options)
+            IQueryable<Assessment> assessed = _db.Assessments
+                .Include(item => item.Questions).ThenInclude(question => question.Options);
+            if (LoadsStoredLevels(save.AssessmentCode))
+                assessed = assessed.Include(item => item.Levels);
+
+            var assessment = await assessed
                 .FirstOrDefaultAsync(item => item.Code == save.AssessmentCode)
                 ?? throw new InvalidOperationException("آزمون پیدا نشد.");
 
@@ -333,6 +348,7 @@ namespace HR.Services.Assessments
 
         public static Assessment ToEntity(AssessmentRecord record, string? createdBy)
         {
+            LevelComparisonBasisRules.RequireDefined(record.LevelComparisonBasis);
             var assessment = new Assessment
             {
                 AssessmentId = record.AssessmentId == Guid.Empty ? Guid.NewGuid() : record.AssessmentId,
@@ -346,7 +362,8 @@ namespace HR.Services.Assessments
                 QuestionsPerPage = record.QuestionsPerPage <= 0 ? 2 : record.QuestionsPerPage,
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow,
-                CreatedBy = createdBy
+                CreatedBy = createdBy,
+                LevelComparisonBasis = record.LevelComparisonBasis
             };
 
             foreach (var dimension in record.Dimensions)
@@ -367,6 +384,8 @@ namespace HR.Services.Assessments
                     LevelId = Guid.NewGuid(),
                     MinScore = level.MinScore,
                     MaxScore = level.MaxScore,
+                    MinInclusive = level.MinInclusive,
+                    MaxInclusive = level.MaxInclusive,
                     Label = level.Label,
                     ColorHex = level.ColorHex
                 });
@@ -426,6 +445,7 @@ namespace HR.Services.Assessments
                 NormalizeTo100 = entity.NormalizeTo100,
                 EstimatedMinutes = entity.EstimatedMinutes,
                 QuestionsPerPage = entity.QuestionsPerPage,
+                LevelComparisonBasis = entity.LevelComparisonBasis,
                 Dimensions = entity.Dimensions.Select(item => new DimensionRecord
                 {
                     Key = item.Key,
@@ -436,6 +456,8 @@ namespace HR.Services.Assessments
                 {
                     MinScore = item.MinScore,
                     MaxScore = item.MaxScore,
+                    MinInclusive = item.MinInclusive,
+                    MaxInclusive = item.MaxInclusive,
                     Label = item.Label,
                     ColorHex = item.ColorHex
                 }).ToList(),

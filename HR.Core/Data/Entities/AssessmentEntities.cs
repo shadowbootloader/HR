@@ -3,6 +3,37 @@ using System.Collections.Generic;
 
 namespace HR.Data.Entities
 {
+    /// <summary>
+    /// مبنای مقایسه سطح. مقدار ناشناخته هنگام نمره‌دهی مثل <see cref="RoundedScore"/> است.
+    /// </summary>
+    public enum LevelComparisonBasis
+    {
+        RoundedScore = 0,
+        UnroundedScore = 1
+    }
+
+    public static class LevelComparisonBasisRules
+    {
+        public static LevelComparisonBasis ForScoring(LevelComparisonBasis value)
+            => value == LevelComparisonBasis.UnroundedScore
+                ? LevelComparisonBasis.UnroundedScore
+                : LevelComparisonBasis.RoundedScore;
+
+        public static LevelComparisonBasis ForScoring(string? stored)
+        {
+            if (string.IsNullOrWhiteSpace(stored)) return LevelComparisonBasis.RoundedScore;
+            return Enum.TryParse(stored, ignoreCase: false, out LevelComparisonBasis value)
+                ? ForScoring(value)
+                : LevelComparisonBasis.RoundedScore;
+        }
+
+        public static void RequireDefined(LevelComparisonBasis value)
+        {
+            if (!Enum.IsDefined(value))
+                throw new InvalidOperationException("مبنای مقایسه سطح آزمون نامعتبر است.");
+        }
+    }
+
     public class Assessment
     {
         public Guid AssessmentId { get; set; }
@@ -17,6 +48,7 @@ namespace HR.Data.Entities
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; }
         public string? CreatedBy { get; set; }
+        public LevelComparisonBasis LevelComparisonBasis { get; set; } = LevelComparisonBasis.RoundedScore;
 
         public ICollection<AssessmentDimension> Dimensions { get; set; } = new List<AssessmentDimension>();
         public ICollection<AssessmentLevel> Levels { get; set; } = new List<AssessmentLevel>();
@@ -40,6 +72,8 @@ namespace HR.Data.Entities
         public Guid AssessmentId { get; set; }
         public double MinScore { get; set; }
         public double MaxScore { get; set; }
+        public bool MinInclusive { get; set; } = true;
+        public bool MaxInclusive { get; set; } = true;
         public string Label { get; set; } = string.Empty;
         public string ColorHex { get; set; } = "#94A3B8";
         public Assessment Assessment { get; set; } = null!;
