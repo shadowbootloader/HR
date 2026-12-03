@@ -20,4 +20,8 @@
     <ProjectReference Include="..\HR.Core\HR.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\HR\Composition\AppComposition.cs" Link="Composition\AppComposition.cs" />
+  </ItemGroup>
+
 </Project>
