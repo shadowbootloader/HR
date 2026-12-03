@@ -220,6 +220,7 @@ namespace HR.Services.Assessments
                 .FirstOrDefaultAsync(item => item.Code == save.AssessmentCode)
                 ?? throw new InvalidOperationException("آزمون پیدا نشد.");
 
+            var scored = AssessmentAttemptScorer.Score(assessment, save.Answers);
             var attempt = new AssessmentAttempt
             {
                 AttemptId = Guid.NewGuid(),
@@ -228,31 +229,38 @@ namespace HR.Services.Assessments
                 Status = "Completed",
                 StartedAt = save.StartedAt == default ? DateTime.UtcNow : save.StartedAt,
                 SubmittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt,
-                TotalScore = save.TotalScore,
-                LevelLabel = save.LevelLabel,
-                Summary = save.Summary
+                TotalScore = scored.TotalScore,
+                LevelLabel = scored.LevelLabel,
+                Summary = scored.Summary
             };
 
-            foreach (var answer in save.Answers)
+            foreach (var answer in scored.Answers)
             {
-                var question = assessment.Questions.FirstOrDefault(item =>
-                    string.Equals(item.Code, answer.QuestionCode, StringComparison.OrdinalIgnoreCase));
-                if (question == null) continue;
-                var option = question.Options.FirstOrDefault(item =>
-                    string.Equals(item.Code, answer.OptionCode, StringComparison.OrdinalIgnoreCase));
                 attempt.Answers.Add(new AssessmentAnswer
                 {
                     AnswerId = Guid.NewGuid(),
-                    QuestionId = question.QuestionId,
-                    OptionId = option?.OptionId,
+                    QuestionId = answer.Question.QuestionId,
+                    OptionId = answer.Option?.OptionId,
                     NumericValue = answer.NumericValue,
                     TextValue = answer.TextValue,
                     Score = answer.Score
                 });
             }
 
-            _db.AssessmentAttempts.Add(attempt);
-            await _db.SaveChangesAsync();
+            var ownsTransaction = _db.Database.CurrentTransaction == null;
+            await using var transaction = ownsTransaction ? await _db.Database.BeginTransactionAsync() : null;
+            try
+            {
+                _db.AssessmentAttempts.Add(attempt);
+                await _db.SaveChangesAsync();
+                if (transaction != null) await transaction.CommitAsync();
+            }
+            catch
+            {
+                if (transaction != null) await transaction.RollbackAsync();
+                throw;
+            }
+
             return attempt.AttemptId;
         }
 

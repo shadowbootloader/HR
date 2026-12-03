@@ -63,10 +63,10 @@ public class AssignmentTests
             {
                 EmployeeId = id,
                 AssessmentCode = "manager-eval",
-                TotalScore = 80,
-                LevelLabel = "قوی",
+                TotalScore = 999,
+                LevelLabel = "جعلی",
                 SubmittedAt = DateTime.UtcNow,
-                Answers = new List<AnswerSave>()
+                Answers = ManagerEvalAnswers()
             });
             Assert.DoesNotContain(await service.PendingAsync(id), item => item.AssessmentCode == "manager-eval");
         }
@@ -123,10 +123,10 @@ public class AssignmentTests
             {
                 EmployeeId = id,
                 AssessmentCode = "manager-eval",
-                TotalScore = 70,
-                LevelLabel = "قابل قبول",
+                TotalScore = 999,
+                LevelLabel = "جعلی",
                 SubmittedAt = DateTime.UtcNow,
-                Answers = new List<AnswerSave>()
+                Answers = ManagerEvalAnswers()
             });
             Assert.True(await new EmployeeService(db).SoftDeleteAsync(id));
 
@@ -203,4 +203,14 @@ public class AssignmentTests
             if (Directory.Exists(storage)) Directory.Delete(storage, recursive: true);
         }
     }
+
+    private static List<AnswerSave> ManagerEvalAnswers() => new()
+    {
+        new AnswerSave { QuestionCode = "q1", NumericValue = 4 },
+        new AnswerSave { QuestionCode = "q2", OptionCode = "b" },
+        new AnswerSave { QuestionCode = "q3", NumericValue = 8 },
+        new AnswerSave { QuestionCode = "q4", NumericValue = 4 },
+        new AnswerSave { QuestionCode = "q5", NumericValue = 7 },
+        new AnswerSave { QuestionCode = "q6", TextValue = "بازخورد کتبی دادم." }
+    };
 }
