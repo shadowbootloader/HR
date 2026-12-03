@@ -137,7 +137,7 @@
             </StackPanel>
 
             <!-- داده پرت -->
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0" Visibility="Collapsed">
                 <TextBlock x:Name="TxtOutlier"
                    Text="۳"
                    FontSize="16"
@@ -157,7 +157,7 @@
             </StackPanel>
 
             <!-- قفل شده -->
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                 <TextBlock x:Name="TxtLocked"
                    Text="۴"
                    FontSize="16"
