@@ -146,7 +146,7 @@ TargetType="{x:Type TextBlock}">
                            Foreground="#22D3EE"
                            FontSize="12"
                            VerticalAlignment="Center" HorizontalAlignment="Right"
-                           Cursor="Hand"/>
+                           Cursor="Hand" Visibility="Collapsed"/>
             </DockPanel>
             <Line Margin="0,0,0,5" DockPanel.Dock="Top"
         Stretch="Fill"

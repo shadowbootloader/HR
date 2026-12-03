@@ -25,7 +25,7 @@ Foreground="#4FC3F7"
 FontFamily="pack://application:,,,/Fonts/#B Nazanin"
 FontSize="14"
 Margin="0,5,18,0"
-Cursor="Hand"
+Cursor="Hand" Visibility="Collapsed"
 HorizontalAlignment="Right" />
             </DockPanel>
 
