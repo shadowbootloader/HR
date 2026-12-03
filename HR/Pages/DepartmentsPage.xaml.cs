@@ -88,9 +88,7 @@ namespace HR.Pages
         {
             CardDepartmentsCount.ValueText = Departments.Count.ToString();
             CardTotalMembers.ValueText = Departments.Sum(d => d.MembersCount).ToString();
-            CardAveragePerformance.ValueText = Departments.Any()
-                ? Departments.Average(d => d.Performance).ToString("0") + "%"
-                : "0%";
+            CardAveragePerformance.ValueText = "—";
         }
 
         private void DeptTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)

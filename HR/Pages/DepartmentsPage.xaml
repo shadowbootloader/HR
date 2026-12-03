@@ -135,7 +135,7 @@ Cursor="Hand">
                     AccentBrush="#FF3C91DC" IconBackground="#0C4A6E" IconKind="OfficeBuilding"/>
 
                 <uc:SideStatCardControl x:Name="CardAveragePerformance" Height="220" Margin="0,0,0,14"
-                    Title="میانگین عملکرد" ValueText="0%" SubText="در سطح سازمان"
+                    Title="میانگین عملکرد" ValueText="—" SubText="هنوز محاسبه نمی‌شود"
                     AccentBrush="#FF3C91DC" IconBackground="#0C4A6E" IconKind="TrophyOutline"/>
 
                 <uc:SideStatCardControl x:Name="CardTotalMembers" Height="220" Margin="0,0,0,14"
