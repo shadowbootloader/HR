@@ -42,7 +42,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- دونات درصد مصرف -->
-                <Grid Width="120" Height="120">
+                <Grid Width="120" Height="120" Visibility="Collapsed">
                     <lvc:PieChart Series="{Binding Series, ElementName=Root}"
                                   InitialRotation="-90"
                                   FlowDirection="LeftToRight"
@@ -90,7 +90,7 @@
 
                     <!-- مبلغ مصرف‌شده -->
                     <Border Background="Transparent" CornerRadius="10" Padding="6,5" Margin="0,0,0,8"
-                            BorderBrush="#FF005689" BorderThickness="1">
+                            BorderBrush="#FF005689" BorderThickness="1" Visibility="Collapsed">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" Background="Transparent" DockPanel.Dock="Top">
                                 <materialDesign:PackIcon Kind="DatabaseOutline" Width="28" Height="28"
@@ -111,7 +111,7 @@
 
                     <!-- مانده بودجه -->
                     <Border Background="Transparent" CornerRadius="10" Padding="6,5"
-                            BorderBrush="#FF005689" BorderThickness="1">
+                            BorderBrush="#FF005689" BorderThickness="1" Visibility="Collapsed">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
                                 <materialDesign:PackIcon Kind="Cash" Width="28" Height="28"
