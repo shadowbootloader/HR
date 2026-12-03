@@ -15,7 +15,7 @@
 
             <!-- عنوان -->
             <StackPanel Orientation="Horizontal" Margin="0,5,18,0" FlowDirection="RightToLeft">
-                <TextBlock Text="عملکرد کلی"
+                <TextBlock Text="میانگین نمرات آزمون‌ها"
                            FontSize="14"
                            FontWeight="Bold"
                            Foreground="White" HorizontalAlignment="Right"
