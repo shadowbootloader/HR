@@ -226,7 +226,7 @@ namespace HR.Pages
             PickerPanel.Visibility = Visibility.Collapsed;
             BindSelectedPerson(person);
             Hero.EmployeeName = person.FullName;
-            Hero.Role = AuthSession.Current?.RoleLabel ?? "";
+            Hero.Role = "";
             AssignTest.ItemsSource = _definitions.ToList();
             BindRows();
             BindChart(_history);
