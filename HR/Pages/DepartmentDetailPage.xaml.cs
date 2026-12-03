@@ -273,7 +273,7 @@ namespace HR.Pages
             WorkPanel.Visibility = summary || projects || finance ? Visibility.Visible : Visibility.Collapsed;
             ProjectsCard.Visibility = summary || projects ? Visibility.Visible : Visibility.Collapsed;
             FinanceCard.Visibility = summary || finance ? Visibility.Visible : Visibility.Collapsed;
-            ContractsCard.Visibility = summary || finance ? Visibility.Visible : Visibility.Collapsed;
+            ContractsCard.Visibility = Visibility.Collapsed;
             ReportsPanel.Visibility = summary || index == 5 ? Visibility.Visible : Visibility.Collapsed;
         }
 

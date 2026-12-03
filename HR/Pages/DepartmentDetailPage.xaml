@@ -469,7 +469,7 @@ TargetType="{x:Type TextBlock}">
                     </Grid.ColumnDefinitions>
                     <dept:DeptAchievementsCard x:Name="AchievementsCard" Grid.Column="0"/>
                     <dept:DepartmentRisksCard x:Name="RisksCard" Grid.Column="2"/>
-                    <dept:DepartmentEvaluationsCard x:Name="EvaluationsCard" Grid.Column="4"/>
+                    <dept:DepartmentEvaluationsCard x:Name="EvaluationsCard" Grid.Column="4" Visibility="Collapsed"/>
                 </Grid>
             </StackPanel>
 
