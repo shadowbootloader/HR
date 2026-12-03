@@ -22,14 +22,15 @@ public class SelfAssessmentLevelTests
     }
 
     [Theory]
-    [InlineData(0, "نیاز به توسعه")]
-    [InlineData(49.96, "نیاز به توسعه")]
+    [InlineData(0, "نیازمند بهبود فوری")]
+    [InlineData(24.999, "نیازمند بهبود فوری")]
+    [InlineData(25, "نیاز به توسعه")]
     [InlineData(49.999, "نیاز به توسعه")]
     [InlineData(50, "قابل قبول")]
     [InlineData(74.999, "قابل قبول")]
     [InlineData(75, "قوی")]
     [InlineData(100, "قوی")]
-    public void SelfAssessment_UsesUnroundedBands(double value, string label)
+    public void SelfAssessment_UsesFourUnroundedBands(double value, string label)
     {
         var scored = AssessmentAttemptScorer.Score(SelfDefinition(), Flat(value));
 
@@ -38,15 +39,42 @@ public class SelfAssessmentLevelTests
     }
 
     [Fact]
-    public void StoredLabels_MatchToAttempt_ForByteAverages()
+    public void EveryPointInClosedUnitInterval_MatchesExactlyOneBand()
+    {
+        var definition = SelfDefinition();
+        var labels = SelfAssessmentCatalog.LevelBands().Select(item => item.Label).ToHashSet();
+        for (var step = 0; step <= 10000; step++)
+        {
+            var value = step / 100d;
+            var scored = AssessmentAttemptScorer.Score(definition, Flat(value));
+            Assert.Contains(scored.LevelLabel, labels);
+            Assert.Equal(ExpectedBand(value), scored.LevelLabel);
+        }
+    }
+
+    [Fact]
+    public void OutOfRange_IsClamped_ThenClassified()
+    {
+        var low = AssessmentAttemptScorer.Score(SelfDefinition(), Flat(-5));
+        var high = AssessmentAttemptScorer.Score(SelfDefinition(), Flat(140));
+
+        Assert.Equal(0, low.TotalScore);
+        Assert.Equal("نیازمند بهبود فوری", low.LevelLabel);
+        Assert.Equal(100, high.TotalScore);
+        Assert.Equal("قوی", high.LevelLabel);
+    }
+
+    [Fact]
+    public void ToAttempt_KeepsTheOldThreeBandLabel()
     {
         var when = new DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc);
-        foreach (var value in new byte[] { 0, 50, 75, 100 })
-        {
-            var attempt = SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(value), when);
-            var scored = AssessmentAttemptScorer.Score(SelfDefinition(), Flat(value));
-            Assert.Equal(attempt.LevelLabel, scored.LevelLabel);
-        }
+        Assert.Equal("نیاز به توسعه", SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(0), when).LevelLabel);
+        Assert.Equal("نیاز به توسعه", SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(24), when).LevelLabel);
+        Assert.Equal("قابل قبول", SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(50), when).LevelLabel);
+        Assert.Equal("قوی", SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(75), when).LevelLabel);
+
+        var stored = AssessmentAttemptScorer.Score(SelfDefinition(), Flat(0));
+        Assert.Equal("نیازمند بهبود فوری", stored.LevelLabel);
     }
 
     [Fact]
@@ -215,43 +243,74 @@ public class SelfAssessmentLevelTests
     {
         var created = AssessmentService.ToEntity(SelfAssessmentCatalog.Create(), "آزمون");
         Assert.Equal(LevelComparisonBasis.UnroundedScore, created.LevelComparisonBasis);
-        Assert.Equal(3, created.Levels.Count);
+        Assert.Equal(4, created.Levels.Count);
+        AssertContract(created.Levels);
         Assert.False(SelfAssessmentCatalog.ApplyStoredLevels(created));
-        Assert.Equal(3, created.Levels.Count);
+        Assert.Equal(4, created.Levels.Count);
     }
 
     [Fact]
-    public void ExistingDefinition_GainsMissingLevels_WithoutRewritingHistory()
+    public void ExistingThreeLevelDefinition_BecomesExactlyFour_WithoutRewritingHistory()
     {
-        var kept = new AssessmentLevel
+        var develop = new AssessmentLevel
         {
+            LevelId = Guid.NewGuid(),
+            Label = "نیاز به توسعه",
+            MinScore = 0,
+            MaxScore = 50,
+            MinInclusive = true,
+            MaxInclusive = false,
+            ColorHex = "#FB7185"
+        };
+        var acceptable = new AssessmentLevel
+        {
+            LevelId = Guid.NewGuid(),
+            Label = "قابل قبول",
+            MinScore = 50,
+            MaxScore = 75,
+            MinInclusive = true,
+            MaxInclusive = false,
+            ColorHex = "#FBBF24"
+        };
+        var strong = new AssessmentLevel
+        {
+            LevelId = Guid.NewGuid(),
             Label = "قوی",
-            MinScore = 1,
-            MaxScore = 2,
+            MinScore = 75,
+            MaxScore = 100,
             MinInclusive = true,
             MaxInclusive = true,
             ColorHex = "#34D399"
         };
-        var attempt = new AssessmentAttempt { TotalScore = 12, LevelLabel = "قدیمی" };
+        var attempt = new AssessmentAttempt { TotalScore = 12, LevelLabel = "نیاز به توسعه" };
         var existing = new Assessment
         {
             Code = SelfAssessmentCatalog.Code,
             Title = "خودارزیابی",
             ScoringMode = "weightedSum",
             LevelComparisonBasis = LevelComparisonBasis.RoundedScore,
-            Levels = { kept },
+            Levels = { strong, develop, acceptable },
             Attempts = { attempt }
         };
 
         Assert.True(SelfAssessmentCatalog.ApplyStoredLevels(existing));
         Assert.Equal(LevelComparisonBasis.UnroundedScore, existing.LevelComparisonBasis);
-        Assert.Equal(3, existing.Levels.Count);
-        Assert.Equal(1, kept.MinScore);
-        Assert.Equal(2, kept.MaxScore);
-        Assert.Equal("قدیمی", attempt.LevelLabel);
+        Assert.Equal(4, existing.Levels.Count);
+        Assert.Equal(25, develop.MinScore);
+        Assert.Equal(50, develop.MaxScore);
+        Assert.False(develop.MaxInclusive);
+        Assert.Equal(develop.LevelId, existing.Levels.Single(item => item.Label == "نیاز به توسعه").LevelId);
+        AssertContract(existing.Levels);
+        Assert.Equal("نیاز به توسعه", attempt.LevelLabel);
         Assert.Equal(12, attempt.TotalScore);
+
         Assert.False(SelfAssessmentCatalog.ApplyStoredLevels(existing));
-        Assert.Equal(3, existing.Levels.Count);
+        Assert.Equal(4, existing.Levels.Count);
+
+        var record = AssessmentService.ToRecord(existing);
+        Assert.Equal(
+            new[] { "نیازمند بهبود فوری", "نیاز به توسعه", "قابل قبول", "قوی" },
+            record.Levels.Select(item => item.Label).ToArray());
     }
 
     [Fact]
@@ -289,6 +348,30 @@ public class SelfAssessmentLevelTests
                 Assert.True(item.MaxInclusive);
             });
         }
+    }
+
+    private static string ExpectedBand(double value)
+    {
+        if (value < 25) return "نیازمند بهبود فوری";
+        if (value < 50) return "نیاز به توسعه";
+        if (value < 75) return "قابل قبول";
+        return "قوی";
+    }
+
+    private static void AssertContract(IEnumerable<AssessmentLevel> levels)
+    {
+        var ordered = levels.OrderBy(item => item.MinScore).ToList();
+        Assert.Equal(
+            new[] { "نیازمند بهبود فوری", "نیاز به توسعه", "قابل قبول", "قوی" },
+            ordered.Select(item => item.Label).ToArray());
+        Assert.Equal(new[] { "#EF4444", "#FB7185", "#FBBF24", "#34D399" }, ordered.Select(item => item.ColorHex).ToArray());
+        Assert.Equal(new[] { 0d, 25d, 50d, 75d }, ordered.Select(item => item.MinScore).ToArray());
+        Assert.Equal(new[] { 25d, 50d, 75d, 100d }, ordered.Select(item => item.MaxScore).ToArray());
+        Assert.All(ordered, item => Assert.True(item.MinInclusive));
+        Assert.False(ordered[0].MaxInclusive);
+        Assert.False(ordered[1].MaxInclusive);
+        Assert.False(ordered[2].MaxInclusive);
+        Assert.True(ordered[3].MaxInclusive);
     }
 
     private static Assessment SelfDefinition()

@@ -432,6 +432,17 @@ namespace HR.Services.Assessments
             return assessment;
         }
 
+        private static IEnumerable<AssessmentLevel> OrderLevels(Assessment entity)
+        {
+            if (!string.Equals(entity.Code, SelfAssessmentCatalog.Code, StringComparison.OrdinalIgnoreCase))
+                return entity.Levels;
+
+            return entity.Levels
+                .OrderBy(item => item.MinScore)
+                .ThenBy(item => item.MaxScore)
+                .ThenBy(item => item.Label, StringComparer.Ordinal);
+        }
+
         public static AssessmentRecord ToRecord(Assessment entity)
         {
             return new AssessmentRecord
@@ -452,7 +463,7 @@ namespace HR.Services.Assessments
                     Title = item.Title,
                     Weight = item.Weight
                 }).ToList(),
-                Levels = entity.Levels.Select(item => new LevelRecord
+                Levels = OrderLevels(entity).Select(item => new LevelRecord
                 {
                     MinScore = item.MinScore,
                     MaxScore = item.MaxScore,

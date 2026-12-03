@@ -48,7 +48,8 @@ namespace HR.Services.Assessments
         }
 
         /// <summary>
-        /// سطح‌های ذخیره‌شده را فقط اضافه می‌کند. ردیف سطح موجود و تلاش‌های قبلی بازنویسی نمی‌شوند.
+        /// چهار سطح قرارداد را روی همین تعریف می‌نشاند. ردیف هم‌برچسب به‌روز می‌شود و تکرارش حذف می‌شود.
+        /// تلاش‌های ذخیره‌شده دست نمی‌خورند؛ <c>AssessmentAttempt</c> به <c>AssessmentLevel</c> کلید خارجی ندارد.
         /// </summary>
         public static bool ApplyStoredLevels(Assessment assessment)
         {
@@ -62,31 +63,55 @@ namespace HR.Services.Assessments
 
             foreach (var level in LevelBands())
             {
-                if (assessment.Levels.Any(item => item.Label == level.Label))
-                    continue;
-
-                assessment.Levels.Add(new AssessmentLevel
+                var matches = assessment.Levels.Where(item => item.Label == level.Label).ToList();
+                if (matches.Count == 0)
                 {
-                    LevelId = Guid.NewGuid(),
-                    MinScore = level.MinScore,
-                    MaxScore = level.MaxScore,
-                    MinInclusive = level.MinInclusive,
-                    MaxInclusive = level.MaxInclusive,
-                    Label = level.Label,
-                    ColorHex = level.ColorHex
-                });
-                changed = true;
+                    assessment.Levels.Add(new AssessmentLevel
+                    {
+                        LevelId = Guid.NewGuid(),
+                        MinScore = level.MinScore,
+                        MaxScore = level.MaxScore,
+                        MinInclusive = level.MinInclusive,
+                        MaxInclusive = level.MaxInclusive,
+                        Label = level.Label,
+                        ColorHex = level.ColorHex
+                    });
+                    changed = true;
+                    continue;
+                }
+
+                var keeper = matches[0];
+                if (keeper.MinScore != level.MinScore
+                    || keeper.MaxScore != level.MaxScore
+                    || keeper.MinInclusive != level.MinInclusive
+                    || keeper.MaxInclusive != level.MaxInclusive
+                    || keeper.ColorHex != level.ColorHex)
+                {
+                    keeper.MinScore = level.MinScore;
+                    keeper.MaxScore = level.MaxScore;
+                    keeper.MinInclusive = level.MinInclusive;
+                    keeper.MaxInclusive = level.MaxInclusive;
+                    keeper.ColorHex = level.ColorHex;
+                    changed = true;
+                }
+
+                foreach (var extra in matches.Skip(1))
+                {
+                    assessment.Levels.Remove(extra);
+                    changed = true;
+                }
             }
 
             return changed;
         }
 
         /// <summary>
-        /// همان برچسب‌های <see cref="ToAttempt"/>. رنگ‌ها همان جفت‌های موجود این برچسب‌ها در ارزیابی مدیر است.
+        /// ترتیب نمایش، صعودی بر <c>MinScore</c> است. <c>AssessmentLevel</c> ستون ترتیب ندارد.
         /// </summary>
         public static IEnumerable<LevelRecord> LevelBands()
         {
-            yield return Band(0, true, 50, false, "نیاز به توسعه", "#FB7185");
+            yield return Band(0, true, 25, false, "نیازمند بهبود فوری", "#EF4444");
+            yield return Band(25, true, 50, false, "نیاز به توسعه", "#FB7185");
             yield return Band(50, true, 75, false, "قابل قبول", "#FBBF24");
             yield return Band(75, true, 100, true, "قوی", "#34D399");
         }
