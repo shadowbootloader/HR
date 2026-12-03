@@ -33,6 +33,9 @@
 
                 <!-- ComboBox در سمت بالا راست -->
                 <ComboBox x:Name="TimeRangeCombo"
+                          IsEnabled="False"
+                          ToolTip="در دست توسعه"
+                          ToolTipService.ShowOnDisabled="True"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Center"
                           Width="130"

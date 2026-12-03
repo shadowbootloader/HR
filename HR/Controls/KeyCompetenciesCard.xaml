@@ -31,6 +31,9 @@
                 </StackPanel>
 
                 <ComboBox x:Name="SourceComboBox"
+                          IsEnabled="False"
+                          ToolTip="در دست توسعه"
+                          ToolTipService.ShowOnDisabled="True"
                           HorizontalAlignment="Left"
                           VerticalAlignment="Top"
                           Width="145"
