@@ -1,18 +1,30 @@
 using System.Windows;
+using HR.Data;
 using HR.Services.Auth;
+using App = HR.App;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HR.Pages
 {
     public partial class LoginWindow : Window
     {
-        private readonly AuthService _auth = new();
+        private readonly AuthService _auth;
         private bool _bootstrap;
 
         public LoginWindow()
         {
+            _auth = new AuthService(RequireFactory());
             InitializeComponent();
             Loaded += async (_, _) => await PrepareAsync();
             Closed += (_, _) => _auth.Dispose();
+        }
+
+        private static IDbContextFactory<PersonnelDbContext> RequireFactory()
+        {
+            if (Application.Current is not App app || app.Services is null)
+                throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
+            return app.Services.GetRequiredService<IDbContextFactory<PersonnelDbContext>>();
         }
 
         private async System.Threading.Tasks.Task PrepareAsync()
