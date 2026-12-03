@@ -5,12 +5,16 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
+using HR.Composition;
 using HR.Pages;
 
 namespace HR
 {
     public partial class App : Application
     {
+        private IDisposable? _services;
+
+        public IServiceProvider? Services { get; private set; }
         /// <summary>فونت پیش‌فرض همه‌ی متن‌ها: B Nazanin از منابع برنامه.</summary>
         private static void ApplyDefaultFont()
         {
@@ -22,12 +26,23 @@ namespace HR
         protected override void OnStartup(StartupEventArgs e)
         {
             ApplyDefaultFont();
+            var provider = AppComposition.Build();
+            _services = provider;
+            Services = provider;
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
             DispatcherUnhandledException += OnDispatcherUnhandledException;
             AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
             ShowLogin();
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            _services?.Dispose();
+            _services = null;
+            Services = null;
+            base.OnExit(e);
         }
 
         private void ShowLogin()
