@@ -64,17 +64,30 @@ public class SelfAssessmentLevelTests
         Assert.Equal("قوی", high.LevelLabel);
     }
 
+    [Theory]
+    [InlineData(0, "نیازمند بهبود فوری")]
+    [InlineData(24.999, "نیازمند بهبود فوری")]
+    [InlineData(25, "نیاز به توسعه")]
+    [InlineData(49.999, "نیاز به توسعه")]
+    [InlineData(50, "قابل قبول")]
+    [InlineData(74.999, "قابل قبول")]
+    [InlineData(75, "قوی")]
+    [InlineData(100, "قوی")]
+    public void ToAttemptLabel_UsesTheUnroundedFourBands(double average, string label)
+    {
+        Assert.Equal(label, SelfAssessmentCatalog.LabelFor(average));
+    }
+
     [Fact]
-    public void ToAttempt_KeepsTheOldThreeBandLabel()
+    public void ToAttempt_CopiesTheSharedLabel_AndStillRoundsTheScoreToTwoDigits()
     {
         var when = new DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc);
-        Assert.Equal("نیاز به توسعه", SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(0), when).LevelLabel);
-        Assert.Equal("نیاز به توسعه", SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(24), when).LevelLabel);
-        Assert.Equal("قابل قبول", SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(50), when).LevelLabel);
-        Assert.Equal("قوی", SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(75), when).LevelLabel);
-
-        var stored = AssessmentAttemptScorer.Score(SelfDefinition(), Flat(0));
-        Assert.Equal("نیازمند بهبود فوری", stored.LevelLabel);
+        foreach (var value in new byte[] { 0, 25, 50, 75, 100 })
+        {
+            var attempt = SelfAssessmentCatalog.ToAttempt(Guid.NewGuid(), All(value), when);
+            Assert.Equal(SelfAssessmentCatalog.LabelFor(value), attempt.LevelLabel);
+            Assert.Equal(Math.Round((double)value, 2), attempt.TotalScore);
+        }
     }
 
     [Fact]

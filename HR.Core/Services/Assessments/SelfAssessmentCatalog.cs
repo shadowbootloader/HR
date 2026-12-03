@@ -116,6 +116,25 @@ namespace HR.Services.Assessments
             yield return Band(75, true, 100, true, "قوی", "#34D399");
         }
 
+        /// <summary>
+        /// برچسب DTO از همان بازه‌های بذر، روی میانگین گردنشده.
+        /// </summary>
+        public static string LabelFor(double average)
+        {
+            foreach (var level in LevelBands())
+            {
+                var minOk = level.MinInclusive ? average >= level.MinScore : average > level.MinScore;
+                var maxOk = level.MaxInclusive ? average <= level.MaxScore : average < level.MaxScore;
+                if (minOk && maxOk)
+                    return level.Label;
+            }
+
+            var bands = LevelBands().ToList();
+            if (average < bands[0].MinScore)
+                return bands[0].Label;
+            return bands[^1].Label;
+        }
+
         private static LevelRecord Band(double min, bool minInclusive, double max, bool maxInclusive, string label, string color)
             => new()
             {
@@ -138,7 +157,7 @@ namespace HR.Services.Assessments
                 StartedAt = when,
                 SubmittedAt = when,
                 TotalScore = Math.Round(average, 2),
-                LevelLabel = average >= 75 ? "قوی" : average >= 50 ? "قابل قبول" : "نیاز به توسعه",
+                LevelLabel = LabelFor(average),
                 Summary = "میانگین خودارزیابی",
                 Answers = values.Select((value, index) => new AnswerSave
                 {
