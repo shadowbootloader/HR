@@ -7,6 +7,35 @@ namespace HR.Tests;
 public class AuthServiceFactoryLifetimeTests
 {
     [Fact]
+    public async Task SetActiveAsync_DisposesTheFactoryContext_WhenSelfDeactivationThrows()
+    {
+        var userId = Guid.NewGuid();
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = userId,
+            Username = "admin",
+            DisplayName = "مدیر",
+            Roles = new[] { AppRoles.Admin }
+        });
+        var factory = new DisposingFactory();
+        var auth = new AuthService(factory);
+        try
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => auth.SetActiveAsync(userId, false));
+
+            Assert.Equal("نمی‌توانید حساب خود را غیرفعال کنید.", error.Message);
+            Assert.Equal(1, factory.CreateCalls);
+            Assert.NotNull(factory.Created);
+            Assert.Equal(1, factory.Created.DisposeAsyncCalls);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
+    }
+
+    [Fact]
     public void Constructor_DoesNotCreateAContext()
     {
         var factory = new TrackingFactory();
@@ -40,5 +69,36 @@ public class AuthServiceFactoryLifetimeTests
         }
 
         public void Dispose() => Disposed = true;
+    }
+
+    private sealed class DisposingFactory : IDbContextFactory<PersonnelDbContext>
+    {
+        public int CreateCalls { get; private set; }
+        public TrackingContext? Created { get; private set; }
+
+        public PersonnelDbContext CreateDbContext()
+        {
+            CreateCalls++;
+            Created = new TrackingContext();
+            return Created;
+        }
+    }
+
+    private sealed class TrackingContext : PersonnelDbContext
+    {
+        public int DisposeAsyncCalls { get; private set; }
+
+        public TrackingContext()
+            : base(new DbContextOptionsBuilder<PersonnelDbContext>()
+                .UseSqlServer("Server=127.0.0.1,1;Database=unused;Connect Timeout=1;Pooling=false;TrustServerCertificate=True")
+                .Options)
+        {
+        }
+
+        public override ValueTask DisposeAsync()
+        {
+            DisposeAsyncCalls++;
+            return ValueTask.CompletedTask;
+        }
     }
 }
