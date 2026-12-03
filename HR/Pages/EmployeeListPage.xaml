@@ -373,7 +373,7 @@
                         <TextBlock FontSize="16" Grid.Column="2" Margin="10,0,0,0" Text="جایگاه شغلی" Foreground="White" />
                         <TextBlock FontSize="16" Grid.Column="3" Margin="10,0,0,0" Text="دپارتمان" Foreground="White" />
                         <TextBlock FontSize="16" Grid.Column="4" HorizontalAlignment="Center" Margin="0,0,0,0" Text="وضعیت" Foreground="White" />
-                        <TextBlock FontSize="16" Grid.Column="5" HorizontalAlignment="Center" Margin="0,0,0,0" Text="بهره‌وری" Foreground="White" />
+                        <TextBlock FontSize="16" Grid.Column="5" HorizontalAlignment="Center" Margin="0,0,0,0" Text="میانگین آزمون" Foreground="White" />
                         <TextBlock FontSize="16" Grid.Column="6" HorizontalAlignment="Center" Text="تکمیل پروفایل" Foreground="#C4B5FD" />
                         <TextBlock FontSize="16" Grid.Column="7" Margin="10,0,0,0" Text="عملیات" Foreground="White"  HorizontalAlignment="Center"/>
                     </Grid>
