@@ -1,0 +1,7 @@
+git status --short
+git rev-parse HEAD
+41f4dbe5244dd7d86e447da2e7238007f734ec9c
+git rev-parse HEAD^
+6e9cb938a0720db960cfcc92c6511e6802ce76fa
+git branch --show-current
+di-007-6/dashboardservice-factory

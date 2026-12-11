@@ -1,0 +1,18 @@
+commit 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 19:34:38 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 19:34:38 2026 +0000
+
+    fix(dashboard): own one factory context for the dashboard service
+    
+    Create the context in the new factory constructor and dispose it with
+    the service. The page passes the factory it already holds.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ HR.Core/Services/Data/DashboardService.cs        |  9 +++
+ HR.Tests/DashboardServiceFactoryLifetimeTests.cs | 91 ++++++++++++++++++++++++
+ HR/Pages/DashboardPage.xaml.cs                   |  2 +-
+ docs/di-007-6/REPORT.md                          | 42 +++++++++++
+ 4 files changed, 143 insertions(+), 1 deletion(-)
