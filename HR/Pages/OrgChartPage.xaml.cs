@@ -12,6 +12,7 @@ namespace HR.Pages
         public event Action<Page>? NavigationRequested;
 
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+        private bool _reloadInProgress;
 
         public OrgChartPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -22,9 +23,11 @@ namespace HR.Pages
 
         private async Task ReloadAsync()
         {
+            if (_reloadInProgress) return;
+            _reloadInProgress = true;
             try
             {
-                await using var db = new PersonnelDbContext();
+                await using var db = _dbContextFactory.CreateDbContext();
                 await new DepartmentService(db).EnsureHeadquartersAsync();
                 var tree = OrgChartLayout.Build(await LoadDepartmentsAsync(db), await LoadPeopleAsync(db));
                 Board.Show(tree);
@@ -32,6 +35,10 @@ namespace HR.Pages
             catch (Exception ex)
             {
                 Board.Show(new OrgBox { Title = "چارت", Subtitle = ex.Message, Kind = "empty" });
+            }
+            finally
+            {
+                _reloadInProgress = false;
             }
         }
 
