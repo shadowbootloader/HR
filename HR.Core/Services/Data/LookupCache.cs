@@ -1,11 +1,5 @@
 ﻿using HR.Data;
 using Microsoft.EntityFrameworkCore;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Reflection;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace HR.Services.Data
 {
@@ -54,39 +48,88 @@ namespace HR.Services.Data
     }
 
     /// <summary>
-    /// کش یک‌باره‌ی همه‌ی جداول Lookup.
-    /// جداول از مدل EF کشف می‌شوند: هر Entity که ستون متنی «Title» و کلید عددی «{نامEntity}Id» دارد.
-    /// با افزودن جدول Lookup جدید به دیتابیس، بدون تغییر کد در کش حاضر می‌شود.
+    /// کش فهرست‌ها. خواندن عمومی یک رونوشت مستقل از لیست داخلی است.
+    /// بار و درج از درگاه می‌گذرند و زمینه را نگه نمی‌دارند.
     /// </summary>
     public sealed class LookupCache : IDisposable
     {
+        internal const string ExpiredMessage = "این نسخه از کش فهرست پس از بارگذاری مجدد منقضی شده است.";
+        internal const string MissingFactoryMessage = "کارخانه زمینه LookupCache تنظیم نشده است.";
+
         private static LookupCache? _current;
         private static readonly SemaphoreSlim _gate = new(1, 1);
+        private static IDbContextFactory<PersonnelDbContext>? _factory;
+        private static ILookupStore? _store;
 
-        private static readonly MethodInfo LoaderMethod =
-            typeof(LookupCache).GetMethod(nameof(LoadTableAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
-
-        private static readonly MethodInfo CreatorMethod =
-            typeof(LookupCache).GetMethod(nameof(CreateRowAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
-
-        private readonly PersonnelDbContext _db;
+        private readonly object _listLock = new();
         private readonly Dictionary<Type, List<LookupItem>> _tables = new();
         private readonly Dictionary<string, Type> _typesByName = new(StringComparer.OrdinalIgnoreCase);
+        private bool _expired;
         private bool _disposed;
 
-        private LookupCache(PersonnelDbContext db) => _db = db;
+        private LookupCache()
+        {
+        }
+
+        internal static void UseFactory(IDbContextFactory<PersonnelDbContext> factory)
+        {
+            if (factory == null) throw new ArgumentNullException(nameof(factory));
+            _gate.Wait();
+            try
+            {
+                _factory = factory;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        internal static void UseStore(ILookupStore store)
+        {
+            if (store == null) throw new ArgumentNullException(nameof(store));
+            _gate.Wait();
+            try
+            {
+                _store = store;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        internal static async Task ResetForTestsAsync()
+        {
+            await _gate.WaitAsync();
+            try
+            {
+                if (_current != null)
+                    _current._expired = true;
+                Volatile.Write(ref _current, null);
+                _factory = null;
+                _store = null;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
 
         public static async Task<LookupCache> GetAsync()
         {
-            if (_current != null) return _current;
+            var existing = Volatile.Read(ref _current);
+            if (existing != null) return existing;
 
             await _gate.WaitAsync();
             try
             {
-                if (_current == null)
-                    _current = await LoadAsync();
+                existing = _current;
+                if (existing != null) return existing;
 
-                return _current;
+                var cache = await LoadNewAsync();
+                Volatile.Write(ref _current, cache);
+                return cache;
             }
             finally
             {
@@ -99,8 +142,9 @@ namespace HR.Services.Data
             await _gate.WaitAsync();
             try
             {
-                _current?.Dispose();
-                _current = null;
+                if (_current != null)
+                    _current._expired = true;
+                Volatile.Write(ref _current, null);
             }
             finally
             {
@@ -108,88 +152,58 @@ namespace HR.Services.Data
             }
         }
 
-        private static async Task<LookupCache> LoadAsync()
+        private static async Task<LookupCache> LoadNewAsync()
         {
-            var db = new PersonnelDbContext();
-            var cache = new LookupCache(db);
-
-            foreach (var clr in db.Model.GetEntityTypes().Select(e => e.ClrType).Distinct())
+            var cache = new LookupCache();
+            await using (var session = await RequireStore().OpenLoadAsync())
             {
-                if (!IsLookup(clr)) continue;
-
-                var task = (Task<List<LookupItem>>)LoaderMethod
-                    .MakeGenericMethod(clr)
-                    .Invoke(null, new object[] { db })!;
-
-                cache._tables[clr] = await task;
-                cache._typesByName[clr.Name] = clr;
+                cache.Adopt(session.Tables);
             }
 
             return cache;
         }
 
-        // ==================== کشف ساختار جدول ====================
-
-        private static bool IsLookup(Type clr)
+        private static ILookupStore RequireStore()
         {
-            var title = clr.GetProperty("Title");
-            if (title == null || title.PropertyType != typeof(string)) return false;
-
-            return KeyProperty(clr) != null;
+            if (_store != null) return _store;
+            if (_factory == null)
+                throw new InvalidOperationException(MissingFactoryMessage);
+            return new EfLookupStore(_factory);
         }
 
-        /// <summary>
-        /// کلید جدول Lookup. در این دیتابیس همه‌ی این جداول الگوی «{نامEntity}Id» دارند،
-        /// پس ستون‌های عددی دیگر (مثل DurationHours در Course) کلید حساب نمی‌شوند.
-        /// </summary>
-        private static PropertyInfo? KeyProperty(Type clr)
+        private void Adopt(IReadOnlyList<LookupTableData> tables)
         {
-            var byName = clr.GetProperty(clr.Name + "Id");
-            return byName != null && IsInteger(byName.PropertyType) ? byName : null;
+            foreach (var table in tables)
+            {
+                var copy = new List<LookupItem>(table.Rows.Count);
+                copy.AddRange(table.Rows);
+                _tables[table.EntityType] = copy;
+                _typesByName[table.EntityType.Name] = table.EntityType;
+            }
         }
-
-        private static bool IsInteger(Type type)
-            => type == typeof(byte) || type == typeof(short) || type == typeof(int);
-
-        private static async Task<List<LookupItem>> LoadTableAsync<T>(PersonnelDbContext db) where T : class
-        {
-            var key = KeyProperty(typeof(T))!;
-            var title = typeof(T).GetProperty("Title")!;
-
-            var rows = await db.Set<T>().AsNoTracking().ToListAsync();
-
-            return rows
-                .Select(row => new LookupItem(
-                    Convert.ToInt16(key.GetValue(row)),
-                    (string?)title.GetValue(row) ?? string.Empty))
-                .Where(x => !string.IsNullOrWhiteSpace(x.Title))
-                .OrderBy(x => x.Id)
-                .ToList();
-        }
-
-        private static async Task<LookupItem?> CreateRowAsync<T>(PersonnelDbContext db, string title) where T : class, new()
-        {
-            var row = new T();
-            typeof(T).GetProperty("Title")!.SetValue(row, title);
-
-            db.Set<T>().Add(row);
-            await db.SaveChangesAsync();
-
-            var id = Convert.ToInt16(KeyProperty(typeof(T))!.GetValue(row));
-            return new LookupItem(id, title);
-        }
-
-        // ==================== خواندن ====================
 
         public IReadOnlyList<LookupItem> Get<TEntity>() where TEntity : class
-            => _tables.TryGetValue(typeof(TEntity), out var rows) ? rows : Array.Empty<LookupItem>();
+        {
+            lock (_listLock)
+            {
+                return _tables.TryGetValue(typeof(TEntity), out var rows)
+                    ? new List<LookupItem>(rows)
+                    : Array.Empty<LookupItem>();
+            }
+        }
 
         public IReadOnlyList<LookupItem> this[string tableKey]
-            => _typesByName.TryGetValue(tableKey, out var clr) && _tables.TryGetValue(clr, out var rows)
-                ? rows
-                : Array.Empty<LookupItem>();
-
-        // ==================== حل یا ساخت ====================
+        {
+            get
+            {
+                lock (_listLock)
+                {
+                    return _typesByName.TryGetValue(tableKey, out var clr) && _tables.TryGetValue(clr, out var rows)
+                        ? new List<LookupItem>(rows)
+                        : Array.Empty<LookupItem>();
+                }
+            }
+        }
 
         public Task<short> ResolveOrCreateAsync<TEntity>(string? title) where TEntity : class
             => ResolveAsync(typeof(TEntity), title, createIfMissing: IsUserCatalog(typeof(TEntity)));
@@ -201,30 +215,69 @@ namespace HR.Services.Data
         /// </summary>
         public async Task<short> ResolveAsync(Type clrType, string? title, bool createIfMissing)
         {
-            var rows = _tables.TryGetValue(clrType, out var existing) ? existing : new List<LookupItem>();
-            var text = title?.Trim();
+            await _gate.WaitAsync();
+            try
+            {
+                if (_expired)
+                    throw new InvalidOperationException(ExpiredMessage);
 
-            if (string.IsNullOrEmpty(text) || text == "—")
-                throw new InvalidOperationException($"مقداری برای جدول {clrType.Name} انتخاب نشده است.");
+                var text = title?.Trim();
+                if (string.IsNullOrEmpty(text) || text == "—")
+                    throw new InvalidOperationException($"مقداری برای جدول {clrType.Name} انتخاب نشده است.");
 
-            var match = rows.FirstOrDefault(x => string.Equals(x.Title, text, StringComparison.OrdinalIgnoreCase));
-            if (match != null) return match.Id;
+                if (TryMatch(clrType, text, out var id))
+                    return id;
 
-            if (!createIfMissing || !IsUserCatalog(clrType) || KeyProperty(clrType) == null)
-                throw new InvalidOperationException(
-                    $"«{text}» در جدول {clrType.Name} وجود ندارد. آن را از فهرست انتخاب کنید یا در داده پایه ثبت کنید.");
+                if (!createIfMissing || !IsUserCatalog(clrType) || LookupTableShape.KeyProperty(clrType) == null)
+                    throw new InvalidOperationException(
+                        $"«{text}» در جدول {clrType.Name} وجود ندارد. آن را از فهرست انتخاب کنید یا در داده پایه ثبت کنید.");
 
-            var task = (Task<LookupItem?>)CreatorMethod
-                .MakeGenericMethod(clrType)
-                .Invoke(null, new object[] { _db, text })!;
+                LookupItem created;
+                await using (var write = await RequireStore().OpenInsertAsync())
+                {
+                    created = await write.InsertAsync(clrType, text)
+                        ?? throw new InvalidOperationException($"ثبت «{text}» در جدول {clrType.Name} ممکن نشد.");
+                    AddItem(clrType, created);
+                }
 
-            var created = await task;
-            if (created == null)
-                throw new InvalidOperationException($"ثبت «{text}» در جدول {clrType.Name} ممکن نشد.");
+                return created.Id;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
 
-            rows.Add(created);
-            _tables[clrType] = rows;
-            return created.Id;
+        private bool TryMatch(Type clrType, string text, out short id)
+        {
+            lock (_listLock)
+            {
+                id = 0;
+                if (!_tables.TryGetValue(clrType, out var rows)) return false;
+                foreach (var row in rows)
+                {
+                    if (!string.Equals(row.Title, text, StringComparison.OrdinalIgnoreCase)) continue;
+                    id = row.Id;
+                    return true;
+                }
+
+                return false;
+            }
+        }
+
+        private void AddItem(Type clrType, LookupItem created)
+        {
+            lock (_listLock)
+            {
+                if (!_tables.TryGetValue(clrType, out var rows))
+                {
+                    rows = new List<LookupItem>();
+                    _tables[clrType] = rows;
+                    _typesByName[clrType.Name] = clrType;
+                }
+
+                rows.Add(created);
+            }
         }
 
         private static bool IsUserCatalog(Type clrType)
@@ -234,7 +287,6 @@ namespace HR.Services.Data
         {
             if (_disposed) return;
             _disposed = true;
-            _db.Dispose();
         }
     }
 }

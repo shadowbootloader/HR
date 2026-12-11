@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using HR.Composition;
 using HR.Data;
 using HR.Pages;
+using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -30,6 +31,7 @@ namespace HR
         {
             ApplyDefaultFont();
             var provider = AppComposition.Build();
+            LookupCache.UseFactory(provider.GetRequiredService<IDbContextFactory<PersonnelDbContext>>());
             _services = provider;
             Services = provider;
             base.OnStartup(e);
