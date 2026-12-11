@@ -62,7 +62,7 @@ namespace HR.Pages
                 ParentDepartmentCB.SelectedIndex = 0;
 
                 // کارکنان برای مدیر / جانشین / تنخواه‌دار
-                using var employeeService = new EmployeeService();
+                using var employeeService = new EmployeeService(_dbContextFactory);
                 var employees = await employeeService.GetAllAsync();
                 var people = employees
                     .Select(e => new EmployeePick(

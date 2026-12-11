@@ -73,7 +73,7 @@ namespace HR.Pages
         {
             try
             {
-                using var employeeService = new EmployeeService();
+                using var employeeService = new EmployeeService(_dbContextFactory);
                 var entity = await employeeService.GetByIdAsync(employeeId, includeDetails: true);
                 if (entity == null)
                 {
@@ -254,7 +254,7 @@ namespace HR.Pages
 
                     // برای هر ذخیره یک DbContext تازه: اگر ذخیره شکست بخورد، گراف ناموفق
                     // در Context ردیابی‌شده نمی‌ماند و تلاش بعدی کاربر خراب نمی‌شود.
-                    using var employeeService = new EmployeeService();
+                    using var employeeService = new EmployeeService(_dbContextFactory);
 
                     if (await employeeService.ExistsNationalCodeAsync(entity.NationalCode, _editingId))
                     {

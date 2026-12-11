@@ -285,7 +285,7 @@ namespace HR.Pages
                 RenderStaff();
                 return;
             }
-            using var people = new EmployeeService();
+            using var people = new EmployeeService(_dbContextFactory);
             var rows = await people.GetAllAsync(includeDeleted: true);
             _staff.Clear();
             foreach (var employee in rows.Where(item => item.Supplement?.DepartmentId == _department.Id))

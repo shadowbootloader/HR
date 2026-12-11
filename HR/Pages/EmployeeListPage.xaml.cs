@@ -113,7 +113,7 @@ namespace HR.Pages
             try
             {
                 // اگر عبارت جستجو دارید از SearchAsync استفاده می‌کنیم؛ وگرنه همه
-                using var service = new EmployeeService();
+                using var service = new EmployeeService(_dbContextFactory);
                 var employees = await service.GetAllAsync(includeDeleted: true);
 
                 _all.Clear();

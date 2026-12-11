@@ -140,7 +140,7 @@ namespace HR.Controls
 
             try
             {
-                using var service = new EmployeeService();
+                using var service = new EmployeeService(RequireFactory());
                 var ok = await service.SoftDeleteAsync(Employee.Id);
                 if (ok)
                 {
@@ -164,7 +164,7 @@ namespace HR.Controls
 
             try
             {
-                using var service = new EmployeeService();
+                using var service = new EmployeeService(RequireFactory());
                 var ok = await service.RestoreAsync(Employee.Id);
                 if (ok)
                 {
@@ -196,7 +196,7 @@ namespace HR.Controls
 
             try
             {
-                using var service = new EmployeeService();
+                using var service = new EmployeeService(RequireFactory());
                 var ok = await service.HardDeleteAsync(Employee.Id);
                 if (ok)
                 {
