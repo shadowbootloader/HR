@@ -1,0 +1,22 @@
+parent: 65ade06cee2b22d3b48887fb4ad311896a7c4d97
+branch: di-007-7-4/geoservice-consumer-factory
+HR_TEST_SQL: unset
+SqlServerFixture: not run
+
+command: dotnet build HR.slnx -p:EnableWindowsTargeting=true -warnaserror
+result: Build succeeded. 0 Warning(s). 0 Error(s).
+
+command: dotnet test HR.slnx -p:EnableWindowsTargeting=true --no-build
+result: Failed 0, Passed 138, Skipped 16, Total 154
+
+command: git diff --check
+exit code: 0
+output empty
+
+command: rg "new GeoService\(\)|new PersonnelDbContext\(" on the five controls
+result: no matches
+
+command: git diff 65ade06 -- LookupResolver.cs GeoService.cs LookupCache.cs
+result: empty
+
+WPF control tests: not added. HR.Tests does not reference the WPF project.
