@@ -1,0 +1,18 @@
+commit ccf466f0206b2f5ca4d909a51921824d095de12a
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 18:08:45 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 18:08:45 2026 +0000
+
+    fix(departments): load the detail chart from the page factory
+    
+    Use the injected context factory for the department chart and dispose
+    that context when the load finishes or fails.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ HR/Pages/DepartmentDetailPage.xaml.cs  |  2 +-
+ docs/di-007-2/CHANGE-SUMMARY.md        |  8 ++++++++
+ docs/di-007-2/IMPLEMENTATION-REPORT.md | 21 +++++++++++++++++++++
+ docs/di-007-2/TEST-REPORT.md           |  9 +++++++++
+ 4 files changed, 39 insertions(+), 1 deletion(-)

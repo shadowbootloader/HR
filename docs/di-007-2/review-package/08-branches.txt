@@ -1,0 +1,10 @@
+git rev-parse di-006-2/orgchart-factory-lifetime
+19d34c005fe3c76df2b0d0dd775ecd356c87a449
+git rev-parse di-007-1/repository-dbcontext-audit
+af6f28ee7b18d7584df22a45a4e2334d1f23e101
+git rev-parse di-006-2/review-package
+980c24b5adfdb3319f15dee37e2c34d6363565f0
+git rev-parse di-005-2/leavewindow-factory-lifetime
+9006d5af61e60ae047cb2989729b9f654c352cf9
+git ls-remote origin di-007-2/department-detail-chart-factory
+(end ls-remote; empty means the branch is not on origin)

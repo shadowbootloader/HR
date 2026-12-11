@@ -1,0 +1,13 @@
+diff --git a/HR/Pages/DepartmentDetailPage.xaml.cs b/HR/Pages/DepartmentDetailPage.xaml.cs
+index 1ad99ba..4340f38 100644
+--- a/HR/Pages/DepartmentDetailPage.xaml.cs
++++ b/HR/Pages/DepartmentDetailPage.xaml.cs
+@@ -338,7 +338,7 @@ namespace HR.Pages
+         private async System.Threading.Tasks.Task LoadChartAsync()
+         {
+             if (_department == null || _chartLoaded) return;
+-            await using var db = new PersonnelDbContext();
++            await using var db = _dbContextFactory.CreateDbContext();
+             var tree = OrgChartLayout.Build(
+                 await OrgChartPage.LoadDepartmentsAsync(db),
+                 await OrgChartPage.LoadPeopleAsync(db),
