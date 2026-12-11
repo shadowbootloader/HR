@@ -7,20 +7,24 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using HR.Controls;
+using HR.Data;
 using HR.Services;
 using HR.Services.Auth;
+using Microsoft.EntityFrameworkCore;
 namespace HR.Pages
 {
     public partial class MainWindow : Window, INotifyPropertyChanged
     {
         private readonly Dictionary<string, Page> _pages = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private Button? _activeSideMenu;
         private bool _sideMenuOpen = true;
 
         public bool LogoutRequested { get; private set; }
 
-        public MainWindow()
+        public MainWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory;
             InitializeComponent();
             var current = AuthSession.Current;
             CurrentUserName.Text = current?.DisplayName ?? current?.Username ?? "";
@@ -199,7 +203,7 @@ namespace HR.Pages
 
             if (ReferenceEquals(target, UsersBtn))
             {
-                Navigate(GetPage(() => new UsersPage(), "users"), "کاربران");
+                Navigate(GetPage(() => new UsersPage(_dbContextFactory), "users"), "کاربران");
                 return;
             }
 

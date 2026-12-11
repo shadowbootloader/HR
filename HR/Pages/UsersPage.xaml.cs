@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Data.Entities;
 using HR.Services;
 using HR.Services.Auth;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
@@ -11,11 +13,13 @@ namespace HR.Pages
     {
         private readonly ObservableCollection<UserRow> _rows = new();
         private readonly List<UserRow> _all = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private Guid? _selectedId;
         private bool _selectedActive = true;
 
-        public UsersPage()
+        public UsersPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory;
             InitializeComponent();
             UserGrid.ItemsSource = _rows;
             Loaded += async (_, _) => await ReloadAsync();
@@ -27,7 +31,7 @@ namespace HR.Pages
             _rows.Clear();
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 foreach (var user in await auth.ListUsersAsync())
                     _all.Add(UserRow.From(user));
                 ApplyFilter();
@@ -108,7 +112,7 @@ namespace HR.Pages
 
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 await auth.DeleteUserAsync(row.Id);
                 NotificationService.Success("حذف شد", $"کاربر «{row.DisplayName}» حذف شد.");
                 await ReloadAsync();
@@ -131,7 +135,7 @@ namespace HR.Pages
         {
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 await auth.CreateUserAsync(UsernameBox.Text, PasswordBox.Password, DisplayNameBox.Text, new[] { SelectedRole() }, null);
                 PasswordBox.Clear();
                 StatusText.Text = "کاربر ساخته شد.";
@@ -153,7 +157,7 @@ namespace HR.Pages
 
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 await auth.UpdateDisplayNameAsync(_selectedId.Value, DisplayNameBox.Text);
                 await auth.AssignRolesAsync(_selectedId.Value, new[] { SelectedRole() });
                 await ReloadAsync();
@@ -175,7 +179,7 @@ namespace HR.Pages
 
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 await auth.ResetPasswordAsync(_selectedId.Value, PasswordBox.Password);
                 PasswordBox.Clear();
                 StatusText.Text = "رمز عبور بازنشانی شد.";
@@ -196,7 +200,7 @@ namespace HR.Pages
 
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 await auth.SetActiveAsync(_selectedId.Value, !_selectedActive);
                 StatusText.Text = _selectedActive ? "کاربر غیرفعال شد." : "کاربر فعال شد.";
                 await ReloadAsync();

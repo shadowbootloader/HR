@@ -6,7 +6,10 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 using HR.Composition;
+using HR.Data;
 using HR.Pages;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HR
 {
@@ -55,7 +58,9 @@ namespace HR
                 return;
             }
 
-            var main = new MainWindow();
+            var factory = Services?.GetRequiredService<IDbContextFactory<PersonnelDbContext>>()
+                ?? throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
+            var main = new MainWindow(factory);
             MainWindow = main;
             main.Closed += (_, _) =>
             {
