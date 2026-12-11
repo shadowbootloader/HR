@@ -1,0 +1,65 @@
+diff --git a/HR/Pages/AddEmployeePage.xaml.cs b/HR/Pages/AddEmployeePage.xaml.cs
+index 3b2629c..21fbb7a 100644
+--- a/HR/Pages/AddEmployeePage.xaml.cs
++++ b/HR/Pages/AddEmployeePage.xaml.cs
+@@ -88,9 +88,20 @@ namespace HR.Pages
+                 {
+                     lookups = await LookupResolver.LoadAsync(lookupDb);
+                 }
+-                catch
++                catch (Exception loadException)
+                 {
+-                    await lookupDb.DisposeAsync();
++                    try
++                    {
++                        await lookupDb.DisposeAsync();
++                    }
++                    catch (Exception disposeException)
++                    {
++                        throw new AggregateException(
++                            "LookupResolver loading failed and DbContext disposal also failed.",
++                            loadException,
++                            disposeException);
++                    }
++
+                     throw;
+                 }
+ 
+@@ -219,9 +230,20 @@ namespace HR.Pages
+                 {
+                     lookups = await LookupResolver.LoadAsync(lookupDb);
+                 }
+-                catch
++                catch (Exception loadException)
+                 {
+-                    await lookupDb.DisposeAsync();
++                    try
++                    {
++                        await lookupDb.DisposeAsync();
++                    }
++                    catch (Exception disposeException)
++                    {
++                        throw new AggregateException(
++                            "LookupResolver loading failed and DbContext disposal also failed.",
++                            loadException,
++                            disposeException);
++                    }
++
+                     throw;
+                 }
+ 
+diff --git a/docs/di-007-4-2-1/REPORT.md b/docs/di-007-4-2-1/REPORT.md
+new file mode 100644
+index 0000000..1e81a42
+--- /dev/null
++++ b/docs/di-007-4-2-1/REPORT.md
+@@ -0,0 +1,9 @@
++# TASK-DI-007.4.2.1
++
++والد: `783640252546d2e38bd62628eae07c1262758e49`. این شاخه push نمی‌شود.
++
++هر دو سایت `LookupResolver.LoadAsync` در `LoadEmployeeForEditAsync` و `SaveBtn_Click` همین شکل را دارند: اگر `DisposeAsync` موفق باشد، `throw;` همان استثنای بار را پرتاب می‌کند. اگر بستن هم خطا بدهد، `AggregateException` با متن داده‌شده ساخته می‌شود و `loadException` اولین `InnerException` است.
++
++مسیر موفق عوض نشده است. فقط resolver بسته می‌شود. `EmployeeService`، تراکنش، و UI دست نخورده‌اند.
++
++ساخت با `-warnaserror` موفق بود، ۰ هشدار. آزمون بدون `HR_TEST_SQL`: Failed 0، Passed 128، Skipped 16. WPF و SQL اجرا نشدند. `HR.Tests` پروژه WPF را ندارد، پس آزمون واحد این مسیر نوشته نشد.

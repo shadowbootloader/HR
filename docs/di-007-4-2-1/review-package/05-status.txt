@@ -1,0 +1,7 @@
+git status --short
+git rev-parse HEAD
+d3cc251712199ce06bb7fb643574623cdd0189e8
+git rev-parse HEAD^
+783640252546d2e38bd62628eae07c1262758e49
+git branch --show-current
+di-007-4-2-1/lookupresolver-exception-preservation

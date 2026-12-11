@@ -1,0 +1,16 @@
+commit d3cc251712199ce06bb7fb643574623cdd0189e8
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 19:11:45 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 19:11:45 2026 +0000
+
+    fix(employees): keep the lookup load error if disposal fails
+    
+    Rethrow the original LoadAsync exception when the context closes, and
+    wrap both failures when disposal throws too.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ HR/Pages/AddEmployeePage.xaml.cs | 30 ++++++++++++++++++++++++++----
+ docs/di-007-4-2-1/REPORT.md      |  9 +++++++++
+ 2 files changed, 35 insertions(+), 4 deletions(-)
