@@ -11,6 +11,7 @@ using HR.Services.Auth;
 using HR.Services.Data;
 using HR.Services.Org;
 using MaterialDesignThemes.Wpf;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
@@ -18,6 +19,7 @@ namespace HR.Pages
     {
         public event Action<Page>? NavigationRequested;
 
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private readonly DepartmentModel? _department;
         private static readonly PersianCalendar Calendar = new();
         private readonly List<EmployeeModel> _staff = new();
@@ -26,10 +28,9 @@ namespace HR.Pages
         private bool _staffLoaded;
         private bool _chartLoaded;
 
-        public DepartmentDetailPage() : this(null) { }
-
-        public DepartmentDetailPage(DepartmentModel? department)
+        public DepartmentDetailPage(IDbContextFactory<PersonnelDbContext> dbContextFactory, DepartmentModel? department = null)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             _department = department;
             Loaded += async (_, _) => await BindDepartmentAsync();
@@ -211,7 +212,7 @@ namespace HR.Pages
         private void EditDepartment_Click(object sender, RoutedEventArgs e)
         {
             if (_department == null) return;
-            NavigationRequested?.Invoke(new AddDepartmentPage(_department.Id));
+            NavigationRequested?.Invoke(new AddDepartmentPage(_dbContextFactory, _department.Id));
         }
 
         private async void DeleteDepartment_Click(object sender, RoutedEventArgs e)
@@ -236,7 +237,7 @@ namespace HR.Pages
                 }
 
                 NotificationService.Success("حذف شد", $"«{_department.Name}» حذف شد.");
-                NavigationRequested?.Invoke(new DepartmentsPage());
+                NavigationRequested?.Invoke(new DepartmentsPage(_dbContextFactory));
             }
             catch (Exception ex)
             {
@@ -310,7 +311,7 @@ namespace HR.Pages
             if (_staffPage > pages) _staffPage = pages;
             StaffList.Items.Clear();
             foreach (var item in filtered.Skip((_staffPage - 1) * StaffPageSize).Take(StaffPageSize))
-                StaffList.Items.Add(new EmployeeRowControl { DataContext = item });
+                StaffList.Items.Add(new EmployeeRowControl { DbContextFactory = _dbContextFactory, DataContext = item });
             StaffEmpty.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             StaffPageText.Text = filtered.Count == 0
                 ? "موردی یافت نشد"

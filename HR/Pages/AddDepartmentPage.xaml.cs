@@ -6,10 +6,12 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
+using HR.Data;
 using HR.Data.Entities;
 using HR.Services;
 using HR.Services.Auth;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
@@ -18,14 +20,16 @@ namespace HR.Pages
         public event Action<Page>? NavigationRequested;
 
         private readonly ObservableCollection<OfficeRow> _offices = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private short? _editingId;
         private string? _logoPath;
         private bool _formatting;
         private bool _isSaving;
         private static readonly CultureInfo Fa = new("fa-IR");
 
-        public AddDepartmentPage()
+        public AddDepartmentPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             if (OfficesList != null)
                 OfficesList.ItemsSource = _offices;
@@ -35,7 +39,7 @@ namespace HR.Pages
             Loaded += async (_, _) => await InitAsync();
         }
 
-        public AddDepartmentPage(short departmentId) : this()
+        public AddDepartmentPage(IDbContextFactory<PersonnelDbContext> dbContextFactory, short departmentId) : this(dbContextFactory)
         {
             _editingId = departmentId;
         }
@@ -277,7 +281,7 @@ namespace HR.Pages
 
         private void CancelBtn_Click(object sender, RoutedEventArgs e)
         {
-            NavigationRequested?.Invoke(new DepartmentsPage());
+            NavigationRequested?.Invoke(new DepartmentsPage(_dbContextFactory));
         }
 
         // ==================== پول ====================

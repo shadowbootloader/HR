@@ -7,9 +7,11 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using HR.Controls;
+using HR.Data;
 using HR.Services.Auth;
 using HR.Services.Data;
 using MaterialDesignThemes.Wpf;
+using Microsoft.EntityFrameworkCore;
 using static HR.Controls.DepartmentCardControl;
 
 namespace HR.Pages
@@ -18,10 +20,13 @@ namespace HR.Pages
     {
         public event Action<Page>? NavigationRequested;
 
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+
         public ObservableCollection<DepartmentModel> Departments { get; set; } = new();
 
-        public DepartmentsPage()
+        public DepartmentsPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             DepartmentItems.ItemsSource = Departments;
             if (AuthSession.Current?.CanManagePeople != true)
@@ -104,14 +109,14 @@ namespace HR.Pages
             var model = element.DataContext as DepartmentModel;
             if (model == null) return;
 
-            NavigationRequested?.Invoke(new DepartmentDetailPage(model));
+            NavigationRequested?.Invoke(new DepartmentDetailPage(_dbContextFactory, model));
         }
 
         private void BtnAddDepartment_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new AddDepartmentPage());
+            => NavigationRequested?.Invoke(new AddDepartmentPage(_dbContextFactory));
 
         private void OrgChart_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new OrgChartPage());
+            => NavigationRequested?.Invoke(new OrgChartPage(_dbContextFactory));
     }
 
     public class DepartmentModel

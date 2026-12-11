@@ -11,8 +11,11 @@ namespace HR.Pages
     {
         public event Action<Page>? NavigationRequested;
 
-        public OrgChartPage()
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+
+        public OrgChartPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             Loaded += async (_, _) => await ReloadAsync();
         }
@@ -69,6 +72,6 @@ namespace HR.Pages
         }
 
         private void Back_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new DepartmentsPage());
+            => NavigationRequested?.Invoke(new DepartmentsPage(_dbContextFactory));
     }
 }

@@ -1,16 +1,19 @@
 using System.Windows;
+using HR.Data;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
     public partial class LeaveWindow : Window
     {
         private readonly Guid _employeeId;
-        private readonly LeaveService _leaves = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private Guid? _openId;
 
-        public LeaveWindow(Guid employeeId, string fullName)
+        public LeaveWindow(Guid employeeId, string fullName, IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             _employeeId = employeeId;
             NameText.Text = fullName;
@@ -19,12 +22,14 @@ namespace HR.Pages
             StartPicker.SelectedDate = DateTime.Today;
             EndPicker.SelectedDate = DateTime.Today;
             Loaded += async (_, _) => await LoadCurrentAsync();
-            Closed += (_, _) => _leaves.Dispose();
         }
+
+        private LeaveService CreateService() => new(_dbContextFactory);
 
         private async System.Threading.Tasks.Task LoadCurrentAsync()
         {
-            var open = await _leaves.OpenAsync(_employeeId, DateTime.Today);
+            using var leaves = CreateService();
+            var open = await leaves.OpenAsync(_employeeId, DateTime.Today);
             _openId = open?.LeaveId;
             if (open == null)
             {
@@ -48,7 +53,8 @@ namespace HR.Pages
                     return;
                 }
 
-                await _leaves.RegisterAsync(_employeeId, TypeBox.SelectedItem as string ?? "", start, end);
+                using var leaves = CreateService();
+                await leaves.RegisterAsync(_employeeId, TypeBox.SelectedItem as string ?? "", start, end);
                 DialogResult = true;
             }
             catch (Exception ex)
@@ -62,7 +68,8 @@ namespace HR.Pages
             if (_openId == null) return;
             try
             {
-                await _leaves.EndAsync(_openId.Value);
+                using var leaves = CreateService();
+                await leaves.EndAsync(_openId.Value);
                 DialogResult = true;
             }
             catch (Exception ex)

@@ -3,8 +3,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using HR.Data;
 using HR.Services;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 using LiveChartsCore;
 using LiveChartsCore.Measure;
 using LiveChartsCore.SkiaSharpView;
@@ -17,10 +19,12 @@ namespace HR.Pages
     public partial class DashboardPage : Page
     {
         private static readonly SKTypeface Font = LoadFont();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private int _loadGeneration;
 
-        public DashboardPage()
+        public DashboardPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             Loaded += async (_, _) => await LoadAsync();
         }
@@ -189,7 +193,7 @@ namespace HR.Pages
                 return;
             }
             if (item.DepartmentId is short departmentId)
-                NavigationRequested?.Invoke(new DepartmentDetailPage(new DepartmentModel { Id = departmentId, Name = item.Title }));
+                NavigationRequested?.Invoke(new DepartmentDetailPage(_dbContextFactory, new DepartmentModel { Id = departmentId, Name = item.Title }));
         }
 
         private static void BindList(StackPanel panel, TextBlock empty, IReadOnlyList<DashboardListItem> items, bool avatar)

@@ -8,16 +8,22 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using HR.Controls;
+using HR.Data;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Data;
 using MaterialDesignThemes.Wpf;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
     public partial class EmployeeListPage : Page, INotifyPropertyChanged
     {
         public event Action<Page>? NavigationRequested;
+
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+
+        public IDbContextFactory<PersonnelDbContext> DbContextFactory => _dbContextFactory;
 
         private const int PageSize = 10;
 
@@ -61,8 +67,9 @@ namespace HR.Pages
             e.Handled = true;
         }
 
-        public EmployeeListPage()
+        public EmployeeListPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
 
             DataContext = this;
@@ -336,7 +343,7 @@ namespace HR.Pages
         private void SummaryCardControl_Loaded(object sender, RoutedEventArgs e) { }
 
         private void BtnAddEmployee_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new AddEmployeePage());
+            => NavigationRequested?.Invoke(new AddEmployeePage(_dbContextFactory));
 
         /// <summary>بارگذاری مجدد لیست از پایگاه داده (مثلاً بعد از ثبت کارمند جدید).</summary>
         public Task RefreshAsync() => LoadEmployeesAsync();

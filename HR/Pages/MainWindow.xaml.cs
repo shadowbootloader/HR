@@ -115,7 +115,7 @@ namespace HR.Pages
             PageName.Text = "داشبورد";
             DataPanel.Navigate(GetPage(() =>
             {
-                var page = new DashboardPage();
+                var page = new DashboardPage(_dbContextFactory);
                 page.NavigationRequested += pageToOpen => Navigate(pageToOpen, "جزئیات");
                 return page;
             }, "dashboard"));
@@ -187,7 +187,7 @@ namespace HR.Pages
 
             if (ReferenceEquals(target, EmployeesBtn))
             {
-                var page = GetPage(() => new EmployeeListPage(), "employees");
+                var page = GetPage(() => new EmployeeListPage(_dbContextFactory), "employees");
 
                 Navigate(page, "کارکنان");
                 return;
@@ -195,7 +195,7 @@ namespace HR.Pages
 
             if (ReferenceEquals(target, DepartmentsBtn))
             {
-                var page = GetPage(() => new DepartmentsPage(), "departments");
+                var page = GetPage(() => new DepartmentsPage(_dbContextFactory), "departments");
 
                 Navigate(page, "دپارتمان‌ها");
                 return;
@@ -209,7 +209,7 @@ namespace HR.Pages
 
             if (ReferenceEquals(target, OrgChartBtn))
             {
-                Navigate(GetPage(() => new OrgChartPage(), "orgchart"), "چارت سازمانی");
+                Navigate(GetPage(() => new OrgChartPage(_dbContextFactory), "orgchart"), "چارت سازمانی");
                 return;
             }
 

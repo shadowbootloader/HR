@@ -11,6 +11,7 @@ using HR.Models;
 using HR.Services;
 using HR.Services.Auth;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
@@ -30,18 +31,20 @@ namespace HR.Pages
         private EmployeeProfile _profile = new();
         private bool _isSaving;
         private Guid? _editingId;
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public event Action<Page>? NavigationRequested;
 
         /// <summary>حالت ایجاد کارمند جدید.</summary>
-        public AddEmployeePage()
+        public AddEmployeePage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             Loaded += AddEmployeePage_Loaded;
         }
 
         /// <summary>حالت ویرایش کارمند موجود.</summary>
-        public AddEmployeePage(Guid employeeId) : this()
+        public AddEmployeePage(IDbContextFactory<PersonnelDbContext> dbContextFactory, Guid employeeId) : this(dbContextFactory)
         {
             _editingId = employeeId;
         }
@@ -265,7 +268,7 @@ namespace HR.Pages
 
             if (answer != MessageBoxResult.Yes) return;
 
-            NavigationRequested?.Invoke(new EmployeeListPage());
+            NavigationRequested?.Invoke(new EmployeeListPage(_dbContextFactory));
         }
 
         private void ScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e)
