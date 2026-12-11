@@ -88,9 +88,20 @@ namespace HR.Pages
                 {
                     lookups = await LookupResolver.LoadAsync(lookupDb);
                 }
-                catch
+                catch (Exception loadException)
                 {
-                    await lookupDb.DisposeAsync();
+                    try
+                    {
+                        await lookupDb.DisposeAsync();
+                    }
+                    catch (Exception disposeException)
+                    {
+                        throw new AggregateException(
+                            "LookupResolver loading failed and DbContext disposal also failed.",
+                            loadException,
+                            disposeException);
+                    }
+
                     throw;
                 }
 
@@ -219,9 +230,20 @@ namespace HR.Pages
                 {
                     lookups = await LookupResolver.LoadAsync(lookupDb);
                 }
-                catch
+                catch (Exception loadException)
                 {
-                    await lookupDb.DisposeAsync();
+                    try
+                    {
+                        await lookupDb.DisposeAsync();
+                    }
+                    catch (Exception disposeException)
+                    {
+                        throw new AggregateException(
+                            "LookupResolver loading failed and DbContext disposal also failed.",
+                            loadException,
+                            disposeException);
+                    }
+
                     throw;
                 }
 
