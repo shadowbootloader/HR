@@ -1,0 +1,1 @@
+git diff 9006d5a 19d34c0 --check: output was empty, exit 0

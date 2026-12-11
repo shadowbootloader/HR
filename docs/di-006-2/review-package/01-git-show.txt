@@ -1,0 +1,105 @@
+commit 19d34c005fe3c76df2b0d0dd775ecd356c87a449
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 16:56:40 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 16:56:40 2026 +0000
+
+    fix(orgchart): load the chart through the page factory
+    
+    Use one factory context per reload and ignore a second reload on the
+    same page until that load finishes.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+---
+ HR/Pages/OrgChartPage.xaml.cs                 |  9 ++++++++-
+ docs/di-006-2/TASK-DI-006.2-CHANGE-SUMMARY.md |  8 ++++++++
+ docs/di-006-2/TASK-DI-006.2-IMPLEMENTATION.md | 15 +++++++++++++++
+ docs/di-006-2/TASK-DI-006.2-TEST-REPORT.md    |  9 +++++++++
+ 4 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/HR/Pages/OrgChartPage.xaml.cs b/HR/Pages/OrgChartPage.xaml.cs
+index f5fafc0..0e9ffd9 100644
+--- a/HR/Pages/OrgChartPage.xaml.cs
++++ b/HR/Pages/OrgChartPage.xaml.cs
+@@ -12,6 +12,7 @@ namespace HR.Pages
+         public event Action<Page>? NavigationRequested;
+ 
+         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
++        private bool _reloadInProgress;
+ 
+         public OrgChartPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+         {
+@@ -22,9 +23,11 @@ namespace HR.Pages
+ 
+         private async Task ReloadAsync()
+         {
++            if (_reloadInProgress) return;
++            _reloadInProgress = true;
+             try
+             {
+-                await using var db = new PersonnelDbContext();
++                await using var db = _dbContextFactory.CreateDbContext();
+                 await new DepartmentService(db).EnsureHeadquartersAsync();
+                 var tree = OrgChartLayout.Build(await LoadDepartmentsAsync(db), await LoadPeopleAsync(db));
+                 Board.Show(tree);
+@@ -33,6 +36,10 @@ namespace HR.Pages
+             {
+                 Board.Show(new OrgBox { Title = "چارت", Subtitle = ex.Message, Kind = "empty" });
+             }
++            finally
++            {
++                _reloadInProgress = false;
++            }
+         }
+ 
+         internal static async Task<List<OrgDepartmentInput>> LoadDepartmentsAsync(PersonnelDbContext db)
+diff --git a/docs/di-006-2/TASK-DI-006.2-CHANGE-SUMMARY.md b/docs/di-006-2/TASK-DI-006.2-CHANGE-SUMMARY.md
+new file mode 100644
+index 0000000..d208892
+--- /dev/null
++++ b/docs/di-006-2/TASK-DI-006.2-CHANGE-SUMMARY.md
+@@ -0,0 +1,8 @@
++# TASK-DI-006.2 — خلاصه تغییر
++
++| فایل | تغییر |
++| --- | --- |
++| `HR/Pages/OrgChartPage.xaml.cs` | بار از factory. یک `await using` برای ستاد و دو خواندن. نگهبان بار هم‌زمان. بازگشت با همان factory |
++| `docs/di-006-2/` | همین سه گزارش |
++
++`PENDING ARCHITECT APPROVAL` نیست. محدودیت چندنمونه و چندفرآیند برای درج ستاد مرکزی ثبت شد و اینجا حل نشد. اثبات آفلاین `Dispose` بعد از کوئری واقعی هم انجام نشد، چون درگاه تازه ممنوع بود.
+diff --git a/docs/di-006-2/TASK-DI-006.2-IMPLEMENTATION.md b/docs/di-006-2/TASK-DI-006.2-IMPLEMENTATION.md
+new file mode 100644
+index 0000000..fe0e2e7
+--- /dev/null
++++ b/docs/di-006-2/TASK-DI-006.2-IMPLEMENTATION.md
+@@ -0,0 +1,15 @@
++# TASK-DI-006.2 — پیاده‌سازی
++
++والد: `9006d5af61e60ae047cb2989729b9f654c352cf9`. شاخه `di-006-2/orgchart-factory-lifetime` از همان ساخته شد، نه از `fb29e79`. قبل از شروع درخت پاک بود. هش این commit داخل فایل نیست.
++
++فقط `HR/Pages/OrgChartPage.xaml.cs` عوض شد. `DepartmentDetailPage`، `DepartmentsPage`، `MainWindow`، XAML، `AppComposition`، `LookupCache`، `LeaveService`، و `AuthService` دست نخوردند.
++
++بار در `ReloadAsync` خط ۳۰: `await using var db = _dbContextFactory.CreateDbContext()`. همان زمینه خط ۳۱ ستاد و خط ۳۲ دپارتمان‌ها و افراد را می‌پوشاند. `new PersonnelDbContext()` از بار حذف شد. زمینه فیلد صفحه نیست.
++
++نگهبان خطوط ۲۶–۲۷ قبل از هر `await` روشن می‌شود. بار دوم همان نمونه تا پایان بار اول برمی‌گردد. `finally` خطوط ۳۹–۴۲ در موفقیت و در خطا آن را خاموش می‌کند. شمارنده نسل و لغو اضافه نشد.
++
++بازگشت خط ۸۱–۸۲ همان `new DepartmentsPage(_dbContextFactory)` است. زوم خط ۷۶–۷۹ پایگاه ندارد. `catch` خط ۳۵–۳۸ همان پیام استثنا را روی بورد می‌گذارد.
++
++`EnsureHeadquartersAsync` و ترتیب آن عوض نشده است. اسکیما نیست.
++
++محدودیت: دو نمونه صفحه، یا دو فرآیند، هنوز می‌توانند هم‌زمان ستاد مرکزی را درج کنند. نگهبان فقط بار هم‌زمان روی یک نمونه را نادیده می‌گیرد.
+diff --git a/docs/di-006-2/TASK-DI-006.2-TEST-REPORT.md b/docs/di-006-2/TASK-DI-006.2-TEST-REPORT.md
+new file mode 100644
+index 0000000..84e6266
+--- /dev/null
++++ b/docs/di-006-2/TASK-DI-006.2-TEST-REPORT.md
+@@ -0,0 +1,9 @@
++# TASK-DI-006.2 — گزارش آزمون
++
++`HR_TEST_SQL` ست نبود. `SqlServerFixture` اجرا نشد. UI و WPF در زمان اجرا باز نشد. آزمون یکپارچه SQL اجرا نشد.
++
++ساخت: `dotnet build HR.slnx -p:EnableWindowsTargeting=true -warnaserror`. موفق. ۰ هشدار. ۰ خطا.
++
++آزمون: `dotnet test HR.slnx -p:EnableWindowsTargeting=true` بدون `HR_TEST_SQL`. Failed 0، Passed 128، Skipped 16، Total 144. همان ۱۶ آزمون SQL رد شدند. `OrgChartLayoutTests` مانده و پاس است.
++
++آزمون تازه برای factory یا نگهبان اضافه نشد. `HR.Tests` پروژه WPF را ارجاع نمی‌دهد و `ReloadAsync` خصوصی صفحه است. رساندن factory جعلی به این متد، یا ارجاع پروژه پنجره، یا نوع تازه برای آزمون، بیرون از ساختار موجود است. درگاه یا Store ساخته نشد. آزمونی نوشته نشد که ادعا کند کوئری واقعی زده یا زمینه بعد از کوئری بسته شده است.

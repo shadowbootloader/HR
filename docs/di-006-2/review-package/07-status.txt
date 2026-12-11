@@ -1,0 +1,7 @@
+git status --short
+git rev-parse HEAD
+19d34c005fe3c76df2b0d0dd775ecd356c87a449
+git rev-parse 19d34c0^
+9006d5af61e60ae047cb2989729b9f654c352cf9
+git branch --show-current
+di-006-2/orgchart-factory-lifetime
