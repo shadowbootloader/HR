@@ -1,0 +1,26 @@
+parent: add6d769238ff19bf2105d08d4b7cd0225b19bed
+branch: di-007-7-2/geoservice-factory-lifetime
+HR_TEST_SQL: unset
+SqlServerFixture: not run
+
+command: dotnet build HR.slnx -p:EnableWindowsTargeting=true -warnaserror
+result: Build succeeded. 0 Warning(s). 0 Error(s).
+
+command: dotnet test HR.slnx -p:EnableWindowsTargeting=true --no-build
+result: Failed 0, Passed 138, Skipped 16, Total 154
+
+command: git diff --check
+exit code: 0
+output empty
+
+code files:
+HR.Core/Services/Data/GeoService.cs
+HR.Tests/GeoServiceFactoryLifetimeTests.cs
+
+unchanged consumers:
+HR/Controls/AddEmployees/EducationInfo.xaml.cs
+HR/Controls/AddEmployees/TripAbroad.xaml.cs
+HR/Controls/AddEmployees/Citizenship.xaml.cs
+HR/Controls/AddEmployees/ForeignCooperation.xaml.cs
+HR/Controls/AddEmployees/ForeignRelatives.xaml.cs
+HR.Core/Services/Data/LookupResolver.cs
