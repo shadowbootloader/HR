@@ -1,0 +1,18 @@
+parent: b1f83b36cd8ac456728066505955cfd3c11d612d
+branch: di-007-8-3/document-consistency-audit
+changed files:
+docs/di-007-8-3/DOCUMENT-LIFECYCLE-AUDIT.md
+docs/di-007-8-3/FILE-STORAGE-MAP.md
+docs/di-007-8-3/DATABASE-RELATIONSHIP-MAP.md
+docs/di-007-8-3/FAILURE-MATRIX.md
+docs/di-007-8-3/RECOVERY-AND-IDEMPOTENCY.md
+docs/di-007-8-3/OPTIONS-COMPARISON.md
+docs/di-007-8-3/ARCHITECT-RECOMMENDATION.md
+docs/di-007-8-3/VALIDATION.txt
+production, tests, XAML, schema, SQL scripts: unchanged
+HR_TEST_SQL: unset
+SqlServerFixture: not run
+build: not run
+sql: not run
+status: READY FOR ARCHITECT DECISION
+option chosen: none
