@@ -1,0 +1,68 @@
+DI-007.8.3 transfer manifest
+MANIFEST.txt does not include its own SHA-256.
+
+baseline SHA: b1f83b36cd8ac456728066505955cfd3c11d612d
+parent SHA: 5794c0da9198a16f200088dccea559831ede4ac9
+tree SHA: 5f29938ea46a77878b1dace0df7c2642c54dc577
+audit commit SHA: 8548940d4ea318461e8958eff2ff8b4901a0492d
+audit branch: di-007-8-3/document-consistency-audit
+audit branch tip at packaging: 8548940d4ea318461e8958eff2ff8b4901a0492d
+
+snapshot file count: 402
+git ls-tree -r --name-only b1f83b36cd8ac456728066505955cfd3c11d612d | wc -l = 402
+SOURCE-SNAPSHOT.zip file entries: 402
+SOURCE-SNAPSHOT.zip directory entries: 47
+unzip -l total rows including directories: 449
+audit document files: 8
+DI-007-8-3-AUDIT-DOCUMENTS.zip file entries: 8
+DI-007-8-3-AUDIT-DOCUMENTS.zip directory entries: 2 (docs/ and docs/di-007-8-3/)
+
+exclusions: none
+snapshot equals baseline tree: yes
+
+SHA-256
+483f74b7565a57854026cfdc4ce4a7ad0857c561d080985e433aacf63969fc76  SOURCE-SNAPSHOT.zip
+17ccace88a365381b8fa3903762fcd69283260d2126da8a957a04d226873ed7f  BASELINE-DIFF.patch
+bae0f7e250cf54bcecab3de4aeac2ca5d9c56f1f0c6937f1e28b93b7dcd99d8e  DI-007-8-3-AUDIT-DOCUMENTS.zip
+42f7ad3f340ccab2a2176cfbb38f13c40d4279582f901e96183139322aa47a20  TRANSFER-README.md
+
+Secret scan
+method: git ls-tree -r --name-only for *.user, appsettings.*.local, .env, *.mdf, *.ldf, *.bak, *.db, *.sqlite, *.sqlite3, *.pfx, *.pem, id_rsa; git grep -I for Password=, pwd=, AccountKey, SharedAccessSignature, AKIA, BEGIN PRIVATE, api key, secret; read HR/appsettings.json and PersonnelConnection.cs fallback.
+filename hits: none
+content hits: HR/Pages/MainWindow.xaml AccountKey is a MaterialDesign PackIcon Kind, not a credential.
+HR/appsettings.json Personnel connection: Server=.;Database=Personnel;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True
+PersonnelConnection.cs fallback is the same string. No password.
+result: nothing sensitive. no paths excluded.
+
+Verification commands and results
+1. unzip -l SOURCE-SNAPSHOT.zip
+   result: pass. 402 file entries, 47 directory entries, 3193646 bytes.
+2. unzip -l DI-007-8-3-AUDIT-DOCUMENTS.zip
+   result: pass. 8 files under docs/di-007-8-3/, plus 2 directory entries.
+3. unzip -q SOURCE-SNAPSHOT.zip -d /tmp/di-007-8-3-extract
+   find -type f | wc -l = 402
+   git ls-tree -r --name-only baseline | wc -l = 402
+   result: pass.
+4. per-file git hash-object against git rev-parse BASE:path, core.autocrlf false
+   HASH_MISMATCHES=0
+   result: pass.
+5. git init /tmp/di-007-8-3-extract, core.autocrlf false, core.eol lf, git add -A, git write-tree
+   WRITE_TREE=5f29938ea46a77878b1dace0df7c2642c54dc577
+   BASE_TREE=5f29938ea46a77878b1dace0df7c2642c54dc577
+   TREE_MATCH=pass
+6. git worktree add --detach /tmp/di-007-8-3-parent 5794c0da9198a16f200088dccea559831ede4ac9
+   git -C /tmp/di-007-8-3-parent apply --check BASELINE-DIFF.patch
+   APPLY_CHECK=pass
+   worktree removed afterward. The parent branch tip was not moved.
+7. audit blobs
+   ARCHITECT-RECOMMENDATION.md d7f49383c52385f0a107f45e68c310690166ae41 pass
+   DATABASE-RELATIONSHIP-MAP.md 567d66e75c6dfcf8599475bc5b99733160c50c4b pass
+   DOCUMENT-LIFECYCLE-AUDIT.md 09a8a176fb80731e6f878298075d8c51799c0807 pass
+   FAILURE-MATRIX.md 20e40c8b66a4f48e4d3f137c8c93839ba6206e38 pass
+   FILE-STORAGE-MAP.md fe62044187c13bbd3e2039593239e77e0c6f9690 pass
+   OPTIONS-COMPARISON.md 2dde047aa946224bd9a5d5a2d80fe1238bc7bf0a pass
+   RECOVERY-AND-IDEMPOTENCY.md a9df00fb4bcb5f1d3c96cbb26777d1be60589115 pass
+   VALIDATION.txt bc634f7463f7bf1123cb6bff27e5f3100041e8f7 pass
+   AUDIT_FILE_COUNT=8
+
+HR_TEST_SQL was unset. SqlServerFixture was not run. No SQL command was run.
