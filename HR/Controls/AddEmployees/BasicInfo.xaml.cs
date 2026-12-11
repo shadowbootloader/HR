@@ -20,6 +20,13 @@ namespace HR.Controls.AddEmployees
         private string _militaryImage = string.Empty;
         private List<HR.Data.Entities.ExemptionReason> _reasons = new();
         private Dictionary<string, byte> _typeIdByTitle = new();
+        private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
+
+        internal IDbContextFactory<PersonnelDbContext>? DbContextFactory
+        {
+            get => _dbContextFactory;
+            set => _dbContextFactory = value;
+        }
 
         public string SectionTitle => "اطلاعات شخصی";
 
@@ -64,9 +71,12 @@ namespace HR.Controls.AddEmployees
 
         private async System.Threading.Tasks.Task LoadExemptionMapAsync()
         {
+            if (_dbContextFactory == null)
+                throw new InvalidOperationException("کارخانه زمینه پایگاه برای اطلاعات شخصی تنظیم نشده است.");
+
             try
             {
-                await using var db = new PersonnelDbContext();
+                await using var db = _dbContextFactory.CreateDbContext();
                 var types = await db.ExemptionTypes.AsNoTracking().ToListAsync();
                 _reasons = await db.ExemptionReasons.AsNoTracking().OrderBy(r => r.ExemptionReasonId).ToListAsync();
                 _typeIdByTitle = types.ToDictionary(t => t.Title, t => t.ExemptionTypeId);

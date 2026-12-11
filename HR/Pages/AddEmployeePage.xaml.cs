@@ -40,6 +40,7 @@ namespace HR.Pages
         {
             _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
+            PersonalBasicInfo.DbContextFactory = _dbContextFactory;
             Loaded += AddEmployeePage_Loaded;
         }
 
