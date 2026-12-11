@@ -1,0 +1,208 @@
+diff --git a/HR/App.xaml.cs b/HR/App.xaml.cs
+index 347cd75..eb44d44 100644
+--- a/HR/App.xaml.cs
++++ b/HR/App.xaml.cs
+@@ -6,7 +6,10 @@ using System.Windows.Documents;
+ using System.Windows.Media;
+ using System.Windows.Threading;
+ using HR.Composition;
++using HR.Data;
+ using HR.Pages;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.DependencyInjection;
+ 
+ namespace HR
+ {
+@@ -45,9 +48,20 @@ namespace HR
+             base.OnExit(e);
+         }
+ 
++        /// <summary>
++        /// ریشه ترکیب تنها جایی است که factory را از ServiceProvider می‌گیرد. مالکیت و Dispose آن در App می‌ماند.
++        /// </summary>
++        private IDbContextFactory<PersonnelDbContext> ResolveDbContextFactory()
++        {
++            if (Services is null)
++                throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
++            return Services.GetRequiredService<IDbContextFactory<PersonnelDbContext>>();
++        }
++
+         private void ShowLogin()
+         {
+-            var login = new LoginWindow();
++            var dbContextFactory = ResolveDbContextFactory();
++            var login = new LoginWindow(dbContextFactory);
+             var accepted = login.ShowDialog() == true;
+             if (!accepted)
+             {
+@@ -55,7 +69,7 @@ namespace HR
+                 return;
+             }
+ 
+-            var main = new MainWindow();
++            var main = new MainWindow(dbContextFactory);
+             MainWindow = main;
+             main.Closed += (_, _) =>
+             {
+diff --git a/HR/Pages/LoginWindow.xaml.cs b/HR/Pages/LoginWindow.xaml.cs
+index ebe94f8..cda127d 100644
+--- a/HR/Pages/LoginWindow.xaml.cs
++++ b/HR/Pages/LoginWindow.xaml.cs
+@@ -1,9 +1,7 @@
+ using System.Windows;
+ using HR.Data;
+ using HR.Services.Auth;
+-using App = HR.App;
+ using Microsoft.EntityFrameworkCore;
+-using Microsoft.Extensions.DependencyInjection;
+ 
+ namespace HR.Pages
+ {
+@@ -12,21 +10,14 @@ namespace HR.Pages
+         private readonly AuthService _auth;
+         private bool _bootstrap;
+ 
+-        public LoginWindow()
++        public LoginWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+         {
+-            _auth = new AuthService(RequireFactory());
++            _auth = new AuthService(dbContextFactory);
+             InitializeComponent();
+             Loaded += async (_, _) => await PrepareAsync();
+             Closed += (_, _) => _auth.Dispose();
+         }
+ 
+-        private static IDbContextFactory<PersonnelDbContext> RequireFactory()
+-        {
+-            if (Application.Current is not App app || app.Services is null)
+-                throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
+-            return app.Services.GetRequiredService<IDbContextFactory<PersonnelDbContext>>();
+-        }
+-
+         private async System.Threading.Tasks.Task PrepareAsync()
+         {
+             try
+diff --git a/HR/Pages/MainWindow.xaml.cs b/HR/Pages/MainWindow.xaml.cs
+index bcd6eb9..75097a6 100644
+--- a/HR/Pages/MainWindow.xaml.cs
++++ b/HR/Pages/MainWindow.xaml.cs
+@@ -7,20 +7,24 @@ using System.Windows;
+ using System.Windows.Controls;
+ using System.Windows.Media;
+ using HR.Controls;
++using HR.Data;
+ using HR.Services;
+ using HR.Services.Auth;
++using Microsoft.EntityFrameworkCore;
+ namespace HR.Pages
+ {
+     public partial class MainWindow : Window, INotifyPropertyChanged
+     {
++        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+         private readonly Dictionary<string, Page> _pages = new();
+         private Button? _activeSideMenu;
+         private bool _sideMenuOpen = true;
+ 
+         public bool LogoutRequested { get; private set; }
+ 
+-        public MainWindow()
++        public MainWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+         {
++            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+             InitializeComponent();
+             var current = AuthSession.Current;
+             CurrentUserName.Text = current?.DisplayName ?? current?.Username ?? "";
+@@ -199,7 +203,7 @@ namespace HR.Pages
+ 
+             if (ReferenceEquals(target, UsersBtn))
+             {
+-                Navigate(GetPage(() => new UsersPage(), "users"), "کاربران");
++                Navigate(GetPage(() => new UsersPage(_dbContextFactory), "users"), "کاربران");
+                 return;
+             }
+ 
+diff --git a/HR/Pages/UsersPage.xaml.cs b/HR/Pages/UsersPage.xaml.cs
+index 00af802..682f793 100644
+--- a/HR/Pages/UsersPage.xaml.cs
++++ b/HR/Pages/UsersPage.xaml.cs
+@@ -1,21 +1,25 @@
+ using System.Collections.ObjectModel;
+ using System.Windows;
+ using System.Windows.Controls;
++using HR.Data;
+ using HR.Data.Entities;
+ using HR.Services;
+ using HR.Services.Auth;
++using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Pages
+ {
+     public partial class UsersPage : Page
+     {
++        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+         private readonly ObservableCollection<UserRow> _rows = new();
+         private readonly List<UserRow> _all = new();
+         private Guid? _selectedId;
+         private bool _selectedActive = true;
+ 
+-        public UsersPage()
++        public UsersPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+         {
++            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+             InitializeComponent();
+             UserGrid.ItemsSource = _rows;
+             Loaded += async (_, _) => await ReloadAsync();
+@@ -27,7 +31,7 @@ namespace HR.Pages
+             _rows.Clear();
+             try
+             {
+-                using var auth = new AuthService();
++                using var auth = new AuthService(_dbContextFactory);
+                 foreach (var user in await auth.ListUsersAsync())
+                     _all.Add(UserRow.From(user));
+                 ApplyFilter();
+@@ -108,7 +112,7 @@ namespace HR.Pages
+ 
+             try
+             {
+-                using var auth = new AuthService();
++                using var auth = new AuthService(_dbContextFactory);
+                 await auth.DeleteUserAsync(row.Id);
+                 NotificationService.Success("حذف شد", $"کاربر «{row.DisplayName}» حذف شد.");
+                 await ReloadAsync();
+@@ -131,7 +135,7 @@ namespace HR.Pages
+         {
+             try
+             {
+-                using var auth = new AuthService();
++                using var auth = new AuthService(_dbContextFactory);
+                 await auth.CreateUserAsync(UsernameBox.Text, PasswordBox.Password, DisplayNameBox.Text, new[] { SelectedRole() }, null);
+                 PasswordBox.Clear();
+                 StatusText.Text = "کاربر ساخته شد.";
+@@ -153,7 +157,7 @@ namespace HR.Pages
+ 
+             try
+             {
+-                using var auth = new AuthService();
++                using var auth = new AuthService(_dbContextFactory);
+                 await auth.UpdateDisplayNameAsync(_selectedId.Value, DisplayNameBox.Text);
+                 await auth.AssignRolesAsync(_selectedId.Value, new[] { SelectedRole() });
+                 await ReloadAsync();
+@@ -175,7 +179,7 @@ namespace HR.Pages
+ 
+             try
+             {
+-                using var auth = new AuthService();
++                using var auth = new AuthService(_dbContextFactory);
+                 await auth.ResetPasswordAsync(_selectedId.Value, PasswordBox.Password);
+                 PasswordBox.Clear();
+                 StatusText.Text = "رمز عبور بازنشانی شد.";
+@@ -196,7 +200,7 @@ namespace HR.Pages
+ 
+             try
+             {
+-                using var auth = new AuthService();
++                using var auth = new AuthService(_dbContextFactory);
+                 await auth.SetActiveAsync(_selectedId.Value, !_selectedActive);
+                 StatusText.Text = _selectedActive ? "کاربر غیرفعال شد." : "کاربر فعال شد.";
+                 await ReloadAsync();
