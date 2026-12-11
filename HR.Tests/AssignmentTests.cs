@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
-[Collection("sqlserver")]
+[Collection("AuthSession")]
 public class AssignmentTests
 {
     private readonly SqlServerFixture _sql;

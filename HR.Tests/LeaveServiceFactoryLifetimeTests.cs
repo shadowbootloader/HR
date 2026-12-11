@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
+[Collection("AuthSession")]
 public class LeaveServiceFactoryLifetimeTests
 {
     private const string AccessDenied = "برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.";

@@ -113,7 +113,7 @@ public class DashboardTests
     }
 }
 
-[Collection("sqlserver")]
+[Collection("AuthSession")]
 public class DashboardFlowTests
 {
     private readonly SqlServerFixture _sql;

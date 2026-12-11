@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
-[Collection("sqlserver")]
+[Collection("AuthSession")]
 public class AuthFlowTests
 {
     private readonly SqlServerFixture _sql;

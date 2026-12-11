@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
-[Collection("sqlserver")]
+[Collection("AuthSession")]
 public class LookupSeedTests
 {
     private readonly SqlServerFixture _sql;

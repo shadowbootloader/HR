@@ -28,7 +28,7 @@ public class LeaveTests
     }
 }
 
-[Collection("sqlserver")]
+[Collection("AuthSession")]
 public class LeaveFlowTests
 {
     private readonly SqlServerFixture _sql;

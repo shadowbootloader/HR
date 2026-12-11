@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
+[Collection("AuthSession")]
 public class AuthServiceFactoryLifetimeTests
 {
     [Fact]

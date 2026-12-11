@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
-[Collection("sqlserver")]
+[Collection("AuthSession")]
 public class EmployeeDepartmentFlowTests
 {
     private readonly SqlServerFixture _sql;
@@ -198,5 +198,5 @@ public class EmployeeDepartmentFlowTests
     };
 }
 
-[CollectionDefinition("sqlserver")]
+[CollectionDefinition("AuthSession")]
 public sealed class SqlServerCollection : ICollectionFixture<SqlServerFixture>;
