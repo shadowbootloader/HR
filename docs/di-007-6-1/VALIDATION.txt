@@ -1,0 +1,51 @@
+parent: 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+branch: di-007-6-1/authsession-test-concurrency-audit
+local commit: 0ee17d3519f7451d0cb417acb7664eed8657ef9a
+parent of local commit: 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+git show --stat:
+commit 0ee17d3519f7451d0cb417acb7664eed8657ef9a
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 19:46:46 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 19:46:46 2026 +0000
+
+    docs(di-007.6.1): record the AuthSession test race
+    
+    The auth factory test fails when leave tests change the shared static
+    session in parallel. Single-class runs stay green.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ docs/di-007-6-1/AUDIT.md                 | 54 ++++++++++++++++++++++++++++++++
+ docs/di-007-6-1/RECOMMENDATIONS.md       | 14 +++++++++
+ docs/di-007-6-1/ROOT-CAUSE.md            | 24 ++++++++++++++
+ docs/di-007-6-1/TEST-OWNERSHIP-MATRIX.md | 44 ++++++++++++++++++++++++++
+ 4 files changed, 136 insertions(+)
+command: git diff 41f4dbe5244dd7d86e447da2e7238007f734ec9c HEAD --check
+exit code: 0
+output empty
+git status --short:
+(end status)
+branch tips:
+di-007-6/dashboardservice-factory 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+di-007-5/readonly-services-audit 6e9cb938a0720db960cfcc92c6511e6802ce76fa
+di-007-4-2-1/lookupresolver-exception-preservation d3cc251712199ce06bb7fb643574623cdd0189e8
+di-007-4-2/addemployeepage-lookupresolver-factory 783640252546d2e38bd62628eae07c1262758e49
+di-007-3-2/basicinfo-exemptionmap-factory 381fdcb95fa9446a7d5fb351427812ae6c86e484
+di-007-2/department-detail-chart-factory ccf466f0206b2f5ca4d909a51921824d095de12a
+di-006-2/orgchart-factory-lifetime 19d34c005fe3c76df2b0d0dd775ecd356c87a449
+remote branches containing 41f4dbe:
+(end 41f4dbe)
+remote branches containing audit commit:
+(end audit)
+HR_TEST_SQL was unset. SqlServerFixture was not run.
+commands and results:
+single x8: dotnet test --filter FullyQualifiedName=HR.Tests.AuthServiceFactoryLifetimeTests.SetActiveAsync_DisposesTheFactoryContext_WhenSelfDeactivationThrows --no-build : pass=8 fail=0
+class x5: dotnet test --filter FullyQualifiedName~HR.Tests.AuthServiceFactoryLifetimeTests --no-build : pass=5 fail=0
+pair x40: dotnet test --filter FullyQualifiedName~AuthServiceFactoryLifetimeTests|FullyQualifiedName~LeaveServiceFactoryLifetimeTests --no-build : pass=0 fail=40
+full x8: dotnet test HR.slnx --no-build : pass=7 fail=1
+pair and the one full failure: SetActiveAsync_DisposesTheFactoryContext_WhenSelfDeactivationThrows
+most failures: Expected Persian self-deactivation message, Actual prefix The 'HierarchyId' property 'Geo.Node'
+pair runs 3 and 32: Expected InvalidOperationException, Actual UnauthorizedAccessException from AccessGuard.RequireAdmin
+verdict: CONFIRMED
+fix level: test
