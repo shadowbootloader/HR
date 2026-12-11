@@ -4,10 +4,12 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Data.Entities;
 using HR.Models;
 using HR.Services;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Controls.AddEmployees
 {
@@ -16,6 +18,13 @@ namespace HR.Controls.AddEmployees
         private readonly ObservableCollection<EducationRecord> _items = new();
         private readonly List<Geo> _provinces = new();
         private string _certificateImage = string.Empty;
+        private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
+
+        internal IDbContextFactory<PersonnelDbContext>? DbContextFactory
+        {
+            get => _dbContextFactory;
+            set => _dbContextFactory = value;
+        }
 
         public string SectionTitle => "مشخصات تحصیلی";
 
@@ -56,9 +65,12 @@ namespace HR.Controls.AddEmployees
 
         private async System.Threading.Tasks.Task FillProvincesAsync()
         {
+            if (_dbContextFactory == null)
+                throw new InvalidOperationException("کارخانه زمینه پایگاه برای مشخصات تحصیلی تنظیم نشده است.");
+
             try
             {
-                using var geo = new GeoService();
+                using var geo = new GeoService(_dbContextFactory);
                 var provinces = await geo.GetProvincesAsync();
                 if (provinces.Count == 0) return;
 
@@ -76,6 +88,9 @@ namespace HR.Controls.AddEmployees
 
         private async System.Threading.Tasks.Task FillCitiesAsync()
         {
+            if (_dbContextFactory == null)
+                throw new InvalidOperationException("کارخانه زمینه پایگاه برای مشخصات تحصیلی تنظیم نشده است.");
+
             var province = _provinces.FirstOrDefault(p =>
                 p.Name == EducationStateNameTB.SelectedItem as string);
 
@@ -88,7 +103,7 @@ namespace HR.Controls.AddEmployees
 
             try
             {
-                using var geo = new GeoService();
+                using var geo = new GeoService(_dbContextFactory);
                 var cities = await geo.GetCitiesAsync(province.GeoId);
 
                 var names = cities.Select(c => c.Name).ToList();

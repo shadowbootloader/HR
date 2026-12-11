@@ -32,7 +32,7 @@
                     <addemployees:PhoneInfo>
                         
                     </addemployees:PhoneInfo>
-                    <addemployees:EducationInfo>
+                    <addemployees:EducationInfo x:Name="PersonalEducationInfo">
                         
                     </addemployees:EducationInfo>
                     <addemployees:TrainingCourse>

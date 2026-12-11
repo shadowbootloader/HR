@@ -40,6 +40,7 @@ namespace HR.Pages
         {
             _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
+            PersonalEducationInfo.DbContextFactory = _dbContextFactory;
             PersonalBasicInfo.DbContextFactory = _dbContextFactory;
             Loaded += AddEmployeePage_Loaded;
         }
@@ -144,11 +145,11 @@ namespace HR.Pages
             {
                 "Abilities" => new Abilities(),
                 "Bank" => new BankAccounts(),
-                "Citizenship" => new HR.Controls.AddEmployees.Citizenship(),
+                "Citizenship" => new HR.Controls.AddEmployees.Citizenship(_dbContextFactory),
                 "Criminal" => new Criminal(),
                 "Family" => new Family(),
-                "ForeignCooperation" => new HR.Controls.AddEmployees.ForeignCooperation(),
-                "ForeignRelatives" => new ForeignRelatives(),
+                "ForeignCooperation" => new HR.Controls.AddEmployees.ForeignCooperation(_dbContextFactory),
+                "ForeignRelatives" => new ForeignRelatives(_dbContextFactory),
                 "Lang" => new Languages(),
                 "Skills" => new Skills(),
                 "Organ" => new OrganCollaboration(),
@@ -159,7 +160,7 @@ namespace HR.Pages
                 "Sacrifice" => new Sacrifice(),
                 "Supplementary" => new Supplementary(),
                 "Interview" => new InterviewInfo(),
-                "TripAbroad" => new TripAbroad(),
+                "TripAbroad" => new TripAbroad(_dbContextFactory),
                 _ => throw new ArgumentOutOfRangeException(nameof(key), key, "بخش ناشناخته")
             };
 

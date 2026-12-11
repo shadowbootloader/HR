@@ -1,20 +1,24 @@
 ﻿using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Models;
 using HR.Services;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Controls.AddEmployees
 {
     public partial class ForeignRelatives : UserControl, IEmployeeSection
     {
         private readonly SectionList<ForeignRelativeRecord> _list = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public string SectionTitle => "بستگان خارجی";
 
-        public ForeignRelatives()
+        public ForeignRelatives(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             _list.Attach(PersonalForeignFamilyList);
 
@@ -27,7 +31,7 @@ namespace HR.Controls.AddEmployees
 
             try
             {
-                using var geo = new GeoService();
+                using var geo = new GeoService(_dbContextFactory);
                 var countries = await geo.GetCountriesAsync();
                 if (countries.Count == 0) return;
 
