@@ -2,70 +2,84 @@
 
 Each phase is one review. Later phases are not started inside an earlier review. No phase is approved by this document.
 
-Existing `Document` rows and existing files stay valid. A row with no journal is left untouched. Promotion still writes a new GUID name under the same owner folder (`FileStorageService.cs:107`).
+Existing `Document` rows and existing files stay valid. A row with no journal is left untouched. Promotion still writes a new GUID name under the same owner folder (`FileStorageService.cs:107`). Existing `_staging/` files are not deleted.
 
-## Phase 1. Journal table only
+## Phase 1. Journal tables only
 
-Scope: add `DocumentOperation` as described in `DOCUMENT-OPERATION-SCHEMA.md`, unused by services.
+Scope: add `DocumentOperationGroup` and `DocumentOperationItem` as described in `DOCUMENT-OPERATION-SCHEMA.md`. No service writes them yet.
 
-Files likely touched: a new migration and the `Document` configuration in `PersonnelDbContext.cs` only if the filtered unique index is included here. Prefer the index in phase 4 so current retries do not start failing before `LinkAsync` is idempotent.
+Files likely touched: a new migration and `PersonnelDbContext.cs` configuration for the two tables. The filtered unique index on `Document.StoredRelativePath` waits until phase 4, so current retries do not start failing before `LinkAsync` is idempotent.
 
 Tests: migration applies on an isolated database. **PENDING ARCHITECT APPROVAL** for that fixture, because `SqlServerFixture` drops `Personnel`.
 
-Rollback: drop the unused table.
+Rollback: drop the unused tables.
 
-Backward compatibility: no runtime path reads the table yet.
+Backward compatibility: no runtime path reads the tables yet. Existing `Document` rows and files are unchanged.
 
 ## Phase 2. Employee create and update
 
-Scope: `EmployeeService.CreateAsync` and `UpdateAsync` insert the journal inside the existing transaction (`EmployeeService.cs:241–246` and `:388–392`) and do not call `Promote` or `TryDelete` before commit. `DocumentLinkService.SyncEmployeeAsync` is split so pre-commit work only records the staged path. Post-commit processor runs steps 4–8. Self-assessment still uses `AssessmentService` on that same context (`:245`, `:391`).
+Scope: `EmployeeService.CreateAsync` and `UpdateAsync` insert the group and items inside the existing transaction (`EmployeeService.cs:241–246` and `:388–392`) and do not call `Promote` or `TryDelete` before commit. `DocumentLinkService.SyncEmployeeAsync` (`:27`) only records staged paths. The post-commit processor runs steps 4–8. Self-assessment still uses `AssessmentService` on that same context (`:245`, `:391`, join at `AssessmentService.cs:265`).
 
-Files likely touched: `EmployeeService.cs`, `DocumentLinkService.cs`, a small processor type, and the WPF save path that invokes the processor after `CreateAsync` / `UpdateAsync` return. No XAML layout change.
+Files likely touched: `EmployeeService.cs`, `DocumentLinkService.cs`, a processor type, and the WPF save path that calls the processor after `CreateAsync` / `UpdateAsync` return. Call sites that already pass a factory stay as they are. No XAML layout change.
 
-Tests: failure before commit leaves the previous file. Failure after commit retries promotion. Duplicate path does not insert a second live row once phase 4 is in, or the test uses the idempotency key before the index exists.
+Tests: failure before commit leaves the previous file. Failure after commit retries promotion. A second save of the same employee rolls back while the group is open.
 
-Rollback: feature flag skips the processor and uses the old `SyncEmployeeAsync`. The flag is **PENDING ARCHITECT APPROVAL** if a flag is not wanted. Without a flag, rollback is reverting the commit.
+Rollback: a build that still calls today's `SyncEmployeeAsync` before the transaction. Shipping that build while open groups exist leaves those groups unprocessed until a later build runs the processor. Files stay at the last committed reference.
+
+A feature flag for this split is **PENDING ARCHITECT APPROVAL**. This phase does not add one.
 
 ## Phase 3. Department logo
 
-Scope: `DepartmentService.CreateAsync` (`:130–132`), `UpdateAsync` (`:231–232`), and `SyncDepartmentLogoAsync` (`DocumentLinkService.cs:63`). Same eight steps. `DepartmentDetailPage` stays a caller only.
+Scope: `DepartmentService.CreateAsync` (`:130–132`), `UpdateAsync` (`:180`, `:231–232`), and `SyncDepartmentLogoAsync` (`DocumentLinkService.cs:63`). Same eight steps. On update, the primary commit keeps the `LogoPath` already stored in the database. `DepartmentDetailPage` stays a caller only (`:232` is delete, phase 5).
 
-Rollback: same as phase 2 for the logo methods only.
+Rollback: the logo methods call today's sync again. Same leftover-group note as phase 2.
+
+Backward compatibility: a department whose `LogoPath` already points at a real file keeps that path until the next logo save.
 
 ## Phase 4. Idempotent link and unique live path
 
-Scope: `LinkAsync` (`DocumentLinkService.cs:147`) returns the existing live row when `StoredRelativePath` matches. Then add the filtered unique index on `Document.StoredRelativePath` where `IsDeleted = 0`. Do not add `(EmployeeId, Sha256)`.
+Scope: `LinkAsync` (`DocumentLinkService.cs:147`) returns the existing live row when `StoredRelativePath` matches, and still reuses the same hash the way `:122–127` does today. Then add the filtered unique index on `Document.StoredRelativePath` where `IsDeleted = 0`. Do not add `(EmployeeId, Sha256)`.
 
-Tests: two commits of the same final path. The second does not add a row.
+Tests: two commits of the same final path. The second does not add a row. Two different paths with the same hash are still allowed if the reuse branch is not taken.
 
 Rollback: drop the index. Keep the idempotent lookup.
 
+Whether same-hash reuse should be removed is **PENDING ARCHITECT APPROVAL**. This phase does not remove it.
+
 ## Phase 5. Hard delete and department delete
 
-Scope: `HardDeleteAsync` (`EmployeeService.cs:555`, `:589`), `RemoveRows` (`DocumentLinkService.cs:177`), `DeleteAsync` (`DepartmentService.cs:292–294`), `RemoveDepartmentAsync` (`DocumentLinkService.cs:97`). Journal row with no foreign key to the owner. `TryDelete` only after commit.
+Scope: `HardDeleteAsync` (`EmployeeService.cs:555`, `:589`), `RemoveRows` (`DocumentLinkService.cs:177`), `DeleteAsync` (`DepartmentService.cs:292–294`), `RemoveDepartmentAsync` (`DocumentLinkService.cs:97`). The transaction copies document paths, `PersonFile.FileAddress`, interview paths, and `LogoPath` onto items that have no foreign key to the owner. `TryDelete` runs only after commit.
 
-Tests: throw from `File.Delete` after commit. Rows are already gone. Retry removes the file. Throw before commit. Files remain.
+Tests: throw from `File.Delete` after commit. Rows are already gone. Retry removes the file. Throw before commit. Files remain. After an employee commit, interview rows are gone and the items still name the files.
 
-Rollback: revert to delete-then-save. That restores today's data-loss window, so it is a code revert, not a data repair.
+Rollback: revert to delete-then-save. That restores today's window where a file can be removed before the row commit fails. It is a code revert, not a data repair.
 
 ## Phase 6. Interview files
 
-Scope: `InterviewService.ReplaceAsync` and `Promote` (`InterviewService.cs:60–73`). Same journal. Final folder remains `employees/{id}/interviews`. Hard delete does not gain a new document type. The journal from phase 5 lists interview paths copied before the employee row is removed, so the cascade at `PersonnelDbContext.cs:748` does not erase the paths.
+Scope: `InterviewService.ReplaceAsync` and `Promote` (`InterviewService.cs:47–73`). Same journal. Final folder remains `employees/{id}/interviews`. A replaced path keeps the previous column value until step 5. A removed interview with no new file uses the removal sequence. Hard delete does not gain a new document type. Phase 5 already copied interview paths, so the cascade at `PersonnelDbContext.cs:748` does not erase them from the journal.
 
 Rollback: interview save promotes during `ReplaceAsync` again.
 
+Backward compatibility: existing transcript and audio files stay where they are. Rows that already store a final path are not rewritten.
+
 ## Phase 7. Startup report and in-process processor
 
-Scope: on WPF startup, report unreferenced `_staging/` files, unreferenced owner-folder files, and committed paths with no file. Do not delete them. Do not call `DeleteUnreferenced`. Then claim journal rows with `RowVersion` and `LeaseUntil`.
+Scope: on WPF startup, report unreferenced `_staging/` files, unreferenced owner-folder files, and committed paths with no file. Do not delete them. Do not call `DeleteUnreferenced`. Then claim groups with `RowVersion` and `LeaseUntil`.
 
-Processor order for one row: promote, switch reference, delete old path, complete. One incomplete operation per owner because of the filtered unique index. Retry: attempt count increases, delay doubles from 1 second up to 5 minutes, stop at 8 attempts, then `NeedsManualAttention`. Those numbers are the design defaults. Changing them is operational tuning, not a new business rule.
+Processor order: oldest open group, then items in that group one at a time. For one promote item the order is promote, switch reference, delete old path, complete. Retry delay doubles from 1 second up to 5 minutes. At 8 failures the item becomes `NeedsManualAttention` and the group stays open.
 
 The processor runs on the WPF process after commit and at startup. It does not run while the application is closed.
 
-Tests: report fixture with a temp directory does not delete. Lease expiry lets a second claim proceed.
+Tests: a report over a temp directory does not delete. An expired lease lets a second claim proceed. A live lease does not.
 
-Rollback: startup report can stay. Disabling the processor leaves journal rows unprocessed. Files stay at the last committed reference.
+Rollback: the report can stay. Disabling the processor leaves groups open. Files stay at the last committed reference.
 
 ## What stays pending
 
-**PENDING ARCHITECT APPROVAL:** any SQL test that uses the shared `Personnel` database, because the fixture drops it. An isolated connection string is required first. Notification UI for `NeedsManualAttention` is not designed here. How long completed journal rows are kept is not designed here.
+**PENDING ARCHITECT APPROVAL:**
+
+- Any SQL test that uses the shared `Personnel` database. An isolated connection string is required first, because the fixture drops that database.
+- Whether an operator may close a `NeedsManualAttention` group and unlock the owner without deleting a file.
+- Whether `LinkAsync` should stop collapsing two uploads of the same bytes into one `Document`.
+- A feature flag around phase 2, if one is wanted.
+- Who is told when an item reaches `NeedsManualAttention`, and how long a `Completed` group is kept. This design does not add a notification screen or a retention job.
