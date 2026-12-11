@@ -1,0 +1,20 @@
+commit 65ade06cee2b22d3b48887fb4ad311896a7c4d97
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 20:09:48 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 20:09:48 2026 +0000
+
+    fix(geo): open one context per factory operation
+    
+    Keep the owned and borrowed constructors, and dispose each factory
+    context with the public call that created it.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ HR.Core/Services/Data/GeoService.cs        | 158 ++++++++++++++++++---------
+ HR.Tests/GeoServiceFactoryLifetimeTests.cs | 166 +++++++++++++++++++++++++++++
+ docs/di-007-7-2/CODE-DIFF.md               |  15 +++
+ docs/di-007-7-2/REPORT.md                  |  31 ++++++
+ docs/di-007-7-2/TEST-RESULTS.md            |  18 ++++
+ docs/di-007-7-2/VALIDATION.txt             |  26 +++++
+ 6 files changed, 363 insertions(+), 51 deletions(-)

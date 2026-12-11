@@ -1,0 +1,7 @@
+git status --short
+git rev-parse HEAD
+65ade06cee2b22d3b48887fb4ad311896a7c4d97
+git rev-parse HEAD^
+add6d769238ff19bf2105d08d4b7cd0225b19bed
+git branch --show-current
+di-007-7-2/geoservice-factory-lifetime

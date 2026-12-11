@@ -1,0 +1,11 @@
+local di-007-7-2/geoservice-factory-lifetime 65ade06cee2b22d3b48887fb4ad311896a7c4d97
+local di-007-6-2/authsession-test-serialization add6d769238ff19bf2105d08d4b7cd0225b19bed
+local di-007-7-1/profile-reader-factory-design 2c4be153950d9cfc1af806972e84cd0ce2a0ac82
+local di-007-6/dashboardservice-factory 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+local di-006-2/orgchart-factory-lifetime 19d34c005fe3c76df2b0d0dd775ecd356c87a449
+remote branches containing add6d76:
+(end add6d76)
+remote branches containing 65ade06cee2b22d3b48887fb4ad311896a7c4d97:
+(end code)
+ls-remote di-007-7-2:
+(end ls-remote)

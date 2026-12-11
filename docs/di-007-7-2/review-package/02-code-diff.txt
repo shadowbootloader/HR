@@ -1,0 +1,538 @@
+diff --git a/HR.Core/Services/Data/GeoService.cs b/HR.Core/Services/Data/GeoService.cs
+index d0f5dcf..d1606e9 100644
+--- a/HR.Core/Services/Data/GeoService.cs
++++ b/HR.Core/Services/Data/GeoService.cs
+@@ -20,8 +20,9 @@ namespace HR.Services.Data
+ 
+         private const string DefaultCountry = "ایران";
+ 
+-        private readonly PersonnelDbContext _db;
++        private readonly PersonnelDbContext? _db;
+         private readonly bool _ownsContext;
++        private readonly IDbContextFactory<PersonnelDbContext>? _factory;
+ 
+         public GeoService(PersonnelDbContext db, bool ownsContext = false)
+         {
+@@ -33,15 +34,95 @@ namespace HR.Services.Data
+         {
+         }
+ 
+-        public async Task<List<Geo>> GetCountriesAsync() =>
+-            await _db.Geos.AsNoTracking()
++        public GeoService(IDbContextFactory<PersonnelDbContext> factory)
++        {
++            _factory = factory ?? throw new ArgumentNullException(nameof(factory));
++        }
++
++        public Task<List<Geo>> GetCountriesAsync() =>
++            UseAsync(GetCountriesAsync);
++
++        public Task<List<Geo>> GetProvincesAsync() =>
++            UseAsync(GetProvincesAsync);
++
++        public Task<List<Geo>> GetCitiesAsync(int provinceGeoId) =>
++            UseAsync(db => GetCitiesAsync(db, provinceGeoId));
++
++        public Task<Geo?> FindCountryAsync(string? name)
++        {
++            var text = name?.Trim();
++            if (string.IsNullOrEmpty(text))
++                return Task.FromResult<Geo?>(null);
++
++            return UseAsync(db => FindCountryAsync(db, text));
++        }
++
++        /// <summary>کشور را به گره‌ی Geo تبدیل می‌کند.</summary>
++        public Task<HierarchyId?> FindCountryNodeAsync(string? name)
++        {
++            var text = name?.Trim();
++            if (string.IsNullOrEmpty(text))
++                return Task.FromResult<HierarchyId?>(null);
++
++            return UseAsync(async db => (await FindCountryAsync(db, text))?.Node);
++        }
++
++        /// <summary>استان/شهر را به گره‌ی Geo تبدیل می‌کند؛ شهر اولویت دارد و در نبودش استان برمی‌گردد.</summary>
++        public Task<HierarchyId?> ResolveLocationNodeAsync(string? provinceName, string? cityName)
++        {
++            var provinceText = provinceName?.Trim();
++            if (string.IsNullOrEmpty(provinceText))
++                return Task.FromResult<HierarchyId?>(null);
++
++            return UseAsync(db => ResolveLocationNodeAsync(db, provinceText, cityName));
++        }
++
++        public Task<HierarchyId?> FindLocationNodeByNameAsync(string? name)
++        {
++            var text = name?.Trim();
++            if (string.IsNullOrEmpty(text))
++                return Task.FromResult<HierarchyId?>(null);
++
++            return UseAsync(db => FindLocationNodeByNameAsync(db, text));
++        }
++
++        public Task<string?> FindLocationNameByNodeAsync(HierarchyId? node)
++        {
++            if (node == null)
++                return Task.FromResult<string?>(null);
++
++            return UseAsync(db => FindLocationNameByNodeAsync(db, node));
++        }
++
++        public Task<string?> FindCountryNameByIdAsync(int countryId) =>
++            UseAsync(db => FindCountryNameByIdAsync(db, countryId));
++
++        public void Dispose()
++        {
++            if (_ownsContext)
++                _db!.Dispose();
++        }
++
++        private async Task<T> UseAsync<T>(Func<PersonnelDbContext, Task<T>> action)
++        {
++            if (_factory != null)
++            {
++                await using var db = _factory.CreateDbContext();
++                return await action(db);
++            }
++
++            return await action(_db!);
++        }
++
++        private static async Task<List<Geo>> GetCountriesAsync(PersonnelDbContext db) =>
++            await db.Geos.AsNoTracking()
+                 .Where(g => g.Level == CountryLevel)
+                 .OrderBy(g => g.Name)
+                 .ToListAsync();
+ 
+-        public async Task<List<Geo>> GetProvincesAsync()
++        private static async Task<List<Geo>> GetProvincesAsync(PersonnelDbContext db)
+         {
+-            var provinces = await _db.Geos.AsNoTracking()
++            var provinces = await db.Geos.AsNoTracking()
+                 .Where(g => g.Level == ProvinceLevel)
+                 .OrderBy(g => g.Name)
+                 .ToListAsync();
+@@ -49,31 +130,31 @@ namespace HR.Services.Data
+             if (provinces.Count > 0) return provinces;
+ 
+             // اگر Level در این دیتابیس شماره‌گذاری دیگری داشت، فرزندان کشور پیش‌فرض را می‌دهیم
+-            var country = await _db.Geos.AsNoTracking()
++            var country = await db.Geos.AsNoTracking()
+                 .FirstOrDefaultAsync(g => g.Name == DefaultCountry && g.Level == CountryLevel);
+ 
+             if (country == null) return provinces;
+ 
+-            var children = await GetChildrenAsync(country);
++            var children = await GetChildrenAsync(db, country);
+             return children.OrderBy(c => c.Name).ToList();
+         }
+ 
+-        public async Task<List<Geo>> GetCitiesAsync(int provinceGeoId)
++        private static async Task<List<Geo>> GetCitiesAsync(PersonnelDbContext db, int provinceGeoId)
+         {
+-            var province = await _db.Geos.AsNoTracking()
++            var province = await db.Geos.AsNoTracking()
+                 .FirstOrDefaultAsync(g => g.GeoId == provinceGeoId);
+ 
+             if (province == null) return new List<Geo>();
+ 
+-            var cities = await GetChildrenAsync(province);
++            var cities = await GetChildrenAsync(db, province);
+             return cities.OrderBy(c => c.Name).ToList();
+         }
+ 
+-        private async Task<List<Geo>> GetChildrenAsync(Geo parent)
++        private static async Task<List<Geo>> GetChildrenAsync(PersonnelDbContext db, Geo parent)
+         {
+             try
+             {
+-                return await _db.Geos.AsNoTracking()
++                return await db.Geos.AsNoTracking()
+                     .Where(g => g.Node.GetAncestor(1) == parent.Node)
+                     .ToListAsync();
+             }
+@@ -83,7 +164,7 @@ namespace HR.Services.Data
+                 var prefix = parent.Node.ToString();
+                 var depth = prefix.Count(c => c == '/');
+ 
+-                var rows = await _db.Geos.AsNoTracking()
++                var rows = await db.Geos.AsNoTracking()
+                     .Where(g => g.Level == parent.Level + 1)
+                     .ToListAsync();
+ 
+@@ -96,29 +177,14 @@ namespace HR.Services.Data
+             }
+         }
+ 
+-        public async Task<Geo?> FindCountryAsync(string? name)
+-        {
+-            var text = name?.Trim();
+-            if (string.IsNullOrEmpty(text)) return null;
+-
+-            return await _db.Geos.AsNoTracking()
++        private static async Task<Geo?> FindCountryAsync(PersonnelDbContext db, string text) =>
++            await db.Geos.AsNoTracking()
+                 .FirstOrDefaultAsync(g => g.Level == CountryLevel && g.Name == text);
+-        }
+-
+-        /// <summary>کشور را به گره‌ی Geo تبدیل می‌کند.</summary>
+-        public async Task<HierarchyId?> FindCountryNodeAsync(string? name)
+-        {
+-            var country = await FindCountryAsync(name);
+-            return country?.Node;
+-        }
+ 
+-        /// <summary>استان/شهر را به گره‌ی Geo تبدیل می‌کند؛ شهر اولویت دارد و در نبودش استان برمی‌گردد.</summary>
+-        public async Task<HierarchyId?> ResolveLocationNodeAsync(string? provinceName, string? cityName)
++        private static async Task<HierarchyId?> ResolveLocationNodeAsync(
++            PersonnelDbContext db, string provinceText, string? cityName)
+         {
+-            var provinceText = provinceName?.Trim();
+-            if (string.IsNullOrEmpty(provinceText)) return null;
+-
+-            var province = (await GetProvincesAsync())
++            var province = (await GetProvincesAsync(db))
+                 .FirstOrDefault(p => string.Equals(p.Name, provinceText, StringComparison.OrdinalIgnoreCase));
+ 
+             if (province == null) return null;
+@@ -126,7 +192,7 @@ namespace HR.Services.Data
+             var cityText = cityName?.Trim();
+             if (!string.IsNullOrEmpty(cityText))
+             {
+-                var city = (await GetCitiesAsync(province.GeoId))
++                var city = (await GetCitiesAsync(db, province.GeoId))
+                     .FirstOrDefault(c => string.Equals(c.Name, cityText, StringComparison.OrdinalIgnoreCase));
+ 
+                 if (city != null) return city.Node;
+@@ -135,36 +201,26 @@ namespace HR.Services.Data
+             return province.Node;
+         }
+ 
+-        public async Task<HierarchyId?> FindLocationNodeByNameAsync(string? name)
++        private static async Task<HierarchyId?> FindLocationNodeByNameAsync(PersonnelDbContext db, string text)
+         {
+-            var text = name?.Trim();
+-            if (string.IsNullOrEmpty(text)) return null;
+-
+-            var row = await _db.Geos.AsNoTracking()
++            var row = await db.Geos.AsNoTracking()
+                 .Where(g => (g.Level == ProvinceLevel || g.Level == CityLevel) && g.Name == text)
+                 .OrderByDescending(g => g.Level)
+                 .FirstOrDefaultAsync();
+             return row?.Node;
+         }
+ 
+-        public async Task<string?> FindLocationNameByNodeAsync(HierarchyId? node)
++        private static async Task<string?> FindLocationNameByNodeAsync(PersonnelDbContext db, HierarchyId node)
+         {
+-            if (node == null) return null;
+-            var row = await _db.Geos.AsNoTracking().FirstOrDefaultAsync(g => g.Node == node);
++            var row = await db.Geos.AsNoTracking().FirstOrDefaultAsync(g => g.Node == node);
+             return row?.Name;
+         }
+ 
+-        public async Task<string?> FindCountryNameByIdAsync(int countryId)
++        private static async Task<string?> FindCountryNameByIdAsync(PersonnelDbContext db, int countryId)
+         {
+-            var row = await _db.Geos.AsNoTracking()
++            var row = await db.Geos.AsNoTracking()
+                 .FirstOrDefaultAsync(g => g.GeoId == countryId);
+             return row?.Name;
+         }
+-
+-        public void Dispose()
+-        {
+-            if (_ownsContext)
+-                _db.Dispose();
+-        }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/HR.Tests/GeoServiceFactoryLifetimeTests.cs b/HR.Tests/GeoServiceFactoryLifetimeTests.cs
+new file mode 100644
+index 0000000..072ca6a
+--- /dev/null
++++ b/HR.Tests/GeoServiceFactoryLifetimeTests.cs
+@@ -0,0 +1,166 @@
++using HR.Data;
++using HR.Services.Data;
++using Microsoft.EntityFrameworkCore;
++
++namespace HR.Tests;
++
++public class GeoServiceFactoryLifetimeTests
++{
++    [Fact]
++    public void FactoryConstructor_DoesNotCreateAContext_AndDisposeDoesNotDisposeTheFactory()
++    {
++        var factory = new TrackingFactory();
++        var service = new GeoService(factory);
++
++        Assert.Equal(0, factory.CreateCalls);
++        service.Dispose();
++
++        Assert.Equal(0, factory.CreateCalls);
++        Assert.False(factory.Disposed);
++        Assert.Throws<ArgumentNullException>(() => new GeoService((IDbContextFactory<PersonnelDbContext>)null!));
++    }
++
++    [Fact]
++    public async Task BlankInputs_DoNotCreateAContext()
++    {
++        var factory = new TrackingFactory();
++        var service = new GeoService(factory);
++
++        Assert.Null(await service.FindCountryAsync(null));
++        Assert.Null(await service.FindCountryAsync("  "));
++        Assert.Null(await service.FindCountryNodeAsync(null));
++        Assert.Null(await service.ResolveLocationNodeAsync("  ", "تهران"));
++        Assert.Null(await service.FindLocationNodeByNameAsync(null));
++        Assert.Null(await service.FindLocationNameByNodeAsync(null));
++
++        Assert.Equal(0, factory.CreateCalls);
++        Assert.False(factory.Disposed);
++    }
++
++    [Fact]
++    public async Task QueryingOperations_CreateOneContext_AndDisposeItWhenTheQueryThrows()
++    {
++        var factory = new TrackingFactory();
++        var service = new GeoService(factory);
++
++        await AssertOneQueryAsync(factory, () => service.GetCountriesAsync());
++        await AssertOneQueryAsync(factory, () => service.GetProvincesAsync());
++        await AssertOneQueryAsync(factory, () => service.GetCitiesAsync(1));
++        await AssertOneQueryAsync(factory, () => service.FindCountryAsync("ایران"));
++        await AssertOneQueryAsync(factory, () => service.FindCountryNodeAsync("ایران"));
++        await AssertOneQueryAsync(factory, () => service.ResolveLocationNodeAsync("تهران", "ری"));
++        await AssertOneQueryAsync(factory, () => service.FindLocationNodeByNameAsync("تهران"));
++        await AssertOneQueryAsync(factory, () => service.FindLocationNameByNodeAsync(HierarchyId.Parse("/1/")));
++        await AssertOneQueryAsync(factory, () => service.FindCountryNameByIdAsync(1));
++
++        Assert.Equal(9, factory.CreateCalls);
++        Assert.Equal(9, factory.Created.Count);
++        Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeCalls));
++        Assert.False(factory.Disposed);
++    }
++
++    [Fact]
++    public async Task FactoryDispose_DoesNotStopTheNextOperationFromCreatingAContext()
++    {
++        var factory = new TrackingFactory();
++        var service = new GeoService(factory);
++
++        service.Dispose();
++        await AssertOneQueryAsync(factory, () => service.GetCountriesAsync());
++
++        Assert.False(factory.Disposed);
++    }
++
++    [Fact]
++    public async Task ParameterlessConstructor_OwnsItsContext_AndUseAfterDisposeThrows()
++    {
++        var service = new GeoService();
++
++        service.Dispose();
++
++        await Assert.ThrowsAsync<ObjectDisposedException>(() => service.GetCountriesAsync());
++        await Assert.ThrowsAsync<ObjectDisposedException>(() => service.GetProvincesAsync());
++    }
++
++    [Fact]
++    public void BorrowedContext_StaysAlive_AfterServiceDispose()
++    {
++        var db = new TrackingContext();
++        try
++        {
++            var service = new GeoService(db);
++
++            service.Dispose();
++
++            Assert.Equal(0, db.DisposeCalls);
++        }
++        finally
++        {
++            db.Dispose();
++        }
++
++        Assert.Equal(1, db.DisposeCalls);
++    }
++
++    [Fact]
++    public void OwnedInjectedContext_IsDisposedWithTheService()
++    {
++        var db = new TrackingContext();
++        var service = new GeoService(db, ownsContext: true);
++
++        service.Dispose();
++
++        Assert.Equal(1, db.DisposeCalls);
++    }
++
++    private static async Task AssertOneQueryAsync(TrackingFactory factory, Func<Task> call)
++    {
++        var before = factory.CreateCalls;
++        var error = await Assert.ThrowsAsync<InvalidOperationException>(call);
++
++        Assert.Contains("HierarchyId", error.Message);
++        Assert.Equal(before + 1, factory.CreateCalls);
++        Assert.Equal(1, factory.Created[^1].DisposeCalls);
++    }
++
++    private sealed class TrackingFactory : IDbContextFactory<PersonnelDbContext>, IDisposable
++    {
++        public int CreateCalls { get; private set; }
++        public bool Disposed { get; private set; }
++        public List<TrackingContext> Created { get; } = new();
++
++        public PersonnelDbContext CreateDbContext()
++        {
++            CreateCalls++;
++            var context = new TrackingContext();
++            Created.Add(context);
++            return context;
++        }
++
++        public void Dispose() => Disposed = true;
++    }
++
++    private sealed class TrackingContext : PersonnelDbContext
++    {
++        public int DisposeCalls { get; private set; }
++
++        public TrackingContext()
++            : base(new DbContextOptionsBuilder<PersonnelDbContext>()
++                .UseSqlServer("Server=127.0.0.1,1;Database=unused;Connect Timeout=1;Pooling=false;TrustServerCertificate=True")
++                .Options)
++        {
++        }
++
++        public override void Dispose()
++        {
++            DisposeCalls++;
++            base.Dispose();
++        }
++
++        public override ValueTask DisposeAsync()
++        {
++            DisposeCalls++;
++            return base.DisposeAsync();
++        }
++    }
++}
+diff --git a/docs/di-007-7-2/CODE-DIFF.md b/docs/di-007-7-2/CODE-DIFF.md
+new file mode 100644
+index 0000000..5e0b58f
+--- /dev/null
++++ b/docs/di-007-7-2/CODE-DIFF.md
+@@ -0,0 +1,15 @@
++# تفاوت کد
++
++فقط `HR.Core/Services/Data/GeoService.cs` و آزمون جدید `HR.Tests/GeoServiceFactoryLifetimeTests.cs`. کنترل‌ها، `LookupResolver`، `LookupCache`، اسکیما، و سرویس‌های دیگر در diff نیستند.
++
++`GeoService` سه حالت دارد:
++
++- `GeoService()` مثل قبل `new PersonnelDbContext()` با `ownsContext: true`.
++- `GeoService(PersonnelDbContext, bool ownsContext = false)` مثل قبل.
++- `GeoService(IDbContextFactory<PersonnelDbContext>)` فقط factory را ذخیره می‌کند. `CreateDbContext` در سازنده صدا زده نمی‌شود.
++
++`UseAsync` اگر factory باشد یک زمینه می‌سازد، کار را روی آن اجرا می‌کند، و با `await using` می‌بندد. وگرنه همان فیلد را می‌دهد.
++
++بدنه کوئری‌ها به متد خصوصی با آرگومان `PersonnelDbContext` رفت. `GetChildrenAsync` همان آرگومان را در `try` و `catch` استفاده می‌کند. `FindCountryNodeAsync` متد عمومی `FindCountryAsync` را صدا نمی‌زند تا زمینه دوم ساخته نشود. `ResolveLocationNodeAsync` هم `GetProvincesAsync` و `GetCitiesAsync` خصوصی را با همان زمینه صدا می‌زند.
++
++ورودی خالی قبل از `UseAsync` برمی‌گردد تا زمینه بی‌کوئری ساخته نشود. نتیجه همان `null` قبلی است.
+diff --git a/docs/di-007-7-2/REPORT.md b/docs/di-007-7-2/REPORT.md
+new file mode 100644
+index 0000000..13e1ed4
+--- /dev/null
++++ b/docs/di-007-7-2/REPORT.md
+@@ -0,0 +1,31 @@
++# TASK-DI-007.7.2
++
++والد: `add6d769238ff19bf2105d08d4b7cd0225b19bed`. این شاخه push نمی‌شود.
++
++## عمر زمینه
++
++قبل: هر سه سازنده یک فیلد `_db` داشتند. سازنده بی‌آرگومان زمینه را می‌ساخت و تا `Dispose` مالک بود. سازنده `PersonnelDbContext` فقط اگر `ownsContext` true باشد می‌بست. همه متدهای عمومی و `GetChildrenAsync` همان فیلد را می‌خواندند.
++
++بعد، فقط حالت factory فرق دارد. سازنده `IDbContextFactory<PersonnelDbContext>` factory را نگه می‌دارد و زمینه فیلد نمی‌سازد. `Dispose` سرویس factory را نمی‌بندد. هر ورود عمومی که کوئری لازم دارد یک `CreateDbContext` می‌زند و با `await using` همان زمینه را در پایان موفق یا ناموفق می‌بندد. متد خصوصی همان زمینه را می‌گیرد و زمینه تازه نمی‌سازد.
++
++سازنده بی‌آرگومان و سازنده قرضی همان قرارداد را دارند. قرضی هنوز زمینه را نمی‌بندد. بعد از `Dispose` مالک، `GetCountriesAsync` و `GetProvincesAsync` هنوز `ObjectDisposedException` می‌دهند.
++
++## شمار زمینه در حالت factory
++
++| متد عمومی | اگر کوئری لازم نباشد | اگر کوئری لازم باشد |
++| --- | --- | --- |
++| `GetCountriesAsync` | — | ۱ |
++| `GetProvincesAsync` | — | ۱، و `GetChildrenAsync` روی همان زمینه |
++| `GetCitiesAsync` | — | ۱، و `GetChildrenAsync` روی همان زمینه |
++| `FindCountryAsync` | ۰ وقتی نام خالی است | ۱ |
++| `FindCountryNodeAsync` | ۰ وقتی نام خالی است | ۱، نه دو. جستجوی کشور روی همان زمینه است |
++| `ResolveLocationNodeAsync` | ۰ وقتی استان خالی است | ۱. استان و شهر از همان زمینه خوانده می‌شوند |
++| `FindLocationNodeByNameAsync` | ۰ وقتی نام خالی است | ۱ |
++| `FindLocationNameByNodeAsync` | ۰ وقتی گره تهی است | ۱ |
++| `FindCountryNameByIdAsync` | — | ۱ |
++
++پنج کنترل و `LookupResolver` هنوز `new GeoService()` یا `new GeoService(db)` می‌زنند و به حالت factory نرسیده‌اند.
++
++## آنچه آفلاین دیده نشد
++
++کوئری موفق جغرافیا بدون SQL اجرا نشد. بستن زمینه بعد از خواندن موفق همان `await using` است، ولی این مسیر با داده واقعی اجرا نشد. شاخه `GetChildrenAsync` فقط وقتی فهرست استان خالی است یا استان پیدا شده وارد می‌شود. آزمون آفلاین روی اولین کوئری، قبل از آن شاخه، با خطای مدل `HierarchyId` می‌ایستد. پس اشتراک زمینه در آن شاخه با شمار `CreateDbContext` روی خود متد عمومی ثابت شد، نه با دیدن کوئری دوم.
+diff --git a/docs/di-007-7-2/TEST-RESULTS.md b/docs/di-007-7-2/TEST-RESULTS.md
+new file mode 100644
+index 0000000..4b023c7
+--- /dev/null
++++ b/docs/di-007-7-2/TEST-RESULTS.md
+@@ -0,0 +1,18 @@
++# نتیجه آزمون
++
++`HR_TEST_SQL` تنظیم نبود. `SqlServerFixture` اجرا نشد.
++
++`dotnet build HR.slnx -p:EnableWindowsTargeting=true -warnaserror`: موفق، ۰ هشدار، ۰ خطا.
++
++`dotnet test` بدون آن متغیر: Failed 0، Passed 138، Skipped 16، Total 154. پایه قبلی 131 / 16 / 0 بود. هفت آزمون جدید `GeoServiceFactoryLifetimeTests` اضافه‌اند. شانزده skip همان آزمون‌های SQL هستند.
++
++آزمون‌های جدید:
++
++- سازنده factory زمینه‌ای نمی‌سازد و `Dispose` سرویس factory را نمی‌بندد.
++- ورودی خالی برای کشور، گره کشور، حل مکان، نام مکان، و گره تهی، `CreateDbContext` نمی‌زند.
++- نه متد عمومی که کوئری دارند هر کدام دقیقاً یک زمینه می‌سازند. کوئری آفلاین با خطای مدل `HierarchyId` می‌افتد، بعد زمینه بسته می‌شود، و factory بسته نمی‌شود. این خواندن موفق داده نیست.
++- `Dispose` سرویس در حالت factory عملیات بعدی را از ساخت زمینه تازه باز نمی‌دارد.
++- سازنده بی‌آرگومان بعد از `Dispose` روی `GetCountriesAsync` و `GetProvincesAsync` خطای `ObjectDisposedException` می‌دهد. اتصال باز نشد، چون زمینه بسته‌شده قبل از پیکربندی اتصال خطا می‌دهد.
++- زمینه قرضی بعد از `Dispose` سرویس زنده است. زمینه با `ownsContext: true` با سرویس بسته می‌شود.
++
++شاخه دوم `GetChildrenAsync` و خواندن موفق ردیف Geo آفلاین پوشش داده نشد.
+diff --git a/docs/di-007-7-2/VALIDATION.txt b/docs/di-007-7-2/VALIDATION.txt
+new file mode 100644
+index 0000000..ba8dba3
+--- /dev/null
++++ b/docs/di-007-7-2/VALIDATION.txt
+@@ -0,0 +1,26 @@
++parent: add6d769238ff19bf2105d08d4b7cd0225b19bed
++branch: di-007-7-2/geoservice-factory-lifetime
++HR_TEST_SQL: unset
++SqlServerFixture: not run
++
++command: dotnet build HR.slnx -p:EnableWindowsTargeting=true -warnaserror
++result: Build succeeded. 0 Warning(s). 0 Error(s).
++
++command: dotnet test HR.slnx -p:EnableWindowsTargeting=true --no-build
++result: Failed 0, Passed 138, Skipped 16, Total 154
++
++command: git diff --check
++exit code: 0
++output empty
++
++code files:
++HR.Core/Services/Data/GeoService.cs
++HR.Tests/GeoServiceFactoryLifetimeTests.cs
++
++unchanged consumers:
++HR/Controls/AddEmployees/EducationInfo.xaml.cs
++HR/Controls/AddEmployees/TripAbroad.xaml.cs
++HR/Controls/AddEmployees/Citizenship.xaml.cs
++HR/Controls/AddEmployees/ForeignCooperation.xaml.cs
++HR/Controls/AddEmployees/ForeignRelatives.xaml.cs
++HR.Core/Services/Data/LookupResolver.cs
