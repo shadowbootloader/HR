@@ -1,10 +1,12 @@
 # DI-004 — گزارش تحویل برای معمار ارشد
 
-هدف DI-004 در این مرحله فقط ممیزی و طراحی بود: فهرست سرویس‌ها، عمر `PersonnelDbContext`، نقشه UI، شدت یافته‌ها، سه نامزد برش بعدی، و نقشه مرحله‌ای. پیاده‌سازی متوقف است. هیچ تصمیم معماری جدیدی در این بسته گرفته نشده است. پیشنهاد `LookupCache` برچسب `PENDING ARCHITECT APPROVAL` دارد.
+هدف DI-004 در این مرحله فقط ممیزی و طراحی بود: فهرست سرویس‌ها، عمر `PersonnelDbContext`، نقشه UI، شدت یافته‌ها، سه نامزد برش بعدی، و نقشه مرحله‌ای. پیاده‌سازی متوقف است. جهت انتخاب `LookupCache` به‌عنوان اولین برش، در DI-004.1 تأیید شد. خود پیاده‌سازی هنوز مجاز نیست و قرارداد اجرا در `docs/di-004-1/` است.
 
 ## تطبیق با git
 
-شاخه اسناد: `di-004/audit-docs` در `78c092f1c63f5b51a913e2fd9f5e8b6c1a35a2eb`، روی baseline `4d205ae0a9734343a61dcb4d5f9d3fcd1901f99f`. این بسته commit تازه‌ای به آن شاخه اضافه نمی‌کند.
+کد تحلیل‌شده: `4d205ae0a9734343a61dcb4d5f9d3fcd1901f99f` روی `di-003/ui-auth-user-factory`. اسناد ممیزی: شاخه `di-004/audit-docs`، commit `78c092f1c63f5b51a913e2fd9f5e8b6c1a35a2eb`. این دو یکی نیستند. commit اسناد فقط `docs/di-004-audit/` را اضافه کرد و کد را عوض نکرد.
+
+بسته بازبینی که این گزارش را ساخت: `3dd244c3c8cf525e5232595d08340b1acf54f382` روی `di-004/review-package`. `DI-004-AUDIT-PACKAGE.zip` همان snapshot است و در DI-004.1 بازسازی نشد. متن داخل زیپ هنوز می‌گوید جهت `LookupCache` برچسب `PENDING ARCHITECT APPROVAL` دارد. جدول هش پایین، بایت‌های همان commit `78c092f` است، نه بایت‌های بعد از اصلاح جمله وضعیت.
 
 `git ls-remote origin di-004/audit-docs` قبل از این بسته: `78c092f1c63f5b51a913e2fd9f5e8b6c1a35a2eb`.
 
@@ -30,7 +32,7 @@
 
 تأییدشده از کد روی baseline: ۱۶ بار `new PersonnelDbContext()` در کد تولید. ۴۴ بار `new Service()` در code-behind. factory در `App`، `MainWindow`، شش نقطه `UsersPage`، و `LoginWindow`. ریشه provider زمینه مشترک ندارد. دو ذخیره نام و نقش در `UsersPage` جدا مانده‌اند. `EmployeeService` زمینه ذخیره کارمند را با خودارزیابی شریک می‌کند. `LeaveWindow` سرویس و زمینه را تا بستن گفتگو نگه می‌دارد. `LookupCache` یک زمینه ایستا تا `ReloadAsync` دارد و درج Ability/Software بیرون از قفل بار اول است.
 
-`PENDING ARCHITECT APPROVAL`: شروع پیاده‌سازی DI-004 از `LookupCache`، نه از مرخصی و نه از شکستن زمینه ذخیره کارمند.
+جهت شروع از `LookupCache` تأیید شد. پیاده‌سازی هنوز `PENDING ARCHITECT APPROVAL` است، چون تعارض‌های قرارداد DI-004.1 باز است. مرخصی و شکستن زمینه ذخیره کارمند در این برش نیستند.
 
 `PENDING ARCHITECT APPROVAL`: یکدست کردن `LoginWindow` که هنوز `App.Services` را می‌خواند، با سازنده مثل `UsersPage`.
 
@@ -44,4 +46,4 @@
 
 ## کار بعدی، اجرا نشده
 
-یک وظیفه بک‌اند با محدوده فقط `LookupCache.cs` و در صورت امکان یک آزمون آفلاین، پس از تأیید صریح معمار. تا آن تأیید، پیاده‌سازی شروع نشود.
+پیاده‌سازی `LookupCache` فقط بعد از بستن موردهای `PENDING ARCHITECT APPROVAL` در `docs/di-004-1/TASK-DI-004.1-DESIGN.md`. تا آن موقع کد عوض نشود.

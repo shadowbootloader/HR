@@ -2,7 +2,7 @@
 
 این پوشه فقط گزارش است. کد، XAML، و SQL در این شاخه عوض نشده‌اند.
 
-baseline: `4d205ae0a9734343a61dcb4d5f9d3fcd1901f99f` روی `di-003/ui-auth-user-factory`.
+کد تحلیل‌شده: `4d205ae0a9734343a61dcb4d5f9d3fcd1901f99f` روی `di-003/ui-auth-user-factory`. اسناد همین پوشه: شاخه `di-004/audit-docs`، commit `78c092f1c63f5b51a913e2fd9f5e8b6c1a35a2eb`. وضعیت git در DI-004.1 اصلاح شد. زیپ `docs/di-004-review-package` بازسازی نشده و متن پیش از این اصلاح را دارد.
 
 | فایل | محتوا |
 | --- | --- |

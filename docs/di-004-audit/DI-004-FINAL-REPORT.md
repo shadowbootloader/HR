@@ -1,6 +1,6 @@
 # DI-004 — جمع‌بندی
 
-baseline و `HEAD`: `4d205ae0a9734343a61dcb4d5f9d3fcd1901f99f`. شاخه: `di-003/ui-auth-user-factory`. قبل از نوشتن این پوشه `git status` خالی بود. این پوشه untracked می‌ماند و commit نشده است.
+کد تحلیل‌شده: `4d205ae0a9734343a61dcb4d5f9d3fcd1901f99f` روی `di-003/ui-auth-user-factory`. اسناد این پوشه روی شاخه `di-004/audit-docs` در `78c092f1c63f5b51a913e2fd9f5e8b6c1a35a2eb` است. آن commit فقط سند اضافه کرد. جمله قبلی `HEAD` را با baseline یکی می‌گرفت و پوشه را untracked می‌گفت؛ در DI-004.1 اصلاح شد. جهت `LookupCache` در DI-004.1 تأیید شد و پیاده‌سازی هنوز مجاز نیست.
 
 سرویس‌های بررسی‌شده: ۱۴ نوع در `HR.Core` به‌علاوه `LookupService`، `NotificationService`، و `LookupBinder` در `HR`. مؤلفه‌های UI که سرویس یا زمینه می‌سازند: ۴ پنجره و صفحه‌ها و کنترل‌های جدول نقشه UI. ViewModel جدا: صفر.
 
