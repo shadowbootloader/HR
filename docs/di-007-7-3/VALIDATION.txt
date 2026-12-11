@@ -1,0 +1,13 @@
+parent: 65ade06cee2b22d3b48887fb4ad311896a7c4d97
+branch: di-007-7-3/geoservice-consumer-design
+changed files:
+docs/di-007-7-3/CONSUMER-MATRIX.md
+docs/di-007-7-3/OWNERSHIP-ANALYSIS.md
+docs/di-007-7-3/INJECTION-OPTIONS.md
+docs/di-007-7-3/RECOMMENDATION.md
+docs/di-007-7-3/VALIDATION.txt
+production, test, XAML, and schema files: unchanged
+HR_TEST_SQL: unset
+build: not run
+SqlServerFixture: not run
+verdict: ARCHITECT DECISION REQUIRED
