@@ -1,0 +1,39 @@
+parent: 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+branch: di-007-7-1/profile-reader-factory-design
+local commit: 2c4be153950d9cfc1af806972e84cd0ce2a0ac82
+parent of local commit: 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+git show --stat:
+commit 2c4be153950d9cfc1af806972e84cd0ce2a0ac82
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 20:01:33 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 20:01:33 2026 +0000
+
+    docs(di-007.7.1): design the profile reader factory boundary
+    
+    A reader factory constructor has no caller while the roster helper stays
+    static and the dashboard keeps lending its one context.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ docs/di-007-7-1/CALL-SITE-MATRIX.md   | 46 +++++++++++++++++++++++++++++++++++
+ docs/di-007-7-1/OPTIONS-COMPARISON.md | 39 +++++++++++++++++++++++++++++
+ docs/di-007-7-1/OWNERSHIP-DESIGN.md   | 31 +++++++++++++++++++++++
+ docs/di-007-7-1/RECOMMENDATION.md     | 11 +++++++++
+ 4 files changed, 127 insertions(+)
+command: git diff 41f4dbe5244dd7d86e447da2e7238007f734ec9c HEAD --check
+exit code: 0
+output empty
+git status --short:
+(end status)
+branch tips:
+di-007-6/dashboardservice-factory 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+di-007-6-2/authsession-test-serialization add6d769238ff19bf2105d08d4b7cd0225b19bed
+di-007-6-1/authsession-test-concurrency-audit 0ee17d3519f7451d0cb417acb7664eed8657ef9a
+di-006-2/orgchart-factory-lifetime 19d34c005fe3c76df2b0d0dd775ecd356c87a449
+remote branches containing 41f4dbe:
+(end 41f4dbe)
+remote branches containing design commit:
+(end design)
+HR_TEST_SQL unset. Tests were not run.
+verdict: NO BENEFICIAL CHANGE
