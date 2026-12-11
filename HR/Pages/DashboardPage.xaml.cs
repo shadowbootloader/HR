@@ -34,7 +34,7 @@ namespace HR.Pages
             var generation = System.Threading.Interlocked.Increment(ref _loadGeneration);
             try
             {
-                using var dashboard = new DashboardService();
+                using var dashboard = new DashboardService(_dbContextFactory);
                 var snapshot = await dashboard.GetAsync();
                 if (generation != System.Threading.Volatile.Read(ref _loadGeneration)) return;
                 KpiActive.Text = snapshot.ActiveRoster.ToString();

@@ -21,6 +21,15 @@ namespace HR.Services.Data
             }
         }
 
+        public DashboardService(IDbContextFactory<PersonnelDbContext> factory)
+        {
+            if (factory == null)
+                throw new ArgumentNullException(nameof(factory));
+
+            _db = factory.CreateDbContext();
+            _ownsContext = true;
+        }
+
         public async Task<DashboardSnapshot> GetAsync(DateTime? today = null)
         {
             var day = (today ?? DateTime.Today).Date;
