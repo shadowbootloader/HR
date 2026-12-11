@@ -1,0 +1,29 @@
+parent: 381fdcb95fa9446a7d5fb351427812ae6c86e484
+audit branch: di-007-4-1/addemployeepage-context-audit
+local audit commit: 4792d06ab48454ff68da7b37123a64ae30dd93f2
+review-package parent: 19d34c005fe3c76df2b0d0dd775ecd356c87a449
+git status --short on the audit commit: empty
+command: git diff 381fdcb95fa9446a7d5fb351427812ae6c86e484 4792d06ab48454ff68da7b37123a64ae30dd93f2 --check
+exit code: 0
+output empty
+git diff --stat 381fdcb..HEAD on the audit commit:
+ .../ADDEMPLOYEEPAGE-CONTEXT-INVENTORY.md           | 18 ++++++++++++
+ docs/di-007-4-1/AUDIT-SUMMARY.md                   | 15 ++++++++++
+ .../di-007-4-1/EMPLOYEESERVICE-CONTEXT-BOUNDARY.md | 24 ++++++++++++++++
+ docs/di-007-4-1/FACTORY-INJECTION-OPTIONS.md       | 33 ++++++++++++++++++++++
+ .../di-007-4-1/LOOKUPRESOLVER-LIFETIME-ANALYSIS.md | 22 +++++++++++++++
+ 5 files changed, 112 insertions(+)
+build: succeeded, 0 warnings, 0 errors
+tests without HR_TEST_SQL: Failed 0, Passed 128, Skipped 16, Total 144
+WPF runtime: not executed
+SQL: not executed
+HR_TEST_SQL: unset
+git branch -r --contains ccf466f: empty
+git branch -r --contains 381fdcb: empty
+git branch -r --contains 4792d06: empty before this review-package push
+git ls-remote origin refs/heads/di-007-4-1/* and refs/heads/di-007-3-2/basicinfo-exemptionmap-factory and refs/heads/di-007-2/department-detail-chart-factory: empty before this push
+local tips at capture:
+di-007-3-2/basicinfo-exemptionmap-factory 381fdcb95fa9446a7d5fb351427812ae6c86e484
+di-007-2/department-detail-chart-factory ccf466f0206b2f5ca4d909a51921824d095de12a
+di-006-2/orgchart-factory-lifetime 19d34c005fe3c76df2b0d0dd775ecd356c87a449
+no code file changed on the audit commit
