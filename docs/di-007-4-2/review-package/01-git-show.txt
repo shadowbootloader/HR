@@ -1,0 +1,18 @@
+commit 783640252546d2e38bd62628eae07c1262758e49
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 19:08:08 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 19:08:08 2026 +0000
+
+    fix(employees): open lookup resolvers from the page factory
+    
+    Give each mapping its own context, and dispose that context if the
+    resolver is never created.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ HR/Pages/AddEmployeePage.xaml.cs         | 103 +++++++++++++++++++------------
+ docs/di-007-4-2/CHANGE-SUMMARY.md        |   8 +++
+ docs/di-007-4-2/IMPLEMENTATION-REPORT.md |  11 ++++
+ docs/di-007-4-2/TEST-REPORT.md           |   9 +++
+ 4 files changed, 93 insertions(+), 38 deletions(-)

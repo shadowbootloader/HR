@@ -1,0 +1,127 @@
+diff --git a/HR/Pages/AddEmployeePage.xaml.cs b/HR/Pages/AddEmployeePage.xaml.cs
+index f03672a..3b2629c 100644
+--- a/HR/Pages/AddEmployeePage.xaml.cs
++++ b/HR/Pages/AddEmployeePage.xaml.cs
+@@ -82,9 +82,23 @@ namespace HR.Pages
+                     return;
+                 }
+ 
+-                using var lookups = await LookupResolver.LoadAsync(new PersonnelDbContext());
+-                _profile = await EmployeeMapper.ToProfileAsync(entity, lookups);
+-                LoadProfileIntoForm();
++                var lookupDb = _dbContextFactory.CreateDbContext();
++                LookupResolver lookups;
++                try
++                {
++                    lookups = await LookupResolver.LoadAsync(lookupDb);
++                }
++                catch
++                {
++                    await lookupDb.DisposeAsync();
++                    throw;
++                }
++
++                using (lookups)
++                {
++                    _profile = await EmployeeMapper.ToProfileAsync(entity, lookups);
++                    LoadProfileIntoForm();
++                }
+             }
+             catch (Exception ex)
+             {
+@@ -199,47 +213,60 @@ namespace HR.Pages
+             _isSaving = true;
+             try
+             {
+-                using var lookups = await LookupResolver.LoadAsync(new PersonnelDbContext());
+-
+-                var entity = await EmployeeMapper.ToEntityAsync(_profile, lookups, _editingId);
+-
+-                // برای هر ذخیره یک DbContext تازه: اگر ذخیره شکست بخورد، گراف ناموفق
+-                // در Context ردیابی‌شده نمی‌ماند و تلاش بعدی کاربر خراب نمی‌شود.
+-                using var employeeService = new EmployeeService();
+-
+-                if (await employeeService.ExistsNationalCodeAsync(entity.NationalCode, _editingId))
++                var lookupDb = _dbContextFactory.CreateDbContext();
++                LookupResolver lookups;
++                try
+                 {
+-                    NotificationService.Warning("خطا", "کد ملی تکراری است.");
+-                    return;
++                    lookups = await LookupResolver.LoadAsync(lookupDb);
+                 }
+-
+-                if (entity.Supplement != null &&
+-                    await employeeService.ExistsPersonnelCodeAsync(entity.Supplement.PersonnelCode, _editingId))
++                catch
+                 {
+-                    NotificationService.Warning("خطا", "کد پرسنلی تکراری است.");
+-                    return;
++                    await lookupDb.DisposeAsync();
++                    throw;
+                 }
+ 
+-                if (_editingId.HasValue)
+-                {
+-                    await employeeService.UpdateAsync(entity);
+-                    if (GetOrCreate("Interview") is HR.Controls.AddEmployees.InterviewInfo interviews)
+-                        await interviews.PersistAsync(entity.EmployeeId);
+-                    NotificationService.Success(
+-                        "ویرایش موفق",
+-                        $"کارمند «{entity.FirstName} {entity.LastName}» با موفقیت به‌روز شد.");
+-                }
+-                else
++                using (lookups)
+                 {
+-                    await employeeService.CreateAsync(entity);
+-                    if (GetOrCreate("Interview") is HR.Controls.AddEmployees.InterviewInfo createdInterviews)
+-                        await createdInterviews.PersistAsync(entity.EmployeeId);
+-                    NotificationService.Success(
+-                        "ثبت موفق",
+-                        $"کارمند «{entity.FirstName} {entity.LastName}» با موفقیت ذخیره شد.");
+-
+-                    _profile = new EmployeeProfile();
+-                    LoadProfileIntoForm();
++                    var entity = await EmployeeMapper.ToEntityAsync(_profile, lookups, _editingId);
++
++                    // برای هر ذخیره یک DbContext تازه: اگر ذخیره شکست بخورد، گراف ناموفق
++                    // در Context ردیابی‌شده نمی‌ماند و تلاش بعدی کاربر خراب نمی‌شود.
++                    using var employeeService = new EmployeeService();
++
++                    if (await employeeService.ExistsNationalCodeAsync(entity.NationalCode, _editingId))
++                    {
++                        NotificationService.Warning("خطا", "کد ملی تکراری است.");
++                        return;
++                    }
++
++                    if (entity.Supplement != null &&
++                        await employeeService.ExistsPersonnelCodeAsync(entity.Supplement.PersonnelCode, _editingId))
++                    {
++                        NotificationService.Warning("خطا", "کد پرسنلی تکراری است.");
++                        return;
++                    }
++
++                    if (_editingId.HasValue)
++                    {
++                        await employeeService.UpdateAsync(entity);
++                        if (GetOrCreate("Interview") is HR.Controls.AddEmployees.InterviewInfo interviews)
++                            await interviews.PersistAsync(entity.EmployeeId);
++                        NotificationService.Success(
++                            "ویرایش موفق",
++                            $"کارمند «{entity.FirstName} {entity.LastName}» با موفقیت به‌روز شد.");
++                    }
++                    else
++                    {
++                        await employeeService.CreateAsync(entity);
++                        if (GetOrCreate("Interview") is HR.Controls.AddEmployees.InterviewInfo createdInterviews)
++                            await createdInterviews.PersistAsync(entity.EmployeeId);
++                        NotificationService.Success(
++                            "ثبت موفق",
++                            $"کارمند «{entity.FirstName} {entity.LastName}» با موفقیت ذخیره شد.");
++
++                        _profile = new EmployeeProfile();
++                        LoadProfileIntoForm();
++                    }
+                 }
+             }
+             catch (Exception ex)

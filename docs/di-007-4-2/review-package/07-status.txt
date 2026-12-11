@@ -1,0 +1,7 @@
+git status --short
+git rev-parse HEAD
+783640252546d2e38bd62628eae07c1262758e49
+git rev-parse HEAD^
+381fdcb95fa9446a7d5fb351427812ae6c86e484
+git branch --show-current
+di-007-4-2/addemployeepage-lookupresolver-factory
