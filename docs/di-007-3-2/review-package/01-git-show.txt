@@ -1,0 +1,20 @@
+commit 381fdcb95fa9446a7d5fb351427812ae6c86e484
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 18:35:27 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 18:35:27 2026 +0000
+
+    fix(employees): load exemption rows from the page factory
+    
+    Give BasicInfo the factory after the form is built, and keep the two
+    exemption queries on one short-lived context.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ HR/Controls/AddEmployees/BasicInfo.xaml.cs | 12 +++++++++++-
+ HR/Pages/AddEmployeePage.xaml              |  2 +-
+ HR/Pages/AddEmployeePage.xaml.cs           |  1 +
+ docs/di-007-3-2/CHANGE-SUMMARY.md          | 10 ++++++++++
+ docs/di-007-3-2/IMPLEMENTATION-REPORT.md   | 13 +++++++++++++
+ docs/di-007-3-2/TEST-REPORT.md             |  9 +++++++++
+ 6 files changed, 45 insertions(+), 2 deletions(-)

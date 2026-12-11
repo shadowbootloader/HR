@@ -1,0 +1,9 @@
+git status --short
+git rev-parse HEAD
+381fdcb95fa9446a7d5fb351427812ae6c86e484
+git rev-parse HEAD^
+ccf466f0206b2f5ca4d909a51921824d095de12a
+parent expected
+ccf466f0206b2f5ca4d909a51921824d095de12a
+git branch --show-current
+di-007-3-2/basicinfo-exemptionmap-factory

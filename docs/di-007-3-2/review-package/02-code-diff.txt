@@ -1,0 +1,57 @@
+diff --git a/HR/Controls/AddEmployees/BasicInfo.xaml.cs b/HR/Controls/AddEmployees/BasicInfo.xaml.cs
+index df7844f..f7f497a 100644
+--- a/HR/Controls/AddEmployees/BasicInfo.xaml.cs
++++ b/HR/Controls/AddEmployees/BasicInfo.xaml.cs
+@@ -20,6 +20,13 @@ namespace HR.Controls.AddEmployees
+         private string _militaryImage = string.Empty;
+         private List<HR.Data.Entities.ExemptionReason> _reasons = new();
+         private Dictionary<string, byte> _typeIdByTitle = new();
++        private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
++
++        internal IDbContextFactory<PersonnelDbContext>? DbContextFactory
++        {
++            get => _dbContextFactory;
++            set => _dbContextFactory = value;
++        }
+ 
+         public string SectionTitle => "اطلاعات شخصی";
+ 
+@@ -64,9 +71,12 @@ namespace HR.Controls.AddEmployees
+ 
+         private async System.Threading.Tasks.Task LoadExemptionMapAsync()
+         {
++            if (_dbContextFactory == null)
++                throw new InvalidOperationException("کارخانه زمینه پایگاه برای اطلاعات شخصی تنظیم نشده است.");
++
+             try
+             {
+-                await using var db = new PersonnelDbContext();
++                await using var db = _dbContextFactory.CreateDbContext();
+                 var types = await db.ExemptionTypes.AsNoTracking().ToListAsync();
+                 _reasons = await db.ExemptionReasons.AsNoTracking().OrderBy(r => r.ExemptionReasonId).ToListAsync();
+                 _typeIdByTitle = types.ToDictionary(t => t.Title, t => t.ExemptionTypeId);
+diff --git a/HR/Pages/AddEmployeePage.xaml b/HR/Pages/AddEmployeePage.xaml
+index 3636efa..b8cb271 100644
+--- a/HR/Pages/AddEmployeePage.xaml
++++ b/HR/Pages/AddEmployeePage.xaml
+@@ -26,7 +26,7 @@
+                 <StackPanel x:Name="DataContainerST" >
+ 
+                     <!-- ======= Personal Information header ====== -->
+-                    <addemployees:BasicInfo>
++                    <addemployees:BasicInfo x:Name="PersonalBasicInfo">
+                         
+                     </addemployees:BasicInfo>
+                     <addemployees:PhoneInfo>
+diff --git a/HR/Pages/AddEmployeePage.xaml.cs b/HR/Pages/AddEmployeePage.xaml.cs
+index 8295ae8..f03672a 100644
+--- a/HR/Pages/AddEmployeePage.xaml.cs
++++ b/HR/Pages/AddEmployeePage.xaml.cs
+@@ -40,6 +40,7 @@ namespace HR.Pages
+         {
+             _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+             InitializeComponent();
++            PersonalBasicInfo.DbContextFactory = _dbContextFactory;
+             Loaded += AddEmployeePage_Loaded;
+         }
+ 
