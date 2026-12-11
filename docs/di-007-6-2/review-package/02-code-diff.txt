@@ -1,0 +1,339 @@
+diff --git a/HR.Tests/AssignmentTests.cs b/HR.Tests/AssignmentTests.cs
+index f2ee935..edc0c74 100644
+--- a/HR.Tests/AssignmentTests.cs
++++ b/HR.Tests/AssignmentTests.cs
+@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class AssignmentTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/AuthFlowTests.cs b/HR.Tests/AuthFlowTests.cs
+index 5b10d7c..c7f478c 100644
+--- a/HR.Tests/AuthFlowTests.cs
++++ b/HR.Tests/AuthFlowTests.cs
+@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class AuthFlowTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/AuthServiceFactoryLifetimeTests.cs b/HR.Tests/AuthServiceFactoryLifetimeTests.cs
+index f2fc140..8c34695 100644
+--- a/HR.Tests/AuthServiceFactoryLifetimeTests.cs
++++ b/HR.Tests/AuthServiceFactoryLifetimeTests.cs
+@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
++[Collection("AuthSession")]
+ public class AuthServiceFactoryLifetimeTests
+ {
+     [Fact]
+diff --git a/HR.Tests/DashboardTests.cs b/HR.Tests/DashboardTests.cs
+index 49df2b1..320e69b 100644
+--- a/HR.Tests/DashboardTests.cs
++++ b/HR.Tests/DashboardTests.cs
+@@ -113,7 +113,7 @@ public class DashboardTests
+     }
+ }
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class DashboardFlowTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/DepartmentRulesTests.cs b/HR.Tests/DepartmentRulesTests.cs
+index 54cf3c6..35c15bb 100644
+--- a/HR.Tests/DepartmentRulesTests.cs
++++ b/HR.Tests/DepartmentRulesTests.cs
+@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class DepartmentRulesTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/DirectManagerTests.cs b/HR.Tests/DirectManagerTests.cs
+index 5b60475..0f1ec01 100644
+--- a/HR.Tests/DirectManagerTests.cs
++++ b/HR.Tests/DirectManagerTests.cs
+@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class DirectManagerTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/EmployeeDeleteTests.cs b/HR.Tests/EmployeeDeleteTests.cs
+index 77726ae..8faddce 100644
+--- a/HR.Tests/EmployeeDeleteTests.cs
++++ b/HR.Tests/EmployeeDeleteTests.cs
+@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class EmployeeDeleteTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/EmployeeDepartmentFlowTests.cs b/HR.Tests/EmployeeDepartmentFlowTests.cs
+index e99004b..c5999a0 100644
+--- a/HR.Tests/EmployeeDepartmentFlowTests.cs
++++ b/HR.Tests/EmployeeDepartmentFlowTests.cs
+@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class EmployeeDepartmentFlowTests
+ {
+     private readonly SqlServerFixture _sql;
+@@ -198,5 +198,5 @@ public class EmployeeDepartmentFlowTests
+     };
+ }
+ 
+-[CollectionDefinition("sqlserver")]
++[CollectionDefinition("AuthSession")]
+ public sealed class SqlServerCollection : ICollectionFixture<SqlServerFixture>;
+diff --git a/HR.Tests/EmployeeFileFlowTests.cs b/HR.Tests/EmployeeFileFlowTests.cs
+index fdc9355..0921712 100644
+--- a/HR.Tests/EmployeeFileFlowTests.cs
++++ b/HR.Tests/EmployeeFileFlowTests.cs
+@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class EmployeeFileFlowTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/EmployeeFormFieldTests.cs b/HR.Tests/EmployeeFormFieldTests.cs
+index 176f1a3..786b5f4 100644
+--- a/HR.Tests/EmployeeFormFieldTests.cs
++++ b/HR.Tests/EmployeeFormFieldTests.cs
+@@ -25,7 +25,7 @@ public class EmployeeFormFieldRules
+     }
+ }
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class EmployeeFormFieldFlowTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/InterviewTests.cs b/HR.Tests/InterviewTests.cs
+index 0192c30..b227263 100644
+--- a/HR.Tests/InterviewTests.cs
++++ b/HR.Tests/InterviewTests.cs
+@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class InterviewTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/LeaveServiceFactoryLifetimeTests.cs b/HR.Tests/LeaveServiceFactoryLifetimeTests.cs
+index 4251f1e..6f96062 100644
+--- a/HR.Tests/LeaveServiceFactoryLifetimeTests.cs
++++ b/HR.Tests/LeaveServiceFactoryLifetimeTests.cs
+@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
++[Collection("AuthSession")]
+ public class LeaveServiceFactoryLifetimeTests
+ {
+     private const string AccessDenied = "برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.";
+diff --git a/HR.Tests/LeaveTests.cs b/HR.Tests/LeaveTests.cs
+index d9b11e4..dd1a7a9 100644
+--- a/HR.Tests/LeaveTests.cs
++++ b/HR.Tests/LeaveTests.cs
+@@ -28,7 +28,7 @@ public class LeaveTests
+     }
+ }
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class LeaveFlowTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/LookupSeedTests.cs b/HR.Tests/LookupSeedTests.cs
+index bbd1e94..1ba37d5 100644
+--- a/HR.Tests/LookupSeedTests.cs
++++ b/HR.Tests/LookupSeedTests.cs
+@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class LookupSeedTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/HR.Tests/PhotoSelfAssessmentUpdateTests.cs b/HR.Tests/PhotoSelfAssessmentUpdateTests.cs
+index b0e0309..bd49ec5 100644
+--- a/HR.Tests/PhotoSelfAssessmentUpdateTests.cs
++++ b/HR.Tests/PhotoSelfAssessmentUpdateTests.cs
+@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Tests;
+ 
+-[Collection("sqlserver")]
++[Collection("AuthSession")]
+ public class PhotoSelfAssessmentUpdateTests
+ {
+     private readonly SqlServerFixture _sql;
+diff --git a/docs/di-007-6-2/COLLECTION-MEMBERSHIP.md b/docs/di-007-6-2/COLLECTION-MEMBERSHIP.md
+new file mode 100644
+index 0000000..dbf6f16
+--- /dev/null
++++ b/docs/di-007-6-2/COLLECTION-MEMBERSHIP.md
+@@ -0,0 +1,36 @@
++# عضویت collection با نام AuthSession
++
++تعریف: `HR.Tests/EmployeeDepartmentFlowTests.cs`، `[CollectionDefinition("AuthSession")]` روی `SqlServerCollection : ICollectionFixture<SqlServerFixture>`.
++
++## از collection قبلی، فقط نام عوض شد
++
++| کلاس | فایل |
++| --- | --- |
++| `AssignmentTests` | `HR.Tests/AssignmentTests.cs` |
++| `AuthFlowTests` | `HR.Tests/AuthFlowTests.cs` |
++| `DashboardFlowTests` | `HR.Tests/DashboardTests.cs` |
++| `DepartmentRulesTests` | `HR.Tests/DepartmentRulesTests.cs` |
++| `DirectManagerTests` | `HR.Tests/DirectManagerTests.cs` |
++| `EmployeeDeleteTests` | `HR.Tests/EmployeeDeleteTests.cs` |
++| `EmployeeDepartmentFlowTests` | `HR.Tests/EmployeeDepartmentFlowTests.cs` |
++| `EmployeeFileFlowTests` | `HR.Tests/EmployeeFileFlowTests.cs` |
++| `EmployeeFormFieldFlowTests` | `HR.Tests/EmployeeFormFieldTests.cs` |
++| `InterviewTests` | `HR.Tests/InterviewTests.cs` |
++| `LeaveFlowTests` | `HR.Tests/LeaveTests.cs` |
++| `LookupSeedTests` | `HR.Tests/LookupSeedTests.cs` |
++| `PhotoSelfAssessmentUpdateTests` | `HR.Tests/PhotoSelfAssessmentUpdateTests.cs` |
++
++`LookupSeedTests` جلسه را نمی‌نویسد. چون از قبل عضو `sqlserver` بود، با تغییر نام همان عضو می‌ماند.
++
++## تازه وارد همین collection
++
++| کلاس | فایل | چرا |
++| --- | --- | --- |
++| `AuthServiceFactoryLifetimeTests` | `HR.Tests/AuthServiceFactoryLifetimeTests.cs` | `SignIn` / `SignOut` |
++| `LeaveServiceFactoryLifetimeTests` | `HR.Tests/LeaveServiceFactoryLifetimeTests.cs` | `SignIn` / `SignOut` |
++
++سازنده این دو کلاس عوض نشد و `SqlServerFixture` را آرگومان نمی‌گیرند. xUnit به‌خاطر `ICollectionFixture` همان fixture مشترک collection را یک بار می‌سازد.
++
++## بیرون collection ماندند
++
++`DashboardTests`، `LeaveTests`، `EmployeeFormFieldRules`، `DashboardServiceFactoryLifetimeTests`، و بقیه کلاس‌هایی که `AuthSession.SignIn` یا `SignOut` ندارند.
+diff --git a/docs/di-007-6-2/REPORT.md b/docs/di-007-6-2/REPORT.md
+new file mode 100644
+index 0000000..c5772af
+--- /dev/null
++++ b/docs/di-007-6-2/REPORT.md
+@@ -0,0 +1,21 @@
++# TASK-DI-007.6.2
++
++والد: `41f4dbe5244dd7d86e447da2e7238007f734ec9c`. این شاخه push نمی‌شود. کد تولید عوض نشده است.
++
++## چه عوض شد
++
++نام collection از `sqlserver` به `AuthSession` عوض شد. تعریف همان است: `CollectionDefinition` به‌اضافه `ICollectionFixture<SqlServerFixture>` در `EmployeeDepartmentFlowTests.cs`. بدنه `SqlServerFixture` دست نخورده است.
++
++`AuthServiceFactoryLifetimeTests` و `LeaveServiceFactoryLifetimeTests` به همین collection اضافه شدند. کلاس‌هایی که از قبل در `sqlserver` بودند همان‌جا ماندند، از جمله `LookupSeedTests` که `SignIn` ندارد ولی عضو قبلی همین collection است. کلاس‌هایی که جلسه را عوض نمی‌کنند و بیرون collection بودند جابه‌جا نشدند. از جمله `DashboardTests`، `LeaveTests`، `EmployeeFormFieldRules`، و `DashboardServiceFactoryLifetimeTests`.
++
++## fixture قبل از اجرا
++
++`SqlServerFixture.InitializeAsync` خط ۱۴ متغیر `HR_TEST_SQL` را می‌خواند. اگر تهی باشد خط ۱۵–۱۹ `IsAvailable` را false می‌کند و `return` می‌زند. تا آن خط `SqlConnection` ساخته نمی‌شود و `DROP DATABASE` خط ۳۱–۳۵ اجرا نمی‌شود. عضو شدن دو کلاس factory این fixture را می‌سازد، ولی با متغیر تنظیم‌نشده همان بازگشت زودرس است. این متن قبل از حلقه آزمون خوانده شد. `HR_TEST_SQL` در هیچ اجرایی تنظیم نشد.
++
++## آزمون
++
++فهرست نام آزمون نسبت به والد یکی است: ۱۴۷ نام. چیزی حذف یا skip تازه نشده است.
++
++`dotnet build HR.slnx -p:EnableWindowsTargeting=true -warnaserror`: ۰ هشدار، ۰ خطا.
++
++مجموعه کامل، هر ۸ بار: Failed 0، Passed 131، Skipped 16، Total 147. همان شمار پایه قبلی.
+diff --git a/docs/di-007-6-2/TEST-RESULTS.md b/docs/di-007-6-2/TEST-RESULTS.md
+new file mode 100644
+index 0000000..5e07b51
+--- /dev/null
++++ b/docs/di-007-6-2/TEST-RESULTS.md
+@@ -0,0 +1,18 @@
++# نتیجه اجرا
++
++`HR_TEST_SQL` تنظیم نبود. دستورها با `dotnet test HR.slnx -p:EnableWindowsTargeting=true --nologo --no-build` بعد از ساخت `-warnaserror` بودند.
++
++| سطح | تعداد اجرا | شکست | نتیجه هر اجرا |
++| --- | --- | --- | --- |
++| فقط `SetActiveAsync_DisposesTheFactoryContext_WhenSelfDeactivationThrows` | ۸ | ۰ | Passed 1، Skipped 0، Total 1 |
++| فقط کلاس `AuthServiceFactoryLifetimeTests` | ۵ | ۰ | Passed 3، Skipped 0، Total 3 |
++| کلاس auth به‌اضافه `LeaveServiceFactoryLifetimeTests` | ۴۰ | ۰ | Passed 9، Skipped 0، Total 9 |
++| کل `HR.slnx` | ۸ | ۰ | Passed 131، Skipped 16، Total 147 |
++
++فیلتر تک‌آزمون: `FullyQualifiedName=HR.Tests.AuthServiceFactoryLifetimeTests.SetActiveAsync_DisposesTheFactoryContext_WhenSelfDeactivationThrows`.
++
++فیلتر کلاس: `FullyQualifiedName~HR.Tests.AuthServiceFactoryLifetimeTests`.
++
++فیلتر جفت: `FullyQualifiedName~HR.Tests.AuthServiceFactoryLifetimeTests|FullyQualifiedName~HR.Tests.LeaveServiceFactoryLifetimeTests`.
++
++فهرست `--list-tests` والد و این شاخه، بعد از محدود کردن به نام آزمون، ۱۴۷ خط و diff خالی بود. شمار skip همان ۱۶ آزمون SQL است. skip تازه‌ای اضافه نشد.
+diff --git a/docs/di-007-6-2/VALIDATION.txt b/docs/di-007-6-2/VALIDATION.txt
+new file mode 100644
+index 0000000..35f881c
+--- /dev/null
++++ b/docs/di-007-6-2/VALIDATION.txt
+@@ -0,0 +1,40 @@
++parent: 41f4dbe5244dd7d86e447da2e7238007f734ec9c
++branch: di-007-6-2/authsession-test-serialization
++HR_TEST_SQL: unset
++SqlServerFixture body: unchanged
++InitializeAsync lines 14-19 return before any SqlConnection when HR_TEST_SQL is unset
++DROP DATABASE remains only after that return, lines 31-35
++
++command: dotnet build HR.slnx -p:EnableWindowsTargeting=true -warnaserror
++result: Build succeeded. 0 Warning(s). 0 Error(s).
++
++command: dotnet test --list-tests name diff against parent
++before: 147
++after: 147
++diff: empty
++
++command: git diff --check
++exit code: 0
++output empty
++
++changed code files: HR.Tests only
++1 1 HR.Tests/AssignmentTests.cs
++1 1 HR.Tests/AuthFlowTests.cs
++1 0 HR.Tests/AuthServiceFactoryLifetimeTests.cs
++1 1 HR.Tests/DashboardTests.cs
++1 1 HR.Tests/DepartmentRulesTests.cs
++1 1 HR.Tests/DirectManagerTests.cs
++1 1 HR.Tests/EmployeeDeleteTests.cs
++2 2 HR.Tests/EmployeeDepartmentFlowTests.cs
++1 1 HR.Tests/EmployeeFileFlowTests.cs
++1 1 HR.Tests/EmployeeFormFieldTests.cs
++1 1 HR.Tests/InterviewTests.cs
++1 0 HR.Tests/LeaveServiceFactoryLifetimeTests.cs
++1 1 HR.Tests/LeaveTests.cs
++1 1 HR.Tests/LookupSeedTests.cs
++1 1 HR.Tests/PhotoSelfAssessmentUpdateTests.cs
++
++single 8/8 pass
++class 5/5 pass
++pair 40/40 pass
++full 8/8 pass, each 131 passed, 16 skipped, 0 failed, total 147

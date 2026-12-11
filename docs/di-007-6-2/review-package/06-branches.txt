@@ -1,0 +1,15 @@
+local di-007-6-2/authsession-test-serialization add6d769238ff19bf2105d08d4b7cd0225b19bed
+local di-007-6/dashboardservice-factory 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+local di-007-6-1/authsession-test-concurrency-audit 0ee17d3519f7451d0cb417acb7664eed8657ef9a
+local di-007-5/readonly-services-audit 6e9cb938a0720db960cfcc92c6511e6802ce76fa
+local di-007-4-2-1/lookupresolver-exception-preservation d3cc251712199ce06bb7fb643574623cdd0189e8
+local di-007-4-2/addemployeepage-lookupresolver-factory 783640252546d2e38bd62628eae07c1262758e49
+local di-007-3-2/basicinfo-exemptionmap-factory 381fdcb95fa9446a7d5fb351427812ae6c86e484
+local di-007-2/department-detail-chart-factory ccf466f0206b2f5ca4d909a51921824d095de12a
+local di-006-2/orgchart-factory-lifetime 19d34c005fe3c76df2b0d0dd775ecd356c87a449
+remote branches containing 41f4dbe:
+(end 41f4dbe)
+remote branches containing add6d769238ff19bf2105d08d4b7cd0225b19bed:
+(end code)
+ls-remote di-007-6-2:
+(end ls-remote)

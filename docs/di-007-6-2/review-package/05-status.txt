@@ -1,0 +1,7 @@
+git status --short
+git rev-parse HEAD
+add6d769238ff19bf2105d08d4b7cd0225b19bed
+git rev-parse HEAD^
+41f4dbe5244dd7d86e447da2e7238007f734ec9c
+git branch --show-current
+di-007-6-2/authsession-test-serialization

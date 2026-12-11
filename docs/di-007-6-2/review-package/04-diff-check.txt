@@ -1,0 +1,3 @@
+command: git diff 41f4dbe5244dd7d86e447da2e7238007f734ec9c add6d769238ff19bf2105d08d4b7cd0225b19bed --check
+exit code: 0
+output empty

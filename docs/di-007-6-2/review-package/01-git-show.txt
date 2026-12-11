@@ -1,0 +1,33 @@
+commit add6d769238ff19bf2105d08d4b7cd0225b19bed
+Author:     Cursor Agent <cursoragent@cursor.com>
+AuthorDate: Fri Dec 11 19:55:30 2026 +0000
+Commit:     Cursor Agent <cursoragent@cursor.com>
+CommitDate: Fri Dec 11 19:55:30 2026 +0000
+
+    test(auth): run session mutators in one xUnit collection
+    
+    Rename the shared SQL collection to AuthSession and put the auth and
+    leave factory tests in it so they cannot change the static session together.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ HR.Tests/AssignmentTests.cs                  |  2 +-
+ HR.Tests/AuthFlowTests.cs                    |  2 +-
+ HR.Tests/AuthServiceFactoryLifetimeTests.cs  |  1 +
+ HR.Tests/DashboardTests.cs                   |  2 +-
+ HR.Tests/DepartmentRulesTests.cs             |  2 +-
+ HR.Tests/DirectManagerTests.cs               |  2 +-
+ HR.Tests/EmployeeDeleteTests.cs              |  2 +-
+ HR.Tests/EmployeeDepartmentFlowTests.cs      |  4 +--
+ HR.Tests/EmployeeFileFlowTests.cs            |  2 +-
+ HR.Tests/EmployeeFormFieldTests.cs           |  2 +-
+ HR.Tests/InterviewTests.cs                   |  2 +-
+ HR.Tests/LeaveServiceFactoryLifetimeTests.cs |  1 +
+ HR.Tests/LeaveTests.cs                       |  2 +-
+ HR.Tests/LookupSeedTests.cs                  |  2 +-
+ HR.Tests/PhotoSelfAssessmentUpdateTests.cs   |  2 +-
+ docs/di-007-6-2/COLLECTION-MEMBERSHIP.md     | 36 +++++++++++++++++++++++++
+ docs/di-007-6-2/REPORT.md                    | 21 +++++++++++++++
+ docs/di-007-6-2/TEST-RESULTS.md              | 18 +++++++++++++
+ docs/di-007-6-2/VALIDATION.txt               | 40 ++++++++++++++++++++++++++++
+ 19 files changed, 131 insertions(+), 14 deletions(-)
