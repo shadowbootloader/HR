@@ -1,0 +1,276 @@
+# FULL-CODE-DIFF.patch
+# Command: git diff 65ade06cee2b22d3b48887fb4ad311896a7c4d97..5794c0da9198a16f200088dccea559831ede4ac9 -- the seven code files listed below.
+# docs/di-007-7-4 is EXCLUDED from this patch. Those four files are in the full range
+# (CODE-DIFF.md, REPORT.md, TEST-RESULTS.md, VALIDATION.txt) but this review was
+# asked for the seven implementation files only. The complete range --stat is in SCOPE-VERIFICATION.md.
+# The diff below is the unmodified git output. No hunk was shortened.
+#
+diff --git a/HR/Controls/AddEmployees/Citizenship.xaml.cs b/HR/Controls/AddEmployees/Citizenship.xaml.cs
+index fd91a3a321a9873d326c0efd3a629d50b3f0a68c..93b5786750479a1100329ac3f596005a33b44ab8 100644
+--- a/HR/Controls/AddEmployees/Citizenship.xaml.cs
++++ b/HR/Controls/AddEmployees/Citizenship.xaml.cs
+@@ -1,20 +1,24 @@
+ ﻿using System.Linq;
+ using System.Windows;
+ using System.Windows.Controls;
++using HR.Data;
+ using HR.Models;
+ using HR.Services;
+ using HR.Services.Data;
++using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Controls.AddEmployees
+ {
+     public partial class Citizenship : UserControl, IEmployeeSection
+     {
+         private readonly SectionList<CitizenshipRecord> _list = new();
++        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+ 
+         public string SectionTitle => "تابعیت";
+ 
+-        public Citizenship()
++        public Citizenship(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+         {
++            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+             InitializeComponent();
+             _list.Attach(PersonalCitizenshipList);
+ 
+@@ -27,7 +31,7 @@ namespace HR.Controls.AddEmployees
+ 
+             try
+             {
+-                using var geo = new GeoService();
++                using var geo = new GeoService(_dbContextFactory);
+                 var countries = await geo.GetCountriesAsync();
+                 if (countries.Count == 0) return;
+ 
+diff --git a/HR/Controls/AddEmployees/EducationInfo.xaml.cs b/HR/Controls/AddEmployees/EducationInfo.xaml.cs
+index 7c891836431034b16b875bfec8c6718a62e976c4..9568ebd07a30cdfcbf962ccdf0fd608f071dd95e 100644
+--- a/HR/Controls/AddEmployees/EducationInfo.xaml.cs
++++ b/HR/Controls/AddEmployees/EducationInfo.xaml.cs
+@@ -4,10 +4,12 @@ using System.Collections.ObjectModel;
+ using System.Linq;
+ using System.Windows;
+ using System.Windows.Controls;
++using HR.Data;
+ using HR.Data.Entities;
+ using HR.Models;
+ using HR.Services;
+ using HR.Services.Data;
++using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Controls.AddEmployees
+ {
+@@ -16,6 +18,13 @@ namespace HR.Controls.AddEmployees
+         private readonly ObservableCollection<EducationRecord> _items = new();
+         private readonly List<Geo> _provinces = new();
+         private string _certificateImage = string.Empty;
++        private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
++
++        internal IDbContextFactory<PersonnelDbContext>? DbContextFactory
++        {
++            get => _dbContextFactory;
++            set => _dbContextFactory = value;
++        }
+ 
+         public string SectionTitle => "مشخصات تحصیلی";
+ 
+@@ -56,9 +65,12 @@ namespace HR.Controls.AddEmployees
+ 
+         private async System.Threading.Tasks.Task FillProvincesAsync()
+         {
++            if (_dbContextFactory == null)
++                throw new InvalidOperationException("کارخانه زمینه پایگاه برای مشخصات تحصیلی تنظیم نشده است.");
++
+             try
+             {
+-                using var geo = new GeoService();
++                using var geo = new GeoService(_dbContextFactory);
+                 var provinces = await geo.GetProvincesAsync();
+                 if (provinces.Count == 0) return;
+ 
+@@ -76,6 +88,9 @@ namespace HR.Controls.AddEmployees
+ 
+         private async System.Threading.Tasks.Task FillCitiesAsync()
+         {
++            if (_dbContextFactory == null)
++                throw new InvalidOperationException("کارخانه زمینه پایگاه برای مشخصات تحصیلی تنظیم نشده است.");
++
+             var province = _provinces.FirstOrDefault(p =>
+                 p.Name == EducationStateNameTB.SelectedItem as string);
+ 
+@@ -88,7 +103,7 @@ namespace HR.Controls.AddEmployees
+ 
+             try
+             {
+-                using var geo = new GeoService();
++                using var geo = new GeoService(_dbContextFactory);
+                 var cities = await geo.GetCitiesAsync(province.GeoId);
+ 
+                 var names = cities.Select(c => c.Name).ToList();
+diff --git a/HR/Controls/AddEmployees/ForeignCooperation.xaml.cs b/HR/Controls/AddEmployees/ForeignCooperation.xaml.cs
+index c3dab1c0678b63a6e1d07a04984509bead4c3eb4..f5b2f89ca85f529818922d558785ac8b0060f469 100644
+--- a/HR/Controls/AddEmployees/ForeignCooperation.xaml.cs
++++ b/HR/Controls/AddEmployees/ForeignCooperation.xaml.cs
+@@ -1,20 +1,24 @@
+ ﻿using System.Linq;
+ using System.Windows;
+ using System.Windows.Controls;
++using HR.Data;
+ using HR.Models;
+ using HR.Services;
+ using HR.Services.Data;
++using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Controls.AddEmployees
+ {
+     public partial class ForeignCooperation : UserControl, IEmployeeSection
+     {
+         private readonly SectionList<ForeignCooperationRecord> _list = new();
++        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+ 
+         public string SectionTitle => "همکاری خارجی";
+ 
+-        public ForeignCooperation()
++        public ForeignCooperation(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+         {
++            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+             InitializeComponent();
+             _list.Attach(PersonalForeignCooperationList);
+ 
+@@ -27,7 +31,7 @@ namespace HR.Controls.AddEmployees
+ 
+             try
+             {
+-                using var geo = new GeoService();
++                using var geo = new GeoService(_dbContextFactory);
+                 var countries = await geo.GetCountriesAsync();
+ 
+                 if (countries.Count > 0)
+diff --git a/HR/Controls/AddEmployees/ForeignRelatives.xaml.cs b/HR/Controls/AddEmployees/ForeignRelatives.xaml.cs
+index dc3df3e65f860b923074439075d16664599c7835..cda3e13dbf91fcc25619f6116dad6dcfe9f328b0 100644
+--- a/HR/Controls/AddEmployees/ForeignRelatives.xaml.cs
++++ b/HR/Controls/AddEmployees/ForeignRelatives.xaml.cs
+@@ -1,20 +1,24 @@
+ ﻿using System.Linq;
+ using System.Windows;
+ using System.Windows.Controls;
++using HR.Data;
+ using HR.Models;
+ using HR.Services;
+ using HR.Services.Data;
++using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Controls.AddEmployees
+ {
+     public partial class ForeignRelatives : UserControl, IEmployeeSection
+     {
+         private readonly SectionList<ForeignRelativeRecord> _list = new();
++        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+ 
+         public string SectionTitle => "بستگان خارجی";
+ 
+-        public ForeignRelatives()
++        public ForeignRelatives(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+         {
++            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+             InitializeComponent();
+             _list.Attach(PersonalForeignFamilyList);
+ 
+@@ -27,7 +31,7 @@ namespace HR.Controls.AddEmployees
+ 
+             try
+             {
+-                using var geo = new GeoService();
++                using var geo = new GeoService(_dbContextFactory);
+                 var countries = await geo.GetCountriesAsync();
+                 if (countries.Count == 0) return;
+ 
+diff --git a/HR/Controls/AddEmployees/TripAbroad.xaml.cs b/HR/Controls/AddEmployees/TripAbroad.xaml.cs
+index aafeefa3cef2a8ae2b4210dded32a4797ae1bfee..f835d355b5237ee1c9629178ff8ae6a2c1e97926 100644
+--- a/HR/Controls/AddEmployees/TripAbroad.xaml.cs
++++ b/HR/Controls/AddEmployees/TripAbroad.xaml.cs
+@@ -2,20 +2,24 @@ using System;
+ using System.Linq;
+ using System.Windows;
+ using System.Windows.Controls;
++using HR.Data;
+ using HR.Models;
+ using HR.Services;
+ using HR.Services.Data;
++using Microsoft.EntityFrameworkCore;
+ 
+ namespace HR.Controls.AddEmployees
+ {
+     public partial class TripAbroad : UserControl, IEmployeeSection
+     {
+         private readonly SectionList<TripAbroadRecord> _list = new();
++        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+ 
+         public string SectionTitle => "سفرهای خارجی";
+ 
+-        public TripAbroad()
++        public TripAbroad(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+         {
++            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+             InitializeComponent();
+             _list.Attach(PersonalForenTravelList);
+             Loaded += TripAbroad_Loaded;
+@@ -27,7 +31,7 @@ namespace HR.Controls.AddEmployees
+ 
+             try
+             {
+-                using var geo = new GeoService();
++                using var geo = new GeoService(_dbContextFactory);
+                 var countries = await geo.GetCountriesAsync();
+                 var names = countries.Select(c => c.Name).ToList();
+                 if (names.Count == 0) names.Add("—");
+diff --git a/HR/Pages/AddEmployeePage.xaml b/HR/Pages/AddEmployeePage.xaml
+index b8cb27166d76c7993fd94c9a20a303195e3d2b63..5df22af214616a72506e31e50bd0f4ee1bb1e58c 100644
+--- a/HR/Pages/AddEmployeePage.xaml
++++ b/HR/Pages/AddEmployeePage.xaml
+@@ -32,7 +32,7 @@
+                     <addemployees:PhoneInfo>
+                         
+                     </addemployees:PhoneInfo>
+-                    <addemployees:EducationInfo>
++                    <addemployees:EducationInfo x:Name="PersonalEducationInfo">
+                         
+                     </addemployees:EducationInfo>
+                     <addemployees:TrainingCourse>
+diff --git a/HR/Pages/AddEmployeePage.xaml.cs b/HR/Pages/AddEmployeePage.xaml.cs
+index 21fbb7a430542cc57de2e4c2c70be4c76993183b..43fcee885be3ded834c84c2884b2e59187f3b16e 100644
+--- a/HR/Pages/AddEmployeePage.xaml.cs
++++ b/HR/Pages/AddEmployeePage.xaml.cs
+@@ -40,6 +40,7 @@ namespace HR.Pages
+         {
+             _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+             InitializeComponent();
++            PersonalEducationInfo.DbContextFactory = _dbContextFactory;
+             PersonalBasicInfo.DbContextFactory = _dbContextFactory;
+             Loaded += AddEmployeePage_Loaded;
+         }
+@@ -144,11 +145,11 @@ namespace HR.Pages
+             {
+                 "Abilities" => new Abilities(),
+                 "Bank" => new BankAccounts(),
+-                "Citizenship" => new HR.Controls.AddEmployees.Citizenship(),
++                "Citizenship" => new HR.Controls.AddEmployees.Citizenship(_dbContextFactory),
+                 "Criminal" => new Criminal(),
+                 "Family" => new Family(),
+-                "ForeignCooperation" => new HR.Controls.AddEmployees.ForeignCooperation(),
+-                "ForeignRelatives" => new ForeignRelatives(),
++                "ForeignCooperation" => new HR.Controls.AddEmployees.ForeignCooperation(_dbContextFactory),
++                "ForeignRelatives" => new ForeignRelatives(_dbContextFactory),
+                 "Lang" => new Languages(),
+                 "Skills" => new Skills(),
+                 "Organ" => new OrganCollaboration(),
+@@ -159,7 +160,7 @@ namespace HR.Pages
+                 "Sacrifice" => new Sacrifice(),
+                 "Supplementary" => new Supplementary(),
+                 "Interview" => new InterviewInfo(),
+-                "TripAbroad" => new TripAbroad(),
++                "TripAbroad" => new TripAbroad(_dbContextFactory),
+                 _ => throw new ArgumentOutOfRangeException(nameof(key), key, "بخش ناشناخته")
+             };
+ 
