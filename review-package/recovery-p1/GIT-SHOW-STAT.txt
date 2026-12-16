@@ -1,0 +1,22 @@
+commit c52f762d92001acab8b5b13c70ef4dc79c32ef9a
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Wed Dec 16 22:26:49 2026 +0000
+
+    feat(recovery): add the phase 1 journal schema
+    
+    Add the five journal tables, with the feature flag off and schema
+    version 1, and a migration that drops only those tables.
+    
+    Co-authored-by: shadowbootloader <shadowbootloader@users.noreply.github.com>
+
+ HR.Core/Data/Entities/DocumentRecovery.cs          |   85 +
+ .../20261216222427_JournalSchema.Designer.cs       | 3670 ++++++++++++++++++++
+ .../Migrations/20261216222427_JournalSchema.cs     |  215 ++
+ .../Migrations/PersonnelDbContextModelSnapshot.cs  | 3667 +++++++++++++++++++
+ HR.Core/Data/PersonnelDbContext.cs                 |  134 +
+ .../Data/PersonnelDesignTimeDbContextFactory.cs    |   21 +
+ HR.Core/HR.Core.csproj                             |    4 +
+ HR.Tests/RecoveryJournalModelTests.cs              |  126 +
+ HR.Tests/RecoveryJournalSqlMigrationTests.cs       |  132 +
+ HR.Tests/RecoverySqlGuard.cs                       |   26 +
+ 10 files changed, 8080 insertions(+)
