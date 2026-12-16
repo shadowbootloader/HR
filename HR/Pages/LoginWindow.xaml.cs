@@ -1,9 +1,7 @@
 using System.Windows;
 using HR.Data;
 using HR.Services.Auth;
-using App = HR.App;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace HR.Pages
 {
@@ -12,19 +10,13 @@ namespace HR.Pages
         private readonly AuthService _auth;
         private bool _bootstrap;
 
-        public LoginWindow()
+        public LoginWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
-            _auth = new AuthService(RequireFactory());
+            ArgumentNullException.ThrowIfNull(dbContextFactory);
+            _auth = new AuthService(dbContextFactory);
             InitializeComponent();
             Loaded += async (_, _) => await PrepareAsync();
             Closed += (_, _) => _auth.Dispose();
-        }
-
-        private static IDbContextFactory<PersonnelDbContext> RequireFactory()
-        {
-            if (Application.Current is not App app || app.Services is null)
-                throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
-            return app.Services.GetRequiredService<IDbContextFactory<PersonnelDbContext>>();
         }
 
         private async System.Threading.Tasks.Task PrepareAsync()

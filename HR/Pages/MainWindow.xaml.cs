@@ -24,7 +24,7 @@ namespace HR.Pages
 
         public MainWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
-            _dbContextFactory = dbContextFactory;
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             var current = AuthSession.Current;
             CurrentUserName.Text = current?.DisplayName ?? current?.Username ?? "";

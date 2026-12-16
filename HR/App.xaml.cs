@@ -17,6 +17,7 @@ namespace HR
     public partial class App : Application
     {
         private IDisposable? _services;
+        private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
 
         public IServiceProvider? Services { get; private set; }
         /// <summary>فونت پیش‌فرض همه‌ی متن‌ها: B Nazanin از منابع برنامه.</summary>
@@ -31,7 +32,9 @@ namespace HR
         {
             ApplyDefaultFont();
             var provider = AppComposition.Build();
-            LookupCache.UseFactory(provider.GetRequiredService<IDbContextFactory<PersonnelDbContext>>());
+            // تنها نقطهٔ حل factory؛ همین نمونه به LookupCache، LoginWindow و MainWindow داده می‌شود.
+            _dbContextFactory = ResolveDbContextFactory(provider);
+            LookupCache.UseFactory(_dbContextFactory);
             _services = provider;
             Services = provider;
             base.OnStartup(e);
@@ -46,13 +49,19 @@ namespace HR
         {
             _services?.Dispose();
             _services = null;
+            _dbContextFactory = null;
             Services = null;
             base.OnExit(e);
         }
 
+        private static IDbContextFactory<PersonnelDbContext> ResolveDbContextFactory(IServiceProvider provider)
+            => provider.GetRequiredService<IDbContextFactory<PersonnelDbContext>>();
+
         private void ShowLogin()
         {
-            var login = new LoginWindow();
+            var factory = _dbContextFactory
+                ?? throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
+            var login = new LoginWindow(factory);
             var accepted = login.ShowDialog() == true;
             if (!accepted)
             {
@@ -60,8 +69,6 @@ namespace HR
                 return;
             }
 
-            var factory = Services?.GetRequiredService<IDbContextFactory<PersonnelDbContext>>()
-                ?? throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
             var main = new MainWindow(factory);
             MainWindow = main;
             main.Closed += (_, _) =>
