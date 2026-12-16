@@ -1,0 +1,55 @@
+# Recovery crash-window review
+
+Rechecked against `b1f83b36cd8ac456728066505955cfd3c11d612d`. Option C is unchanged. No window was executed. The recovery action is what the processor does from the committed journal.
+
+Risk is **RESOLVED** when the corrected design names one database state, one file state, and one recovery action that keeps the previous file until the new reference is committed. Risk is **REMAINING** when a process outside this design, or a crash inside a single filesystem call, can still overlap a later claimant.
+
+## State transitions
+
+Legal item transitions are in `DOCUMENT-OPERATION-STATE-MACHINE.md`. Each one is an `UPDATE` that matches `LeaseVersion`. Losing the lease updates zero rows. That closes the window where an expired processor commits a later state. **RESOLVED.**
+
+## Windows
+
+| Id | Where it stops | Database | Files | Recovery | Risk |
+| --- | --- | --- | --- | --- | --- |
+| W1 | `CopyInto` throws (`FileStorageService.cs:208–223`) | No group | Source unchanged. Staged file absent if the copy did not finish | The user retries the pick. Nothing is deleted | RESOLVED |
+| W2 | Staged file exists, primary transaction not committed | No group. Employee, department, and self-assessment uncommitted | Staged file present. Previous file untouched | Report the staged file. Do not delete it | RESOLVED |
+| W3 | Primary commit of a promote item (`EmployeeService.cs:246` or the department and interview equivalents) | `AwaitingPromotion`. `FinalRelativePath` stored. Active reference is the previous file, or absent | Staged file present. Destination absent | Copy to the stored path. Do not allocate another name | RESOLVED |
+| W4 | Crash inside the copy, destination missing | Still `AwaitingPromotion` | Staged file present | Repeat the copy to the same `FinalRelativePath` | RESOLVED |
+| W5 | Crash inside the copy, destination present, hash matches | Still `AwaitingPromotion` | Destination matches `ContentHash`. Staged file may also remain | Mark `Promoted`. Do not copy again. Delete the staged file only after it is unreferenced | RESOLVED |
+| W6 | Crash inside the copy, destination present, hash differs | Still `AwaitingPromotion`, then `NeedsManualAttention` after the rules fire | Partial or foreign bytes at the stored path. Previous file untouched | Do not choose a new destination. Do not delete the previous file. Alert | RESOLVED for the destination. REMAINING for the overlap below |
+| W7 | Copy finished, `Promoted` update not committed | Still `AwaitingPromotion` | Destination hash matches | Next claim marks `Promoted` | RESOLVED |
+| W8 | `Promoted`, step 5 not committed. Includes `RequireTypeIdAsync` throwing at `DocumentLinkService.cs:200–202` | `Promoted` | Final file present. Active column still the old path, or null, or the new `PersonFile` absent | Retry step 5. Do not point the column at a missing file | RESOLVED |
+| W9 | Step 5 committed, old delete not started | `ReferenceSwitched`. Previous path stored on the item | Both files exist | Delete the old path only after the unreferenced check and a passing lease check | RESOLVED |
+| W10 | Crash inside `TryDelete` (`FileStorageService.cs:147`) | `DeletionCommitted` or `ReferenceSwitched` | Some paths already absent | Retry. An absent file completes. A path still named by a committed row is not deleted | RESOLVED |
+| W11 | File delete finished, `Completed` update not committed | Previous state | Target file already absent | Next claim marks `Completed` when the absence check passes | RESOLVED |
+| W12 | New employee, no previous file, stop after W3 | Employee and self-assessment committed. No new `PersonFile`. Certificate id still null (`ChildEntities.cs:20`) | Staged file present | Readers in the architecture document show no new file. Recovery continues at the stored path, then step 5 inserts the row | RESOLVED |
+| W13 | New department, no previous logo, stop after the primary commit (`DepartmentService.cs:130`) | Department exists. `LogoPath` null (`Department.cs:16`) | Staged logo present | `DepartmentDetailPage.xaml.cs:74` and `:195` show no logo. Recovery sets `LogoPath` only in step 5 | RESOLVED |
+| W14 | New interview, stop after `ReplaceAsync` would have committed | Interview row exists. `TranscriptPath` and `AudioPath` null (`InterviewRecord.cs:12–13`) | Staged file present | `EmployeOverview.xaml.cs:117–120` shows no media. Step 5 writes the path | RESOLVED |
+| W15 | Employee hard delete, throw before `EmployeeService.cs:589` | No group. Employee and interview rows remain | Files remain. `RemoveRows` has not deleted them | User retries. No file was removed | RESOLVED |
+| W16 | Employee hard delete committed, stop before `TryDelete` | Employee row gone. Interview rows gone by the cascade at `PersonnelDbContext.cs:748`. Items hold every copied path. Owner is the employee | Files remain | Processor deletes only those journal paths, after the lease check | RESOLVED |
+| W17 | Department delete, throw before `DepartmentService.cs:294` | Department and logo reference remain | Logo remains | No file delete | RESOLVED |
+| W18 | Department delete committed, stop before `TryDelete` | Department row gone. Item holds `LogoPath` and any `Document` path | Logo file remains | Processor deletes it. No owner foreign key can remove the item | RESOLVED |
+| W19 | Several files in one group, stop between items | Earlier items `Completed`. Later item `AwaitingPromotion` with its own `FinalRelativePath`. Group `Open` | Finished files are the active references. The later file's previous reference remains | Continue at the later item. Do not redo a `Completed` item | RESOLVED |
+| W20 | Second save of the same employee or department while a group is open | Second transaction rolls back on the filtered unique index, including its business change | First group's files unchanged. Second staged file remains | User sees the save fail and can retry after the open group finishes. The extra staged file is reported, not deleted | RESOLVED |
+| W21 | Same click retried | Same `IdempotencyKey` returns the same group and the same `FinalRelativePath` | No second destination | Processor continues the existing items | RESOLVED |
+| W22 | Interview save while employee hard delete is open, or the reverse | The later primary insert rolls back. Lock identity is `(Employee, employeeId)` for both | The open operation's files are unchanged | The user retries the rejected operation | RESOLVED |
+| W23 | Same hash, same owner (`DocumentLinkService.cs:122–127`) | One live `Document` for the existing path. The new slot points at that path. Delete item for the staged path | Existing file stays. Staged duplicate removed only after it is unreferenced | No second live `Document`. The two `PersonFile` rows stay distinct | RESOLVED |
+| W24 | Second live `Document` for one relative path | Filtered unique index rejects the insert. Step 5 rolls back. Item stays `Promoted` | Final file from the first row stays | Retry finds the existing live row and continues | RESOLVED |
+| W25 | Startup report | No journal update from the report | Unreferenced `_staging/` and owner files stay. Missing referenced files stay missing | List them, and list unresolved alerts. Do not call `DeleteUnreferenced` (`FileStorageService.cs:161`) | RESOLVED |
+| W26 | Eight failed attempts | `NeedsManualAttention`. Alert and audit inserted. `Open` stays true | Previous file not deleted | Only `RetryPromotion`, `ConfirmPromoted`, or `RetryPhysicalDelete` | RESOLVED |
+| W27 | Flag turned off while a group is open | New file save rolls back. Processor keeps the open group | Files stay at the last committed reference | Legacy `TryDelete` does not run | RESOLVED |
+| W28 | Journal-aware build, `SchemaVersion` newer than the build | File saves refused. This build does not process those rows | No legacy delete | Forward fix is a build that supports the version | RESOLVED |
+| W29 | Two processes, lease still valid | One claim wins. `LeaseVersion` incremented once | Loser does not copy or delete | Loser waits or takes a different group | RESOLVED |
+| W30 | Lease expires during `File.Move` or `File.Copy` to the stored path | The expired process's later `UPDATE` matches zero rows. The new claimant has the next `LeaseVersion` | Destination may be partial | New claimant does not allocate a new path. A matching hash becomes `Promoted`. A mismatch becomes `NeedsManualAttention` | REMAINING |
+| W31 | A binary from before the journal is started while a group is open | That binary does not read `DocumentStorageControl` | It can still promote and delete the way `DocumentLinkService` does today | No startup check inside that binary. Do not deploy it. The forward fix is a journal-aware build | REMAINING |
+
+## Notes on the remaining risks
+
+**W30.** Renewal every 30 seconds, a two-minute lease, and a renewal immediately before the filesystem call shrink this window. They do not remove it. A process that freezes inside the copy cannot renew. The new claimant is fenced against the frozen process's SQL updates. Both can still touch the same preallocated destination until the frozen copy returns. The design then stops at `NeedsManualAttention` instead of picking another path or deleting the previous file.
+
+**W31.** `DocumentStorageControl` is enforced by journal-aware builds. A build that predates the table cannot be taught to read it by a document. Reversing the migration while `Open = 1` is forbidden for journal-aware builds. The safe path is to deploy a build that supports the stored `SchemaVersion` and let it drain the groups. Hand-deleting files is not part of that path.
+
+## Startup reconciliation
+
+The report is read-only on every window above. It does not delete an unreferenced file, a staged file, or a file whose journal item is open. It does not mark an item `Completed`. **RESOLVED.**
