@@ -33,8 +33,21 @@ namespace HR.Pages
             _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             _department = department;
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
             Loaded += async (_, _) => await BindDepartmentAsync();
         }
+
+        // EmployeeRowControl.NavigationRequested رویداد static است؛ اشتراک باید به طول عمر نمایش صفحه گره بخورد.
+        // -= پیش از += اشتراک را idempotent می‌کند و به داده‌های پرسنل وابسته نیست.
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            EmployeeRowControl.NavigationRequested -= OnStaffNavigate;
+            EmployeeRowControl.NavigationRequested += OnStaffNavigate;
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+            => EmployeeRowControl.NavigationRequested -= OnStaffNavigate;
 
         private async System.Threading.Tasks.Task BindDepartmentAsync()
         {
@@ -292,8 +305,6 @@ namespace HR.Pages
                 _staff.Add(EmployeeListPage.MapToModel(employee));
             await EmployeeListPage.ApplyRosterMetricsAsync(_staff);
             _staffLoaded = true;
-            EmployeeRowControl.NavigationRequested -= OnStaffNavigate;
-            EmployeeRowControl.NavigationRequested += OnStaffNavigate;
             RenderStaff();
         }
 
