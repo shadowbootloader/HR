@@ -1,0 +1,88 @@
+diff --git a/HR/Pages/DepartmentDetailPage.xaml.cs b/HR/Pages/DepartmentDetailPage.xaml.cs
+index e385c1f..aa2c469 100644
+--- a/HR/Pages/DepartmentDetailPage.xaml.cs
++++ b/HR/Pages/DepartmentDetailPage.xaml.cs
+@@ -28,6 +28,9 @@ namespace HR.Pages
+         private bool _staffLoaded;
+         private bool _staffReloading;
+         private bool _staffReloadPending;
++        private bool _departmentBinding;
++        private bool _departmentBindPending;
++        private bool _departmentBindResetTab;
+         private bool _chartLoaded;
+ 
+         public DepartmentDetailPage(IDbContextFactory<PersonnelDbContext> dbContextFactory, DepartmentModel? department = null)
+@@ -61,7 +64,23 @@ namespace HR.Pages
+         private async void OnStaffListRefreshRequested()
+         {
+             if (!_staffLoaded && !_staffReloading) return;
++
++            // KPIهای سربرگ و لیست پرسنل داده و کنترل‌های جدا دارند؛ هرکدام صف تک‌پرواز خودش را دارد.
++            var kpis = RefreshDepartmentKpisAsync();
+             await ReloadStaffAsync();
++            await kpis;
++        }
++
++        private async System.Threading.Tasks.Task RefreshDepartmentKpisAsync()
++        {
++            try
++            {
++                await BindDepartmentAsync(preserveTab: true);
++            }
++            catch (Exception ex)
++            {
++                NotificationService.Warning("تازه‌سازی دپارتمان", ex.Message);
++            }
+         }
+ 
+         /// <summary>
+@@ -105,7 +124,39 @@ namespace HR.Pages
+             }
+         }
+ 
+-        private async System.Threading.Tasks.Task BindDepartmentAsync()
++        /// <summary>
++        /// اتصال سربرگ/KPIها به داده. حداکثر یک اجرای فعال و یک اجرای در صف؛ درخواست‌های هم‌زمان ادغام می‌شوند.
++        /// preserveTab=true (تازه‌سازی) زبانهٔ فعلی را به «خلاصه» برنمی‌گرداند؛ فراخوانی هنگام Loaded مثل قبل برمی‌گرداند.
++        /// </summary>
++        private async System.Threading.Tasks.Task BindDepartmentAsync(bool preserveTab = false)
++        {
++            if (_departmentBinding)
++            {
++                _departmentBindPending = true;
++                if (!preserveTab) _departmentBindResetTab = true;
++                return;
++            }
++
++            _departmentBinding = true;
++            try
++            {
++                var resetTab = !preserveTab;
++                do
++                {
++                    _departmentBindPending = false;
++                    _departmentBindResetTab = false;
++                    await BindDepartmentCoreAsync(resetTab);
++                    resetTab = _departmentBindResetTab;
++                }
++                while (_departmentBindPending);
++            }
++            finally
++            {
++                _departmentBinding = false;
++            }
++        }
++
++        private async System.Threading.Tasks.Task BindDepartmentCoreAsync(bool resetTab)
+         {
+             if (AuthSession.Current?.CanManagePeople != true)
+             {
+@@ -193,7 +244,7 @@ namespace HR.Pages
+                 FinanceCard.Budget = (long)(dept.AnnualBudget ?? 0);
+                 FinanceCard.Spent = 0;
+                 FillSummary(dept, members);
+-                ShowTab(0);
++                if (resetTab) ShowTab(0);
+             }
+             catch (Exception ex)
+             {
