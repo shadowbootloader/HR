@@ -1,0 +1,971 @@
+diff --git a/HR.Tests/RecoveryJournalModelTests.cs b/HR.Tests/RecoveryJournalModelTests.cs
+index 9c36500..6c6630e 100644
+--- a/HR.Tests/RecoveryJournalModelTests.cs
++++ b/HR.Tests/RecoveryJournalModelTests.cs
+@@ -107,7 +107,8 @@ public class RecoveryJournalModelTests
+     [InlineData("Server=.;Trusted_Connection=True;TrustServerCertificate=True")]
+     public void Guard_rejects_the_personnel_database(string connectionString)
+     {
+-        Assert.Throws<InvalidOperationException>(() => RecoverySqlGuard.EnsureIsolated(connectionString));
++        Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated(connectionString, ".", "LOCAL"));
+     }
+ 
+     private static IEntityType Require(IModel model, Type clrType)
+diff --git a/HR.Tests/RecoveryJournalSqlMigrationTests.cs b/HR.Tests/RecoveryJournalSqlMigrationTests.cs
+index 0eadac1..c25524d 100644
+--- a/HR.Tests/RecoveryJournalSqlMigrationTests.cs
++++ b/HR.Tests/RecoveryJournalSqlMigrationTests.cs
+@@ -13,7 +13,9 @@ public class RecoveryJournalSqlMigrationTests
+     {
+         var configured = Environment.GetEnvironmentVariable(RecoverySqlGuard.EnvironmentVariable);
+         Skip.If(string.IsNullOrWhiteSpace(configured), "HR_TEST_SQL_RECOVERY is unset.");
+-        RecoverySqlGuard.EnsureIsolated(configured!);
++        var allowedServers = Environment.GetEnvironmentVariable(RecoverySqlGuard.AllowedServersVariable);
++        var allowedIdentities = Environment.GetEnvironmentVariable(RecoverySqlGuard.AllowedServerIdentitiesVariable);
++        var target = RecoverySqlGuard.EnsureIsolated(configured, allowedServers, allowedIdentities);
+ 
+         var options = new DbContextOptionsBuilder<PersonnelDbContext>()
+             .UseSqlServer(configured, sql => sql.UseHierarchyId())
+@@ -21,26 +23,36 @@ public class RecoveryJournalSqlMigrationTests
+ 
+         await using (var db = new PersonnelDbContext(options))
+         {
+-            await db.Database.ExecuteSqlRawAsync("""
+-                IF OBJECT_ID(N'dbo.PreExistingSentinel', N'U') IS NULL
+-                    CREATE TABLE dbo.PreExistingSentinel (Id int NOT NULL CONSTRAINT PK_PreExistingSentinel PRIMARY KEY);
+-                """);
+-
+-            await db.Database.MigrateAsync();
+-            await AssertJournalSchemaAsync(db);
+-
+-            var migrator = db.GetService<IMigrator>();
+-            await migrator.MigrateAsync(Migration.InitialDatabase);
+-            Assert.False(await TableExistsAsync(db, "DocumentStorageControl"));
+-            Assert.False(await TableExistsAsync(db, "DocumentOperationGroup"));
+-            Assert.False(await TableExistsAsync(db, "DocumentOperationItem"));
+-            Assert.False(await TableExistsAsync(db, "DocumentOperationAlert"));
+-            Assert.False(await TableExistsAsync(db, "DocumentOperationAudit"));
+-            Assert.True(await TableExistsAsync(db, "PreExistingSentinel"));
+-
+-            await db.Database.MigrateAsync();
+-            await AssertJournalSchemaAsync(db);
+-            Assert.True(await TableExistsAsync(db, "PreExistingSentinel"));
++            var connection = db.Database.GetDbConnection();
++            await connection.OpenAsync();
++            await RecoverySqlGuard.ExecuteAfterVerifiedIdentityAsync(
++                connection,
++                cancellation => RecoverySqlGuard.ReadServerIdentityAsync(connection, cancellation),
++                target.Catalog,
++                target.AllowedServerIdentities,
++                async _ =>
++                {
++                    await db.Database.ExecuteSqlRawAsync("""
++                        IF OBJECT_ID(N'dbo.PreExistingSentinel', N'U') IS NULL
++                            CREATE TABLE dbo.PreExistingSentinel (Id int NOT NULL CONSTRAINT PK_PreExistingSentinel PRIMARY KEY);
++                        """);
++
++                    await db.Database.MigrateAsync();
++                    await AssertJournalSchemaAsync(db);
++
++                    var migrator = db.GetService<IMigrator>();
++                    await migrator.MigrateAsync(Migration.InitialDatabase);
++                    Assert.False(await TableExistsAsync(db, "DocumentStorageControl"));
++                    Assert.False(await TableExistsAsync(db, "DocumentOperationGroup"));
++                    Assert.False(await TableExistsAsync(db, "DocumentOperationItem"));
++                    Assert.False(await TableExistsAsync(db, "DocumentOperationAlert"));
++                    Assert.False(await TableExistsAsync(db, "DocumentOperationAudit"));
++                    Assert.True(await TableExistsAsync(db, "PreExistingSentinel"));
++
++                    await db.Database.MigrateAsync();
++                    await AssertJournalSchemaAsync(db);
++                    Assert.True(await TableExistsAsync(db, "PreExistingSentinel"));
++                });
+         }
+     }
+ 
+diff --git a/HR.Tests/RecoverySqlGuard.cs b/HR.Tests/RecoverySqlGuard.cs
+index 1b80172..5ca257e 100644
+--- a/HR.Tests/RecoverySqlGuard.cs
++++ b/HR.Tests/RecoverySqlGuard.cs
+@@ -1,57 +1,307 @@
++using System.Data.Common;
+ using System.Text;
+ using Microsoft.Data.SqlClient;
+ 
+ namespace HR.Tests;
+ 
+ /// <summary>
+-/// Allows <c>HR_TEST_SQL_RECOVERY</c> only for one plain database name.
+-/// The approved design names the variable and forbids <c>Personnel</c>. It does not
+-/// name a database pattern, so the allowlist is exact and case-sensitive:
++/// Allows <c>HR_TEST_SQL_RECOVERY</c> only for one plain database name on one allowlisted server.
++/// The database allowlist is exact and case-sensitive:
+ /// <c>^HR_Recovery_Test(?:_[A-Za-z0-9]+)*$</c>.
+ /// <c>HR_Recovery_Test</c> and <c>HR_Recovery_Test_01</c> pass.
+ /// <c>hr_recovery_test</c>, <c>HR_Recovery_Prod</c>, <c>HR</c>, <c>TestDb</c>, and any quoted
+ /// or bracketed catalog do not. A repeated catalog key is always ambiguous, even when
+ /// both values are the same, so the last key never wins.
++/// The server allowlist is fail-closed. <c>HR_TEST_SQL_RECOVERY_ALLOWED_SERVERS</c> and
++/// <c>HR_TEST_SQL_RECOVERY_ALLOWED_SERVER_IDENTITIES</c> must each contain at least one
++/// non-empty entry. There is no default server and no default identity.
++/// One server-target key is required. <c>Server</c>, <c>Data Source</c>, <c>Address</c>,
++/// <c>Addr</c>, and <c>Network Address</c> are the same key, so any pair of them is ambiguous.
++/// A direct target must match the server allowlist. A single leading <c>tcp:</c> is accepted
++/// when the remainder or the whole value matches that allowlist. <c>admin:</c>, <c>np:</c>,
++/// <c>lpc:</c>, any other letter protocol, and <c>tcp:tcp:</c> are rejected.
+ /// This type does not read or write <c>HR_TEST_SQL</c>.
+ /// </summary>
+ public static class RecoverySqlGuard
+ {
+     public const string EnvironmentVariable = "HR_TEST_SQL_RECOVERY";
++    public const string AllowedServersVariable = "HR_TEST_SQL_RECOVERY_ALLOWED_SERVERS";
++    public const string AllowedServerIdentitiesVariable = "HR_TEST_SQL_RECOVERY_ALLOWED_SERVER_IDENTITIES";
+ 
+     private static readonly string[] SystemDatabases =
+     {
+         "master", "model", "msdb", "tempdb", "mssqlsystemresource", "resource", "distribution"
+     };
+ 
+-    public static void EnsureIsolated(string? connectionString)
++    public static RecoveryIsolationTarget EnsureIsolated(
++        string? connectionString,
++        string? allowedServers,
++        string? allowedServerIdentities)
+     {
+         if (string.IsNullOrWhiteSpace(connectionString))
+             throw new InvalidOperationException("HR_TEST_SQL_RECOVERY connection string is empty.");
+ 
+-        List<CatalogToken> catalogs;
+-        bool attach;
++        var servers = ParseAllowlist(allowedServers, AllowedServersVariable);
++        var identities = ParseAllowlist(allowedServerIdentities, AllowedServerIdentitiesVariable);
++        var pairs = ParsePairs(connectionString);
++        RejectForbiddenKeys(pairs);
++        var server = RequireSingleServer(pairs, servers);
++
++        SqlConnectionStringBuilder builder;
+         try
+         {
+-            var pairs = ParsePairs(connectionString);
+-            _ = new SqlConnectionStringBuilder(connectionString);
+-            catalogs = pairs.Where(pair => IsCatalogKey(pair.Key)).Select(pair => pair.Value).ToList();
+-            attach = pairs.Any(pair => IsAttachKey(pair.Key));
++            builder = new SqlConnectionStringBuilder(connectionString);
+         }
+-        catch (InvalidOperationException)
++        catch (Exception ex) when (ex is ArgumentException or FormatException)
+         {
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY connection string is malformed.", ex);
++        }
++
++        RejectForbiddenBuilder(builder, server);
++        var catalog = RequireSingleCatalog(pairs, builder);
++        return new RecoveryIsolationTarget(catalog, identities.ToArray());
++    }
++
++    /// <summary>
++    /// Confirms the open session is the isolated catalog on an allowlisted instance.
++    /// <paramref name="actual"/>.<see cref="RecoveryServerIdentity.DatabaseName"/> must equal
++    /// <paramref name="expectedCatalog"/> with <see cref="StringComparison.Ordinal"/>, the same
++    /// case-sensitive rule as the catalog allowlist.
++    /// A default instance (<see cref="RecoveryServerIdentity.InstanceName"/> null or blank) is
++    /// consistent only when <c>ServerName</c> equals <c>MachineName</c>. A named instance is
++    /// consistent only when <c>ServerName</c> equals <c>MachineName\InstanceName</c>. Those two
++    /// comparisons use <see cref="StringComparison.OrdinalIgnoreCase"/>. <c>ServerName</c> must
++    /// also belong to <paramref name="allowedServerIdentities"/>. An allowlisted name does not
++    /// excuse a machine or instance mismatch.
++    /// </summary>
++    public static void VerifyConnectedIdentity(
++        RecoveryServerIdentity actual,
++        string expectedCatalog,
++        IReadOnlyCollection<string> allowedServerIdentities)
++    {
++        if (string.IsNullOrWhiteSpace(expectedCatalog))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY database name is empty.");
++
++        var database = actual.DatabaseName?.Trim();
++        if (string.IsNullOrEmpty(database))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY DB_NAME() is empty.");
++
++        if (!string.Equals(database, expectedCatalog.Trim(), StringComparison.Ordinal))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY DB_NAME() does not match the isolated database.");
++
++        var serverName = actual.ServerName?.Trim();
++        if (string.IsNullOrEmpty(serverName))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY ServerName is empty.");
++
++        var machineName = actual.MachineName?.Trim();
++        if (string.IsNullOrEmpty(machineName))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY MachineName is empty.");
++
++        var instanceName = string.IsNullOrWhiteSpace(actual.InstanceName) ? null : actual.InstanceName.Trim();
++        var composed = instanceName == null ? machineName : machineName + "\\" + instanceName;
++        if (!string.Equals(serverName, composed, StringComparison.OrdinalIgnoreCase))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY ServerName does not match MachineName and InstanceName.");
++
++        if (!HasAllowlistEntry(allowedServerIdentities))
++            throw new InvalidOperationException(AllowedServerIdentitiesVariable + " is empty.");
++        if (!MatchesAllowlist(serverName, allowedServerIdentities))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY ServerName is not an allowed server identity.");
++    }
++
++    public static async Task VerifyConnectedIdentityAsync(
++        DbConnection connection,
++        string expectedCatalog,
++        IReadOnlyCollection<string> allowedServerIdentities,
++        CancellationToken cancellationToken = default)
++    {
++        var actual = await ReadServerIdentityAsync(connection, cancellationToken);
++        VerifyConnectedIdentity(actual, expectedCatalog, allowedServerIdentities);
++    }
++
++    public static async Task<RecoveryServerIdentity> ReadServerIdentityAsync(
++        DbConnection connection,
++        CancellationToken cancellationToken = default)
++    {
++        await using var command = connection.CreateCommand();
++        command.CommandText = """
++            SELECT
++                DB_NAME(),
++                CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName')),
++                CONVERT(nvarchar(128), SERVERPROPERTY(N'MachineName')),
++                CONVERT(nvarchar(128), SERVERPROPERTY(N'InstanceName'))
++            """;
++        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++        if (!await reader.ReadAsync(cancellationToken))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY server identity is missing.");
++
++        return new RecoveryServerIdentity(
++            ReadString(reader, 0),
++            ReadString(reader, 1),
++            ReadString(reader, 2),
++            ReadString(reader, 3));
++    }
++
++    /// <summary>
++    /// Runs <paramref name="ddl"/> only after the identity check passes.
++    /// On any failure the connection is closed and disposed and <paramref name="ddl"/> is not called.
++    /// </summary>
++    public static async Task ExecuteAfterVerifiedIdentityAsync(
++        DbConnection connection,
++        Func<CancellationToken, Task<RecoveryServerIdentity>> readIdentity,
++        string expectedCatalog,
++        IReadOnlyCollection<string> allowedServerIdentities,
++        Func<CancellationToken, Task> ddl,
++        CancellationToken cancellationToken = default)
++    {
++        try
++        {
++            var actual = await readIdentity(cancellationToken);
++            VerifyConnectedIdentity(actual, expectedCatalog, allowedServerIdentities);
++        }
++        catch
++        {
++            await CloseConnectionAsync(connection);
+             throw;
+         }
+-        catch (Exception ex) when (ex is ArgumentException or FormatException)
++
++        await ddl(cancellationToken);
++    }
++
++    private static async Task CloseConnectionAsync(DbConnection connection)
++    {
++        try
+         {
+-            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY connection string is malformed.", ex);
++            await connection.CloseAsync();
++        }
++        catch
++        {
++            // The identity failure must remain the exception the caller observes.
++        }
++
++        try
++        {
++            await connection.DisposeAsync();
++        }
++        catch
++        {
++            // Disposal is best-effort after the identity failure has already been recorded.
++        }
++    }
++
++    private static string? ReadString(DbDataReader reader, int ordinal)
++        => reader.IsDBNull(ordinal) ? null : Convert.ToString(reader.GetValue(ordinal));
++
++    private static bool HasAllowlistEntry(IReadOnlyCollection<string>? allowed)
++    {
++        if (allowed == null)
++            return false;
++        foreach (var entry in allowed)
++        {
++            if (!string.IsNullOrWhiteSpace(entry))
++                return true;
+         }
++        return false;
++    }
+ 
+-        if (attach)
++    private static bool MatchesAllowlist(string value, IReadOnlyCollection<string> allowed)
++    {
++        foreach (var entry in allowed)
++        {
++            if (string.IsNullOrWhiteSpace(entry))
++                continue;
++            if (string.Equals(value, entry.Trim(), StringComparison.OrdinalIgnoreCase))
++                return true;
++        }
++        return false;
++    }
++
++    private static HashSet<string> ParseAllowlist(string? text, string variable)
++    {
++        if (string.IsNullOrWhiteSpace(text))
++            throw new InvalidOperationException(variable + " is empty.");
++
++        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
++        foreach (var part in text.Split(';'))
++        {
++            var item = part.Trim();
++            if (item.Length > 0)
++                set.Add(item);
++        }
++        if (set.Count == 0)
++            throw new InvalidOperationException(variable + " is empty.");
++        return set;
++    }
++
++    private static void RejectForbiddenKeys(List<(string Key, ParsedValue Value)> pairs)
++    {
++        foreach (var pair in pairs)
++        {
++            var folded = FoldKey(pair.Key);
++            if (folded is "attachdbfilename" or "initialfilename" or "extendedproperties")
++                throw new InvalidOperationException("HR_TEST_SQL_RECOVERY must not set AttachDbFilename.");
++            if (folded == "failoverpartnerspn")
++                throw new InvalidOperationException("HR_TEST_SQL_RECOVERY must not set Failover Partner SPN.");
++            if (folded == "failoverpartner")
++                throw new InvalidOperationException("HR_TEST_SQL_RECOVERY must not set Failover Partner.");
++            if (folded == "userinstance" && IsEnabled(pair.Value.Raw))
++                throw new InvalidOperationException("HR_TEST_SQL_RECOVERY must not set User Instance.");
++        }
++    }
++
++    private static void RejectForbiddenBuilder(SqlConnectionStringBuilder builder, string server)
++    {
++        if (!string.IsNullOrEmpty(builder.FailoverPartner))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY must not set Failover Partner.");
++        if (!string.IsNullOrWhiteSpace(builder.FailoverPartnerSPN))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY must not set Failover Partner SPN.");
++        if (builder.UserInstance)
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY must not set User Instance.");
++        if (!string.IsNullOrEmpty(builder.AttachDBFilename))
+             throw new InvalidOperationException("HR_TEST_SQL_RECOVERY must not set AttachDbFilename.");
++        if (!string.Equals(builder.DataSource.Trim(), server, StringComparison.OrdinalIgnoreCase))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY server target is ambiguous.");
++    }
++
++    private static string RequireSingleServer(List<(string Key, ParsedValue Value)> pairs, HashSet<string> allowed)
++    {
++        var servers = pairs.Where(pair => IsServerKey(pair.Key)).ToList();
++        if (servers.Count == 0)
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY server target is missing.");
++        if (servers.Count > 1)
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY server target is ambiguous.");
++
++        var server = servers[0].Value.Raw.Trim();
++        if (server.Length == 0)
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY server target is empty.");
++
++        if (IsProtocol(server, "admin") || IsProtocol(server, "np") || IsProtocol(server, "lpc"))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY server protocol is not allowed.");
+ 
++        if (IsProtocol(server, "tcp"))
++        {
++            var remainder = server[4..].Trim();
++            if (remainder.Length == 0 || IsProtocol(remainder, "tcp") || IsLetterProtocol(remainder))
++                throw new InvalidOperationException("HR_TEST_SQL_RECOVERY tcp server target is malformed.");
++            if (!allowed.Contains(remainder) && !allowed.Contains(server))
++                throw new InvalidOperationException("HR_TEST_SQL_RECOVERY server is not allowlisted.");
++            return server;
++        }
++
++        if (IsLetterProtocol(server))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY server protocol is not allowed.");
++
++        if (!allowed.Contains(server))
++            throw new InvalidOperationException("HR_TEST_SQL_RECOVERY server is not allowlisted.");
++        return server;
++    }
++
++    private static string RequireSingleCatalog(
++        List<(string Key, ParsedValue Value)> pairs,
++        SqlConnectionStringBuilder builder)
++    {
++        var catalogs = pairs.Where(pair => IsCatalogKey(pair.Key)).Select(pair => pair.Value).ToList();
+         if (catalogs.Count == 0)
+             throw new InvalidOperationException("HR_TEST_SQL_RECOVERY database name is missing.");
+-
+         if (catalogs.Count > 1)
+             throw new InvalidOperationException("HR_TEST_SQL_RECOVERY database name is ambiguous.");
+ 
+@@ -69,12 +319,14 @@ public static class RecoverySqlGuard
+         if (SystemDatabases.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+             throw new InvalidOperationException("HR_TEST_SQL_RECOVERY must not use a system database.");
+ 
+-        if (token.Quoted || !IsAllowedRecoveryName(token.Raw.Trim()))
++        var catalog = token.Raw.Trim();
++        if (token.Quoted || !IsAllowedRecoveryName(catalog))
+             throw new InvalidOperationException("HR_TEST_SQL_RECOVERY database name is not an isolated recovery database.");
+ 
+-        var builder = new SqlConnectionStringBuilder(connectionString);
+-        if (!string.Equals(builder.InitialCatalog, token.Raw.Trim(), StringComparison.Ordinal))
++        if (!string.Equals(builder.InitialCatalog, catalog, StringComparison.Ordinal))
+             throw new InvalidOperationException("HR_TEST_SQL_RECOVERY database name is ambiguous.");
++
++        return catalog;
+     }
+ 
+     private static bool IsAllowedRecoveryName(string name)
+@@ -85,35 +337,51 @@ public static class RecoverySqlGuard
+     private static bool IsCatalogKey(string key)
+     {
+         var folded = FoldKey(key);
+-        return folded is "database" or "initial catalog";
++        return folded is "database" or "initialcatalog";
+     }
+ 
+-    private static bool IsAttachKey(string key)
++    private static bool IsServerKey(string key)
+     {
+         var folded = FoldKey(key);
+-        return folded is "attachdbfilename" or "initial file name";
++        return folded is "datasource" or "server" or "address" or "addr" or "networkaddress";
++    }
++
++    private static bool IsEnabled(string raw)
++    {
++        var text = raw.Trim();
++        return text.Equals("true", StringComparison.OrdinalIgnoreCase)
++            || text.Equals("yes", StringComparison.OrdinalIgnoreCase);
++    }
++
++    private static bool IsProtocol(string value, string name)
++        => value.Length > name.Length
++            && value[name.Length] == ':'
++            && value.StartsWith(name, StringComparison.OrdinalIgnoreCase);
++
++    private static bool IsLetterProtocol(string value)
++    {
++        var colon = value.IndexOf(':');
++        if (colon <= 0)
++            return false;
++        for (var i = 0; i < colon; i++)
++        {
++            if (!char.IsAsciiLetter(value[i]))
++                return false;
++        }
++        return true;
+     }
+ 
+     private static string FoldKey(string key)
+     {
+         var trimmed = key.Trim();
+         var builder = new StringBuilder(trimmed.Length);
+-        var space = false;
+         foreach (var ch in trimmed)
+         {
+-            if (char.IsWhiteSpace(ch))
+-            {
+-                if (!space && builder.Length > 0)
+-                {
+-                    builder.Append(' ');
+-                    space = true;
+-                }
++            if (char.IsWhiteSpace(ch) || ch is '_' or '-')
+                 continue;
+-            }
+-            space = false;
+             builder.Append(char.ToLowerInvariant(ch));
+         }
+-        return builder.ToString().Trim();
++        return builder.ToString();
+     }
+ 
+     private static string NormalizeIdentifier(string value)
+@@ -136,9 +404,9 @@ public static class RecoverySqlGuard
+         return current.Trim();
+     }
+ 
+-    private static List<(string Key, CatalogToken Value)> ParsePairs(string text)
++    private static List<(string Key, ParsedValue Value)> ParsePairs(string text)
+     {
+-        var pairs = new List<(string Key, CatalogToken Value)>();
++        var pairs = new List<(string Key, ParsedValue Value)>();
+         var index = 0;
+         while (index < text.Length)
+         {
+@@ -187,7 +455,7 @@ public static class RecoverySqlGuard
+                 }
+             }
+ 
+-            pairs.Add((key, new CatalogToken(raw, quoted)));
++            pairs.Add((key, new ParsedValue(raw, quoted)));
+         }
+         return pairs;
+     }
+@@ -215,5 +483,15 @@ public static class RecoverySqlGuard
+         throw new InvalidOperationException("HR_TEST_SQL_RECOVERY connection string is malformed.");
+     }
+ 
+-    private readonly record struct CatalogToken(string Raw, bool Quoted);
++    private readonly record struct ParsedValue(string Raw, bool Quoted);
+ }
++
++public readonly record struct RecoveryIsolationTarget(
++    string Catalog,
++    IReadOnlyList<string> AllowedServerIdentities);
++
++public sealed record RecoveryServerIdentity(
++    string? DatabaseName,
++    string? ServerName,
++    string? MachineName,
++    string? InstanceName);
+diff --git a/HR.Tests/RecoverySqlGuardTests.cs b/HR.Tests/RecoverySqlGuardTests.cs
+index 18d8295..4257204 100644
+--- a/HR.Tests/RecoverySqlGuardTests.cs
++++ b/HR.Tests/RecoverySqlGuardTests.cs
+@@ -1,16 +1,27 @@
++using System.Data;
++using System.Data.Common;
++
+ namespace HR.Tests;
+ 
+ public class RecoverySqlGuardTests
+ {
++    private const string Servers = ".";
++    private const string Identities = "LOCAL";
++    private const string Database = "Database=HR_Recovery_Test";
++
++    private static RecoveryIsolationTarget Isolate(string? connectionString)
++        => RecoverySqlGuard.EnsureIsolated(connectionString, Servers, Identities);
++
+     [Theory]
+     [InlineData("Server=.;Database=HR_Recovery_Test;Trusted_Connection=True;TrustServerCertificate=True")]
+-    [InlineData("Initial Catalog=HR_Recovery_Test_01")]
++    [InlineData("Server=.;Initial Catalog=HR_Recovery_Test_01")]
+     [InlineData("Server=.;Database=HR_Recovery_Test;Trusted_Connection=True;")]
+     [InlineData("server=.;database=HR_Recovery_Test;Trusted_Connection=True")]
+     [InlineData("Server=.;Database=  HR_Recovery_Test  ;Trusted_Connection=True")]
+     public void Allows_only_the_plain_recovery_name(string connectionString)
+     {
+-        RecoverySqlGuard.EnsureIsolated(connectionString);
++        var target = Isolate(connectionString);
++        Assert.StartsWith("HR_Recovery_Test", target.Catalog, StringComparison.Ordinal);
+     }
+ 
+     [Theory]
+@@ -64,7 +75,400 @@ public class RecoverySqlGuardTests
+     [InlineData("Server=.;Initial File Name=C:\\temp\\Personnel.mdf;Database=HR_Recovery_Test;Trusted_Connection=True", "AttachDbFilename")]
+     public void Rejects_unsafe_or_non_recovery_names(string? connectionString, string reason)
+     {
+-        var error = Assert.Throws<InvalidOperationException>(() => RecoverySqlGuard.EnsureIsolated(connectionString));
++        var error = Assert.Throws<InvalidOperationException>(() => Isolate(connectionString));
+         Assert.Contains(reason, error.Message);
+     }
++
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("   ")]
++    [InlineData(";")]
++    [InlineData(" ; ; ")]
++    public void Rejects_a_missing_server_allowlist(string? allowedServers)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated(Valid(), allowedServers, Identities));
++        Assert.Contains(RecoverySqlGuard.AllowedServersVariable, error.Message);
++        Assert.Contains("empty", error.Message);
++    }
++
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("   ")]
++    [InlineData(";")]
++    [InlineData(" ; ; ")]
++    public void Rejects_a_missing_server_identity_allowlist(string? allowedIdentities)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated(Valid(), Servers, allowedIdentities));
++        Assert.Contains(RecoverySqlGuard.AllowedServerIdentitiesVariable, error.Message);
++        Assert.Contains("empty", error.Message);
++    }
++
++    [Theory]
++    [InlineData("localhost", "Server=localhost")]
++    [InlineData("LocalHost", "Server=LOCALHOST")]
++    [InlineData(".", "server=.")]
++    [InlineData("127.0.0.1", "Data Source=127.0.0.1")]
++    [InlineData(@"localhost\SQLEXPRESS", @"Address=localhost\SQLEXPRESS")]
++    public void Allows_a_direct_server_when_it_is_allowlisted(string allowedServers, string serverClause)
++    {
++        var target = RecoverySqlGuard.EnsureIsolated(
++            serverClause + ";" + Database,
++            allowedServers,
++            Identities);
++        Assert.Equal("HR_Recovery_Test", target.Catalog);
++    }
++
++    [Fact]
++    public void Matches_server_allowlist_entries_without_regard_to_case()
++    {
++        var target = RecoverySqlGuard.EnsureIsolated(
++            "Addr=MyHost;" + Database,
++            " other ; myhost ",
++            " Box ; box ");
++        Assert.Equal("HR_Recovery_Test", target.Catalog);
++        Assert.Contains(target.AllowedServerIdentities, entry =>
++            string.Equals(entry, "box", StringComparison.OrdinalIgnoreCase));
++    }
++
++    [Fact]
++    public void Rejects_a_direct_server_that_is_not_allowlisted()
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated("Server=prod.example;" + Database, "localhost", Identities));
++        Assert.Contains("not allowlisted", error.Message);
++    }
++
++    [Theory]
++    [InlineData("myhost", "Server=tcp:myhost")]
++    [InlineData("myhost", "Server=TCP:MyHost")]
++    [InlineData("tcp:myhost", "Server=tcp:myhost")]
++    [InlineData("TCP:MyHost", "Data Source=tcp:myhost")]
++    public void Allows_one_tcp_prefix_when_the_target_is_allowlisted(string allowedServers, string serverClause)
++    {
++        RecoverySqlGuard.EnsureIsolated(serverClause + ";" + Database, allowedServers, Identities);
++    }
++
++    [Theory]
++    [InlineData("other", "Server=tcp:myhost")]
++    [InlineData("tcp:other", "Server=tcp:myhost")]
++    public void Rejects_tcp_when_the_target_is_not_allowlisted(string allowedServers, string serverClause)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated(serverClause + ";" + Database, allowedServers, Identities));
++        Assert.Contains("not allowlisted", error.Message);
++    }
++
++    [Theory]
++    [InlineData("Server=tcp:")]
++    [InlineData("Server=tcp:   ")]
++    [InlineData("Server=TCP:")]
++    [InlineData("Server=tcp:tcp:myhost")]
++    [InlineData("Server=tcp:TCP:myhost")]
++    [InlineData("Server=tcp:foo:myhost")]
++    public void Rejects_a_malformed_tcp_target(string serverClause)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated(
++                serverClause + ";" + Database,
++                "myhost;tcp:myhost;foo:myhost",
++                Identities));
++        Assert.Contains("tcp", error.Message);
++        Assert.Contains("malformed", error.Message);
++    }
++
++    [Theory]
++    [InlineData("Server=admin:localhost")]
++    [InlineData("Server=ADMIN:localhost")]
++    [InlineData("Data Source=np:localhost")]
++    [InlineData(@"Addr=np:\\.\pipe\SQL\query")]
++    [InlineData("Network Address=lpc:localhost")]
++    [InlineData("Server=LPC:localhost")]
++    [InlineData("Server=foo:localhost")]
++    [InlineData("Server=Foo:localhost")]
++    public void Rejects_admin_np_lpc_and_unknown_protocols(string serverClause)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated(
++                serverClause + ";" + Database,
++                "localhost;admin:localhost;np:localhost;lpc:localhost;foo:localhost",
++                Identities));
++        Assert.Contains("protocol", error.Message);
++    }
++
++    [Fact]
++    public void Rejects_a_missing_server_key()
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated(Database, "localhost", Identities));
++        Assert.Contains("server target is missing", error.Message);
++    }
++
++    [Fact]
++    public void Rejects_an_empty_server_value()
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated("Server=;" + Database, ".", Identities));
++        Assert.Contains("server target is empty", error.Message);
++    }
++
++    [Theory]
++    [InlineData("Server=a;Data Source=a")]
++    [InlineData("Server=a;Data Source=b")]
++    [InlineData("Server=a;Address=a")]
++    [InlineData("Server=a;Addr=b")]
++    [InlineData("Addr=a;Network Address=a")]
++    [InlineData("Data Source=a;Data Source=a")]
++    [InlineData("Server=a;Server=a")]
++    [InlineData("Address=a;Network Address=a")]
++    public void Rejects_duplicate_or_aliased_server_keys(string servers)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.EnsureIsolated(servers + ";" + Database, "a;b", Identities));
++        Assert.Contains("server target is ambiguous", error.Message);
++    }
++
++    [Theory]
++    [InlineData("Failover Partner=prod.example")]
++    [InlineData("failover partner=prod.example")]
++    [InlineData("FailoverPartner=prod.example")]
++    [InlineData("Failover_Partner=prod.example")]
++    public void Rejects_failover_partner(string clause)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() => Isolate(Valid(clause)));
++        Assert.Contains("Failover Partner", error.Message);
++        Assert.DoesNotContain("SPN", error.Message);
++    }
++
++    [Theory]
++    [InlineData("Failover Partner SPN=spn")]
++    [InlineData("FailoverPartnerSPN=spn")]
++    [InlineData("Failover_Partner_SPN=spn")]
++    public void Rejects_failover_partner_spn(string clause)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() => Isolate(Valid(clause)));
++        Assert.Contains("Failover Partner SPN", error.Message);
++    }
++
++    [Theory]
++    [InlineData("User Instance=true")]
++    [InlineData("User Instance=TRUE")]
++    [InlineData("User Instance=yes")]
++    public void Rejects_an_enabled_user_instance(string clause)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() => Isolate(Valid(clause)));
++        Assert.Contains("User Instance", error.Message);
++    }
++
++    [Theory]
++    [InlineData("User Instance=false")]
++    [InlineData("User Instance=no")]
++    public void Allows_a_disabled_user_instance(string clause)
++    {
++        var target = Isolate(Valid(clause));
++        Assert.Equal("HR_Recovery_Test", target.Catalog);
++    }
++
++    [Theory]
++    [InlineData("Extended Properties=C:\\temp\\Personnel.mdf")]
++    [InlineData("extended properties=C:\\temp\\Personnel.mdf")]
++    public void Rejects_extended_properties_as_an_attach_path(string clause)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() => Isolate(Valid(clause)));
++        Assert.Contains("AttachDbFilename", error.Message);
++    }
++
++    [Fact]
++    public void Accepts_a_default_instance_identity()
++    {
++        RecoverySqlGuard.VerifyConnectedIdentity(
++            new RecoveryServerIdentity("HR_Recovery_Test", "DevBox", "DEVBOX", null),
++            "HR_Recovery_Test",
++            ["devbox"]);
++    }
++
++    [Fact]
++    public void Accepts_a_named_instance_identity_ignoring_case()
++    {
++        RecoverySqlGuard.VerifyConnectedIdentity(
++            new RecoveryServerIdentity("HR_Recovery_Test", "devbox\\SQLEXPRESS", "DEVBOX", "sqlexpress"),
++            "HR_Recovery_Test",
++            [" other ", "DEVBOX\\SQLEXPRESS"]);
++    }
++
++    [Fact]
++    public void Accepts_a_blank_instance_name_as_a_default_instance()
++    {
++        RecoverySqlGuard.VerifyConnectedIdentity(
++            new RecoveryServerIdentity("HR_Recovery_Test", "DEVBOX", "DevBox", "   "),
++            "HR_Recovery_Test",
++            ["devbox"]);
++    }
++
++    [Theory]
++    [InlineData("Personnel")]
++    [InlineData("master")]
++    [InlineData("HR_Recovery_Test_Other")]
++    [InlineData("hr_recovery_test")]
++    public void Rejects_a_database_name_that_is_not_the_expected_catalog(string databaseName)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.VerifyConnectedIdentity(
++                new RecoveryServerIdentity(databaseName, "DEVBOX", "DEVBOX", null),
++                "HR_Recovery_Test",
++                ["DEVBOX"]));
++        Assert.Contains("DB_NAME()", error.Message);
++    }
++
++    [Fact]
++    public void Rejects_a_server_identity_that_is_not_allowlisted()
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.VerifyConnectedIdentity(
++                new RecoveryServerIdentity("HR_Recovery_Test", "DEVBOX", "DEVBOX", null),
++                "HR_Recovery_Test",
++                ["OTHER"]));
++        Assert.Contains("not an allowed server identity", error.Message);
++    }
++
++    [Theory]
++    [InlineData(null, "DEVBOX", "DEVBOX", "DB_NAME()")]
++    [InlineData("   ", "DEVBOX", "DEVBOX", "DB_NAME()")]
++    [InlineData("HR_Recovery_Test", null, "DEVBOX", "ServerName")]
++    [InlineData("HR_Recovery_Test", "  ", "DEVBOX", "ServerName")]
++    [InlineData("HR_Recovery_Test", "DEVBOX", null, "MachineName")]
++    [InlineData("HR_Recovery_Test", "DEVBOX", "   ", "MachineName")]
++    public void Rejects_a_missing_identity_field(string? database, string? server, string? machine, string reason)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.VerifyConnectedIdentity(
++                new RecoveryServerIdentity(database, server, machine, null),
++                "HR_Recovery_Test",
++                ["DEVBOX"]));
++        Assert.Contains(reason, error.Message);
++        Assert.Contains("empty", error.Message);
++    }
++
++    [Fact]
++    public void Rejects_an_empty_server_identity_allowlist_after_connect()
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.VerifyConnectedIdentity(
++                new RecoveryServerIdentity("HR_Recovery_Test", "DEVBOX", "DEVBOX", null),
++                "HR_Recovery_Test",
++                ["", "   "]));
++        Assert.Contains(RecoverySqlGuard.AllowedServerIdentitiesVariable, error.Message);
++    }
++
++    [Theory]
++    [InlineData("DEVBOX", "OTHER", null)]
++    [InlineData("DEVBOX\\SQLEXPRESS", "DEVBOX", "OTHER")]
++    [InlineData("OTHER\\SQLEXPRESS", "DEVBOX", "SQLEXPRESS")]
++    [InlineData("DEVBOX\\SQLEXPRESS", "DEVBOX", null)]
++    public void Rejects_a_machine_or_instance_that_does_not_compose_the_server_name(
++        string serverName,
++        string machineName,
++        string? instanceName)
++    {
++        var error = Assert.Throws<InvalidOperationException>(() =>
++            RecoverySqlGuard.VerifyConnectedIdentity(
++                new RecoveryServerIdentity("HR_Recovery_Test", serverName, machineName, instanceName),
++                "HR_Recovery_Test",
++                [serverName]));
++        Assert.Contains("does not match MachineName", error.Message);
++    }
++
++    [Fact]
++    public async Task Closes_the_connection_and_skips_ddl_when_the_identity_check_fails()
++    {
++        var connection = new ProbeConnection();
++        var ddl = false;
++        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
++            RecoverySqlGuard.ExecuteAfterVerifiedIdentityAsync(
++                connection,
++                _ => Task.FromResult(new RecoveryServerIdentity("Personnel", "DEVBOX", "DEVBOX", null)),
++                "HR_Recovery_Test",
++                ["DEVBOX"],
++                _ =>
++                {
++                    ddl = true;
++                    return Task.CompletedTask;
++                }));
++
++        Assert.Contains("DB_NAME()", error.Message);
++        Assert.False(ddl);
++        Assert.True(connection.Released);
++    }
++
++    [Fact]
++    public async Task Closes_the_connection_and_skips_ddl_when_the_identity_read_fails()
++    {
++        var connection = new ProbeConnection();
++        var ddl = false;
++        await Assert.ThrowsAsync<InvalidOperationException>(() =>
++            RecoverySqlGuard.ExecuteAfterVerifiedIdentityAsync(
++                connection,
++                _ => throw new InvalidOperationException("identity read failed"),
++                "HR_Recovery_Test",
++                ["DEVBOX"],
++                _ =>
++                {
++                    ddl = true;
++                    return Task.CompletedTask;
++                }));
++
++        Assert.False(ddl);
++        Assert.True(connection.Released);
++    }
++
++    [Fact]
++    public async Task Runs_ddl_only_after_the_connected_identity_matches()
++    {
++        var connection = new ProbeConnection();
++        var ddl = false;
++        await RecoverySqlGuard.ExecuteAfterVerifiedIdentityAsync(
++            connection,
++            _ => Task.FromResult(new RecoveryServerIdentity("HR_Recovery_Test", "DEVBOX\\SQLEXPRESS", "DEVBOX", "SQLEXPRESS")),
++            "HR_Recovery_Test",
++            ["devbox\\sqlexpress"],
++            _ =>
++            {
++                ddl = true;
++                return Task.CompletedTask;
++            });
++
++        Assert.True(ddl);
++        Assert.False(connection.Released);
++    }
++
++    private static string Valid(string? extra = null)
++        => extra == null
++            ? "Server=.;" + Database + ";Trusted_Connection=True"
++            : "Server=.;" + Database + ";" + extra + ";Trusted_Connection=True";
++
++    private sealed class ProbeConnection : DbConnection
++    {
++        public bool Released { get; private set; }
++        [System.Diagnostics.CodeAnalysis.AllowNull]
++        public override string ConnectionString { get; set; } = "";
++        public override string Database => "";
++        public override string DataSource => "";
++        public override string ServerVersion => "";
++        public override ConnectionState State => ConnectionState.Open;
++        public override void ChangeDatabase(string databaseName) { }
++        public override void Close() => Released = true;
++        public override void Open() { }
++        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel)
++            => throw new NotSupportedException();
++        protected override DbCommand CreateDbCommand() => throw new NotSupportedException();
++        protected override void Dispose(bool disposing)
++        {
++            if (disposing)
++                Released = true;
++            base.Dispose(disposing);
++        }
++    }
+ }
