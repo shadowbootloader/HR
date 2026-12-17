@@ -1,0 +1,187 @@
+diff --git a/HR.Core/Services/Files/DocumentJournalProcessor.cs b/HR.Core/Services/Files/DocumentJournalProcessor.cs
+index 14f11e4..b49dab1 100644
+--- a/HR.Core/Services/Files/DocumentJournalProcessor.cs
++++ b/HR.Core/Services/Files/DocumentJournalProcessor.cs
+@@ -42,11 +42,7 @@ public sealed class DocumentJournalProcessor
+         var key = idempotencyKey.Trim();
+         var existing = await _store.FindGroupByIdempotencyAsync(key, cancellationToken);
+         if (existing != null)
+-        {
+-            if (!SameOwner(existing, ownerKind, ownerId))
+-                return JournalCommandResult.Of(JournalCommandStatus.IdempotencyConflict, decision);
+-            return JournalCommandResult.FromGroup(JournalCommandStatus.Idempotent, decision, existing);
+-        }
++            return Replay(existing, ownerKind, ownerId, decision);
+ 
+         if (decision == DocumentRecoveryDecision.Legacy)
+             return JournalCommandResult.Of(JournalCommandStatus.Legacy, decision);
+@@ -77,7 +73,7 @@ public sealed class DocumentJournalProcessor
+         if (written.Status == StoredWriteStatus.DuplicateOpenOwner)
+             return JournalCommandResult.Of(JournalCommandStatus.Drain, DocumentRecoveryDecision.Drain);
+         if (written.Status == StoredWriteStatus.IdempotencyExists && written.Value != null)
+-            return JournalCommandResult.FromGroup(JournalCommandStatus.Idempotent, decision, written.Value);
++            return Replay(written.Value, ownerKind, ownerId, decision);
+         if (written.Status != StoredWriteStatus.Ok || written.Value == null)
+             return JournalCommandResult.Of(JournalCommandStatus.Refused, decision);
+         return JournalCommandResult.FromGroup(JournalCommandStatus.Applied, decision, written.Value);
+@@ -318,7 +314,23 @@ public sealed class DocumentJournalProcessor
+         return null;
+     }
+ 
+-    private static bool SameOwner(StoredGroup group, string? ownerKind, string? ownerId)
++    /// <summary>
++    /// The idempotency key names the operation. The owner names who it belongs to.
++    /// The group has no operation-kind column. Item kind, slot, and paths are not compared:
++    /// a replay returns the original group rather than treating a different payload as a new request.
++    /// </summary>
++    private static JournalCommandResult Replay(
++        StoredGroup winner,
++        string? ownerKind,
++        string? ownerId,
++        DocumentRecoveryDecision decision)
++    {
++        if (!SameRequest(winner, ownerKind, ownerId))
++            return JournalCommandResult.Of(JournalCommandStatus.IdempotencyConflict, decision);
++        return JournalCommandResult.FromGroup(JournalCommandStatus.Idempotent, decision, winner);
++    }
++
++    private static bool SameRequest(StoredGroup group, string? ownerKind, string? ownerId)
+         => string.Equals(group.OwnerKind, ownerKind?.Trim(), StringComparison.Ordinal)
+            && string.Equals(group.OwnerId, ownerId?.Trim(), StringComparison.Ordinal);
+ 
+diff --git a/HR.Tests/DocumentJournalProcessorTests.cs b/HR.Tests/DocumentJournalProcessorTests.cs
+index b25f0a9..b703a05 100644
+--- a/HR.Tests/DocumentJournalProcessorTests.cs
++++ b/HR.Tests/DocumentJournalProcessorTests.cs
+@@ -327,6 +327,59 @@ public class DocumentJournalProcessorTests
+         Assert.DoesNotContain(store.Audits, audit => audit.Action == DocumentOperationTransitions.RetryPhysicalDelete);
+     }
+ 
++    [Fact]
++    public async Task IdempotencyExists_with_the_same_owner_returns_that_group()
++    {
++        var winner = Winner("Employee", "emp-a", DocumentOperationTransitions.Promote);
++        var store = new IdempotencyRaceStore(winner);
++        var result = await new DocumentJournalProcessor(store).BeginAsync(
++            "save-a", " Employee ", " emp-a ", OnePromote());
++        Assert.Equal(1, store.IdempotencyReads);
++        Assert.Equal(1, store.Inserts);
++        Assert.Equal(JournalCommandStatus.Idempotent, result.Status);
++        Assert.Equal(winner.GroupId, result.GroupId);
++    }
++
++    [Fact]
++    public async Task IdempotencyExists_for_another_owner_kind_does_not_return_that_group()
++    {
++        var winner = Winner("Department", "4", DocumentOperationTransitions.Promote);
++        var store = new IdempotencyRaceStore(winner);
++        var result = await new DocumentJournalProcessor(store).BeginAsync(
++            "save-a", "Employee", "emp-a", OnePromote());
++        Assert.Equal(1, store.IdempotencyReads);
++        Assert.Equal(1, store.Inserts);
++        Assert.Equal(JournalCommandStatus.IdempotencyConflict, result.Status);
++        Assert.Null(result.GroupId);
++    }
++
++    [Fact]
++    public async Task IdempotencyExists_for_another_owner_id_does_not_return_that_group()
++    {
++        var winner = Winner("Employee", "emp-b", DocumentOperationTransitions.Promote);
++        var store = new IdempotencyRaceStore(winner);
++        var result = await new DocumentJournalProcessor(store).BeginAsync(
++            "save-a", "Employee", "emp-a", OnePromote());
++        Assert.Equal(1, store.IdempotencyReads);
++        Assert.Equal(1, store.Inserts);
++        Assert.Equal(JournalCommandStatus.IdempotencyConflict, result.Status);
++        Assert.Null(result.GroupId);
++    }
++
++    [Fact]
++    public async Task IdempotencyExists_with_a_different_item_kind_keeps_the_original_group()
++    {
++        var winner = Winner("Employee", "emp-a", DocumentOperationTransitions.PhysicalDelete);
++        var store = new IdempotencyRaceStore(winner);
++        var result = await new DocumentJournalProcessor(store).BeginAsync(
++            "save-a", "Employee", "emp-a", OnePromote());
++        Assert.Equal(1, store.IdempotencyReads);
++        Assert.Equal(1, store.Inserts);
++        Assert.Equal(JournalCommandStatus.Idempotent, result.Status);
++        Assert.Equal(winner.GroupId, result.GroupId);
++        Assert.Equal(DocumentOperationTransitions.PhysicalDelete, winner.Items[0].Kind);
++    }
++
+     [Theory]
+     [InlineData(2601, "IX_DocumentOperationGroup_IdempotencyKey", "IdempotencyKey")]
+     [InlineData(2627, "UX_DocumentOperationGroup_Owner_Open", "OpenOwner")]
+@@ -394,4 +447,71 @@ public class DocumentJournalProcessorTests
+         var updated = (await store.FindGroupAsync(group.GroupId, CancellationToken.None))!;
+         return (processor, store, updated, updated.Items[0]);
+     }
++
++    private static StoredGroup Winner(string ownerKind, string ownerId, string itemKind)
++        => new(
++            Guid.NewGuid(),
++            "save-a",
++            ownerKind,
++            ownerId,
++            Open: true,
++            LeaseOwner: null,
++            LeaseUntil: null,
++            LeaseVersion: 0,
++            RowVersion: [9],
++            CreatedAt: Now,
++            [new StoredItem(Guid.NewGuid(), Guid.Empty, itemKind, DocumentOperationTransitions.AwaitingPromotion, "resume", null, null, 0)]);
++
++    /// <summary>
++    /// Pre-insert lookup stays empty. Insert reports the winning row.
++    /// This is the unique-index recovery branch. It is not two SQL sessions.
++    /// </summary>
++    private sealed class IdempotencyRaceStore : IDocumentJournalStore
++    {
++        private readonly StoredGroup _winner;
++
++        public IdempotencyRaceStore(StoredGroup winner) => _winner = winner;
++
++        public int IdempotencyReads { get; private set; }
++        public int Inserts { get; private set; }
++
++        public Task<StoredControl?> ReadControlAsync(CancellationToken cancellationToken)
++            => Task.FromResult<StoredControl?>(new StoredControl(1, true));
++
++        public Task<IReadOnlyList<DocumentRecoveryOwner>> ListOpenOwnersAsync(CancellationToken cancellationToken)
++            => Task.FromResult<IReadOnlyList<DocumentRecoveryOwner>>([]);
++
++        public Task<StoredGroup?> FindGroupByIdempotencyAsync(string idempotencyKey, CancellationToken cancellationToken)
++        {
++            IdempotencyReads++;
++            return Task.FromResult<StoredGroup?>(null);
++        }
++
++        public Task<StoredWrite<StoredGroup>> InsertGroupAsync(StoredGroup group, CancellationToken cancellationToken)
++        {
++            Inserts++;
++            return Task.FromResult(new StoredWrite<StoredGroup>(StoredWriteStatus.IdempotencyExists, _winner));
++        }
++
++        public Task<DateTime> GetUtcNowAsync(CancellationToken cancellationToken)
++            => Task.FromResult(Now);
++
++        public Task<StoredGroup?> FindGroupAsync(Guid groupId, CancellationToken cancellationToken)
++            => throw new NotSupportedException();
++
++        public Task<StoredWrite<StoredGroup>> UpdateGroupAsync(Guid groupId, byte[] expectedRowVersion, Func<StoredGroup, GroupMutation> update, CancellationToken cancellationToken)
++            => throw new NotSupportedException();
++
++        public Task AddAlertAsync(StoredAlert alert, CancellationToken cancellationToken)
++            => throw new NotSupportedException();
++
++        public Task AddAuditAsync(StoredAudit audit, CancellationToken cancellationToken)
++            => throw new NotSupportedException();
++
++        public Task<LiveReferenceQuery> QueryLiveReferenceAsync(string relativePath, CancellationToken cancellationToken)
++            => throw new NotSupportedException();
++
++        public Task<T> InTransactionAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
++            => throw new NotSupportedException();
++    }
+ }
