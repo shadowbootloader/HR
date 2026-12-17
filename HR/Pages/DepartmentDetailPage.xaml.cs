@@ -26,6 +26,8 @@ namespace HR.Pages
         private int _staffPage = 1;
         private const int StaffPageSize = 8;
         private bool _staffLoaded;
+        private bool _staffReloading;
+        private bool _staffReloadPending;
         private bool _chartLoaded;
 
         public DepartmentDetailPage(IDbContextFactory<PersonnelDbContext> dbContextFactory, DepartmentModel? department = null)
@@ -44,10 +46,60 @@ namespace HR.Pages
         {
             EmployeeRowControl.NavigationRequested -= OnStaffNavigate;
             EmployeeRowControl.NavigationRequested += OnStaffNavigate;
+            EmployeeRowControl.ListRefreshRequested -= OnStaffListRefreshRequested;
+            EmployeeRowControl.ListRefreshRequested += OnStaffListRefreshRequested;
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
-            => EmployeeRowControl.NavigationRequested -= OnStaffNavigate;
+        {
+            EmployeeRowControl.NavigationRequested -= OnStaffNavigate;
+            EmployeeRowControl.ListRefreshRequested -= OnStaffListRefreshRequested;
+        }
+
+        // ردیف‌ها پس از حذف/بازیابی/حذف دائمی/مرخصی موفق این رویداد static را منتشر می‌کنند.
+        // اگر تب پرسنل هنوز بارگذاری نشده باشد، بار اول خودش داده تازه می‌خواند.
+        private async void OnStaffListRefreshRequested()
+        {
+            if (!_staffLoaded && !_staffReloading) return;
+            await ReloadStaffAsync();
+        }
+
+        /// <summary>
+        /// تازه‌سازی لیست پرسنل با استفاده از LoadStaffAsync. حداکثر یک بارگذاری فعال و یک درخواست در صف؛
+        /// درخواست‌های هم‌زمان ادغام می‌شوند و هیچ درخواستی که حین بارگذاری برسد گم نمی‌شود.
+        /// </summary>
+        private async System.Threading.Tasks.Task ReloadStaffAsync()
+        {
+            if (_staffReloading)
+            {
+                _staffReloadPending = true;
+                return;
+            }
+
+            _staffReloading = true;
+            try
+            {
+                do
+                {
+                    _staffReloadPending = false;
+                    _staffLoaded = false; // LoadStaffAsync فقط وقتی از پایگاه داده می‌خواند که این پرچم false باشد.
+                    try
+                    {
+                        await LoadStaffAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        _staffLoaded = true; // داده قبلی معتبر می‌ماند و درخواست بعدی دوباره امکان‌پذیر است.
+                        NotificationService.Warning("تازه‌سازی پرسنل", ex.Message);
+                    }
+                }
+                while (_staffReloadPending);
+            }
+            finally
+            {
+                _staffReloading = false;
+            }
+        }
 
         private async System.Threading.Tasks.Task BindDepartmentAsync()
         {
