@@ -1,0 +1,147 @@
+diff --git a/HR.Core/Services/Files/DocumentOperationTransitions.cs b/HR.Core/Services/Files/DocumentOperationTransitions.cs
+index dd25bc0..7ccd1cf 100644
+--- a/HR.Core/Services/Files/DocumentOperationTransitions.cs
++++ b/HR.Core/Services/Files/DocumentOperationTransitions.cs
+@@ -84,7 +84,9 @@ public static class DocumentOperationTransitions
+         if (action == ConfirmPromoted && evidence.StoredFinalExists && evidence.HashMatchesContent)
+             return TransitionResult.Accept(Promoted);
+ 
+-        if (action == RetryPhysicalDelete && !evidence.LiveReferenceStoresPath)
++        if (action == RetryPhysicalDelete &&
++            evidence.LiveReferenceCheckExecuted &&
++            !evidence.LiveReferenceStoresPath)
+             return TransitionResult.Accept(DeletionCommitted);
+ 
+         return TransitionResult.Reject();
+@@ -199,6 +201,7 @@ public readonly record struct OperatorEvidence(
+     bool StagedFileExists = false,
+     bool StoredFinalExists = false,
+     bool HashMatchesContent = false,
++    bool LiveReferenceCheckExecuted = false,
+     bool LiveReferenceStoresPath = false);
+ 
+ public readonly record struct TransitionResult(bool Accepted, string? State)
+diff --git a/HR.Core/Services/Files/DocumentRecoveryGate.cs b/HR.Core/Services/Files/DocumentRecoveryGate.cs
+index 41a7988..bcbaedc 100644
+--- a/HR.Core/Services/Files/DocumentRecoveryGate.cs
++++ b/HR.Core/Services/Files/DocumentRecoveryGate.cs
+@@ -45,7 +45,9 @@ public static class DocumentRecoveryGate
+     {
+         foreach (var open in ownersWithOpenGroups)
+         {
+-            if (open.Kind == owner.Kind && open.Id == owner.Id)
++            if (!TryCanonicalOwner(open.Kind, open.Id, out var canonical))
++                continue;
++            if (canonical.Kind == owner.Kind && canonical.Id == owner.Id)
+                 return true;
+         }
+ 
+diff --git a/HR.Tests/DocumentOperationTransitionTests.cs b/HR.Tests/DocumentOperationTransitionTests.cs
+index 8b9959c..e90719d 100644
+--- a/HR.Tests/DocumentOperationTransitionTests.cs
++++ b/HR.Tests/DocumentOperationTransitionTests.cs
+@@ -313,7 +313,7 @@ public class DocumentOperationTransitionTests
+         var delete = DocumentOperationTransitions.TryOperator(
+             DocumentOperationTransitions.NeedsManualAttention,
+             DocumentOperationTransitions.RetryPhysicalDelete,
+-            new OperatorEvidence(LiveReferenceStoresPath: false));
++            new OperatorEvidence(LiveReferenceCheckExecuted: true, LiveReferenceStoresPath: false));
+ 
+         Assert.Equal(DocumentOperationTransitions.AwaitingPromotion, retry.State);
+         Assert.Equal(DocumentOperationTransitions.Promoted, confirm.State);
+@@ -365,14 +365,94 @@ public class DocumentOperationTransitionTests
+         Assert.False(result.Accepted);
+     }
+ 
++    [Fact]
++    public void Retry_physical_delete_rejects_the_default_evidence()
++    {
++        var result = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.NeedsManualAttention,
++            DocumentOperationTransitions.RetryPhysicalDelete,
++            new OperatorEvidence());
++        Assert.False(result.Accepted);
++        Assert.Null(result.State);
++    }
++
++    [Fact]
++    public void Retry_physical_delete_accepts_when_the_check_ran_and_no_live_reference_stores_the_path()
++    {
++        var result = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.NeedsManualAttention,
++            DocumentOperationTransitions.RetryPhysicalDelete,
++            new OperatorEvidence(LiveReferenceCheckExecuted: true, LiveReferenceStoresPath: false));
++        Assert.Equal(DocumentOperationTransitions.DeletionCommitted, result.State);
++    }
++
+     [Fact]
+     public void Retry_physical_delete_is_rejected_while_a_live_reference_stores_the_path()
+     {
+         var result = DocumentOperationTransitions.TryOperator(
+             DocumentOperationTransitions.NeedsManualAttention,
+             DocumentOperationTransitions.RetryPhysicalDelete,
+-            new OperatorEvidence(LiveReferenceStoresPath: true));
++            new OperatorEvidence(LiveReferenceCheckExecuted: true, LiveReferenceStoresPath: true));
+         Assert.False(result.Accepted);
++        Assert.Null(result.State);
++    }
++
++    [Theory]
++    [InlineData(true)]
++    [InlineData(false)]
++    public void Whitespace_around_an_open_owner_cannot_skip_drain(bool enabled)
++    {
++        var subject = DocumentRecoveryGate.Decide(
++            1,
++            enabled,
++            "  Employee  ",
++            "  emp-1  ",
++            [new DocumentRecoveryOwner("Employee", "emp-1")]);
++        var openEntry = DocumentRecoveryGate.Decide(
++            1,
++            enabled,
++            "Employee",
++            "emp-1",
++            [new DocumentRecoveryOwner("  Employee  ", "  emp-1  ")]);
++        Assert.Equal(DocumentRecoveryDecision.Drain, subject);
++        Assert.Equal(DocumentRecoveryDecision.Drain, openEntry);
++    }
++
++    [Fact]
++    public void A_malformed_open_entry_does_not_drain_and_does_not_throw()
++    {
++        var open = new DocumentRecoveryOwner[]
++        {
++            new(null!, null!),
++            new("   ", "emp-1"),
++            new("employee", "emp-1"),
++            new("Interview", "emp-1")
++        };
++        var decision = DocumentRecoveryGate.Decide(
++            1,
++            false,
++            DocumentRecoveryGate.EmployeeOwnerKind,
++            "emp-1",
++            open);
++        Assert.Equal(DocumentRecoveryDecision.Legacy, decision);
++    }
++
++    [Fact]
++    public void Employee_a_does_not_drain_employee_b_or_the_same_department_id()
++    {
++        var open = new[]
++        {
++            new DocumentRecoveryOwner("  Employee  ", "  emp-a  ")
++        };
++        Assert.Equal(
++            DocumentRecoveryDecision.Drain,
++            DocumentRecoveryGate.Decide(1, false, "Employee", "emp-a", open));
++        Assert.Equal(
++            DocumentRecoveryDecision.Legacy,
++            DocumentRecoveryGate.Decide(1, false, "Employee", "emp-b", open));
++        Assert.Equal(
++            DocumentRecoveryDecision.Journal,
++            DocumentRecoveryGate.Decide(1, true, DocumentRecoveryGate.DepartmentOwnerKind, "emp-a", open));
+     }
+ 
+     [Fact]
