@@ -1,0 +1,1344 @@
+diff --git a/HR.Core/Services/Files/DocumentJournalProcessor.cs b/HR.Core/Services/Files/DocumentJournalProcessor.cs
+new file mode 100644
+index 0000000..5e16593
+--- /dev/null
++++ b/HR.Core/Services/Files/DocumentJournalProcessor.cs
+@@ -0,0 +1,462 @@
++namespace HR.Services.Files;
++
++/// <summary>
++/// SQL journal processor. It persists groups, leases, and legal transitions.
++/// It does not publish or delete files. That remains <see cref="RecoveryFileBoundary"/>.
++/// </summary>
++public sealed class DocumentJournalProcessor
++{
++    public static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
++    public const int MaxAttempts = 8;
++
++    private readonly IDocumentJournalStore _store;
++    private readonly Func<DateTime> _utcNow;
++
++    public DocumentJournalProcessor(IDocumentJournalStore store, Func<DateTime>? utcNow = null)
++    {
++        _store = store;
++        _utcNow = utcNow ?? (() => DateTime.UtcNow);
++    }
++
++    public async Task<JournalCommandResult> BeginAsync(
++        string idempotencyKey,
++        string? ownerKind,
++        string? ownerId,
++        IReadOnlyList<JournalBeginItem> items,
++        CancellationToken cancellationToken = default)
++    {
++        if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Trim().Length > 128)
++            return JournalCommandResult.Of(JournalCommandStatus.Refused);
++        if (items == null || items.Count == 0)
++            return JournalCommandResult.Of(JournalCommandStatus.Refused);
++
++        var control = await _store.ReadControlAsync(cancellationToken);
++        var open = await _store.ListOpenOwnersAsync(cancellationToken);
++        var decision = DocumentRecoveryGate.Decide(
++            control?.SchemaVersion,
++            control?.FeatureEnabled,
++            ownerKind,
++            ownerId,
++            open);
++        if (decision == DocumentRecoveryDecision.Refuse)
++            return JournalCommandResult.Of(JournalCommandStatus.Refused, decision);
++
++        var key = idempotencyKey.Trim();
++        var existing = await _store.FindGroupByIdempotencyAsync(key, cancellationToken);
++        if (existing != null)
++        {
++            if (!SameOwner(existing, ownerKind, ownerId))
++                return JournalCommandResult.Of(JournalCommandStatus.IdempotencyConflict, decision);
++            return JournalCommandResult.FromGroup(JournalCommandStatus.Idempotent, decision, existing);
++        }
++
++        if (decision == DocumentRecoveryDecision.Legacy)
++            return JournalCommandResult.Of(JournalCommandStatus.Legacy, decision);
++        if (decision == DocumentRecoveryDecision.Drain)
++            return JournalCommandResult.Of(JournalCommandStatus.Drain, decision);
++        if (decision != DocumentRecoveryDecision.Journal)
++            return JournalCommandResult.Of(JournalCommandStatus.Refused, decision);
++
++        var groupId = Guid.NewGuid();
++        var built = BuildItems(groupId, items);
++        if (built == null)
++            return JournalCommandResult.Of(JournalCommandStatus.InvalidTransition, decision);
++
++        var now = _utcNow();
++        var group = new StoredGroup(
++            groupId,
++            key,
++            ownerKind!.Trim(),
++            ownerId!.Trim(),
++            Open: true,
++            LeaseOwner: null,
++            LeaseUntil: null,
++            LeaseVersion: 0,
++            RowVersion: [1],
++            CreatedAt: now,
++            built);
++        var written = await _store.InsertGroupAsync(group, cancellationToken);
++        if (written.Status == StoredWriteStatus.DuplicateOpenOwner)
++            return JournalCommandResult.Of(JournalCommandStatus.Drain, DocumentRecoveryDecision.Drain);
++        if (written.Status == StoredWriteStatus.IdempotencyExists && written.Value != null)
++            return JournalCommandResult.FromGroup(JournalCommandStatus.Idempotent, decision, written.Value);
++        if (written.Status != StoredWriteStatus.Ok || written.Value == null)
++            return JournalCommandResult.Of(JournalCommandStatus.Refused, decision);
++        return JournalCommandResult.FromGroup(JournalCommandStatus.Applied, decision, written.Value);
++    }
++
++    public Task<JournalCommandResult> ClaimAsync(
++        Guid groupId,
++        byte[] rowVersion,
++        string leaseOwner,
++        CancellationToken cancellationToken = default)
++        => UpdateLeaseAsync(groupId, rowVersion, leaseOwner, renew: false, cancellationToken);
++
++    public Task<JournalCommandResult> RenewAsync(
++        Guid groupId,
++        byte[] rowVersion,
++        string leaseOwner,
++        long leaseVersion,
++        CancellationToken cancellationToken = default)
++        => UpdateLeaseAsync(groupId, rowVersion, leaseOwner, renew: true, cancellationToken, leaseVersion);
++
++    public Task<JournalCommandResult> PromoteAsync(
++        Guid groupId,
++        Guid itemId,
++        byte[] rowVersion,
++        string leaseOwner,
++        CancellationToken cancellationToken = default)
++    {
++        _ = groupId;
++        _ = itemId;
++        _ = rowVersion;
++        _ = leaseOwner;
++        _ = cancellationToken;
++        return Task.FromResult(JournalCommandResult.Of(JournalCommandStatus.FilesystemNotImplemented));
++    }
++
++    public async Task<JournalCommandResult> ApplyAsync(
++        Guid groupId,
++        Guid itemId,
++        byte[] rowVersion,
++        string leaseOwner,
++        string requestedState,
++        TransitionEvidence evidence,
++        CancellationToken cancellationToken = default)
++    {
++        var now = _utcNow();
++        var write = await _store.UpdateGroupAsync(groupId, rowVersion, group =>
++        {
++            if (!LeaseMatches(group, leaseOwner, now))
++                return GroupMutation.Held();
++            var item = FindItem(group, itemId);
++            if (item == null)
++                return GroupMutation.Reject();
++            var transition = DocumentOperationTransitions.TryApply(item.State, requestedState, evidence);
++            if (!transition.Accepted || transition.State == null)
++                return GroupMutation.Reject();
++            return GroupMutation.Apply(ReplaceItem(group, item, transition.State, item.AttemptCount));
++        }, cancellationToken);
++        return FinishItemWrite(write, itemId, requestedState);
++    }
++
++    public async Task<JournalCommandResult> RecordUnrecoverableAsync(
++        Guid groupId,
++        Guid itemId,
++        byte[] rowVersion,
++        string leaseOwner,
++        string actor,
++        string reason,
++        CancellationToken cancellationToken = default)
++    {
++        if (string.IsNullOrWhiteSpace(actor) || string.IsNullOrWhiteSpace(reason))
++            return JournalCommandResult.Of(JournalCommandStatus.Refused);
++
++        return await _store.InTransactionAsync(async () =>
++        {
++            var current = await _store.FindGroupAsync(groupId, cancellationToken);
++            var prior = current == null ? null : FindItem(current, itemId);
++            var now = _utcNow();
++            var write = await _store.UpdateGroupAsync(groupId, rowVersion, group =>
++            {
++                if (!LeaseMatches(group, leaseOwner, now))
++                    return GroupMutation.Held();
++                var item = FindItem(group, itemId);
++                if (item == null)
++                    return GroupMutation.Reject();
++                var evidence = new TransitionEvidence(LeaseVersionMatches: true, ManualAttentionRequired: true);
++                var transition = DocumentOperationTransitions.TryApply(
++                    item.State,
++                    DocumentOperationTransitions.NeedsManualAttention,
++                    evidence);
++                if (!transition.Accepted || transition.State == null)
++                    return GroupMutation.Reject();
++                return GroupMutation.Apply(ReplaceItem(group, item, transition.State, item.AttemptCount + 1));
++            }, cancellationToken);
++
++            if (write.Status != StoredWriteStatus.Ok || write.Value == null || prior == null)
++                return MapWrite(write.Status);
++
++            var updated = FindItem(write.Value, itemId);
++            if (updated == null || updated.State != DocumentOperationTransitions.NeedsManualAttention)
++                return JournalCommandResult.Of(JournalCommandStatus.InvalidTransition);
++
++            await _store.AddAlertAsync(new StoredAlert(
++                Guid.NewGuid(), groupId, itemId, now, reason.Trim()), cancellationToken);
++            await _store.AddAuditAsync(new StoredAudit(
++                Guid.NewGuid(),
++                groupId,
++                itemId,
++                DocumentOperationTransitions.EnteredNeedsManualAttention,
++                actor.Trim(),
++                reason.Trim(),
++                prior.State,
++                updated.State,
++                write.Value.LeaseVersion,
++                now), cancellationToken);
++            return JournalCommandResult.FromGroup(JournalCommandStatus.Applied, null, write.Value, updated.State);
++        }, cancellationToken);
++    }
++
++    public async Task<JournalCommandResult> AuthorizeRetryPhysicalDeleteAsync(
++        Guid groupId,
++        Guid itemId,
++        byte[] rowVersion,
++        string leaseOwner,
++        string actor,
++        string reason,
++        CancellationToken cancellationToken = default)
++    {
++        if (string.IsNullOrWhiteSpace(actor) || string.IsNullOrWhiteSpace(reason))
++            return JournalCommandResult.Of(JournalCommandStatus.Refused);
++
++        return await _store.InTransactionAsync(async () =>
++        {
++            var group = await _store.FindGroupAsync(groupId, cancellationToken);
++            if (group == null)
++                return JournalCommandResult.Of(JournalCommandStatus.NotFound);
++            if (!RowVersionsEqual(group.RowVersion, rowVersion))
++                return JournalCommandResult.Of(JournalCommandStatus.RowVersionConflict);
++            if (!LeaseMatches(group, leaseOwner, _utcNow()))
++                return JournalCommandResult.Of(JournalCommandStatus.LeaseHeld);
++
++            var item = FindItem(group, itemId);
++            if (item == null)
++                return JournalCommandResult.Of(JournalCommandStatus.NotFound);
++            var path = JournalPath.Normalize(item.PendingDeletePath) ?? JournalPath.Normalize(item.FinalRelativePath);
++            if (path == null)
++                return JournalCommandResult.Of(JournalCommandStatus.Refused);
++
++            var query = await _store.QueryLiveReferenceAsync(path, cancellationToken);
++            if (!query.Completed)
++            {
++                return new JournalCommandResult
++                {
++                    Status = JournalCommandStatus.QueryFailed,
++                    LiveReferenceCheckExecuted = false,
++                    ItemState = item.State
++                };
++            }
++
++            var evidence = new OperatorEvidence(
++                LiveReferenceCheckExecuted: true,
++                LiveReferenceStoresPath: query.StoresPath);
++            var transition = DocumentOperationTransitions.TryOperator(
++                item.State,
++                DocumentOperationTransitions.RetryPhysicalDelete,
++                evidence);
++            if (!transition.Accepted || transition.State == null)
++            {
++                return new JournalCommandResult
++                {
++                    Status = JournalCommandStatus.InvalidTransition,
++                    LiveReferenceCheckExecuted = true,
++                    LiveReferenceStoresPath = query.StoresPath,
++                    ItemState = item.State
++                };
++            }
++
++            var now = _utcNow();
++            var write = await _store.UpdateGroupAsync(groupId, rowVersion, current =>
++            {
++                if (!LeaseMatches(current, leaseOwner, now))
++                    return GroupMutation.Held();
++                var currentItem = FindItem(current, itemId);
++                if (currentItem == null || currentItem.State != item.State)
++                    return GroupMutation.Apply(current);
++                return GroupMutation.Apply(ReplaceItem(current, currentItem, transition.State, currentItem.AttemptCount));
++            }, cancellationToken);
++            if (write.Status != StoredWriteStatus.Ok || write.Value == null)
++                return MapWrite(write.Status);
++
++            await _store.AddAuditAsync(new StoredAudit(
++                Guid.NewGuid(),
++                groupId,
++                itemId,
++                DocumentOperationTransitions.RetryPhysicalDelete,
++                actor.Trim(),
++                reason.Trim(),
++                item.State,
++                transition.State,
++                write.Value.LeaseVersion,
++                now), cancellationToken);
++            return new JournalCommandResult
++            {
++                Status = JournalCommandStatus.Applied,
++                GroupId = groupId,
++                LeaseVersion = write.Value.LeaseVersion,
++                RowVersion = write.Value.RowVersion,
++                ItemState = transition.State,
++                LiveReferenceCheckExecuted = true,
++                LiveReferenceStoresPath = query.StoresPath
++            };
++        }, cancellationToken);
++    }
++
++    private async Task<JournalCommandResult> UpdateLeaseAsync(
++        Guid groupId,
++        byte[] rowVersion,
++        string leaseOwner,
++        bool renew,
++        CancellationToken cancellationToken,
++        long leaseVersion = 0)
++    {
++        if (string.IsNullOrWhiteSpace(leaseOwner))
++            return JournalCommandResult.Of(JournalCommandStatus.Refused);
++        var now = _utcNow();
++        var write = await _store.UpdateGroupAsync(groupId, rowVersion, group =>
++        {
++            if (renew)
++            {
++                if (group.LeaseOwner != leaseOwner || group.LeaseVersion != leaseVersion)
++                    return GroupMutation.Held();
++                if (group.LeaseUntil <= now)
++                    return GroupMutation.Expired();
++                return GroupMutation.Apply(group with { LeaseUntil = now.Add(LeaseDuration) });
++            }
++
++            if (group.LeaseOwner != null &&
++                group.LeaseOwner != leaseOwner &&
++                group.LeaseUntil > now)
++                return GroupMutation.Held();
++            return GroupMutation.Apply(group with
++            {
++                LeaseOwner = leaseOwner,
++                LeaseUntil = now.Add(LeaseDuration),
++                LeaseVersion = group.LeaseVersion + 1
++            });
++        }, cancellationToken);
++        if (write.Status == StoredWriteStatus.LeaseHeld)
++            return JournalCommandResult.Of(JournalCommandStatus.LeaseHeld);
++        if (write.Status == StoredWriteStatus.LeaseExpired)
++            return JournalCommandResult.Of(JournalCommandStatus.LeaseExpired);
++        if (write.Status == StoredWriteStatus.Conflict)
++            return JournalCommandResult.Of(JournalCommandStatus.RowVersionConflict);
++        if (write.Status != StoredWriteStatus.Ok || write.Value == null)
++            return JournalCommandResult.Of(JournalCommandStatus.NotFound);
++        return JournalCommandResult.FromGroup(JournalCommandStatus.Applied, null, write.Value);
++    }
++
++    private static bool LeaseMatches(StoredGroup group, string leaseOwner, DateTime now)
++        => group.LeaseOwner == leaseOwner && group.LeaseUntil > now;
++
++    private static bool SameOwner(StoredGroup group, string? ownerKind, string? ownerId)
++        => string.Equals(group.OwnerKind, ownerKind?.Trim(), StringComparison.Ordinal)
++           && string.Equals(group.OwnerId, ownerId?.Trim(), StringComparison.Ordinal);
++
++    private static IReadOnlyList<StoredItem>? BuildItems(Guid groupId, IReadOnlyList<JournalBeginItem> items)
++    {
++        var built = new List<StoredItem>(items.Count);
++        var slots = new HashSet<string>(StringComparer.Ordinal);
++        foreach (var item in items)
++        {
++            if (string.IsNullOrWhiteSpace(item.Slot) || !slots.Add(item.Slot))
++                return null;
++            var begun = DocumentOperationTransitions.TryBegin(item.Kind, item.InitialState);
++            if (!begun.Accepted || begun.State == null)
++                return null;
++            built.Add(new StoredItem(
++                Guid.NewGuid(),
++                groupId,
++                item.Kind,
++                begun.State,
++                item.Slot,
++                item.FinalRelativePath,
++                item.PendingDeletePath,
++                AttemptCount: 0));
++        }
++        return built;
++    }
++
++    private static JournalCommandResult FinishItemWrite(StoredWrite<StoredGroup> write, Guid itemId, string requestedState)
++    {
++        if (write.Status == StoredWriteStatus.Rejected)
++            return JournalCommandResult.Of(JournalCommandStatus.InvalidTransition);
++        if (write.Status != StoredWriteStatus.Ok || write.Value == null)
++            return MapWrite(write.Status);
++        var updated = FindItem(write.Value, itemId);
++        if (updated == null || updated.State != requestedState)
++            return JournalCommandResult.Of(JournalCommandStatus.InvalidTransition);
++        return JournalCommandResult.FromGroup(JournalCommandStatus.Applied, null, write.Value, updated.State);
++    }
++
++    private static StoredGroup ReplaceItem(StoredGroup group, StoredItem item, string state, int attemptCount)
++    {
++        var items = group.Items.Select(current => current.ItemId == item.ItemId
++            ? current with { State = state, AttemptCount = attemptCount }
++            : current).ToArray();
++        var open = !DocumentOperationTransitions.CanCloseGroup(items.Select(current => current.State).ToArray());
++        return group with { Items = items, Open = open };
++    }
++
++    private static StoredItem? FindItem(StoredGroup group, Guid itemId)
++        => group.Items.FirstOrDefault(item => item.ItemId == itemId);
++
++    private static bool RowVersionsEqual(byte[] left, byte[] right)
++        => left.AsSpan().SequenceEqual(right);
++
++    private static JournalCommandResult MapWrite(StoredWriteStatus status)
++        => status switch
++        {
++            StoredWriteStatus.Conflict => JournalCommandResult.Of(JournalCommandStatus.RowVersionConflict),
++            StoredWriteStatus.LeaseHeld => JournalCommandResult.Of(JournalCommandStatus.LeaseHeld),
++            StoredWriteStatus.LeaseExpired => JournalCommandResult.Of(JournalCommandStatus.LeaseExpired),
++            StoredWriteStatus.Rejected => JournalCommandResult.Of(JournalCommandStatus.InvalidTransition),
++            StoredWriteStatus.NotFound => JournalCommandResult.Of(JournalCommandStatus.NotFound),
++            _ => JournalCommandResult.Of(JournalCommandStatus.Refused)
++        };
++}
++
++public sealed record JournalBeginItem(
++    string Kind,
++    string InitialState,
++    string Slot,
++    string? FinalRelativePath = null,
++    string? PendingDeletePath = null);
++
++public enum JournalCommandStatus
++{
++    Applied = 0,
++    Idempotent = 1,
++    Refused = 2,
++    Drain = 3,
++    Legacy = 4,
++    RowVersionConflict = 5,
++    LeaseHeld = 6,
++    LeaseExpired = 7,
++    InvalidTransition = 8,
++    NotFound = 9,
++    QueryFailed = 10,
++    FilesystemNotImplemented = 11,
++    IdempotencyConflict = 12
++}
++
++public sealed class JournalCommandResult
++{
++    public JournalCommandStatus Status { get; init; }
++    public DocumentRecoveryDecision? Decision { get; init; }
++    public Guid? GroupId { get; init; }
++    public long? LeaseVersion { get; init; }
++    public byte[]? RowVersion { get; init; }
++    public string? ItemState { get; init; }
++    public bool LiveReferenceCheckExecuted { get; init; }
++    public bool? LiveReferenceStoresPath { get; init; }
++
++    public static JournalCommandResult Of(JournalCommandStatus status, DocumentRecoveryDecision? decision = null)
++        => new() { Status = status, Decision = decision };
++
++    public static JournalCommandResult FromGroup(
++        JournalCommandStatus status,
++        DocumentRecoveryDecision? decision,
++        StoredGroup group,
++        string? itemState = null)
++        => new()
++        {
++            Status = status,
++            Decision = decision,
++            GroupId = group.GroupId,
++            LeaseVersion = group.LeaseVersion,
++            RowVersion = group.RowVersion,
++            ItemState = itemState
++        };
++}
+diff --git a/HR.Core/Services/Files/DocumentJournalStore.cs b/HR.Core/Services/Files/DocumentJournalStore.cs
+new file mode 100644
+index 0000000..efa7013
+--- /dev/null
++++ b/HR.Core/Services/Files/DocumentJournalStore.cs
+@@ -0,0 +1,115 @@
++namespace HR.Services.Files;
++
++/// <summary>
++/// Persistence port for the recovery journal. The processor owns the decisions.
++/// A SQL implementation enforces them with the group's rowversion. Tests use a fake.
++/// </summary>
++public interface IDocumentJournalStore
++{
++    Task<StoredControl?> ReadControlAsync(CancellationToken cancellationToken);
++
++    Task<IReadOnlyList<DocumentRecoveryOwner>> ListOpenOwnersAsync(CancellationToken cancellationToken);
++
++    Task<StoredGroup?> FindGroupByIdempotencyAsync(string idempotencyKey, CancellationToken cancellationToken);
++
++    Task<StoredGroup?> FindGroupAsync(Guid groupId, CancellationToken cancellationToken);
++
++    Task<StoredWrite<StoredGroup>> InsertGroupAsync(StoredGroup group, CancellationToken cancellationToken);
++
++    Task<StoredWrite<StoredGroup>> UpdateGroupAsync(
++        Guid groupId,
++        byte[] expectedRowVersion,
++        Func<StoredGroup, GroupMutation> update,
++        CancellationToken cancellationToken);
++
++    Task AddAlertAsync(StoredAlert alert, CancellationToken cancellationToken);
++
++    Task AddAuditAsync(StoredAudit audit, CancellationToken cancellationToken);
++
++    /// <summary>
++    /// Queries committed business references. <see cref="LiveReferenceQuery.Completed"/> is true
++    /// only after every lookup returns. A failure throws and must not be reported as completed.
++    /// </summary>
++    Task<LiveReferenceQuery> QueryLiveReferenceAsync(string relativePath, CancellationToken cancellationToken);
++
++    Task<T> InTransactionAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken);
++}
++
++public enum StoredWriteStatus
++{
++    Ok = 0,
++    NotFound = 1,
++    Conflict = 2,
++    LeaseHeld = 3,
++    LeaseExpired = 4,
++    Rejected = 5,
++    DuplicateOpenOwner = 6,
++    IdempotencyExists = 7
++}
++
++public readonly record struct StoredWrite<T>(StoredWriteStatus Status, T? Value);
++
++public readonly record struct LiveReferenceQuery(bool Completed, bool StoresPath);
++
++public enum GroupMutationKind
++{
++    Apply = 0,
++    LeaseHeld = 1,
++    LeaseExpired = 2,
++    Rejected = 3
++}
++
++public readonly record struct GroupMutation(GroupMutationKind Kind, StoredGroup? Group)
++{
++    public static GroupMutation Apply(StoredGroup group) => new(GroupMutationKind.Apply, group);
++
++    public static GroupMutation Held() => new(GroupMutationKind.LeaseHeld, null);
++
++    public static GroupMutation Expired() => new(GroupMutationKind.LeaseExpired, null);
++
++    public static GroupMutation Reject() => new(GroupMutationKind.Rejected, null);
++}
++
++public sealed record StoredControl(int SchemaVersion, bool FeatureEnabled);
++
++public sealed record StoredItem(
++    Guid ItemId,
++    Guid GroupId,
++    string Kind,
++    string State,
++    string Slot,
++    string? FinalRelativePath,
++    string? PendingDeletePath,
++    int AttemptCount);
++
++public sealed record StoredGroup(
++    Guid GroupId,
++    string IdempotencyKey,
++    string OwnerKind,
++    string OwnerId,
++    bool Open,
++    string? LeaseOwner,
++    DateTime? LeaseUntil,
++    long LeaseVersion,
++    byte[] RowVersion,
++    DateTime CreatedAt,
++    IReadOnlyList<StoredItem> Items);
++
++public sealed record StoredAlert(
++    Guid AlertId,
++    Guid GroupId,
++    Guid ItemId,
++    DateTime CreatedAt,
++    string Summary);
++
++public sealed record StoredAudit(
++    Guid AuditId,
++    Guid GroupId,
++    Guid? ItemId,
++    string Action,
++    string Actor,
++    string? Reason,
++    string PriorState,
++    string NewState,
++    long LeaseVersion,
++    DateTime At);
+diff --git a/HR.Core/Services/Files/EfDocumentJournalStore.cs b/HR.Core/Services/Files/EfDocumentJournalStore.cs
+new file mode 100644
+index 0000000..3b88d45
+--- /dev/null
++++ b/HR.Core/Services/Files/EfDocumentJournalStore.cs
+@@ -0,0 +1,238 @@
++using HR.Data;
++using HR.Data.Entities;
++using Microsoft.EntityFrameworkCore;
++
++namespace HR.Services.Files;
++
++/// <summary>
++/// Journal persistence on a caller-owned context. This type does not create or cache a context.
++/// </summary>
++public sealed class EfDocumentJournalStore : IDocumentJournalStore
++{
++    private readonly PersonnelDbContext _db;
++
++    public EfDocumentJournalStore(PersonnelDbContext db)
++    {
++        _db = db;
++    }
++
++    public async Task<StoredControl?> ReadControlAsync(CancellationToken cancellationToken)
++    {
++        var row = await _db.DocumentStorageControls.AsNoTracking()
++            .SingleOrDefaultAsync(item => item.Id == 1, cancellationToken);
++        return row == null ? null : new StoredControl(row.SchemaVersion, row.FeatureEnabled);
++    }
++
++    public async Task<IReadOnlyList<DocumentRecoveryOwner>> ListOpenOwnersAsync(CancellationToken cancellationToken)
++    {
++        var rows = await _db.DocumentOperationGroups.AsNoTracking()
++            .Where(group => group.Open)
++            .Select(group => new { group.OwnerKind, group.OwnerId })
++            .ToListAsync(cancellationToken);
++        return rows.Select(row => new DocumentRecoveryOwner(row.OwnerKind, row.OwnerId)).ToArray();
++    }
++
++    public async Task<StoredGroup?> FindGroupByIdempotencyAsync(string idempotencyKey, CancellationToken cancellationToken)
++    {
++        var group = await _db.DocumentOperationGroups.AsNoTracking()
++            .Include(item => item.Items)
++            .SingleOrDefaultAsync(item => item.IdempotencyKey == idempotencyKey, cancellationToken);
++        return group == null ? null : ToSnapshot(group);
++    }
++
++    public async Task<StoredGroup?> FindGroupAsync(Guid groupId, CancellationToken cancellationToken)
++    {
++        var group = await _db.DocumentOperationGroups.AsNoTracking()
++            .Include(item => item.Items)
++            .SingleOrDefaultAsync(item => item.GroupId == groupId, cancellationToken);
++        return group == null ? null : ToSnapshot(group);
++    }
++
++    public async Task<StoredWrite<StoredGroup>> InsertGroupAsync(StoredGroup group, CancellationToken cancellationToken)
++    {
++        var duplicateOwner = await _db.DocumentOperationGroups.AsNoTracking().AnyAsync(
++            item => item.Open && item.OwnerKind == group.OwnerKind && item.OwnerId == group.OwnerId,
++            cancellationToken);
++        if (duplicateOwner)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.DuplicateOpenOwner, null);
++
++        var duplicateKey = await FindGroupByIdempotencyAsync(group.IdempotencyKey, cancellationToken);
++        if (duplicateKey != null)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.IdempotencyExists, duplicateKey);
++
++        var entity = new DocumentOperationGroup
++        {
++            GroupId = group.GroupId,
++            IdempotencyKey = group.IdempotencyKey,
++            OwnerKind = group.OwnerKind,
++            OwnerId = group.OwnerId,
++            Open = group.Open,
++            LeaseOwner = group.LeaseOwner,
++            LeaseUntil = group.LeaseUntil,
++            LeaseVersion = group.LeaseVersion,
++            CreatedAt = group.CreatedAt,
++            Items = group.Items.Select(item => new DocumentOperationItem
++            {
++                ItemId = item.ItemId,
++                GroupId = group.GroupId,
++                Kind = item.Kind,
++                State = item.State,
++                Slot = item.Slot,
++                FinalRelativePath = item.FinalRelativePath,
++                PendingDeletePath = item.PendingDeletePath,
++                AttemptCount = item.AttemptCount,
++                CreatedAt = group.CreatedAt
++            }).ToList()
++        };
++        _db.DocumentOperationGroups.Add(entity);
++        await _db.SaveChangesAsync(cancellationToken);
++        return new StoredWrite<StoredGroup>(StoredWriteStatus.Ok, ToSnapshot(entity));
++    }
++
++    public async Task<StoredWrite<StoredGroup>> UpdateGroupAsync(
++        Guid groupId,
++        byte[] expectedRowVersion,
++        Func<StoredGroup, GroupMutation> update,
++        CancellationToken cancellationToken)
++    {
++        var entity = await _db.DocumentOperationGroups
++            .Include(item => item.Items)
++            .SingleOrDefaultAsync(item => item.GroupId == groupId, cancellationToken);
++        if (entity == null)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.NotFound, null);
++        if (entity.RowVersion == null || !entity.RowVersion.AsSpan().SequenceEqual(expectedRowVersion))
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.Conflict, null);
++
++        var mutation = update(ToSnapshot(entity));
++        if (mutation.Kind == GroupMutationKind.LeaseHeld)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.LeaseHeld, null);
++        if (mutation.Kind == GroupMutationKind.LeaseExpired)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.LeaseExpired, null);
++        if (mutation.Kind != GroupMutationKind.Apply || mutation.Group == null)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.Rejected, null);
++
++        Copy(entity, mutation.Group);
++        _db.Entry(entity).Property(item => item.RowVersion).OriginalValue = expectedRowVersion;
++        _db.Entry(entity).Property(item => item.Open).IsModified = true;
++        try
++        {
++            await _db.SaveChangesAsync(cancellationToken);
++        }
++        catch (DbUpdateConcurrencyException)
++        {
++            _db.Entry(entity).State = EntityState.Detached;
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.Conflict, null);
++        }
++
++        return new StoredWrite<StoredGroup>(StoredWriteStatus.Ok, ToSnapshot(entity));
++    }
++
++    public async Task AddAlertAsync(StoredAlert alert, CancellationToken cancellationToken)
++    {
++        _db.DocumentOperationAlerts.Add(new DocumentOperationAlert
++        {
++            AlertId = alert.AlertId,
++            GroupId = alert.GroupId,
++            ItemId = alert.ItemId,
++            CreatedAt = alert.CreatedAt,
++            Summary = alert.Summary
++        });
++        await _db.SaveChangesAsync(cancellationToken);
++    }
++
++    public async Task AddAuditAsync(StoredAudit audit, CancellationToken cancellationToken)
++    {
++        _db.DocumentOperationAudits.Add(new DocumentOperationAudit
++        {
++            AuditId = audit.AuditId,
++            GroupId = audit.GroupId,
++            ItemId = audit.ItemId,
++            Action = audit.Action,
++            Actor = audit.Actor,
++            Reason = audit.Reason,
++            PriorState = audit.PriorState,
++            NewState = audit.NewState,
++            LeaseVersion = audit.LeaseVersion,
++            At = audit.At
++        });
++        await _db.SaveChangesAsync(cancellationToken);
++    }
++
++    public async Task<LiveReferenceQuery> QueryLiveReferenceAsync(string relativePath, CancellationToken cancellationToken)
++    {
++        var path = JournalPath.Normalize(relativePath)
++            ?? throw new InvalidOperationException("Live reference path is empty.");
++        var alternate = path.Replace('/', '\\');
++        var document = await _db.Documents.AsNoTracking().AnyAsync(
++            row => !row.IsDeleted && (row.StoredRelativePath == path || row.StoredRelativePath == alternate),
++            cancellationToken);
++        var personFile = await _db.PersonFiles.AsNoTracking().AnyAsync(
++            row => row.FileAddress == path || row.FileAddress == alternate,
++            cancellationToken);
++        var logo = await _db.Departments.AsNoTracking().AnyAsync(
++            row => row.LogoPath == path || row.LogoPath == alternate,
++            cancellationToken);
++        var interview = await _db.InterviewRecords.AsNoTracking().AnyAsync(
++            row => row.TranscriptPath == path || row.TranscriptPath == alternate
++                || row.AudioPath == path || row.AudioPath == alternate,
++            cancellationToken);
++        return new LiveReferenceQuery(true, document || personFile || logo || interview);
++    }
++
++    public async Task<T> InTransactionAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
++    {
++        if (_db.Database.CurrentTransaction != null)
++            return await action();
++
++        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
++        try
++        {
++            var result = await action();
++            await transaction.CommitAsync(cancellationToken);
++            return result;
++        }
++        catch
++        {
++            await transaction.RollbackAsync(cancellationToken);
++            throw;
++        }
++    }
++
++    private static void Copy(DocumentOperationGroup entity, StoredGroup group)
++    {
++        entity.Open = group.Open;
++        entity.LeaseOwner = group.LeaseOwner;
++        entity.LeaseUntil = group.LeaseUntil;
++        entity.LeaseVersion = group.LeaseVersion;
++        foreach (var item in group.Items)
++        {
++            var current = entity.Items.Single(candidate => candidate.ItemId == item.ItemId);
++            current.State = item.State;
++            current.AttemptCount = item.AttemptCount;
++            current.FinalRelativePath = item.FinalRelativePath;
++            current.PendingDeletePath = item.PendingDeletePath;
++        }
++    }
++
++    private static StoredGroup ToSnapshot(DocumentOperationGroup group)
++        => new(
++            group.GroupId,
++            group.IdempotencyKey,
++            group.OwnerKind,
++            group.OwnerId,
++            group.Open,
++            group.LeaseOwner,
++            group.LeaseUntil,
++            group.LeaseVersion,
++            group.RowVersion == null ? [] : group.RowVersion.ToArray(),
++            group.CreatedAt,
++            group.Items.Select(item => new StoredItem(
++                item.ItemId,
++                item.GroupId,
++                item.Kind,
++                item.State,
++                item.Slot,
++                item.FinalRelativePath,
++                item.PendingDeletePath,
++                item.AttemptCount)).ToArray());
++}
+diff --git a/HR.Core/Services/Files/JournalPath.cs b/HR.Core/Services/Files/JournalPath.cs
+new file mode 100644
+index 0000000..03c0ce4
+--- /dev/null
++++ b/HR.Core/Services/Files/JournalPath.cs
+@@ -0,0 +1,13 @@
++namespace HR.Services.Files;
++
++/// <summary>Canonical relative path used when comparing committed references.</summary>
++public static class JournalPath
++{
++    public static string? Normalize(string? path)
++    {
++        if (string.IsNullOrWhiteSpace(path))
++            return null;
++        var text = path.Trim().Replace('\\', '/').Trim('/');
++        return text.Length == 0 ? null : text;
++    }
++}
+diff --git a/HR.Core/Services/Files/RecoveryFileBoundary.cs b/HR.Core/Services/Files/RecoveryFileBoundary.cs
+new file mode 100644
+index 0000000..a41f817
+--- /dev/null
++++ b/HR.Core/Services/Files/RecoveryFileBoundary.cs
+@@ -0,0 +1,17 @@
++namespace HR.Services.Files;
++
++/// <summary>
++/// W30 publication and deletion are not part of this build.
++/// The journal processor does not call these methods. A caller that does is told, not given a false success.
++/// </summary>
++public static class RecoveryFileBoundary
++{
++    public const string NotInThisBuild =
++        "W30 filesystem publication and deletion are not implemented in this build.";
++
++    public static void Publish(string attemptPath, string finalRelativePath)
++        => throw new NotSupportedException(NotInThisBuild);
++
++    public static void Delete(string relativePath)
++        => throw new NotSupportedException(NotInThisBuild);
++}
+diff --git a/HR.Tests/DocumentJournalProcessorTests.cs b/HR.Tests/DocumentJournalProcessorTests.cs
+new file mode 100644
+index 0000000..eaca1ae
+--- /dev/null
++++ b/HR.Tests/DocumentJournalProcessorTests.cs
+@@ -0,0 +1,277 @@
++using HR.Services.Files;
++
++namespace HR.Tests;
++
++public class DocumentJournalProcessorTests
++{
++    private static readonly DateTime Now = new(2026, 12, 17, 12, 0, 0, DateTimeKind.Utc);
++
++    [Fact]
++    public async Task Schema_other_than_1_refuses_and_does_not_insert()
++    {
++        var store = Store(schema: 2, enabled: true);
++        var processor = Processor(store);
++        var result = await processor.BeginAsync("save-1", "Employee", "emp-a", OnePromote());
++        Assert.Equal(JournalCommandStatus.Refused, result.Status);
++        Assert.Equal(DocumentRecoveryDecision.Refuse, result.Decision);
++        Assert.Null(await store.FindGroupByIdempotencyAsync("save-1", CancellationToken.None));
++    }
++
++    [Fact]
++    public async Task A_missing_control_row_refuses()
++    {
++        var store = new MemoryDocumentJournalStore();
++        store.SetControl(null, null);
++        var result = await Processor(store).BeginAsync("save-1", "Employee", "emp-a", OnePromote());
++        Assert.Equal(JournalCommandStatus.Refused, result.Status);
++    }
++
++    [Fact]
++    public async Task Flag_off_stays_on_the_legacy_path()
++    {
++        var store = Store(schema: 1, enabled: false);
++        var result = await Processor(store).BeginAsync("save-1", "Employee", "emp-a", OnePromote());
++        Assert.Equal(JournalCommandStatus.Legacy, result.Status);
++        Assert.Null(await store.FindGroupByIdempotencyAsync("save-1", CancellationToken.None));
++    }
++
++    [Fact]
++    public async Task An_open_group_for_one_employee_does_not_block_another()
++    {
++        var store = Store(schema: 1, enabled: true);
++        var processor = Processor(store);
++        var first = await processor.BeginAsync("save-a", "Employee", "emp-a", OnePromote());
++        var second = await processor.BeginAsync("save-b", "Employee", "emp-b", OnePromote());
++        var again = await processor.BeginAsync("save-a2", "  Employee  ", "  emp-a  ", OnePromote());
++        Assert.Equal(JournalCommandStatus.Applied, first.Status);
++        Assert.Equal(JournalCommandStatus.Applied, second.Status);
++        Assert.Equal(JournalCommandStatus.Drain, again.Status);
++        Assert.NotEqual(first.GroupId, second.GroupId);
++    }
++
++    [Fact]
++    public async Task The_same_idempotency_key_returns_the_original_group()
++    {
++        var store = Store(schema: 1, enabled: true);
++        var processor = Processor(store);
++        var first = await processor.BeginAsync("save-a", "Employee", "emp-a", OnePromote());
++        var retry = await processor.BeginAsync("save-a", " Employee ", " emp-a ", OnePromote());
++        Assert.Equal(JournalCommandStatus.Idempotent, retry.Status);
++        Assert.Equal(first.GroupId, retry.GroupId);
++        Assert.Single(await store.ListOpenOwnersAsync(CancellationToken.None));
++    }
++
++    [Fact]
++    public async Task A_reused_idempotency_key_for_another_owner_conflicts()
++    {
++        var store = Store(schema: 1, enabled: true);
++        var processor = Processor(store);
++        await processor.BeginAsync("save-a", "Employee", "emp-a", OnePromote());
++        var other = await processor.BeginAsync("save-a", "Employee", "emp-b", OnePromote());
++        Assert.Equal(JournalCommandStatus.IdempotencyConflict, other.Status);
++    }
++
++    [Fact]
++    public async Task A_second_claim_with_the_same_rowversion_conflicts()
++    {
++        var (processor, store, begun) = await Begun();
++        var first = await processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-a");
++        var second = await processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-b");
++        Assert.Equal(JournalCommandStatus.Applied, first.Status);
++        Assert.Equal(1, first.LeaseVersion);
++        Assert.Equal(JournalCommandStatus.RowVersionConflict, second.Status);
++        Assert.Equal(1, (await store.FindGroupAsync(begun.GroupId!.Value, CancellationToken.None))!.LeaseVersion);
++    }
++
++    [Fact]
++    public async Task Parallel_claims_allow_only_one_winner()
++    {
++        var (processor, _, begun) = await Begun();
++        var claims = await Task.WhenAll(
++            processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-a"),
++            processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-b"));
++        Assert.Equal(1, claims.Count(result => result.Status == JournalCommandStatus.Applied));
++        Assert.Equal(1, claims.Count(result => result.Status == JournalCommandStatus.RowVersionConflict));
++    }
++
++    [Fact]
++    public async Task An_unexpired_lease_blocks_the_other_worker()
++    {
++        var (processor, _, begun) = await Begun();
++        var claim = await processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-a");
++        var blocked = await processor.ClaimAsync(begun.GroupId!.Value, claim.RowVersion!, "worker-b");
++        Assert.Equal(JournalCommandStatus.LeaseHeld, blocked.Status);
++    }
++
++    [Fact]
++    public async Task An_expired_lease_can_be_claimed_and_increments_the_version()
++    {
++        var clock = Now;
++        var store = Store(schema: 1, enabled: true);
++        var processor = new DocumentJournalProcessor(store, () => clock);
++        var begun = await processor.BeginAsync("save-a", "Employee", "emp-a", OnePromote());
++        var claim = await processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-a");
++        clock = clock.Add(DocumentJournalProcessor.LeaseDuration).AddSeconds(1);
++        var taken = await processor.ClaimAsync(begun.GroupId!.Value, claim.RowVersion!, "worker-b");
++        Assert.Equal(JournalCommandStatus.Applied, taken.Status);
++        Assert.Equal(2, taken.LeaseVersion);
++    }
++
++    [Fact]
++    public async Task Renewal_keeps_the_lease_version()
++    {
++        var (processor, _, begun) = await Begun();
++        var claim = await processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-a");
++        var renewed = await processor.RenewAsync(begun.GroupId!.Value, claim.RowVersion!, "worker-a", claim.LeaseVersion!.Value);
++        Assert.Equal(JournalCommandStatus.Applied, renewed.Status);
++        Assert.Equal(claim.LeaseVersion, renewed.LeaseVersion);
++        Assert.False(claim.RowVersion!.AsSpan().SequenceEqual(renewed.RowVersion));
++    }
++
++    [Fact]
++    public async Task Renewal_after_expiry_is_rejected()
++    {
++        var clock = Now;
++        var store = Store(schema: 1, enabled: true);
++        var processor = new DocumentJournalProcessor(store, () => clock);
++        var begun = await processor.BeginAsync("save-a", "Employee", "emp-a", OnePromote());
++        var claim = await processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-a");
++        clock = clock.Add(DocumentJournalProcessor.LeaseDuration).AddSeconds(1);
++        var renewed = await processor.RenewAsync(begun.GroupId!.Value, claim.RowVersion!, "worker-a", claim.LeaseVersion!.Value);
++        Assert.Equal(JournalCommandStatus.LeaseExpired, renewed.Status);
++    }
++
++    [Fact]
++    public async Task An_illegal_transition_does_not_change_the_item()
++    {
++        var (processor, store, begun) = await Claimed();
++        var group = (await store.FindGroupAsync(begun.GroupId!.Value, CancellationToken.None))!;
++        var item = group.Items[0];
++        var result = await processor.ApplyAsync(
++            group.GroupId,
++            item.ItemId,
++            group.RowVersion,
++            "worker-a",
++            DocumentOperationTransitions.Promoted,
++            new TransitionEvidence(LeaseVersionMatches: true));
++        var after = await store.FindGroupAsync(group.GroupId, CancellationToken.None);
++        Assert.Equal(JournalCommandStatus.InvalidTransition, result.Status);
++        Assert.Equal(DocumentOperationTransitions.AwaitingPromotion, after!.Items[0].State);
++        Assert.True(group.RowVersion.AsSpan().SequenceEqual(after.RowVersion));
++    }
++
++    [Fact]
++    public async Task Promotion_is_not_implemented_and_does_not_change_state()
++    {
++        var (processor, store, begun) = await Claimed();
++        var before = await store.FindGroupAsync(begun.GroupId!.Value, CancellationToken.None);
++        var result = await processor.PromoteAsync(begun.GroupId!.Value, before!.Items[0].ItemId, before.RowVersion, "worker-a");
++        var after = await store.FindGroupAsync(begun.GroupId!.Value, CancellationToken.None);
++        Assert.Equal(JournalCommandStatus.FilesystemNotImplemented, result.Status);
++        Assert.Equal(before.Items[0].State, after!.Items[0].State);
++        Assert.Throws<NotSupportedException>(() => RecoveryFileBoundary.Publish("attempt", "final"));
++        Assert.Throws<NotSupportedException>(() => RecoveryFileBoundary.Delete("final"));
++    }
++
++    [Fact]
++    public async Task A_failed_live_reference_query_does_not_authorize_deletion()
++    {
++        var (processor, store, group, item) = await ManualDelete();
++        store.QueryFailure = new InvalidOperationException("query failed");
++        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => processor.AuthorizeRetryPhysicalDeleteAsync(
++            group.GroupId, item.ItemId, group.RowVersion, "worker-a", "admin", "retry"));
++        var after = await store.FindGroupAsync(group.GroupId, CancellationToken.None);
++        Assert.Equal("query failed", error.Message);
++        Assert.Equal(DocumentOperationTransitions.NeedsManualAttention, after!.Items[0].State);
++    }
++
++    [Fact]
++    public async Task An_incomplete_live_reference_query_does_not_set_the_evidence()
++    {
++        var (processor, store, group, item) = await ManualDelete();
++        store.QueryCompleted = false;
++        var result = await processor.AuthorizeRetryPhysicalDeleteAsync(
++            group.GroupId, item.ItemId, group.RowVersion, "worker-a", "admin", "retry");
++        Assert.Equal(JournalCommandStatus.QueryFailed, result.Status);
++        Assert.False(result.LiveReferenceCheckExecuted);
++        Assert.Equal(DocumentOperationTransitions.NeedsManualAttention,
++            (await store.FindGroupAsync(group.GroupId, CancellationToken.None))!.Items[0].State);
++    }
++
++    [Fact]
++    public async Task A_live_reference_rejects_physical_delete_after_the_query()
++    {
++        var (processor, store, group, item) = await ManualDelete();
++        store.AddLivePath(item.PendingDeletePath!);
++        var result = await processor.AuthorizeRetryPhysicalDeleteAsync(
++            group.GroupId, item.ItemId, group.RowVersion, "worker-a", "admin", "retry");
++        Assert.Equal(JournalCommandStatus.InvalidTransition, result.Status);
++        Assert.True(result.LiveReferenceCheckExecuted);
++        Assert.True(result.LiveReferenceStoresPath);
++        Assert.Equal(DocumentOperationTransitions.NeedsManualAttention,
++            (await store.FindGroupAsync(group.GroupId, CancellationToken.None))!.Items[0].State);
++    }
++
++    [Fact]
++    public async Task No_live_reference_authorizes_the_state_and_does_not_delete_a_file()
++    {
++        var (processor, store, group, item) = await ManualDelete();
++        var result = await processor.AuthorizeRetryPhysicalDeleteAsync(
++            group.GroupId, item.ItemId, group.RowVersion, "worker-a", "admin", "retry");
++        Assert.Equal(JournalCommandStatus.Applied, result.Status);
++        Assert.True(result.LiveReferenceCheckExecuted);
++        Assert.False(result.LiveReferenceStoresPath);
++        Assert.Equal(DocumentOperationTransitions.DeletionCommitted, result.ItemState);
++        Assert.Equal(1, store.LiveQueries);
++    }
++
++    private static MemoryDocumentJournalStore Store(int schema, bool enabled)
++    {
++        var store = new MemoryDocumentJournalStore();
++        store.SetControl(schema, enabled);
++        return store;
++    }
++
++    private static DocumentJournalProcessor Processor(MemoryDocumentJournalStore store)
++        => new(store, () => Now);
++
++    private static IReadOnlyList<JournalBeginItem> OnePromote()
++        => [new JournalBeginItem(DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion, "resume")];
++
++    private static async Task<(DocumentJournalProcessor Processor, MemoryDocumentJournalStore Store, JournalCommandResult Begun)> Begun()
++    {
++        var store = Store(schema: 1, enabled: true);
++        var processor = Processor(store);
++        var begun = await processor.BeginAsync("save-a", "Employee", "emp-a", OnePromote());
++        return (processor, store, begun);
++    }
++
++    private static async Task<(DocumentJournalProcessor Processor, MemoryDocumentJournalStore Store, JournalCommandResult Claim)> Claimed()
++    {
++        var (processor, store, begun) = await Begun();
++        var claim = await processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-a");
++        return (processor, store, claim);
++    }
++
++    private static async Task<(DocumentJournalProcessor Processor, MemoryDocumentJournalStore Store, StoredGroup Group, StoredItem Item)> ManualDelete()
++    {
++        var store = Store(schema: 1, enabled: true);
++        var processor = Processor(store);
++        var begun = await processor.BeginAsync(
++            "delete-a",
++            "Employee",
++            "emp-a",
++            [new JournalBeginItem(
++                DocumentOperationTransitions.PhysicalDelete,
++                DocumentOperationTransitions.DeletionCommitted,
++                "resume",
++                PendingDeletePath: "employees/emp-a/old.pdf")]);
++        var claim = await processor.ClaimAsync(begun.GroupId!.Value, begun.RowVersion!, "worker-a");
++        var group = (await store.FindGroupAsync(begun.GroupId!.Value, CancellationToken.None))!;
++        var manual = await processor.RecordUnrecoverableAsync(
++            group.GroupId, group.Items[0].ItemId, claim.RowVersion!, "worker-a", "worker-a", "bytes missing");
++        Assert.Equal(JournalCommandStatus.Applied, manual.Status);
++        var updated = (await store.FindGroupAsync(group.GroupId, CancellationToken.None))!;
++        return (processor, store, updated, updated.Items[0]);
++    }
++}
+diff --git a/HR.Tests/MemoryDocumentJournalStore.cs b/HR.Tests/MemoryDocumentJournalStore.cs
+new file mode 100644
+index 0000000..637433a
+--- /dev/null
++++ b/HR.Tests/MemoryDocumentJournalStore.cs
+@@ -0,0 +1,180 @@
++using HR.Services.Files;
++
++namespace HR.Tests;
++
++/// <summary>In-memory journal store. It does not open SQL Server.</summary>
++public sealed class MemoryDocumentJournalStore : IDocumentJournalStore
++{
++    private readonly SemaphoreSlim _mutex = new(1, 1);
++    private readonly List<StoredGroup> _groups = [];
++    private readonly HashSet<string> _livePaths = new(StringComparer.OrdinalIgnoreCase);
++    private bool _inTransaction;
++    private StoredControl? _control = new(1, true);
++    private List<StoredGroup>? _snapshot;
++
++    public Exception? QueryFailure { get; set; }
++    public bool QueryCompleted { get; set; } = true;
++    public int LiveQueries { get; private set; }
++
++    public void SetControl(int? schemaVersion, bool? featureEnabled)
++        => _control = schemaVersion == null || featureEnabled == null
++            ? null
++            : new StoredControl(schemaVersion.Value, featureEnabled.Value);
++
++    public void AddLivePath(string path)
++    {
++        var normalized = JournalPath.Normalize(path);
++        if (normalized != null)
++            _livePaths.Add(normalized);
++    }
++
++    public async Task<StoredControl?> ReadControlAsync(CancellationToken cancellationToken)
++    {
++        using var held = await LockAsync(cancellationToken);
++        return _control;
++    }
++
++    public async Task<IReadOnlyList<DocumentRecoveryOwner>> ListOpenOwnersAsync(CancellationToken cancellationToken)
++    {
++        using var held = await LockAsync(cancellationToken);
++        return _groups.Where(group => group.Open)
++            .Select(group => new DocumentRecoveryOwner(group.OwnerKind, group.OwnerId))
++            .ToArray();
++    }
++
++    public async Task<StoredGroup?> FindGroupByIdempotencyAsync(string idempotencyKey, CancellationToken cancellationToken)
++    {
++        using var held = await LockAsync(cancellationToken);
++        return Clone(_groups.SingleOrDefault(group => group.IdempotencyKey == idempotencyKey));
++    }
++
++    public async Task<StoredGroup?> FindGroupAsync(Guid groupId, CancellationToken cancellationToken)
++    {
++        using var held = await LockAsync(cancellationToken);
++        return Clone(_groups.SingleOrDefault(group => group.GroupId == groupId));
++    }
++
++    public async Task<StoredWrite<StoredGroup>> InsertGroupAsync(StoredGroup group, CancellationToken cancellationToken)
++    {
++        using var held = await LockAsync(cancellationToken);
++        var existing = _groups.SingleOrDefault(item => item.IdempotencyKey == group.IdempotencyKey);
++        if (existing != null)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.IdempotencyExists, Clone(existing));
++        if (_groups.Any(item => item.Open && item.OwnerKind == group.OwnerKind && item.OwnerId == group.OwnerId))
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.DuplicateOpenOwner, null);
++        _groups.Add(Clone(group)!);
++        return new StoredWrite<StoredGroup>(StoredWriteStatus.Ok, Clone(group));
++    }
++
++    public async Task<StoredWrite<StoredGroup>> UpdateGroupAsync(
++        Guid groupId,
++        byte[] expectedRowVersion,
++        Func<StoredGroup, GroupMutation> update,
++        CancellationToken cancellationToken)
++    {
++        using var held = await LockAsync(cancellationToken);
++        var index = _groups.FindIndex(group => group.GroupId == groupId);
++        if (index < 0)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.NotFound, null);
++        var current = _groups[index];
++        if (!current.RowVersion.AsSpan().SequenceEqual(expectedRowVersion))
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.Conflict, null);
++
++        var mutation = update(Clone(current)!);
++        if (mutation.Kind == GroupMutationKind.LeaseHeld)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.LeaseHeld, null);
++        if (mutation.Kind == GroupMutationKind.LeaseExpired)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.LeaseExpired, null);
++        if (mutation.Kind != GroupMutationKind.Apply || mutation.Group == null)
++            return new StoredWrite<StoredGroup>(StoredWriteStatus.Rejected, null);
++
++        var next = mutation.Group with { RowVersion = Increment(current.RowVersion) };
++        _groups[index] = next;
++        return new StoredWrite<StoredGroup>(StoredWriteStatus.Ok, Clone(next));
++    }
++
++    public Task AddAlertAsync(StoredAlert alert, CancellationToken cancellationToken) => Task.CompletedTask;
++
++    public Task AddAuditAsync(StoredAudit audit, CancellationToken cancellationToken) => Task.CompletedTask;
++
++    public async Task<LiveReferenceQuery> QueryLiveReferenceAsync(string relativePath, CancellationToken cancellationToken)
++    {
++        using var held = await LockAsync(cancellationToken);
++        LiveQueries++;
++        if (QueryFailure != null)
++            throw QueryFailure;
++        var path = JournalPath.Normalize(relativePath)
++            ?? throw new InvalidOperationException("Live reference path is empty.");
++        if (!QueryCompleted)
++            return new LiveReferenceQuery(false, false);
++        return new LiveReferenceQuery(true, _livePaths.Contains(path));
++    }
++
++    public async Task<T> InTransactionAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
++    {
++        if (_inTransaction)
++            return await action();
++
++        await _mutex.WaitAsync(cancellationToken);
++        _inTransaction = true;
++        _snapshot = _groups.Select(group => Clone(group)!).ToList();
++        try
++        {
++            return await action();
++        }
++        catch
++        {
++            _groups.Clear();
++            _groups.AddRange(_snapshot);
++            throw;
++        }
++        finally
++        {
++            _snapshot = null;
++            _inTransaction = false;
++            _mutex.Release();
++        }
++    }
++
++    private async Task<IDisposable> LockAsync(CancellationToken cancellationToken)
++    {
++        if (_inTransaction)
++            return EmptyLock.Instance;
++        await _mutex.WaitAsync(cancellationToken);
++        return new Releaser(_mutex);
++    }
++
++    private static StoredGroup? Clone(StoredGroup? group)
++        => group == null
++            ? null
++            : group with
++            {
++                RowVersion = group.RowVersion.ToArray(),
++                Items = group.Items.ToArray()
++            };
++
++    private static byte[] Increment(byte[] current)
++    {
++        var next = current.Length == 0 ? new byte[8] : current.ToArray();
++        for (var index = next.Length - 1; index >= 0; index--)
++        {
++            next[index]++;
++            if (next[index] != 0)
++                break;
++        }
++        return next;
++    }
++
++    private sealed class Releaser : IDisposable
++    {
++        private readonly SemaphoreSlim _mutex;
++        public Releaser(SemaphoreSlim mutex) => _mutex = mutex;
++        public void Dispose() => _mutex.Release();
++    }
++
++    private sealed class EmptyLock : IDisposable
++    {
++        public static readonly EmptyLock Instance = new();
++        public void Dispose() { }
++    }
++}
