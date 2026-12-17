@@ -1,0 +1,1020 @@
+diff --git a/HR.Tests/RecoveryJournalSqlIntegrationTests.cs b/HR.Tests/RecoveryJournalSqlIntegrationTests.cs
+new file mode 100644
+index 0000000..87f77cf
+--- /dev/null
++++ b/HR.Tests/RecoveryJournalSqlIntegrationTests.cs
+@@ -0,0 +1,674 @@
++using HR.Data;
++using HR.Data.Entities;
++using HR.Services.Files;
++using Microsoft.EntityFrameworkCore;
++
++namespace HR.Tests;
++
++/// <summary>
++/// SQL Server tests for the recovery journal. They skip before opening a connection
++/// when <c>HR_TEST_SQL_RECOVERY</c> is unset. They are not fake-store tests.
++/// They do not use <c>SqlServerFixture</c> or <c>HR_TEST_SQL</c>, and they do not migrate.
++/// </summary>
++public class RecoveryJournalSqlIntegrationTests
++{
++    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
++
++    [SkippableFact]
++    public async Task Sql_same_idempotency_key_two_sessions_returns_the_winner()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("a1");
++        var owner = Owner("a1");
++        lab.OwnJournal(key);
++        var openGroup = RecoverySqlLab.NewGroup(key, "Employee", owner, DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++        var closedGroup = openGroup with
++        {
++            GroupId = Guid.NewGuid(),
++            Open = false,
++            Items = [openGroup.Items[0] with { ItemId = Guid.NewGuid(), GroupId = Guid.Empty }]
++        };
++        closedGroup = closedGroup with { Items = [closedGroup.Items[0] with { GroupId = closedGroup.GroupId }] };
++
++        var results = await PairAsync(lab, ct, (store, token) => store.InsertGroupAsync(openGroup, token), (store, token) => store.InsertGroupAsync(closedGroup, token));
++        Assert.Equal(1, results.Count(result => result.Status == StoredWriteStatus.Ok));
++        var replay = Assert.Single(results, result => result.Status == StoredWriteStatus.IdempotencyExists);
++        var winner = Assert.Single(results, result => result.Status == StoredWriteStatus.Ok);
++        Assert.Equal(winner.Value!.GroupId, replay.Value!.GroupId);
++
++        var violation = await lab.InsertDuplicateKeyAsync(winner.Value, ct);
++        Assert.Equal(2601, violation.Number);
++        await using var check = await lab.NewContextAsync(ct);
++        Assert.Equal(1, await check.DocumentOperationGroups.CountAsync(group => group.IdempotencyKey == key, ct));
++    }
++
++    [SkippableFact]
++    public async Task Sql_begin_same_key_same_owner_is_idempotent()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("a2");
++        var owner = Owner("a2");
++        lab.OwnJournal(key);
++        await lab.WithFeatureEnabledAsync(async () =>
++        {
++            var results = await PairAsync(lab, ct,
++                (store, token) => Begin(store, key, owner, token),
++                (store, token) => Begin(store, key, owner, token));
++            Assert.Equal(1, results.Count(result => result.Status == JournalCommandStatus.Applied));
++            var replay = Assert.Single(results, result => result.Status == JournalCommandStatus.Idempotent);
++            var applied = Assert.Single(results, result => result.Status == JournalCommandStatus.Applied);
++            Assert.Equal(applied.GroupId, replay.GroupId);
++        }, ct);
++        await using var check = await lab.NewContextAsync(ct);
++        Assert.Equal(1, await check.DocumentOperationGroups.CountAsync(group => group.IdempotencyKey == key, ct));
++    }
++
++    [SkippableFact]
++    public async Task Sql_begin_same_key_other_owner_conflicts_without_leaking_the_group()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("a3");
++        var first = Owner("a3a");
++        var second = Owner("a3b");
++        lab.OwnJournal(key);
++        await lab.WithFeatureEnabledAsync(async () =>
++        {
++            var results = await PairAsync(lab, ct,
++                (store, token) => Tagged(store, key, first, token),
++                (store, token) => Tagged(store, key, second, token));
++            var applied = Assert.Single(results, result => result.Result.Status == JournalCommandStatus.Applied);
++            var conflict = Assert.Single(results, result => result.Result.Status == JournalCommandStatus.IdempotencyConflict);
++            Assert.Null(conflict.Result.GroupId);
++            Assert.Null(conflict.Result.LeaseVersion);
++            Assert.Null(conflict.Result.RowVersion);
++            await using var db = await lab.NewContextAsync(ct);
++            var stored = await db.DocumentOperationGroups.SingleAsync(group => group.IdempotencyKey == key, ct);
++            Assert.Equal(applied.OwnerId, stored.OwnerId);
++            Assert.NotEqual(conflict.OwnerId, stored.OwnerId);
++        }, ct);
++    }
++
++    [SkippableFact]
++    public async Task Sql_second_open_group_for_the_same_owner_is_drain()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var owner = Owner("a4");
++        var firstKey = Key("a4a");
++        var secondKey = Key("a4b");
++        var thirdKey = Key("a4c");
++        lab.OwnJournal(firstKey);
++        lab.OwnJournal(secondKey);
++        lab.OwnJournal(thirdKey);
++        var first = RecoverySqlLab.NewGroup(firstKey, "Employee", owner, DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++        var second = RecoverySqlLab.NewGroup(secondKey, "Employee", owner, DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++        var results = await PairAsync(lab, ct, (store, token) => store.InsertGroupAsync(first, token), (store, token) => store.InsertGroupAsync(second, token));
++        Assert.Equal(1, results.Count(result => result.Status == StoredWriteStatus.Ok));
++        Assert.Single(results, result => result.Status == StoredWriteStatus.DuplicateOpenOwner);
++        var violation = await lab.InsertDuplicateOpenGroupAsync(thirdKey, "Employee", owner, ct);
++        Assert.Equal(2601, violation.Number);
++        Assert.Contains(JournalUniqueConflict.OpenOwnerIndex, violation.Message, StringComparison.Ordinal);
++
++        var drainKey = Key("a4d");
++        lab.OwnJournal(drainKey);
++        await lab.WithFeatureEnabledAsync(async () =>
++        {
++            await using var db = await lab.NewContextAsync(ct);
++            var drain = await lab.Processor(db).BeginAsync(drainKey, "Employee", owner, OnePromote(), ct);
++            Assert.Equal(JournalCommandStatus.Drain, drain.Status);
++        }, ct);
++    }
++
++    [SkippableFact]
++    public async Task Sql_unique_conflict_detaches_the_failed_graph()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("a5");
++        var owner = Owner("a5");
++        lab.OwnJournal(key);
++        var winner = RecoverySqlLab.NewGroup(key, "Employee", owner, DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++        await using (var db = await lab.NewContextAsync(ct))
++        {
++            var inserted = await lab.Store(db).InsertGroupAsync(winner, ct);
++            Assert.Equal(StoredWriteStatus.Ok, inserted.Status);
++        }
++
++        await using var loser = await lab.NewContextAsync(ct);
++        var duplicate = winner with
++        {
++            GroupId = Guid.NewGuid(),
++            Open = false,
++            Items = [winner.Items[0] with { ItemId = Guid.NewGuid(), GroupId = Guid.Empty }]
++        };
++        duplicate = duplicate with { Items = [duplicate.Items[0] with { GroupId = duplicate.GroupId }] };
++        var replay = await lab.Store(loser).InsertGroupAsync(duplicate, ct);
++        Assert.Equal(StoredWriteStatus.IdempotencyExists, replay.Status);
++        Assert.Equal(winner.GroupId, replay.Value!.GroupId);
++        Assert.DoesNotContain(
++            loser.ChangeTracker.Entries(),
++            entry => entry.State == EntityState.Added
++                && entry.Entity is DocumentOperationGroup or DocumentOperationItem or DocumentOperationAlert or DocumentOperationAudit);
++        await loser.SaveChangesAsync(ct);
++        await using var check = await lab.NewContextAsync(ct);
++        Assert.Equal(1, await check.DocumentOperationGroups.CountAsync(group => group.IdempotencyKey == key, ct));
++    }
++
++    [SkippableFact]
++    public async Task Sql_insert_returns_a_database_rowversion()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("b1");
++        lab.OwnJournal(key);
++        var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("b1"), DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++        await using var db = await lab.NewContextAsync(ct);
++        var store = lab.Store(db);
++        var inserted = await store.InsertGroupAsync(group, ct);
++        Assert.Equal(8, inserted.Value!.RowVersion.Length);
++        await using var reader = await lab.NewContextAsync(ct);
++        var stored = await reader.DocumentOperationGroups.AsNoTracking().SingleAsync(row => row.GroupId == group.GroupId, ct);
++        Assert.Equal(8, stored.RowVersion.Length);
++        Assert.True(stored.RowVersion.AsSpan().SequenceEqual(inserted.Value.RowVersion));
++        var claimed = await lab.Processor(reader).ClaimAsync(group.GroupId, stored.RowVersion, "worker-a", ct);
++        Assert.Equal(JournalCommandStatus.Applied, claimed.Status);
++        Assert.False(stored.RowVersion.AsSpan().SequenceEqual(claimed.RowVersion));
++    }
++
++    [SkippableFact]
++    public async Task Sql_stale_rowversion_conflicts_and_a_reload_can_update()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("b2");
++        lab.OwnJournal(key);
++        var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("b2"), DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++        byte[] original;
++        await using (var db = await lab.NewContextAsync(ct))
++        {
++            var inserted = await lab.Store(db).InsertGroupAsync(group, ct);
++            original = inserted.Value!.RowVersion;
++        }
++
++        await using var winner = await lab.NewContextAsync(ct);
++        var won = await lab.Processor(winner).ClaimAsync(group.GroupId, original, "worker-a", ct);
++        Assert.Equal(JournalCommandStatus.Applied, won.Status);
++        await using var loser = await lab.NewContextAsync(ct);
++        var lost = await lab.Processor(loser).ClaimAsync(group.GroupId, original, "worker-b", ct);
++        Assert.Equal(JournalCommandStatus.RowVersionConflict, lost.Status);
++        var fresh = await lab.Store(loser).FindGroupAsync(group.GroupId, ct);
++        var written = await lab.Store(loser).UpdateGroupAsync(
++            group.GroupId,
++            fresh!.RowVersion,
++            current => GroupMutation.Apply(current),
++            ct);
++        Assert.Equal(StoredWriteStatus.Ok, written.Status);
++        Assert.False(fresh.RowVersion.AsSpan().SequenceEqual(written.Value!.RowVersion));
++    }
++
++    [SkippableFact]
++    public async Task Sql_two_claims_one_winner()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("b3");
++        lab.OwnJournal(key);
++        var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("b3"), DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++        byte[] token;
++        await using (var db = await lab.NewContextAsync(ct))
++            token = (await lab.Store(db).InsertGroupAsync(group, ct)).Value!.RowVersion;
++
++        var results = await PairAsync(lab, ct,
++            (store, tokenCt) => new DocumentJournalProcessor(store).ClaimAsync(group.GroupId, token, "worker-a", tokenCt),
++            (store, tokenCt) => new DocumentJournalProcessor(store).ClaimAsync(group.GroupId, token, "worker-b", tokenCt));
++        var won = Assert.Single(results, result => result.Status == JournalCommandStatus.Applied);
++        Assert.Equal(1, won.LeaseVersion);
++        Assert.Single(results, result => result.Status == JournalCommandStatus.RowVersionConflict);
++        await using var check = await lab.NewContextAsync(ct);
++        var stored = await check.DocumentOperationGroups.AsNoTracking().SingleAsync(row => row.GroupId == group.GroupId, ct);
++        Assert.Equal(1, stored.LeaseVersion);
++        Assert.NotNull(stored.LeaseOwner);
++    }
++
++    [SkippableFact]
++    public async Task Sql_renew_keeps_lease_version_until_the_server_clock()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("b4");
++        lab.OwnJournal(key);
++        await using var db = await lab.NewContextAsync(ct);
++        var processor = lab.Processor(db);
++        var store = lab.Store(db);
++        var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("b4"), DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++        var inserted = await store.InsertGroupAsync(group, ct);
++        var claim = await processor.ClaimAsync(group.GroupId, inserted.Value!.RowVersion, "worker-a", ct);
++        var renewed = await processor.RenewAsync(group.GroupId, claim.RowVersion!, "worker-a", claim.LeaseVersion!.Value, ct);
++        Assert.Equal(JournalCommandStatus.Applied, renewed.Status);
++        Assert.Equal(claim.LeaseVersion, renewed.LeaseVersion);
++        Assert.False(claim.RowVersion!.AsSpan().SequenceEqual(renewed.RowVersion));
++        var stored = await store.FindGroupAsync(group.GroupId, ct);
++        var now = await store.GetUtcNowAsync(ct);
++        var remaining = stored!.LeaseUntil!.Value - now;
++        Assert.True(remaining > TimeSpan.FromMinutes(1));
++        Assert.True(remaining <= DocumentJournalProcessor.LeaseDuration);
++        var stale = await processor.RenewAsync(group.GroupId, stored.RowVersion, "worker-a", 0, ct);
++        Assert.Equal(JournalCommandStatus.LeaseHeld, stale.Status);
++    }
++
++    [SkippableFact]
++    public async Task Sql_lease_expires_on_sysutcdatetime_boundary()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("b5");
++        lab.OwnJournal(key);
++        Guid groupId;
++        long version;
++        await using (var db = await lab.NewContextAsync(ct))
++        {
++            var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("b5"), DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++            var inserted = await lab.Store(db).InsertGroupAsync(group, ct);
++            groupId = group.GroupId;
++            var claim = await lab.Processor(db).ClaimAsync(groupId, inserted.Value!.RowVersion, "worker-a", ct);
++            version = claim.LeaseVersion!.Value;
++            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE DocumentOperationGroup SET LeaseUntil = SYSUTCDATETIME() WHERE GroupId = {groupId}", ct);
++        }
++
++        await using var db2 = await lab.NewContextAsync(ct);
++        var store = lab.Store(db2);
++        var processor = lab.Processor(db2);
++        var current = await store.FindGroupAsync(groupId, ct);
++        var renew = await processor.RenewAsync(groupId, current!.RowVersion, "worker-a", version, ct);
++        Assert.Equal(JournalCommandStatus.LeaseExpired, renew.Status);
++        current = await store.FindGroupAsync(groupId, ct);
++        var taken = await processor.ClaimAsync(groupId, current!.RowVersion, "worker-b", ct);
++        Assert.Equal(JournalCommandStatus.Applied, taken.Status);
++        Assert.Equal(version + 1, taken.LeaseVersion);
++    }
++
++    [SkippableFact]
++    public async Task Sql_stale_lease_version_does_not_write()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("b6");
++        lab.OwnJournal(key);
++        await using var db = await lab.NewContextAsync(ct);
++        var processor = lab.Processor(db);
++        var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("b6"), DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++        var inserted = await lab.Store(db).InsertGroupAsync(group, ct);
++        var claim = await processor.ClaimAsync(group.GroupId, inserted.Value!.RowVersion, "worker-a", ct);
++        var itemId = group.Items[0].ItemId;
++        var apply = await processor.ApplyAsync(
++            group.GroupId, itemId, claim.RowVersion!, "worker-a", 0,
++            DocumentOperationTransitions.NeedsManualAttention,
++            new TransitionEvidence(LeaseVersionMatches: true, ManualAttentionRequired: true), ct);
++        var manual = await processor.RecordUnrecoverableAsync(
++            group.GroupId, itemId, claim.RowVersion!, "worker-a", 0, "worker-a", "bytes missing", ct);
++        Assert.Equal(JournalCommandStatus.LeaseHeld, apply.Status);
++        Assert.Equal(JournalCommandStatus.LeaseHeld, manual.Status);
++        var stored = await lab.Store(db).FindGroupAsync(group.GroupId, ct);
++        Assert.Equal(DocumentOperationTransitions.AwaitingPromotion, stored!.Items[0].State);
++        Assert.Equal(0, await db.DocumentOperationAudits.CountAsync(row => row.GroupId == group.GroupId, ct));
++        Assert.Equal(0, await db.DocumentOperationAlerts.CountAsync(row => row.GroupId == group.GroupId, ct));
++    }
++
++    [SkippableFact]
++    public async Task Sql_retry_physical_delete_does_not_change_state()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("b7");
++        var path = "employees/p231/" + key + "/old.pdf";
++        lab.OwnJournal(key);
++        await using var db = await lab.NewContextAsync(ct);
++        var processor = lab.Processor(db);
++        var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("b7"), DocumentOperationTransitions.PhysicalDelete, DocumentOperationTransitions.DeletionCommitted, path);
++        var inserted = await lab.Store(db).InsertGroupAsync(group, ct);
++        var claim = await processor.ClaimAsync(group.GroupId, inserted.Value!.RowVersion, "worker-a", ct);
++        var itemId = group.Items[0].ItemId;
++        var manual = await processor.RecordUnrecoverableAsync(
++            group.GroupId, itemId, claim.RowVersion!, "worker-a", claim.LeaseVersion!.Value, "worker-a", "bytes missing", ct);
++        Assert.Equal(JournalCommandStatus.Applied, manual.Status);
++        var current = (await lab.Store(db).FindGroupAsync(group.GroupId, ct))!;
++        var denied = await processor.AuthorizeRetryPhysicalDeleteAsync(
++            group.GroupId, itemId, current.RowVersion, "worker-a", 0, "admin", "retry", ct);
++        Assert.Equal(JournalCommandStatus.LeaseHeld, denied.Status);
++        Assert.False(denied.LiveReferenceCheckExecuted);
++        current = (await lab.Store(db).FindGroupAsync(group.GroupId, ct))!;
++        var refused = await processor.AuthorizeRetryPhysicalDeleteAsync(
++            group.GroupId, itemId, current.RowVersion, "worker-a", current.LeaseVersion, "admin", "retry", ct);
++        Assert.Equal(JournalCommandStatus.FilesystemNotImplemented, refused.Status);
++        Assert.True(refused.LiveReferenceCheckExecuted);
++        Assert.False(refused.LiveReferenceStoresPath);
++        var after = await lab.Store(db).FindGroupAsync(group.GroupId, ct);
++        Assert.Equal(DocumentOperationTransitions.NeedsManualAttention, after!.Items[0].State);
++        Assert.Equal(0, await db.DocumentOperationAudits.CountAsync(row => row.GroupId == group.GroupId && row.Action == DocumentOperationTransitions.RetryPhysicalDelete, ct));
++    }
++
++    [SkippableFact]
++    public async Task Sql_active_document_path_is_a_reference()
++        => await AssertDocumentReferenceAsync(Key("c1"), deleted: false);
++
++    [SkippableFact]
++    public async Task Sql_soft_deleted_document_path_is_a_reference()
++        => await AssertDocumentReferenceAsync(Key("c2"), deleted: true);
++
++    [SkippableFact]
++    public async Task Sql_personfile_path_is_a_reference()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var path = PathFor(Key("c3"));
++        await using var db = await lab.NewContextAsync(ct);
++        var typeId = await lab.RequireFileTypeAsync(db, ct);
++        var id = Guid.NewGuid();
++        db.PersonFiles.Add(new PersonFile { PersonFileId = id, FileTypeId = typeId, FileAddress = path, FileSize = 1 });
++        await db.SaveChangesAsync(ct);
++        lab.OwnPersonFile(id);
++        var query = await lab.Store(db).QueryLiveReferenceAsync(path, ct);
++        Assert.True(query.Completed);
++        Assert.True(query.StoresPath);
++    }
++
++    [SkippableFact]
++    public async Task Sql_department_logo_is_a_reference()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var path = PathFor(Key("c4"));
++        await using var db = await lab.NewContextAsync(ct);
++        var department = new Department { Title = "p231-" + Guid.NewGuid().ToString("N")[..12], LogoPath = path, IsActive = true };
++        db.Departments.Add(department);
++        await db.SaveChangesAsync(ct);
++        lab.OwnDepartment(department.DepartmentId);
++        var query = await lab.Store(db).QueryLiveReferenceAsync(path, ct);
++        Assert.True(query.Completed);
++        Assert.True(query.StoresPath);
++    }
++
++    [SkippableFact]
++    public async Task Sql_interview_transcript_is_a_reference()
++        => await AssertInterviewReferenceAsync(Key("c5"), transcript: true);
++
++    [SkippableFact]
++    public async Task Sql_interview_audio_is_a_reference()
++        => await AssertInterviewReferenceAsync(Key("c6"), transcript: false);
++
++    [SkippableFact]
++    public async Task Sql_path_slash_case_and_spaces_match()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("c7");
++        var canonical = "employees/p231/" + key + "/file.pdf";
++        var stored = "  Employees\\p231\\" + key + "\\File.pdf  ";
++        await using var db = await lab.NewContextAsync(ct);
++        await AddDocumentAsync(lab, db, stored, false, ct);
++        var query = await lab.Store(db).QueryLiveReferenceAsync(canonical, ct);
++        Assert.True(query.Completed);
++        Assert.True(query.StoresPath);
++    }
++
++    [SkippableFact]
++    public async Task Sql_invalid_stored_paths_are_not_references()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("c8");
++        await using var db = await lab.NewContextAsync(ct);
++        await AddDocumentAsync(lab, db, "—", false, ct);
++        await AddDocumentAsync(lab, db, "   ", false, ct);
++        await AddDocumentAsync(lab, db, @"C:\temp\p231\" + key, false, ct);
++        await AddDocumentAsync(lab, db, "employees/p231/" + key + "/../file.pdf", false, ct);
++        var query = await lab.Store(db).QueryLiveReferenceAsync("employees/p231/" + key + "/file.pdf", ct);
++        Assert.True(query.Completed);
++        Assert.False(query.StoresPath);
++    }
++
++    [SkippableFact]
++    public async Task Sql_reference_query_failure_is_not_a_clear_path()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("c9");
++        var path = PathFor(key);
++        lab.OwnJournal(key);
++        await using var db = await lab.NewContextAsync(ct);
++        var processor = lab.Processor(db);
++        var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("c9"), DocumentOperationTransitions.PhysicalDelete, DocumentOperationTransitions.DeletionCommitted, path);
++        var inserted = await lab.Store(db).InsertGroupAsync(group, ct);
++        var claim = await processor.ClaimAsync(group.GroupId, inserted.Value!.RowVersion, "worker-a", ct);
++        var manual = await processor.RecordUnrecoverableAsync(
++            group.GroupId, group.Items[0].ItemId, claim.RowVersion!, "worker-a", claim.LeaseVersion!.Value, "worker-a", "bytes missing", ct);
++        Assert.Equal(JournalCommandStatus.Applied, manual.Status);
++        using var canceled = new CancellationTokenSource();
++        canceled.Cancel();
++        await Assert.ThrowsAnyAsync<Exception>(() => lab.Store(db).QueryLiveReferenceAsync(path, canceled.Token));
++        var current = (await lab.Store(db).FindGroupAsync(group.GroupId, ct))!;
++        await Assert.ThrowsAnyAsync<Exception>(() => processor.AuthorizeRetryPhysicalDeleteAsync(
++            group.GroupId, group.Items[0].ItemId, current.RowVersion, "worker-a", current.LeaseVersion, "admin", "retry", canceled.Token));
++        var after = await lab.Store(db).FindGroupAsync(group.GroupId, ct);
++        Assert.Equal(DocumentOperationTransitions.NeedsManualAttention, after!.Items[0].State);
++    }
++
++    [SkippableFact]
++    public async Task Sql_caller_rollback_removes_state_alert_and_audit()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("c10");
++        lab.OwnJournal(key);
++        Guid groupId;
++        Guid itemId;
++        byte[] rowVersion;
++        long leaseVersion;
++        await using (var setup = await lab.NewContextAsync(ct))
++        {
++            var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("c10"), DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++            var inserted = await lab.Store(setup).InsertGroupAsync(group, ct);
++            groupId = group.GroupId;
++            itemId = group.Items[0].ItemId;
++            var claim = await lab.Processor(setup).ClaimAsync(groupId, inserted.Value!.RowVersion, "worker-a", ct);
++            rowVersion = claim.RowVersion!;
++            leaseVersion = claim.LeaseVersion!.Value;
++        }
++
++        await using (var db = await lab.NewContextAsync(ct))
++        {
++            await using var transaction = await db.Database.BeginTransactionAsync(ct);
++            var result = await lab.Processor(db).RecordUnrecoverableAsync(
++                groupId, itemId, rowVersion, "worker-a", leaseVersion, "worker-a", "bytes missing", ct);
++            Assert.Equal(JournalCommandStatus.Applied, result.Status);
++            await transaction.RollbackAsync(ct);
++        }
++
++        await using var check = await lab.NewContextAsync(ct);
++        var stored = await lab.Store(check).FindGroupAsync(groupId, ct);
++        Assert.Equal(DocumentOperationTransitions.AwaitingPromotion, stored!.Items[0].State);
++        Assert.Equal(0, await check.DocumentOperationAlerts.CountAsync(row => row.GroupId == groupId, ct));
++        Assert.Equal(0, await check.DocumentOperationAudits.CountAsync(row => row.GroupId == groupId, ct));
++    }
++
++    [SkippableFact]
++    public async Task Sql_audit_failure_rolls_back_the_group_and_alert()
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var key = Key("c11");
++        lab.OwnJournal(key);
++        Guid groupId;
++        Guid itemId;
++        byte[] rowVersion;
++        long leaseVersion;
++        await using (var setup = await lab.NewContextAsync(ct))
++        {
++            var group = RecoverySqlLab.NewGroup(key, "Employee", Owner("c11"), DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion);
++            var inserted = await lab.Store(setup).InsertGroupAsync(group, ct);
++            groupId = group.GroupId;
++            itemId = group.Items[0].ItemId;
++            var claim = await lab.Processor(setup).ClaimAsync(groupId, inserted.Value!.RowVersion, "worker-a", ct);
++            rowVersion = claim.RowVersion!;
++            leaseVersion = claim.LeaseVersion!.Value;
++        }
++
++        var trigger = "TR_RecoveryP231_" + groupId.ToString("N");
++        lab.OwnTrigger(trigger);
++        await using (var db = await lab.NewContextAsync(ct))
++        {
++            var ddl = "CREATE TRIGGER " + Bracket(trigger)
++                + " ON dbo.DocumentOperationAudit AFTER INSERT AS BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted WHERE GroupId = '"
++                + groupId + "') THROW 51001, N'recovery test audit failure', 1; END";
++            await db.Database.ExecuteSqlAsync($"EXEC ({ddl})", ct);
++            await Assert.ThrowsAnyAsync<Exception>(() => lab.Processor(db).RecordUnrecoverableAsync(
++                groupId, itemId, rowVersion, "worker-a", leaseVersion, "worker-a", "bytes missing", ct));
++        }
++
++        await using var check = await lab.NewContextAsync(ct);
++        var stored = await lab.Store(check).FindGroupAsync(groupId, ct);
++        Assert.Equal(DocumentOperationTransitions.AwaitingPromotion, stored!.Items[0].State);
++        Assert.Equal(0, await check.DocumentOperationAlerts.CountAsync(row => row.GroupId == groupId, ct));
++        Assert.Equal(0, await check.DocumentOperationAudits.CountAsync(row => row.GroupId == groupId, ct));
++    }
++
++    private static async Task AssertDocumentReferenceAsync(string key, bool deleted)
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var path = PathFor(key);
++        await using var db = await lab.NewContextAsync(ct);
++        await AddDocumentAsync(lab, db, path, deleted, ct);
++        var query = await lab.Store(db).QueryLiveReferenceAsync(path, ct);
++        Assert.True(query.Completed);
++        Assert.True(query.StoresPath);
++    }
++
++    private static async Task AssertInterviewReferenceAsync(string key, bool transcript)
++    {
++        using var timeout = new CancellationTokenSource(Bound);
++        var ct = timeout.Token;
++        await using var lab = await RecoverySqlLab.OpenAsync(ct);
++        var path = PathFor(key);
++        await using var db = await lab.NewContextAsync(ct);
++        var gender = await lab.RequireGenderAsync(db, ct);
++        var marital = await lab.RequireMaritalAsync(db, ct);
++        var stamp = Guid.NewGuid().ToString("N");
++        var employeeId = Guid.NewGuid();
++        db.Employees.Add(new Employee
++        {
++            EmployeeId = employeeId,
++            FirstName = "P",
++            LastName = "231",
++            FatherName = "F",
++            NationalCode = stamp[..10],
++            BirthCertificateNumber = stamp.Substring(10, 10),
++            InsuranceNumber = stamp.Substring(20, 10),
++            Email = stamp[..12] + "@example.test",
++            BirthDate = new DateTime(1990, 1, 1),
++            IssueDate = new DateTime(1990, 1, 2),
++            GenderId = gender,
++            MaritalStatusId = marital
++        });
++        var interviewId = Guid.NewGuid();
++        db.InterviewRecords.Add(new InterviewRecord
++        {
++            InterviewId = interviewId,
++            EmployeeId = employeeId,
++            HeldOn = new DateTime(2026, 1, 1),
++            Interviewer = "p231",
++            TranscriptPath = transcript ? path : null,
++            AudioPath = transcript ? null : path
++        });
++        await db.SaveChangesAsync(ct);
++        lab.OwnEmployee(employeeId);
++        lab.OwnInterview(interviewId);
++        var query = await lab.Store(db).QueryLiveReferenceAsync(path, ct);
++        Assert.True(query.Completed);
++        Assert.True(query.StoresPath);
++    }
++
++    private static async Task AddDocumentAsync(RecoverySqlLab lab, PersonnelDbContext db, string path, bool deleted, CancellationToken cancellationToken)
++    {
++        var typeId = await lab.RequireDocumentTypeAsync(db, cancellationToken);
++        var id = Guid.NewGuid();
++        db.Documents.Add(new Document
++        {
++            DocumentId = id,
++            DocumentTypeId = typeId,
++            OriginalFileName = "file.pdf",
++            StoredRelativePath = path,
++            ContentType = "application/pdf",
++            SizeBytes = 1,
++            Sha256 = new string('a', 64),
++            CreatedAt = new DateTime(2026, 1, 1),
++            IsDeleted = deleted
++        });
++        await db.SaveChangesAsync(cancellationToken);
++        lab.OwnDocument(id);
++    }
++
++    private static async Task<JournalCommandResult> Begin(EfDocumentJournalStore store, string key, string owner, CancellationToken cancellationToken)
++        => await new DocumentJournalProcessor(store).BeginAsync(key, "Employee", owner, OnePromote(), cancellationToken);
++
++    private static async Task<TaggedResult> Tagged(EfDocumentJournalStore store, string key, string owner, CancellationToken cancellationToken)
++        => new(owner, await Begin(store, key, owner, cancellationToken));
++
++    private static async Task<T[]> PairAsync<T>(
++        RecoverySqlLab lab,
++        CancellationToken cancellationToken,
++        Func<EfDocumentJournalStore, CancellationToken, Task<T>> left,
++        Func<EfDocumentJournalStore, CancellationToken, Task<T>> right)
++    {
++        using var barrier = new Barrier(2);
++        async Task<T> Run(Func<EfDocumentJournalStore, CancellationToken, Task<T>> body)
++        {
++            await using var db = await lab.NewContextAsync(cancellationToken);
++            barrier.SignalAndWait(cancellationToken);
++            return await body(lab.Store(db), cancellationToken);
++        }
++
++        return await Task.WhenAll(Run(left), Run(right));
++    }
++
++    private static IReadOnlyList<JournalBeginItem> OnePromote()
++        => [new JournalBeginItem(DocumentOperationTransitions.Promote, DocumentOperationTransitions.AwaitingPromotion, "resume")];
++
++    private static string Key(string name) => "p231-" + name + "-" + Guid.NewGuid().ToString("N")[..16];
++
++    private static string Owner(string name) => ("o" + name + Guid.NewGuid().ToString("N"))[..16];
++
++    private static string PathFor(string key) => "employees/p231/" + key + "/file.pdf";
++
++    private static string Bracket(string name)
++    {
++        if (name.Any(ch => !char.IsLetterOrDigit(ch) && ch != '_'))
++            throw new InvalidOperationException("Trigger name is not a plain identifier.");
++        return "[dbo].[" + name + "]";
++    }
++
++    private readonly record struct TaggedResult(string OwnerId, JournalCommandResult Result);
++}
+diff --git a/HR.Tests/RecoverySqlLab.cs b/HR.Tests/RecoverySqlLab.cs
+new file mode 100644
+index 0000000..be60049
+--- /dev/null
++++ b/HR.Tests/RecoverySqlLab.cs
+@@ -0,0 +1,334 @@
++using HR.Data;
++using Microsoft.Data.SqlClient;
++using HR.Data.Entities;
++using HR.Services.Files;
++using Microsoft.EntityFrameworkCore;
++
++namespace HR.Tests;
++
++/// <summary>
++/// Opens the isolated recovery catalog. It refuses <c>HR_TEST_SQL</c> and does not
++/// construct <c>SqlServerFixture</c>. Callers skip before this opens a connection
++/// when <c>HR_TEST_SQL_RECOVERY</c> is unset.
++/// </summary>
++internal sealed class RecoverySqlLab : IAsyncDisposable
++{
++    private readonly DbContextOptions<PersonnelDbContext> _options;
++    private readonly string _catalog;
++    private readonly IReadOnlyList<string> _identities;
++    private readonly List<string> _journalKeys = [];
++    private readonly List<Guid> _documentIds = [];
++    private readonly List<Guid> _personFileIds = [];
++    private readonly List<Guid> _interviewIds = [];
++    private readonly List<Guid> _employeeIds = [];
++    private readonly List<short> _departmentIds = [];
++    private readonly List<byte> _documentTypeIds = [];
++    private readonly List<byte> _fileTypeIds = [];
++    private readonly List<byte> _genderIds = [];
++    private readonly List<byte> _maritalIds = [];
++    private readonly List<string> _triggers = [];
++
++    private RecoverySqlLab(
++        DbContextOptions<PersonnelDbContext> options,
++        string catalog,
++        IReadOnlyList<string> identities)
++    {
++        _options = options;
++        _catalog = catalog;
++        _identities = identities;
++    }
++
++    public static async Task<RecoverySqlLab> OpenAsync(CancellationToken cancellationToken)
++    {
++        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HR_TEST_SQL")))
++            throw new InvalidOperationException("HR_TEST_SQL must stay unset. SqlServerFixture can drop Personnel.");
++
++        var configured = Environment.GetEnvironmentVariable(RecoverySqlGuard.EnvironmentVariable);
++        Skip.If(string.IsNullOrWhiteSpace(configured), "HR_TEST_SQL_RECOVERY is unset.");
++        var allowedServers = Environment.GetEnvironmentVariable(RecoverySqlGuard.AllowedServersVariable);
++        var allowedIdentities = Environment.GetEnvironmentVariable(RecoverySqlGuard.AllowedServerIdentitiesVariable);
++        var target = RecoverySqlGuard.EnsureIsolated(configured, allowedServers, allowedIdentities);
++        var options = new DbContextOptionsBuilder<PersonnelDbContext>()
++            .UseSqlServer(configured, sql => sql.UseHierarchyId())
++            .Options;
++        var lab = new RecoverySqlLab(options, target.Catalog, target.AllowedServerIdentities);
++        await using var probe = await lab.NewContextAsync(cancellationToken);
++        return lab;
++    }
++
++    public void OwnJournal(string idempotencyKey) => _journalKeys.Add(idempotencyKey);
++
++    public async Task<PersonnelDbContext> NewContextAsync(CancellationToken cancellationToken)
++    {
++        var db = new PersonnelDbContext(_options);
++        try
++        {
++            var connection = db.Database.GetDbConnection();
++            await connection.OpenAsync(cancellationToken);
++            await RecoverySqlGuard.VerifyConnectedIdentityAsync(
++                connection,
++                _catalog,
++                _identities,
++                cancellationToken);
++            return db;
++        }
++        catch
++        {
++            await db.DisposeAsync();
++            throw;
++        }
++    }
++
++    public EfDocumentJournalStore Store(PersonnelDbContext db) => new(db);
++
++    public DocumentJournalProcessor Processor(PersonnelDbContext db) => new(Store(db));
++
++    public async Task WithFeatureEnabledAsync(Func<Task> body, CancellationToken cancellationToken)
++    {
++        bool original;
++        await using (var db = await NewContextAsync(cancellationToken))
++        {
++            var row = await db.DocumentStorageControls.SingleAsync(cancellationToken);
++            original = row.FeatureEnabled;
++            row.FeatureEnabled = true;
++            await db.SaveChangesAsync(cancellationToken);
++        }
++
++        Exception? bodyError = null;
++        try
++        {
++            await body();
++        }
++        catch (Exception ex)
++        {
++            bodyError = ex;
++        }
++
++        Exception? restoreError = null;
++        try
++        {
++            await using var db = await NewContextAsync(cancellationToken);
++            var row = await db.DocumentStorageControls.SingleAsync(cancellationToken);
++            row.FeatureEnabled = original;
++            await db.SaveChangesAsync(cancellationToken);
++        }
++        catch (Exception ex)
++        {
++            restoreError = ex;
++        }
++
++        await using var check = await NewContextAsync(cancellationToken);
++        var restored = await check.DocumentStorageControls.AsNoTracking().SingleAsync(cancellationToken);
++        if (restoreError != null || restored.FeatureEnabled)
++        {
++            throw new InvalidOperationException(
++                "FeatureEnabled restoration failed. The isolated database requires manual inspection.",
++                restoreError ?? bodyError);
++        }
++
++        if (bodyError != null)
++            throw bodyError;
++    }
++
++    public static StoredGroup NewGroup(
++        string key,
++        string ownerKind,
++        string ownerId,
++        string itemKind,
++        string state,
++        string? pendingDeletePath = null)
++    {
++        var groupId = Guid.NewGuid();
++        return new StoredGroup(
++            groupId,
++            key,
++            ownerKind,
++            ownerId,
++            Open: true,
++            LeaseOwner: null,
++            LeaseUntil: null,
++            LeaseVersion: 0,
++            RowVersion: [],
++            CreatedAt: DateTime.UtcNow,
++            [new StoredItem(Guid.NewGuid(), groupId, itemKind, state, "slot", null, pendingDeletePath, 0)]);
++    }
++
++    public async Task<SqlException> InsertDuplicateOpenGroupAsync(
++        string key,
++        string ownerKind,
++        string ownerId,
++        CancellationToken cancellationToken)
++    {
++        await using var db = await NewContextAsync(cancellationToken);
++        var groupId = Guid.NewGuid();
++        db.DocumentOperationGroups.Add(new DocumentOperationGroup
++        {
++            GroupId = groupId,
++            IdempotencyKey = key,
++            OwnerKind = ownerKind,
++            OwnerId = ownerId,
++            Open = true,
++            CreatedAt = DateTime.UtcNow,
++            Items =
++            [
++                new DocumentOperationItem
++                {
++                    ItemId = Guid.NewGuid(),
++                    GroupId = groupId,
++                    Kind = DocumentOperationTransitions.Promote,
++                    State = DocumentOperationTransitions.AwaitingPromotion,
++                    Slot = "slot",
++                    CreatedAt = DateTime.UtcNow
++                }
++            ]
++        });
++        var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(cancellationToken));
++        return UniqueViolation(error, JournalUniqueConflict.OpenOwnerIndex);
++    }
++
++    public async Task<SqlException> InsertDuplicateKeyAsync(StoredGroup winner, CancellationToken cancellationToken)
++    {
++        await using var db = await NewContextAsync(cancellationToken);
++        var groupId = Guid.NewGuid();
++        db.DocumentOperationGroups.Add(new DocumentOperationGroup
++        {
++            GroupId = groupId,
++            IdempotencyKey = winner.IdempotencyKey,
++            OwnerKind = winner.OwnerKind,
++            OwnerId = winner.OwnerId,
++            Open = false,
++            CreatedAt = DateTime.UtcNow,
++            Items =
++            [
++                new DocumentOperationItem
++                {
++                    ItemId = Guid.NewGuid(),
++                    GroupId = groupId,
++                    Kind = DocumentOperationTransitions.Promote,
++                    State = DocumentOperationTransitions.AwaitingPromotion,
++                    Slot = "other",
++                    CreatedAt = DateTime.UtcNow
++                }
++            ]
++        });
++        var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(cancellationToken));
++        return UniqueViolation(error, JournalUniqueConflict.IdempotencyIndex);
++    }
++
++    public static SqlException UniqueViolation(Exception exception, string index)
++    {
++        for (var current = exception; current != null; current = current.InnerException)
++        {
++            if (current is not SqlException sql)
++                continue;
++            Assert.Equal(2601, sql.Number);
++            Assert.Contains(index, sql.Message, StringComparison.Ordinal);
++            return sql;
++        }
++
++        Assert.Fail("The database error was not SqlException 2601 for " + index);
++        throw new InvalidOperationException("Unreachable.");
++    }
++
++    public async Task<byte> RequireGenderAsync(PersonnelDbContext db, CancellationToken cancellationToken)
++        => await RequireSavedAsync(db, db.Genders.Select(row => row.GenderId), id => db.Genders.Add(new Gender { GenderId = id, Title = "p231-g" + id }), _genderIds, cancellationToken);
++
++    public async Task<byte> RequireMaritalAsync(PersonnelDbContext db, CancellationToken cancellationToken)
++        => await RequireSavedAsync(db, db.MaritalStatuses.Select(row => row.MaritalStatusId), id => db.MaritalStatuses.Add(new MaritalStatus { MaritalStatusId = id, Title = "p231-m" + id }), _maritalIds, cancellationToken);
++
++    public async Task<byte> RequireDocumentTypeAsync(PersonnelDbContext db, CancellationToken cancellationToken)
++        => await RequireSavedAsync(db, db.DocumentTypes.Select(row => row.DocumentTypeId), id => db.DocumentTypes.Add(new DocumentType { DocumentTypeId = id, Title = "p231-d" + id }), _documentTypeIds, cancellationToken);
++
++    public async Task<byte> RequireFileTypeAsync(PersonnelDbContext db, CancellationToken cancellationToken)
++        => await RequireSavedAsync(db, db.FileTypes.Select(row => row.FileTypeId), id => db.FileTypes.Add(new FileType { FileTypeId = id, Title = "p231-f" + id }), _fileTypeIds, cancellationToken);
++
++    private static async Task<byte> RequireSavedAsync(
++        PersonnelDbContext db,
++        IQueryable<byte> existing,
++        Action<byte> add,
++        List<byte> created,
++        CancellationToken cancellationToken)
++    {
++        var before = created.Count;
++        var id = await RequireByteAsync(existing, add, created, cancellationToken);
++        if (created.Count != before)
++            await db.SaveChangesAsync(cancellationToken);
++        return id;
++    }
++
++    public void OwnDocument(Guid id) => _documentIds.Add(id);
++    public void OwnPersonFile(Guid id) => _personFileIds.Add(id);
++    public void OwnInterview(Guid id) => _interviewIds.Add(id);
++    public void OwnEmployee(Guid id) => _employeeIds.Add(id);
++    public void OwnDepartment(short id) => _departmentIds.Add(id);
++    public void OwnTrigger(string name) => _triggers.Add(name);
++
++    public async ValueTask DisposeAsync()
++    {
++        await using var db = await NewContextAsync(CancellationToken.None);
++        foreach (var trigger in _triggers.ToArray())
++        {
++            var drop = "IF OBJECT_ID(N'dbo." + trigger + "', N'TR') IS NOT NULL DROP TRIGGER " + Bracket(trigger);
++            await db.Database.ExecuteSqlAsync($"EXEC ({drop})", CancellationToken.None);
++        }
++
++        if (_journalKeys.Count > 0)
++        {
++            var groupIds = await db.DocumentOperationGroups.AsNoTracking()
++                .Where(group => _journalKeys.Contains(group.IdempotencyKey))
++                .Select(group => group.GroupId)
++                .ToListAsync();
++            if (groupIds.Count > 0)
++            {
++                await db.DocumentOperationAudits.Where(row => groupIds.Contains(row.GroupId)).ExecuteDeleteAsync();
++                await db.DocumentOperationAlerts.Where(row => groupIds.Contains(row.GroupId)).ExecuteDeleteAsync();
++                await db.DocumentOperationItems.Where(row => groupIds.Contains(row.GroupId)).ExecuteDeleteAsync();
++                await db.DocumentOperationGroups.Where(row => groupIds.Contains(row.GroupId)).ExecuteDeleteAsync();
++            }
++        }
++
++        if (_interviewIds.Count > 0)
++            await db.InterviewRecords.Where(row => _interviewIds.Contains(row.InterviewId)).ExecuteDeleteAsync();
++        if (_personFileIds.Count > 0)
++            await db.PersonFiles.Where(row => _personFileIds.Contains(row.PersonFileId)).ExecuteDeleteAsync();
++        if (_documentIds.Count > 0)
++            await db.Documents.Where(row => _documentIds.Contains(row.DocumentId)).ExecuteDeleteAsync();
++        if (_employeeIds.Count > 0)
++            await db.Employees.Where(row => _employeeIds.Contains(row.EmployeeId)).ExecuteDeleteAsync();
++        if (_departmentIds.Count > 0)
++            await db.Departments.Where(row => _departmentIds.Contains(row.DepartmentId)).ExecuteDeleteAsync();
++        if (_documentTypeIds.Count > 0)
++            await db.DocumentTypes.Where(row => _documentTypeIds.Contains(row.DocumentTypeId)).ExecuteDeleteAsync();
++        if (_fileTypeIds.Count > 0)
++            await db.FileTypes.Where(row => _fileTypeIds.Contains(row.FileTypeId)).ExecuteDeleteAsync();
++        if (_genderIds.Count > 0)
++            await db.Genders.Where(row => _genderIds.Contains(row.GenderId)).ExecuteDeleteAsync();
++        if (_maritalIds.Count > 0)
++            await db.MaritalStatuses.Where(row => _maritalIds.Contains(row.MaritalStatusId)).ExecuteDeleteAsync();
++    }
++
++    private static async Task<byte> RequireByteAsync(
++        IQueryable<byte> existing,
++        Action<byte> add,
++        List<byte> created,
++        CancellationToken cancellationToken)
++    {
++        if (created.Count > 0)
++            return created[0];
++
++        var used = await existing.ToListAsync(cancellationToken);
++        if (used.Count > 0)
++            return used[0];
++
++        add(241);
++        created.Add(241);
++        return 241;
++    }
++
++    private static string Bracket(string name)
++    {
++        if (name.Any(ch => !char.IsLetterOrDigit(ch) && ch != '_'))
++            throw new InvalidOperationException("Trigger name is not a plain identifier.");
++        return "[dbo].[" + name + "]";
++    }
++}
