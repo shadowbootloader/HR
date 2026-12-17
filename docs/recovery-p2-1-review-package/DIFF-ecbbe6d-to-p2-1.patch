@@ -1,0 +1,766 @@
+diff --git a/HR.Core/Services/Files/DocumentOperationTransitions.cs b/HR.Core/Services/Files/DocumentOperationTransitions.cs
+new file mode 100644
+index 0000000..dd25bc0
+--- /dev/null
++++ b/HR.Core/Services/Files/DocumentOperationTransitions.cs
+@@ -0,0 +1,209 @@
++namespace HR.Services.Files;
++
++/// <summary>
++/// Legal item transitions from the approved state machine.
++/// Ordinary publication is <c>AwaitingPromotion</c> to <c>Promoted</c> to <c>ReferenceSwitched</c>.
++/// <c>AwaitingPromotion</c> to <c>ReferenceSwitched</c> is accepted only when every same-hash condition holds.
++/// </summary>
++public static class DocumentOperationTransitions
++{
++    public const string Promote = "Promote";
++    public const string PhysicalDelete = "PhysicalDelete";
++
++    public const string AwaitingPromotion = "AwaitingPromotion";
++    public const string Promoted = "Promoted";
++    public const string ReferenceSwitched = "ReferenceSwitched";
++    public const string DeletionCommitted = "DeletionCommitted";
++    public const string Completed = "Completed";
++    public const string NeedsManualAttention = "NeedsManualAttention";
++
++    public const string EnteredNeedsManualAttention = "EnteredNeedsManualAttention";
++    public const string RetryPromotion = "RetryPromotion";
++    public const string ConfirmPromoted = "ConfirmPromoted";
++    public const string RetryPhysicalDelete = "RetryPhysicalDelete";
++
++    public static TransitionResult TryBegin(string? kind, string? initialState)
++    {
++        if (kind == Promote && initialState == AwaitingPromotion)
++            return TransitionResult.Accept(AwaitingPromotion);
++
++        if (kind == PhysicalDelete && initialState == DeletionCommitted)
++            return TransitionResult.Accept(DeletionCommitted);
++
++        return TransitionResult.Reject();
++    }
++
++    public static TransitionResult TryApply(
++        string? currentState,
++        string? requestedState,
++        TransitionEvidence evidence)
++    {
++        if (currentState == AwaitingPromotion && requestedState == ReferenceSwitched)
++            return Reuse(evidence);
++
++        if (!evidence.LeaseVersionMatches)
++            return TransitionResult.Reject();
++
++        if (requestedState == NeedsManualAttention)
++            return ManualAttention(currentState, evidence);
++
++        if (currentState == AwaitingPromotion && requestedState == Promoted)
++            return Publish(evidence);
++
++        if (currentState == Promoted && requestedState == ReferenceSwitched)
++            return OrdinaryReference(evidence);
++
++        if (currentState == ReferenceSwitched && requestedState == DeletionCommitted)
++            return evidence.OldPathRecorded ? TransitionResult.Accept(DeletionCommitted) : TransitionResult.Reject();
++
++        if (currentState == ReferenceSwitched && requestedState == Completed)
++            return evidence.NoPreviousPath && !evidence.OldPathRecorded
++                ? TransitionResult.Accept(Completed)
++                : TransitionResult.Reject();
++
++        if (currentState == DeletionCommitted && requestedState == Completed)
++            return evidence.DeleteTargetClear && !evidence.CommittedRowStillStoresPath
++                ? TransitionResult.Accept(Completed)
++                : TransitionResult.Reject();
++
++        return TransitionResult.Reject();
++    }
++
++    public static TransitionResult TryOperator(
++        string? currentState,
++        string? action,
++        OperatorEvidence evidence)
++    {
++        if (currentState != NeedsManualAttention)
++            return TransitionResult.Reject();
++
++        if (action == RetryPromotion &&
++            (evidence.StagedFileExists || (evidence.StoredFinalExists && evidence.HashMatchesContent)))
++            return TransitionResult.Accept(AwaitingPromotion);
++
++        if (action == ConfirmPromoted && evidence.StoredFinalExists && evidence.HashMatchesContent)
++            return TransitionResult.Accept(Promoted);
++
++        if (action == RetryPhysicalDelete && !evidence.LiveReferenceStoresPath)
++            return TransitionResult.Accept(DeletionCommitted);
++
++        return TransitionResult.Reject();
++    }
++
++    /// <summary>
++    /// A group may close only when it has at least one item and every item is <c>Completed</c>.
++    /// <c>NeedsManualAttention</c> is not complete.
++    /// </summary>
++    public static bool CanCloseGroup(IReadOnlyCollection<string?>? itemStates)
++    {
++        if (itemStates == null || itemStates.Count == 0)
++            return false;
++
++        foreach (var state in itemStates)
++        {
++            if (state != Completed)
++                return false;
++        }
++
++        return true;
++    }
++
++    private static TransitionResult Publish(TransitionEvidence evidence)
++    {
++        if (evidence.PublishedWithoutReplace &&
++            evidence.PublishedFileExists &&
++            evidence.PublishedHashMatches &&
++            !evidence.ReferencePathChanged &&
++            !evidence.ActiveReferenceIsStaging)
++            return TransitionResult.Accept(Promoted);
++
++        return TransitionResult.Reject();
++    }
++
++    private static TransitionResult Reuse(TransitionEvidence evidence)
++    {
++        if (evidence.Reuse.Satisfied && !evidence.ActiveReferenceIsStaging)
++            return TransitionResult.Accept(ReferenceSwitched);
++
++        return TransitionResult.Reject();
++    }
++
++    private static TransitionResult OrdinaryReference(TransitionEvidence evidence)
++    {
++        if (evidence.ReferenceTransactionBegun &&
++            evidence.ReferenceLockHeld &&
++            evidence.ReferenceFileExists &&
++            evidence.ReferenceHashMatches &&
++            evidence.ReferenceUpdated &&
++            !evidence.ReferencePathChanged &&
++            !evidence.ActiveReferenceIsStaging)
++            return TransitionResult.Accept(ReferenceSwitched);
++
++        return TransitionResult.Reject();
++    }
++
++    private static TransitionResult ManualAttention(string? currentState, TransitionEvidence evidence)
++    {
++        if (!evidence.ManualAttentionRequired)
++            return TransitionResult.Reject();
++
++        if (currentState is AwaitingPromotion or Promoted or ReferenceSwitched or DeletionCommitted)
++            return TransitionResult.Accept(NeedsManualAttention);
++
++        return TransitionResult.Reject();
++    }
++}
++
++/// <summary>
++/// The seven conditions of the one legal <c>AwaitingPromotion</c> to <c>ReferenceSwitched</c> commit.
++/// </summary>
++public readonly record struct SameHashReuseEvidence(
++    bool TransactionBegun,
++    bool ExclusivePathLockHeld,
++    bool CandidateFileExists,
++    bool HashMatchesContent,
++    bool FinalPathSetToCandidate,
++    bool ActiveReferenceUpdated,
++    bool NoSecondLiveDocument)
++{
++    public bool Satisfied =>
++        TransactionBegun
++        && ExclusivePathLockHeld
++        && CandidateFileExists
++        && HashMatchesContent
++        && FinalPathSetToCandidate
++        && ActiveReferenceUpdated
++        && NoSecondLiveDocument;
++}
++
++public readonly record struct TransitionEvidence(
++    bool LeaseVersionMatches = false,
++    bool PublishedWithoutReplace = false,
++    bool PublishedFileExists = false,
++    bool PublishedHashMatches = false,
++    bool ReferenceTransactionBegun = false,
++    bool ReferenceLockHeld = false,
++    bool ReferenceFileExists = false,
++    bool ReferenceHashMatches = false,
++    bool ReferenceUpdated = false,
++    bool ReferencePathChanged = false,
++    bool ActiveReferenceIsStaging = false,
++    bool OldPathRecorded = false,
++    bool NoPreviousPath = false,
++    bool DeleteTargetClear = false,
++    bool CommittedRowStillStoresPath = false,
++    bool ManualAttentionRequired = false,
++    SameHashReuseEvidence Reuse = default);
++
++public readonly record struct OperatorEvidence(
++    bool StagedFileExists = false,
++    bool StoredFinalExists = false,
++    bool HashMatchesContent = false,
++    bool LiveReferenceStoresPath = false);
++
++public readonly record struct TransitionResult(bool Accepted, string? State)
++{
++    public static TransitionResult Accept(string state) => new(true, state);
++
++    public static TransitionResult Reject() => new(false, null);
++}
+diff --git a/HR.Core/Services/Files/DocumentRecoveryGate.cs b/HR.Core/Services/Files/DocumentRecoveryGate.cs
+new file mode 100644
+index 0000000..41a7988
+--- /dev/null
++++ b/HR.Core/Services/Files/DocumentRecoveryGate.cs
+@@ -0,0 +1,81 @@
++namespace HR.Services.Files;
++
++/// <summary>
++/// Decides whether one owner may use today's file path, the journal, or neither.
++/// The open-group fact is for this owner only. Another owner's open group is ignored.
++/// Anything that is not an exact schema-1 decision fails closed as <see cref="DocumentRecoveryDecision.Refuse"/>.
++/// </summary>
++public static class DocumentRecoveryGate
++{
++    public const int SupportedSchemaVersion = 1;
++    public const string EmployeeOwnerKind = "Employee";
++    public const string DepartmentOwnerKind = "Department";
++
++    public static DocumentRecoveryDecision Decide(
++        int? schemaVersion,
++        bool? featureEnabled,
++        string? ownerKind,
++        string? ownerId,
++        IReadOnlyCollection<DocumentRecoveryOwner>? ownersWithOpenGroups)
++    {
++        if (schemaVersion != SupportedSchemaVersion)
++            return DocumentRecoveryDecision.Refuse;
++
++        if (!TryCanonicalOwner(ownerKind, ownerId, out var owner))
++            return DocumentRecoveryDecision.Refuse;
++
++        if (ownersWithOpenGroups == null)
++            return DocumentRecoveryDecision.Refuse;
++
++        if (OwnerIsOpen(owner, ownersWithOpenGroups))
++            return DocumentRecoveryDecision.Drain;
++
++        if (featureEnabled == true)
++            return DocumentRecoveryDecision.Journal;
++
++        if (featureEnabled == false)
++            return DocumentRecoveryDecision.Legacy;
++
++        return DocumentRecoveryDecision.Refuse;
++    }
++
++    private static bool OwnerIsOpen(
++        DocumentRecoveryOwner owner,
++        IReadOnlyCollection<DocumentRecoveryOwner> ownersWithOpenGroups)
++    {
++        foreach (var open in ownersWithOpenGroups)
++        {
++            if (open.Kind == owner.Kind && open.Id == owner.Id)
++                return true;
++        }
++
++        return false;
++    }
++
++    private static bool TryCanonicalOwner(string? kind, string? id, out DocumentRecoveryOwner owner)
++    {
++        owner = default;
++        if (string.IsNullOrWhiteSpace(kind) || string.IsNullOrWhiteSpace(id))
++            return false;
++
++        var canonicalKind = kind.Trim();
++        var canonicalId = id.Trim();
++        if (canonicalKind != EmployeeOwnerKind && canonicalKind != DepartmentOwnerKind)
++            return false;
++        if (canonicalId.Length == 0)
++            return false;
++
++        owner = new DocumentRecoveryOwner(canonicalKind, canonicalId);
++        return true;
++    }
++}
++
++public enum DocumentRecoveryDecision
++{
++    Refuse = 0,
++    Drain = 1,
++    Journal = 2,
++    Legacy = 3
++}
++
++public readonly record struct DocumentRecoveryOwner(string Kind, string Id);
+diff --git a/HR.Tests/DocumentOperationTransitionTests.cs b/HR.Tests/DocumentOperationTransitionTests.cs
+new file mode 100644
+index 0000000..8b9959c
+--- /dev/null
++++ b/HR.Tests/DocumentOperationTransitionTests.cs
+@@ -0,0 +1,458 @@
++using HR.Services.Files;
++
++namespace HR.Tests;
++
++public class DocumentOperationTransitionTests
++{
++    private const string EmployeeA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
++    private const string EmployeeB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
++
++    [Fact]
++    public void Legacy_is_schema_1_flag_off_and_no_open_group_for_this_owner()
++    {
++        var decision = Decide(schema: 1, enabled: false, EmployeeA, open: []);
++        Assert.Equal(DocumentRecoveryDecision.Legacy, decision);
++    }
++
++    [Fact]
++    public void Journal_is_schema_1_flag_on_and_no_open_group_for_this_owner()
++    {
++        var decision = Decide(schema: 1, enabled: true, EmployeeA, open: []);
++        Assert.Equal(DocumentRecoveryDecision.Journal, decision);
++    }
++
++    [Theory]
++    [InlineData(false)]
++    [InlineData(true)]
++    public void Drain_when_this_owner_has_an_open_group_regardless_of_the_flag(bool enabled)
++    {
++        var decision = Decide(schema: 1, enabled, EmployeeA, open: [Owner(EmployeeA)]);
++        Assert.Equal(DocumentRecoveryDecision.Drain, decision);
++    }
++
++    [Fact]
++    public void An_open_group_for_one_employee_does_not_drain_another()
++    {
++        var open = new[] { Owner(EmployeeA) };
++        Assert.Equal(DocumentRecoveryDecision.Drain, Decide(1, true, EmployeeA, open));
++        Assert.Equal(DocumentRecoveryDecision.Journal, Decide(1, true, EmployeeB, open));
++        Assert.Equal(DocumentRecoveryDecision.Legacy, Decide(1, false, EmployeeB, open));
++    }
++
++    [Fact]
++    public void An_employee_open_group_does_not_drain_the_same_id_as_a_department()
++    {
++        var open = new[] { new DocumentRecoveryOwner(DocumentRecoveryGate.EmployeeOwnerKind, "1") };
++        var decision = Decide(
++            1,
++            true,
++            new DocumentRecoveryOwner(DocumentRecoveryGate.DepartmentOwnerKind, "1"),
++            open);
++        Assert.Equal(DocumentRecoveryDecision.Journal, decision);
++    }
++
++    [Theory]
++    [InlineData(0)]
++    [InlineData(-1)]
++    [InlineData(2)]
++    [InlineData(99)]
++    public void Schema_other_than_1_is_refused(int schema)
++    {
++        Assert.Equal(DocumentRecoveryDecision.Refuse, Decide(schema, false, EmployeeA, open: []));
++        Assert.Equal(DocumentRecoveryDecision.Refuse, Decide(schema, true, EmployeeA, open: [Owner(EmployeeA)]));
++    }
++
++    [Fact]
++    public void A_missing_schema_is_refused()
++    {
++        var decision = DocumentRecoveryGate.Decide(null, false, DocumentRecoveryGate.EmployeeOwnerKind, EmployeeA, []);
++        Assert.Equal(DocumentRecoveryDecision.Refuse, decision);
++    }
++
++    [Theory]
++    [InlineData(null, "id")]
++    [InlineData("", "id")]
++    [InlineData("   ", "id")]
++    [InlineData("Employee", null)]
++    [InlineData("Employee", "")]
++    [InlineData("Employee", "   ")]
++    [InlineData("employee", "id")]
++    [InlineData("Interview", "id")]
++    [InlineData("Person", "id")]
++    public void Invalid_owner_never_falls_through_to_legacy(string? kind, string? id)
++    {
++        var decision = DocumentRecoveryGate.Decide(1, false, kind, id, []);
++        Assert.Equal(DocumentRecoveryDecision.Refuse, decision);
++        Assert.NotEqual(DocumentRecoveryDecision.Legacy, decision);
++    }
++
++    [Fact]
++    public void A_null_flag_or_a_null_open_set_never_falls_through_to_legacy()
++    {
++        var missingFlag = DocumentRecoveryGate.Decide(1, null, DocumentRecoveryGate.EmployeeOwnerKind, EmployeeA, []);
++        var missingOpens = DocumentRecoveryGate.Decide(1, false, DocumentRecoveryGate.EmployeeOwnerKind, EmployeeA, null);
++        Assert.Equal(DocumentRecoveryDecision.Refuse, missingFlag);
++        Assert.Equal(DocumentRecoveryDecision.Refuse, missingOpens);
++    }
++
++    [Fact]
++    public void An_open_group_still_drains_when_the_flag_is_missing()
++    {
++        var decision = DocumentRecoveryGate.Decide(
++            1,
++            null,
++            DocumentRecoveryGate.EmployeeOwnerKind,
++            EmployeeA,
++            [Owner(EmployeeA)]);
++        Assert.Equal(DocumentRecoveryDecision.Drain, decision);
++    }
++
++    [Fact]
++    public void Same_hash_reuse_is_allowed_only_when_every_condition_holds()
++    {
++        var allowed = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.AwaitingPromotion,
++            DocumentOperationTransitions.ReferenceSwitched,
++            Evidence(reuse: AllSeven(), lease: true));
++        Assert.True(allowed.Accepted);
++        Assert.Equal(DocumentOperationTransitions.ReferenceSwitched, allowed.State);
++    }
++
++    [Theory]
++    [InlineData(false, true, true, true, true, true, true)]
++    [InlineData(true, false, true, true, true, true, true)]
++    [InlineData(true, true, false, true, true, true, true)]
++    [InlineData(true, true, true, false, true, true, true)]
++    [InlineData(true, true, true, true, false, true, true)]
++    [InlineData(true, true, true, true, true, false, true)]
++    [InlineData(true, true, true, true, true, true, false)]
++    public void Dropping_any_one_same_hash_condition_rejects_the_jump(
++        bool begun,
++        bool locked,
++        bool exists,
++        bool hash,
++        bool path,
++        bool reference,
++        bool noSecondDocument)
++    {
++        var reuse = new SameHashReuseEvidence(begun, locked, exists, hash, path, reference, noSecondDocument);
++        Assert.False(reuse.Satisfied);
++        var result = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.AwaitingPromotion,
++            DocumentOperationTransitions.ReferenceSwitched,
++            Evidence(reuse: reuse, lease: true));
++        Assert.False(result.Accepted);
++        Assert.Null(result.State);
++    }
++
++    [Fact]
++    public void The_seven_conditions_alone_allow_the_same_hash_jump()
++    {
++        var result = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.AwaitingPromotion,
++            DocumentOperationTransitions.ReferenceSwitched,
++            Evidence(reuse: AllSeven(), lease: false));
++        Assert.Equal(DocumentOperationTransitions.ReferenceSwitched, result.State);
++    }
++
++    [Fact]
++    public void A_staging_reference_rejects_same_hash_reuse()
++    {
++        var result = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.AwaitingPromotion,
++            DocumentOperationTransitions.ReferenceSwitched,
++            Evidence(reuse: AllSeven(), lease: true, staging: true));
++        Assert.False(result.Accepted);
++    }
++
++    [Fact]
++    public void Ordinary_publication_then_reference_switch()
++    {
++        var promoted = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.AwaitingPromotion,
++            DocumentOperationTransitions.Promoted,
++            Evidence(lease: true, published: true));
++        Assert.Equal(DocumentOperationTransitions.Promoted, promoted.State);
++
++        var switched = DocumentOperationTransitions.TryApply(
++            promoted.State,
++            DocumentOperationTransitions.ReferenceSwitched,
++            Evidence(lease: true, ordinaryReference: true));
++        Assert.Equal(DocumentOperationTransitions.ReferenceSwitched, switched.State);
++    }
++
++    [Fact]
++    public void Ordinary_reference_switch_requires_the_locked_hash()
++    {
++        var missingHash = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.Promoted,
++            DocumentOperationTransitions.ReferenceSwitched,
++            Evidence(lease: true, ordinaryReference: true) with { ReferenceHashMatches = false });
++        Assert.False(missingHash.Accepted);
++    }
++
++    [Fact]
++    public void Ordinary_reference_switch_does_not_change_the_final_path()
++    {
++        var changed = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.Promoted,
++            DocumentOperationTransitions.ReferenceSwitched,
++            Evidence(lease: true, ordinaryReference: true) with { ReferencePathChanged = true });
++        Assert.False(changed.Accepted);
++    }
++
++    [Fact]
++    public void A_lease_mismatch_rejects_a_processor_transition()
++    {
++        var result = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.AwaitingPromotion,
++            DocumentOperationTransitions.Promoted,
++            Evidence(lease: false, published: true));
++        Assert.False(result.Accepted);
++    }
++
++    [Fact]
++    public void Physical_delete_begins_at_deletion_committed()
++    {
++        var begun = DocumentOperationTransitions.TryBegin(
++            DocumentOperationTransitions.PhysicalDelete,
++            DocumentOperationTransitions.DeletionCommitted);
++        Assert.Equal(DocumentOperationTransitions.DeletionCommitted, begun.State);
++    }
++
++    [Theory]
++    [InlineData("Promote", "DeletionCommitted")]
++    [InlineData("PhysicalDelete", "AwaitingPromotion")]
++    [InlineData("PhysicalDelete", "Promoted")]
++    [InlineData("Delete", "DeletionCommitted")]
++    [InlineData(null, "DeletionCommitted")]
++    public void A_delete_item_cannot_start_on_the_promote_path(string? kind, string? state)
++    {
++        Assert.False(DocumentOperationTransitions.TryBegin(kind, state).Accepted);
++    }
++
++    [Fact]
++    public void Promote_begins_at_awaiting_promotion()
++    {
++        var begun = DocumentOperationTransitions.TryBegin(
++            DocumentOperationTransitions.Promote,
++            DocumentOperationTransitions.AwaitingPromotion);
++        Assert.Equal(DocumentOperationTransitions.AwaitingPromotion, begun.State);
++    }
++
++    [Fact]
++    public void Reference_switch_without_a_previous_path_completes()
++    {
++        var result = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.ReferenceSwitched,
++            DocumentOperationTransitions.Completed,
++            Evidence(lease: true, noPreviousPath: true));
++        Assert.Equal(DocumentOperationTransitions.Completed, result.State);
++    }
++
++    [Fact]
++    public void Recording_the_old_path_moves_to_deletion_committed()
++    {
++        var result = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.ReferenceSwitched,
++            DocumentOperationTransitions.DeletionCommitted,
++            Evidence(lease: true, oldPathRecorded: true));
++        Assert.Equal(DocumentOperationTransitions.DeletionCommitted, result.State);
++    }
++
++    [Fact]
++    public void Deletion_completes_only_when_no_committed_row_still_stores_the_path()
++    {
++        var blocked = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.DeletionCommitted,
++            DocumentOperationTransitions.Completed,
++            Evidence(lease: true, deleteClear: true, rowStillStores: true));
++        var cleared = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.DeletionCommitted,
++            DocumentOperationTransitions.Completed,
++            Evidence(lease: true, deleteClear: true, rowStillStores: false));
++        Assert.False(blocked.Accepted);
++        Assert.Equal(DocumentOperationTransitions.Completed, cleared.State);
++    }
++
++    [Theory]
++    [InlineData("AwaitingPromotion")]
++    [InlineData("Promoted")]
++    [InlineData("ReferenceSwitched")]
++    [InlineData("DeletionCommitted")]
++    public void Manual_attention_is_reached_from_an_unfinished_item(string current)
++    {
++        var result = DocumentOperationTransitions.TryApply(
++            current,
++            DocumentOperationTransitions.NeedsManualAttention,
++            Evidence(lease: true, manual: true));
++        Assert.Equal(DocumentOperationTransitions.NeedsManualAttention, result.State);
++    }
++
++    [Fact]
++    public void Completed_does_not_move_again()
++    {
++        var result = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.Completed,
++            DocumentOperationTransitions.NeedsManualAttention,
++            Evidence(lease: true, manual: true));
++        Assert.False(result.Accepted);
++    }
++
++    [Fact]
++    public void The_three_operator_actions_are_the_only_way_out_of_manual_attention()
++    {
++        var retry = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.NeedsManualAttention,
++            DocumentOperationTransitions.RetryPromotion,
++            new OperatorEvidence(StagedFileExists: true));
++        var confirm = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.NeedsManualAttention,
++            DocumentOperationTransitions.ConfirmPromoted,
++            new OperatorEvidence(StoredFinalExists: true, HashMatchesContent: true));
++        var delete = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.NeedsManualAttention,
++            DocumentOperationTransitions.RetryPhysicalDelete,
++            new OperatorEvidence(LiveReferenceStoresPath: false));
++
++        Assert.Equal(DocumentOperationTransitions.AwaitingPromotion, retry.State);
++        Assert.Equal(DocumentOperationTransitions.Promoted, confirm.State);
++        Assert.Equal(DocumentOperationTransitions.DeletionCommitted, delete.State);
++    }
++
++    [Theory]
++    [InlineData("ForceCompleted")]
++    [InlineData("CloseGroup")]
++    [InlineData("Retry")]
++    [InlineData("")]
++    [InlineData(null)]
++    public void An_unapproved_operator_action_is_rejected(string? action)
++    {
++        var result = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.NeedsManualAttention,
++            action,
++            new OperatorEvidence(StagedFileExists: true, StoredFinalExists: true, HashMatchesContent: true));
++        Assert.False(result.Accepted);
++    }
++
++    [Fact]
++    public void Operator_actions_from_another_state_are_rejected()
++    {
++        var result = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.AwaitingPromotion,
++            DocumentOperationTransitions.RetryPromotion,
++            new OperatorEvidence(StagedFileExists: true));
++        Assert.False(result.Accepted);
++    }
++
++    [Fact]
++    public void Retry_promotion_without_a_staged_or_matching_final_file_is_rejected()
++    {
++        var result = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.NeedsManualAttention,
++            DocumentOperationTransitions.RetryPromotion,
++            new OperatorEvidence());
++        Assert.False(result.Accepted);
++    }
++
++    [Fact]
++    public void Confirm_promoted_without_a_matching_final_file_is_rejected()
++    {
++        var result = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.NeedsManualAttention,
++            DocumentOperationTransitions.ConfirmPromoted,
++            new OperatorEvidence(StoredFinalExists: true, HashMatchesContent: false));
++        Assert.False(result.Accepted);
++    }
++
++    [Fact]
++    public void Retry_physical_delete_is_rejected_while_a_live_reference_stores_the_path()
++    {
++        var result = DocumentOperationTransitions.TryOperator(
++            DocumentOperationTransitions.NeedsManualAttention,
++            DocumentOperationTransitions.RetryPhysicalDelete,
++            new OperatorEvidence(LiveReferenceStoresPath: true));
++        Assert.False(result.Accepted);
++    }
++
++    [Fact]
++    public void A_raw_jump_out_of_manual_attention_is_not_an_operator_action()
++    {
++        var result = DocumentOperationTransitions.TryApply(
++            DocumentOperationTransitions.NeedsManualAttention,
++            DocumentOperationTransitions.AwaitingPromotion,
++            Evidence(lease: true));
++        Assert.False(result.Accepted);
++    }
++
++    [Fact]
++    public void A_group_closes_only_when_every_item_is_completed()
++    {
++        Assert.True(DocumentOperationTransitions.CanCloseGroup(
++        [
++            DocumentOperationTransitions.Completed,
++            DocumentOperationTransitions.Completed
++        ]));
++        Assert.False(DocumentOperationTransitions.CanCloseGroup(
++        [
++            DocumentOperationTransitions.Completed,
++            DocumentOperationTransitions.NeedsManualAttention
++        ]));
++        Assert.False(DocumentOperationTransitions.CanCloseGroup(
++        [
++            DocumentOperationTransitions.Completed,
++            DocumentOperationTransitions.AwaitingPromotion
++        ]));
++        Assert.False(DocumentOperationTransitions.CanCloseGroup([]));
++        Assert.False(DocumentOperationTransitions.CanCloseGroup(null));
++    }
++
++    private static DocumentRecoveryDecision Decide(
++        int schema,
++        bool enabled,
++        string employeeId,
++        IReadOnlyCollection<DocumentRecoveryOwner> open)
++        => Decide(schema, enabled, Owner(employeeId), open);
++
++    private static DocumentRecoveryDecision Decide(
++        int schema,
++        bool enabled,
++        DocumentRecoveryOwner owner,
++        IReadOnlyCollection<DocumentRecoveryOwner> open)
++        => DocumentRecoveryGate.Decide(schema, enabled, owner.Kind, owner.Id, open);
++
++    private static DocumentRecoveryOwner Owner(string id)
++        => new(DocumentRecoveryGate.EmployeeOwnerKind, id);
++
++    private static SameHashReuseEvidence AllSeven()
++        => new(true, true, true, true, true, true, true);
++
++    private static TransitionEvidence Evidence(
++        SameHashReuseEvidence reuse = default,
++        bool lease = false,
++        bool published = false,
++        bool ordinaryReference = false,
++        bool staging = false,
++        bool noPreviousPath = false,
++        bool oldPathRecorded = false,
++        bool deleteClear = false,
++        bool rowStillStores = false,
++        bool manual = false)
++        => new(
++            LeaseVersionMatches: lease,
++            PublishedWithoutReplace: published,
++            PublishedFileExists: published,
++            PublishedHashMatches: published,
++            ReferenceTransactionBegun: ordinaryReference,
++            ReferenceLockHeld: ordinaryReference,
++            ReferenceFileExists: ordinaryReference,
++            ReferenceHashMatches: ordinaryReference,
++            ReferenceUpdated: ordinaryReference,
++            ActiveReferenceIsStaging: staging,
++            OldPathRecorded: oldPathRecorded,
++            NoPreviousPath: noPreviousPath,
++            DeleteTargetClear: deleteClear,
++            CommittedRowStillStoresPath: rowStillStores,
++            ManualAttentionRequired: manual,
++            Reuse: reuse);
++}
