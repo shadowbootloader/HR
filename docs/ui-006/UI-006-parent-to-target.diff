@@ -1,0 +1,39 @@
+diff --git a/HR/Pages/DepartmentDetailPage.xaml.cs b/HR/Pages/DepartmentDetailPage.xaml.cs
+index 1adadd6..e385c1f 100644
+--- a/HR/Pages/DepartmentDetailPage.xaml.cs
++++ b/HR/Pages/DepartmentDetailPage.xaml.cs
+@@ -82,6 +82,7 @@ namespace HR.Pages
+                 do
+                 {
+                     _staffReloadPending = false;
++                    var previous = _staff.ToList(); // LoadStaffAsync لیست را پیش از خواندن معیارها پاک و پر می‌کند.
+                     _staffLoaded = false; // LoadStaffAsync فقط وقتی از پایگاه داده می‌خواند که این پرچم false باشد.
+                     try
+                     {
+@@ -89,7 +90,10 @@ namespace HR.Pages
+                     }
+                     catch (Exception ex)
+                     {
+-                        _staffLoaded = true; // داده قبلی معتبر می‌ماند و درخواست بعدی دوباره امکان‌پذیر است.
++                        // داده قبلی دقیقاً بازگردانده می‌شود تا لیست و ردیف‌های نمایش‌داده‌شده هم‌خوان بمانند.
++                        _staff.Clear();
++                        _staff.AddRange(previous);
++                        _staffLoaded = true;
+                         NotificationService.Warning("تازه‌سازی پرسنل", ex.Message);
+                     }
+                 }
+@@ -321,7 +325,13 @@ namespace HR.Pages
+             if (!IsLoaded || DeptTabs == null) return;
+             var index = DeptTabs.SelectedIndex;
+             ShowTab(index);
+-            if (index == 1) await LoadStaffAsync();
++            if (index == 1)
++            {
++                // هنگام تازه‌سازی، بارگذاری هم‌زمان دوم ممکن است با نتیجهٔ قدیمی‌تر روی داده جدید بنویسد؛
++                // حلقهٔ تازه‌سازی خودش در پایان رندر می‌کند.
++                if (_staffReloading) RenderStaff();
++                else await LoadStaffAsync();
++            }
+             if (index == 2) await LoadChartAsync();
+         }
+ 
