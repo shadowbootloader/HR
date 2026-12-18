@@ -217,6 +217,7 @@ internal sealed class EfDocumentJournalStore : IDocumentJournalStore
         }
 
         await ApplyCertificateAsync(commit, cancellationToken);
+        await _db.SaveChangesAsync(cancellationToken);
         await ApplyDocumentAsync(commit, canonical, documentTypeId, cancellationToken);
 
         commit.Item.FinalRelativePath = canonical;
@@ -274,60 +275,42 @@ internal sealed class EfDocumentJournalStore : IDocumentJournalStore
         byte? documentTypeId,
         CancellationToken cancellationToken)
     {
-        if (commit.ReuseExistingDocument)
-        {
-            if (!string.IsNullOrWhiteSpace(commit.PendingDeletePath))
-            {
-                var previous = JournalPaths.Normalize(commit.PendingDeletePath);
-                var retired = await _db.Documents
-                    .Where(document => document.EmployeeId == commit.EmployeeId
-                        && !document.IsDeleted
-                        && document.StoredRelativePath == previous
-                        && document.StoredRelativePath != canonical)
-                    .ToListAsync(cancellationToken);
-                foreach (var document in retired)
-                    document.IsDeleted = true;
-            }
-            return;
-        }
+        string? previous = string.IsNullOrWhiteSpace(commit.PendingDeletePath)
+            ? null
+            : JournalPaths.Normalize(commit.PendingDeletePath);
+        var pendingStillReferenced = previous != null
+            && !DocumentCatalog.SamePath(previous, canonical)
+            && await LiveReferenceStoresAsync(previous, cancellationToken);
 
-        Document? current = null;
-        if (!string.IsNullOrWhiteSpace(commit.PendingDeletePath))
-        {
-            var previous = JournalPaths.Normalize(commit.PendingDeletePath);
-            current = await _db.Documents.FirstOrDefaultAsync(
-                document => document.EmployeeId == commit.EmployeeId
-                    && !document.IsDeleted
-                    && document.StoredRelativePath == previous,
-                cancellationToken);
-        }
-        if (current != null)
-        {
-            current.StoredRelativePath = canonical;
-            current.Sha256 = commit.ContentHash;
-            current.SizeBytes = commit.SizeBytes;
-            current.OriginalFileName = Trim(commit.OriginalFileName, 260);
-            current.ContentType = Trim(commit.ContentType, 127);
-            return;
-        }
+        var rows = await _db.Documents
+            .Where(document => !document.IsDeleted
+                && (document.StoredRelativePath == canonical
+                    || (previous != null && document.StoredRelativePath == previous)))
+            .ToListAsync(cancellationToken);
 
-        if (documentTypeId == null)
-            throw new InvalidOperationException("Document type is missing.");
+        var plan = DocumentCatalog.Build(
+            rows,
+            commit,
+            canonical,
+            pendingStillReferenced,
+            documentTypeId,
+            DateTime.UtcNow,
+            DocumentLinkService.Actor);
+        if (plan.Insert != null)
+            _db.Documents.Add(plan.Insert);
+        foreach (var document in plan.Retire)
+            document.IsDeleted = true;
+    }
 
-        _db.Documents.Add(new Document
-        {
-            DocumentId = Guid.NewGuid(),
-            EmployeeId = commit.EmployeeId,
-            DocumentTypeId = documentTypeId.Value,
-            OriginalFileName = Trim(commit.OriginalFileName, 260),
-            StoredRelativePath = canonical,
-            ContentType = Trim(commit.ContentType, 127),
-            SizeBytes = commit.SizeBytes,
-            Sha256 = commit.ContentHash,
-            CreatedAt = DateTime.UtcNow,
-            CreatedBy = Trim(DocumentLinkService.Actor, 100),
-            IsDeleted = false
-        });
+    private async Task<bool> LiveReferenceStoresAsync(string path, CancellationToken cancellationToken)
+    {
+        if (await _db.PersonFiles.AnyAsync(file => file.FileAddress == path, cancellationToken))
+            return true;
+        if (await _db.Departments.AnyAsync(department => department.LogoPath == path, cancellationToken))
+            return true;
+        return await _db.InterviewRecords.AnyAsync(
+            interview => interview.TranscriptPath == path || interview.AudioPath == path,
+            cancellationToken);
     }
 
     private async Task<bool> TryAppLockAsync(string resource, CancellationToken cancellationToken)

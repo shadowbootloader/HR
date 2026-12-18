@@ -35,6 +35,7 @@ internal static class JournalLeaseRules
 {
     public const int AttemptBudget = 8;
     public static readonly TimeSpan Duration = TimeSpan.FromMinutes(2);
+    public static readonly TimeSpan RenewCadence = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan RenewWhenRemaining = TimeSpan.FromSeconds(60);
 
     public static bool Holds(string? leaseOwner, long leaseVersion, DateTime? leaseUntil, string owner, long version, DateTime utcNow)

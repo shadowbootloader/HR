@@ -7,10 +7,12 @@ namespace HR.Tests;
 /// In-memory journal store. Lease updates use the same predicate as the SQL fence:
 /// the caller must still own the current version and the lease must be unexpired.
 /// A mismatched version changes zero rows.
+/// The reference transaction hashes after the lock is held and applies
+/// <see cref="DocumentCatalog"/> without retargeting a live row.
 /// </summary>
 internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
 {
-    private readonly object _gate = new();
+    private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly MutableClock _clock;
 
     public MemoryDocumentJournalStore(MutableClock clock)
@@ -22,13 +24,16 @@ internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
     public List<DocumentOperationItem> Items { get; } = new();
     public List<PersonFile> PersonFiles { get; } = new();
     public List<Document> Documents { get; } = new();
+    public List<Department> Departments { get; } = new();
+    public List<InterviewRecord> Interviews { get; } = new();
     public List<DocumentOperationAlert> Alerts { get; } = new();
     public List<DocumentOperationAudit> Audits { get; } = new();
     public byte? DocumentTypeId { get; set; } = 1;
 
     public Task<JournalLease?> ClaimAsync(Guid groupId, string leaseOwner, CancellationToken cancellationToken)
     {
-        lock (_gate)
+        _gate.Wait(cancellationToken);
+        try
         {
             var group = Require(groupId);
             var now = _clock.UtcNow;
@@ -44,29 +49,49 @@ internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
             group.LeaseUntil = now.Add(JournalLeaseRules.Duration);
             return Task.FromResult<JournalLease?>(Lease(group));
         }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public Task<JournalLease?> RenewAsync(JournalLease lease, CancellationToken cancellationToken)
     {
-        lock (_gate)
+        _gate.Wait(cancellationToken);
+        try
         {
             var group = Require(lease.GroupId);
             if (!Holds(group, lease))
                 return Task.FromResult<JournalLease?>(null);
+            var version = group.LeaseVersion;
             group.LeaseUntil = _clock.UtcNow.Add(JournalLeaseRules.Duration);
+            if (group.LeaseVersion != version)
+                return Task.FromResult<JournalLease?>(null);
             return Task.FromResult<JournalLease?>(Lease(group));
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 
     public Task<DocumentOperationGroup?> ReadGroupAsync(Guid groupId, CancellationToken cancellationToken)
     {
-        lock (_gate)
+        _gate.Wait(cancellationToken);
+        try
+        {
             return Task.FromResult(Groups.FirstOrDefault(group => group.GroupId == groupId));
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public Task<IReadOnlyList<DocumentOperationItem>> ReadItemsAsync(Guid groupId, CancellationToken cancellationToken)
     {
-        lock (_gate)
+        _gate.Wait(cancellationToken);
+        try
         {
             IReadOnlyList<DocumentOperationItem> items = Items
                 .Where(item => item.GroupId == groupId)
@@ -76,11 +101,16 @@ internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
                 .ToList();
             return Task.FromResult(items);
         }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public Task<bool> TryUpdateItemAsync(JournalLease lease, DocumentOperationItem item, CancellationToken cancellationToken)
     {
-        lock (_gate)
+        _gate.Wait(cancellationToken);
+        try
         {
             var group = Require(lease.GroupId);
             if (!Holds(group, lease))
@@ -91,6 +121,10 @@ internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
             Copy(item, stored);
             return Task.FromResult(true);
         }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public Task<bool> TryMarkNeedsAttentionAsync(
@@ -100,7 +134,8 @@ internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
         string summary,
         CancellationToken cancellationToken)
     {
-        lock (_gate)
+        _gate.Wait(cancellationToken);
+        try
         {
             var group = Require(lease.GroupId);
             if (!Holds(group, lease))
@@ -130,11 +165,16 @@ internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
             });
             return Task.FromResult(true);
         }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public Task<bool> TryCloseIfCompletedAsync(JournalLease lease, CancellationToken cancellationToken)
     {
-        lock (_gate)
+        _gate.Wait(cancellationToken);
+        try
         {
             var group = Require(lease.GroupId);
             if (!Holds(group, lease))
@@ -144,17 +184,26 @@ internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
             group.Open = false;
             return Task.FromResult(true);
         }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public Task<string?> FindReusablePathAsync(Guid employeeId, string contentHash, CancellationToken cancellationToken)
     {
-        lock (_gate)
+        _gate.Wait(cancellationToken);
+        try
         {
             var path = Documents.FirstOrDefault(document =>
                 document.EmployeeId == employeeId
                 && !document.IsDeleted
                 && string.Equals(document.Sha256, contentHash, StringComparison.OrdinalIgnoreCase))?.StoredRelativePath;
             return Task.FromResult(path);
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 
@@ -172,10 +221,18 @@ internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
         if (commit.FileTypeId == 0 || (DocumentTypeId == null && !commit.ReuseExistingDocument))
             return ReferenceCommitStatus.TypeMissing;
 
-        var matches = await hashMatches(cancellationToken);
-        lock (_gate)
+        await _gate.WaitAsync(cancellationToken);
+        try
         {
             var group = Require(lease.GroupId);
+            if (!Holds(group, lease))
+                return ReferenceCommitStatus.LostLease;
+
+            var canonicalTaken = Documents.Any(document => !document.IsDeleted && DocumentCatalog.SamePath(document.StoredRelativePath, canonical));
+            if (!canonicalTaken && DocumentTypeId == null)
+                return ReferenceCommitStatus.TypeMissing;
+
+            var matches = await hashMatches(cancellationToken);
             if (!Holds(group, lease))
                 return ReferenceCommitStatus.LostLease;
             if (!matches)
@@ -202,32 +259,45 @@ internal sealed class MemoryDocumentJournalStore : IDocumentJournalStore
                 existing.FileSize = commit.SizeBytes;
             }
 
-            if (!commit.ReuseExistingDocument)
-            {
-                Documents.Add(new Document
-                {
-                    DocumentId = Guid.NewGuid(),
-                    EmployeeId = commit.EmployeeId,
-                    DocumentTypeId = DocumentTypeId ?? 1,
-                    OriginalFileName = commit.OriginalFileName,
-                    StoredRelativePath = canonical,
-                    ContentType = commit.ContentType,
-                    SizeBytes = commit.SizeBytes,
-                    Sha256 = commit.ContentHash,
-                    CreatedAt = _clock.UtcNow,
-                    IsDeleted = false
-                });
-            }
+            var pending = string.IsNullOrWhiteSpace(commit.PendingDeletePath)
+                ? null
+                : JournalPaths.Normalize(commit.PendingDeletePath);
+            var referenced = pending != null && LiveReferenceStores(pending) && !DocumentCatalog.SamePath(pending, canonical);
+            var plan = DocumentCatalog.Build(
+                Documents,
+                commit,
+                canonical,
+                referenced,
+                DocumentTypeId,
+                _clock.UtcNow,
+                createdBy: null);
+            if (plan.Insert != null)
+                Documents.Add(plan.Insert);
+            foreach (var document in plan.Retire)
+                document.IsDeleted = true;
 
             commit.Item.FinalRelativePath = canonical;
             commit.Item.State = DocumentOperationState.ReferenceSwitched;
-            commit.Item.PendingDeletePath = string.IsNullOrWhiteSpace(commit.PendingDeletePath)
-                ? null
-                : JournalPaths.Normalize(commit.PendingDeletePath);
+            commit.Item.PendingDeletePath = pending;
             var stored = Items.First(item => item.ItemId == commit.Item.ItemId);
             Copy(commit.Item, stored);
             return ReferenceCommitStatus.Committed;
         }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private bool LiveReferenceStores(string path)
+    {
+        if (PersonFiles.Any(file => DocumentCatalog.SamePath(file.FileAddress, path)))
+            return true;
+        if (Departments.Any(department => DocumentCatalog.SamePath(department.LogoPath, path)))
+            return true;
+        return Interviews.Any(interview =>
+            DocumentCatalog.SamePath(interview.TranscriptPath, path)
+            || DocumentCatalog.SamePath(interview.AudioPath, path));
     }
 
     private bool Holds(DocumentOperationGroup group, JournalLease lease)
