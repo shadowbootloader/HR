@@ -4,16 +4,67 @@
    Repository: https://github.com/shadowbootloader/HR
    Source Baseline Commit: e36eeb959af3db81482450ddf21d8c0f1d9a9c55
 
-   SAFETY GUARANTEES:
-   - Strictly READ-ONLY (SELECT statements only; zero DDL or DML).
-   - Never connects to or queries the operational [Personnel] database.
+   SAFETY CHECKS IMPLEMENTED IN THIS SCRIPT:
+   - Reads data and metadata only. It contains no DDL or DML statement.
+     The instance guard changes only the session setting SET NOEXEC.
+   - Instance identity guard (fail-closed): execution continues only when the
+     sqlcmd target is exactly (localdb)\HRSmoke, SERVERPROPERTY('InstanceName')
+     has the LocalDB form LOCALDB#..., the master data file is under
+     \AppData\Local\Microsoft\Microsoft SQL Server Local DB\Instances\HRSmoke\,
+     and the connection uses Named pipe. Any other or unknown identity sets
+     NOEXEC ON.
+   - The script contains no statement that selects the database [Personnel].
+     It stops if the current database is [Personnel]. The client connection
+     itself is opened by sqlcmd before the script runs.
    - Aborts immediately if $(SMOKE_DATE) is missing or invalid (must be YYYYMMDD).
+   - These checks were reviewed statically. This script has not been executed.
 
    USAGE:
      sqlcmd -S "(localdb)\HRSmoke" -E -f 65001 -b -v SMOKE_DATE=20261218 -i VERIFY-SMOKE-DATABASES.sql
    ============================================================================ */
 
+:on error exit
+
 SET NOCOUNT ON;
+GO
+
+/* --- INSTANCE IDENTITY GUARD (fail-closed): allow only (localdb)\HRSmoke --- */
+/* All four conditions must hold. A missing value, a failed metadata read, an
+   unsubstituted sqlcmd variable, or any mismatch disables the rest of the script. */
+DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';
+DECLARE @GuardInstanceName nvarchar(128) = CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'));
+DECLARE @GuardMasterDataFile nvarchar(260) = NULL;
+DECLARE @GuardTransport nvarchar(40) = NULL;
+DECLARE @GuardIdentityOk bit = 0;
+
+BEGIN TRY
+    SELECT @GuardMasterDataFile = mf.physical_name
+    FROM sys.master_files AS mf
+    WHERE mf.database_id = 1
+      AND mf.file_id = 1
+      AND mf.type = 0;
+
+    SELECT @GuardTransport = c.net_transport
+    FROM sys.dm_exec_connections AS c
+    WHERE c.session_id = @@SPID;
+
+    IF LOWER(@GuardSqlcmdServer) COLLATE Latin1_General_BIN2 = N'(localdb)\hrsmoke'
+       AND @GuardInstanceName LIKE N'LOCALDB#[0-9A-Fa-f]%'
+       AND LOWER(REPLACE(@GuardMasterDataFile, N'/', N'\')) COLLATE Latin1_General_BIN2
+           LIKE N'%\appdata\local\microsoft\microsoft sql server local db\instances\hrsmoke\master.mdf'
+       AND @GuardTransport = N'Named pipe'
+        SET @GuardIdentityOk = 1;
+END TRY
+BEGIN CATCH
+    SET @GuardIdentityOk = 0;
+END CATCH;
+
+IF ISNULL(@GuardIdentityOk, 0) <> 1
+BEGIN
+    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke. Requested server: %s. Server instance name: %s. Master data file: %s. Transport: %s.', 16, 1,
+        @GuardSqlcmdServer, @GuardInstanceName, @GuardMasterDataFile, @GuardTransport);
+    SET NOEXEC ON;
+END
 GO
 
 DECLARE @SmokeDate nvarchar(32) = N'$(SMOKE_DATE)';
@@ -45,6 +96,45 @@ GO
 /* ============================================================================
    SECTION 1: PRIMARY SMOKE DATABASE [HR_SMOKE_$(SMOKE_DATE)]
    ============================================================================ */
+/* --- INSTANCE IDENTITY GUARD (fail-closed): allow only (localdb)\HRSmoke --- */
+/* All four conditions must hold. A missing value, a failed metadata read, an
+   unsubstituted sqlcmd variable, or any mismatch disables the rest of the script. */
+DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';
+DECLARE @GuardInstanceName nvarchar(128) = CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'));
+DECLARE @GuardMasterDataFile nvarchar(260) = NULL;
+DECLARE @GuardTransport nvarchar(40) = NULL;
+DECLARE @GuardIdentityOk bit = 0;
+
+BEGIN TRY
+    SELECT @GuardMasterDataFile = mf.physical_name
+    FROM sys.master_files AS mf
+    WHERE mf.database_id = 1
+      AND mf.file_id = 1
+      AND mf.type = 0;
+
+    SELECT @GuardTransport = c.net_transport
+    FROM sys.dm_exec_connections AS c
+    WHERE c.session_id = @@SPID;
+
+    IF LOWER(@GuardSqlcmdServer) COLLATE Latin1_General_BIN2 = N'(localdb)\hrsmoke'
+       AND @GuardInstanceName LIKE N'LOCALDB#[0-9A-Fa-f]%'
+       AND LOWER(REPLACE(@GuardMasterDataFile, N'/', N'\')) COLLATE Latin1_General_BIN2
+           LIKE N'%\appdata\local\microsoft\microsoft sql server local db\instances\hrsmoke\master.mdf'
+       AND @GuardTransport = N'Named pipe'
+        SET @GuardIdentityOk = 1;
+END TRY
+BEGIN CATCH
+    SET @GuardIdentityOk = 0;
+END CATCH;
+
+IF ISNULL(@GuardIdentityOk, 0) <> 1
+BEGIN
+    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke. Requested server: %s. Server instance name: %s. Master data file: %s. Transport: %s.', 16, 1,
+        @GuardSqlcmdServer, @GuardInstanceName, @GuardMasterDataFile, @GuardTransport);
+    SET NOEXEC ON;
+END
+GO
+
 USE [HR_SMOKE_$(SMOKE_DATE)];
 GO
 
@@ -58,9 +148,13 @@ GO
 PRINT N'=== 1.1 DATABASE IDENTITY (PRIMARY) ===';
 SELECT
     @@SERVERNAME                                            AS ServerName,
+    N'$(SQLCMDSERVER)'                                      AS SqlcmdServer_ExpectedLocalDbHRSmoke,
+    CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'))  AS InstanceName_ExpectedLocalDbHash,
+    (SELECT mf.physical_name FROM sys.master_files AS mf WHERE mf.database_id = 1 AND mf.file_id = 1 AND mf.type = 0) AS MasterDataFile,
+    (SELECT c.net_transport FROM sys.dm_exec_connections AS c WHERE c.session_id = @@SPID) AS NetTransport_ExpectedNamedPipe,
     DB_NAME()                                               AS CurrentDatabase,
     SUSER_SNAME()                                           AS CurrentLogin,
-    CASE WHEN DB_NAME() <> N'Personnel' THEN N'OK' ELSE N'FAIL' END AS NonOperationalGuard;
+    CASE WHEN DB_NAME() <> N'Personnel' THEN N'OK' ELSE N'FAIL' END AS DatabaseNameIsNotPersonnel;
 GO
 
 PRINT N'=== 1.2 SCHEMA OBJECT COUNTS (PRIMARY) ===';
@@ -130,6 +224,45 @@ GO
 /* ============================================================================
    SECTION 2: EMPTY-USER SMOKE DATABASE [HR_SMOKE_EMPTY_$(SMOKE_DATE)]
    ============================================================================ */
+/* --- INSTANCE IDENTITY GUARD (fail-closed): allow only (localdb)\HRSmoke --- */
+/* All four conditions must hold. A missing value, a failed metadata read, an
+   unsubstituted sqlcmd variable, or any mismatch disables the rest of the script. */
+DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';
+DECLARE @GuardInstanceName nvarchar(128) = CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'));
+DECLARE @GuardMasterDataFile nvarchar(260) = NULL;
+DECLARE @GuardTransport nvarchar(40) = NULL;
+DECLARE @GuardIdentityOk bit = 0;
+
+BEGIN TRY
+    SELECT @GuardMasterDataFile = mf.physical_name
+    FROM sys.master_files AS mf
+    WHERE mf.database_id = 1
+      AND mf.file_id = 1
+      AND mf.type = 0;
+
+    SELECT @GuardTransport = c.net_transport
+    FROM sys.dm_exec_connections AS c
+    WHERE c.session_id = @@SPID;
+
+    IF LOWER(@GuardSqlcmdServer) COLLATE Latin1_General_BIN2 = N'(localdb)\hrsmoke'
+       AND @GuardInstanceName LIKE N'LOCALDB#[0-9A-Fa-f]%'
+       AND LOWER(REPLACE(@GuardMasterDataFile, N'/', N'\')) COLLATE Latin1_General_BIN2
+           LIKE N'%\appdata\local\microsoft\microsoft sql server local db\instances\hrsmoke\master.mdf'
+       AND @GuardTransport = N'Named pipe'
+        SET @GuardIdentityOk = 1;
+END TRY
+BEGIN CATCH
+    SET @GuardIdentityOk = 0;
+END CATCH;
+
+IF ISNULL(@GuardIdentityOk, 0) <> 1
+BEGIN
+    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke. Requested server: %s. Server instance name: %s. Master data file: %s. Transport: %s.', 16, 1,
+        @GuardSqlcmdServer, @GuardInstanceName, @GuardMasterDataFile, @GuardTransport);
+    SET NOEXEC ON;
+END
+GO
+
 USE [HR_SMOKE_EMPTY_$(SMOKE_DATE)];
 GO
 
@@ -143,8 +276,12 @@ GO
 PRINT N'=== 2.1 DATABASE IDENTITY & GATE G0.5 SUMMARY (EMPTY-USER DB) ===';
 SELECT
     @@SERVERNAME                                                 AS ServerName,
+    N'$(SQLCMDSERVER)'                                           AS SqlcmdServer_ExpectedLocalDbHRSmoke,
+    CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'))       AS InstanceName_ExpectedLocalDbHash,
+    (SELECT mf.physical_name FROM sys.master_files AS mf WHERE mf.database_id = 1 AND mf.file_id = 1 AND mf.type = 0) AS MasterDataFile,
+    (SELECT c.net_transport FROM sys.dm_exec_connections AS c WHERE c.session_id = @@SPID) AS NetTransport_ExpectedNamedPipe,
     DB_NAME()                                                    AS CurrentDatabase,
-    CASE WHEN DB_NAME() <> N'Personnel' THEN N'OK' ELSE N'FAIL' END AS NonOperationalGuard,
+    CASE WHEN DB_NAME() <> N'Personnel' THEN N'OK' ELSE N'FAIL' END AS DatabaseNameIsNotPersonnel,
     (SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0)    AS TableCount_Expected81,
     (SELECT COUNT(*) FROM [dbo].[Role])                          AS RoleCount_Expected3,
     (SELECT COUNT(*) FROM [dbo].[AppUser])                       AS AppUserCount_Expected0,

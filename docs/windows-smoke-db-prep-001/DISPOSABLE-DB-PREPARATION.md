@@ -7,16 +7,19 @@
 | Repository | `https://github.com/shadowbootloader/HR` |
 | Reference Source Baseline Commit | `e36eeb959af3db81482450ddf21d8c0f1d9a9c55` |
 | Reference Source Baseline Tree | `2ce2d1bbaa3bd898cee6b2655ad1103407e1c085` |
-| Documentation Branch | `docs/windows-smoke-db-prep-001` (parent: `e36eeb959af3db81482450ddf21d8c0f1d9a9c55`) |
+| Documentation Branch | `docs/windows-smoke-db-prep-001` |
+| Package Commit Before Instance Hardening | `080450c8c744f0bd6d126fa30257e3c9e1504ad1` (parent: `e36eeb959af3db81482450ddf21d8c0f1d9a9c55`) |
+| Instance Safety Correction | `TASK-WINDOWS-SMOKE-DB-PREP-002`; see [INSTANCE-SAFETY-REVIEW.md](INSTANCE-SAFETY-REVIEW.md) |
 | Corrected Runtime Checklist | [`docs/ui-validation-001/RUNTIME-SMOKE-CHECKLIST.md`](https://github.com/shadowbootloader/HR/blob/1e2f816c8df494fd405e89ac9bd6eda88ab816be/docs/ui-validation-001/RUNTIME-SMOKE-CHECKLIST.md) |
 | Schema Completeness | **COMPLETE** (100% reconstructed verbatim from `HR/DB/DbScript.sql` at baseline; zero invented tables or columns) |
-| SQL Execution Status | **NOT EXECUTED** (static inspection and script preparation only; no SQL Server or LocalDB instance was created, started, or connected to) |
+| SQL Execution Status | **NOT EXECUTED** (static inspection and script preparation only; no SQL was executed, and no SQL Server or LocalDB instance was created, started, stopped, deleted, or connected to) |
 | Interactive WPF Runtime Status | **NOT TESTED** (G0, G1, E1–E6, E5R, E8–E10, F1–F18 remain open pending human interactive execution) |
 
 ### Deliverables in This Package
 1. `docs/windows-smoke-db-prep-001/DISPOSABLE-DB-PREPARATION.md` — this schema audit, dependency analysis, and operator runbook.
-2. `docs/windows-smoke-db-prep-001/CREATE-SMOKE-DATABASES.sql` — safe, self-contained SQL script to create and initialize `HR_SMOKE_<date>` and `HR_SMOKE_EMPTY_<date>`.
-3. `docs/windows-smoke-db-prep-001/VERIFY-SMOKE-DATABASES.sql` — strictly read-only verification script for database identity, schema counts, users, roles, departments, and employee counts.
+2. `docs/windows-smoke-db-prep-001/CREATE-SMOKE-DATABASES.sql` — dedicated SQL script to create and initialize `HR_SMOKE_<date>` and `HR_SMOKE_EMPTY_<date>` on `(localdb)\HRSmoke`, subject to the instance identity guard in section 6.
+3. `docs/windows-smoke-db-prep-001/VERIFY-SMOKE-DATABASES.sql` — verification script that reads database identity, instance identity, schema counts, users, roles, departments, and employee counts. It contains no DDL or DML statement.
+4. `docs/windows-smoke-db-prep-001/INSTANCE-SAFETY-REVIEW.md` — review of the instance identity guard and of the safety claims in this package.
 
 ---
 
@@ -155,10 +158,54 @@ SqlLocalDB create HRSmoke
 SqlLocalDB start HRSmoke
 SqlLocalDB info HRSmoke
 ```
-Confirm the instance state is `Running`.
+Confirm that the reported name is `HRSmoke` and that the instance state is `Running`. These commands are for the human operator at a later execution time. They were not run while this package was prepared.
+
+### Step 1A — Independently Verify the Connected Instance Before Running Either Script
+Do this before running `CREATE-SMOKE-DATABASES.sql` or `VERIFY-SMOKE-DATABASES.sql`.
+
+1. Run `SqlLocalDB info HRSmoke`. Confirm that `Name` is `HRSmoke`, that `State` is `Running`, and record `Instance pipe name`. The pipe name has the form `np:\\.\pipe\LOCALDB#<id>\tsql\query`.
+2. Run the following read-only identity query with the same server argument that the package scripts will use:
+
+```powershell
+sqlcmd -S "(localdb)\HRSmoke" -E -b -W -Q 'SET NOCOUNT ON; SELECT N''$(SQLCMDSERVER)'' AS SqlcmdServer, @@SERVERNAME AS ServerName, CONVERT(nvarchar(128), SERVERPROPERTY(''InstanceName'')) AS InstanceName, (SELECT mf.physical_name FROM sys.master_files AS mf WHERE mf.database_id = 1 AND mf.file_id = 1 AND mf.type = 0) AS MasterDataFile, (SELECT c.net_transport FROM sys.dm_exec_connections AS c WHERE c.session_id = @@SPID) AS NetTransport, DB_NAME() AS CurrentDatabase;'
+```
+
+The query is enclosed in PowerShell single quotes so that PowerShell passes `$(SQLCMDSERVER)` to sqlcmd unchanged. Connecting to `(localdb)\HRSmoke` starts that LocalDB instance if it is stopped.
+
+3. Continue only if all of the following are true:
+   - `SqlcmdServer` is exactly `(localdb)\HRSmoke`, ignoring letter case.
+   - `InstanceName` starts with `LOCALDB#`.
+   - `MasterDataFile` ends with `\AppData\Local\Microsoft\Microsoft SQL Server Local DB\Instances\HRSmoke\master.mdf`.
+   - `NetTransport` is `Named pipe`.
+   - `CurrentDatabase` is not `Personnel`.
+   - The value after `LOCALDB#` in `InstanceName` matches the value after `LOCALDB#` in the `Instance pipe name` reported by `SqlLocalDB info HRSmoke`.
+4. If any value is missing, different, or cannot be read, stop. Do not run either package script.
+
+`@@SERVERNAME` on LocalDB normally has the form `<computer>\LOCALDB#<id>`. It does not contain the name `HRSmoke`, so it is not sufficient by itself to identify the instance.
+
+### Instance Identity Guard in Both Scripts
+`CREATE-SMOKE-DATABASES.sql` and `VERIFY-SMOKE-DATABASES.sql` apply the same fail-closed instance check. The check passes only when all four conditions hold:
+
+| Condition | Required value | What it rejects |
+|---|---|---|
+| sqlcmd scripting variable `$(SQLCMDSERVER)` | `(localdb)\HRSmoke`, compared without regard to letter case | A different `-S` target, including another LocalDB instance, `(localdb)\.\HRSmoke`, a direct pipe name, an ordinary SQL Server instance, or a remote server name. An unsubstituted variable is also rejected. |
+| `SERVERPROPERTY('InstanceName')` | Starts with `LOCALDB#` followed by a hexadecimal character | Ordinary SQL Server instances, including the default instance, whose instance name is `NULL`, and named instances whose names do not have this form. |
+| Data file of `master` in `sys.master_files` | Ends with `\AppData\Local\Microsoft\Microsoft SQL Server Local DB\Instances\HRSmoke\master.mdf` | Other LocalDB instances, such as `MSSQLLocalDB`, and servers whose system files are stored elsewhere. |
+| `net_transport` of the current session in `sys.dm_exec_connections` | `Named pipe` | Connections that use TCP or shared memory, including remote TCP connections. |
+
+If any condition fails, if a value is `NULL`, or if reading the metadata raises an error, the guard reports `ABORTED: Instance identity check failed` with severity 16 and runs `SET NOEXEC ON`. Later statements in the session are then compiled but not executed. Both scripts also begin with `:on error exit`, so sqlcmd stops when an error occurs, including an error that prevents the guard batch from compiling.
+
+The check is repeated at these points:
+- `CREATE-SMOKE-DATABASES.sql`: at the start, immediately before `CREATE DATABASE [HR_SMOKE_$(SMOKE_DATE)]`, immediately before the smoke seed data, and immediately before `CREATE DATABASE [HR_SMOKE_EMPTY_$(SMOKE_DATE)]`.
+- `VERIFY-SMOKE-DATABASES.sql`: at the start, immediately before `USE [HR_SMOKE_$(SMOKE_DATE)]`, and immediately before `USE [HR_SMOKE_EMPTY_$(SMOKE_DATE)]`.
+
+Limits of the guard:
+- The guard runs after sqlcmd has opened its connection. It cannot stop the client from connecting to another server. It prevents the remaining statements of the script from executing on that connection.
+- The guard identifies the instance from its LocalDB system-file location and its LocalDB instance-name form. It does not protect against an administrator who deliberately arranges another server so that its metadata matches these values.
+- The scripts have not been executed, so the guard has been checked only by static review.
 
 ### Step 2 — Choose Today's 8-Digit Date Suffix & Run Creation Script
-Both SQL scripts require `-v SMOKE_DATE=YYYYMMDD` (an 8-digit date). If omitted or invalid, the top-of-script guard aborts immediately with `RAISERROR` + `SET NOEXEC ON`. Neither script contains any `DROP DATABASE` or `USE [Personnel]` statement, and creation aborts if either target database already exists.
+Both SQL scripts require `-v SMOKE_DATE=YYYYMMDD` (an 8-digit date). If omitted or invalid, the date guard reports an error with `RAISERROR` and sets `SET NOEXEC ON`. Run both scripts with `-S "(localdb)\HRSmoke"` and `-b`. Neither script contains a `DROP DATABASE` statement or a `USE [Personnel]` statement. If the current database at the start is `Personnel`, each script reports an error and sets `SET NOEXEC ON`. Creation stops if either target database already exists. The database-name checks identify the current database only. The instance identity guard above is the check that restricts execution to `(localdb)\HRSmoke`.
 
 ```powershell
 $SmokeDate = Get-Date -Format 'yyyyMMdd'
@@ -174,11 +221,12 @@ sqlcmd -S "(localdb)\HRSmoke" -E -f 65001 -b -v SMOKE_DATE=$SmokeDate -i "docs\w
 sqlcmd -S "(localdb)\HRSmoke" -E -f 65001 -b -v SMOKE_DATE=$SmokeDate -i "docs\windows-smoke-db-prep-001\VERIFY-SMOKE-DATABASES.sql"
 ```
 Verify from the output:
-- Primary DB identity: `CurrentDatabase = HR_SMOKE_<YYYYMMDD>`, `NonOperationalGuard = OK`.
+- Primary DB identity: `CurrentDatabase = HR_SMOKE_<YYYYMMDD>`, `DatabaseNameIsNotPersonnel = OK`. This column checks only that the current database name is not `Personnel`.
+- Instance identity in both identity sections: `SqlcmdServer_ExpectedLocalDbHRSmoke = (localdb)\HRSmoke`, `InstanceName_ExpectedLocalDbHash` starts with `LOCALDB#`, `MasterDataFile` ends with `\Instances\HRSmoke\master.mdf`, and `NetTransport_ExpectedNamedPipe = Named pipe`.
 - Schema counts: `TableCount = 81`, `ForeignKeyCount = 110`, `CheckConstraintCount = 12`, `UniqueConstraintCount = 43`, `NonConstraintIndexCount = 13`.
 - Users: `TotalUsers = 2` (`smoke_admin` = `Admin`, `smoke_viewer` = `Viewer`, `Iterations = 100000`, `SaltBytes = 16`, `HashBytes = 32`).
 - Employees: `SMOKE-A = 5`, `SMOKE-DELETE = 2`, `SMOKE-EMPTY = 0`, `SMOKE-PAGING = 60`, `TotalActive = 67`, `TotalDeleted = 0`.
-- Empty DB identity: `CurrentDatabase = HR_SMOKE_EMPTY_<YYYYMMDD>`, `TableCount = 81`, `RoleCount = 3`, `AppUserCount = 0`, `EmployeeCount = 0`, `DepartmentCount = 0`.
+- Empty DB identity: `CurrentDatabase = HR_SMOKE_EMPTY_<YYYYMMDD>`, `DatabaseNameIsNotPersonnel = OK`, `TableCount = 81`, `RoleCount = 3`, `AppUserCount = 0`, `EmployeeCount = 0`, `DepartmentCount = 0`.
 
 ### Step 4 — Bind Application Connection Environment Variable (Checklist G0.2 / E5 / E5R / G1)
 ```powershell
@@ -192,7 +240,7 @@ $env:PERSONNEL_CONNECTION = "Server=(localdb)\HRSmoke;Database=HR_SMOKE_EMPTY_$S
 Ensure `HR_TEST_SQL` and `HR_TEST_SQL_RECOVERY` are **not** set.
 
 ### Step 5 — Post-Validation Disposal (Operator-Initiated Only)
-After saving all screenshots, logs, and checklist results, the operator may manually remove the disposable LocalDB instance (`SqlLocalDB stop HRSmoke` and `SqlLocalDB delete HRSmoke`) or drop the two `HR_SMOKE_*_<YYYYMMDD>` databases after verifying `DB_NAME()` is not `Personnel`.
+After saving all screenshots, logs, and checklist results, the operator may manually remove the disposable LocalDB instance (`SqlLocalDB stop HRSmoke` and `SqlLocalDB delete HRSmoke`) or drop the two `HR_SMOKE_*_<YYYYMMDD>` databases. Before dropping a database, repeat the instance check in Step 1A, confirm that the connection is to `(localdb)\HRSmoke`, and confirm that the database name is exactly `HR_SMOKE_<YYYYMMDD>` or `HR_SMOKE_EMPTY_<YYYYMMDD>`. Checking only that `DB_NAME()` is not `Personnel` does not identify the instance or the database to be dropped.
 
 ---
 
@@ -200,5 +248,6 @@ After saving all screenshots, logs, and checklist results, the operator may manu
 
 1. **No blocking schema dependencies**: The full schema and seed requirements are completely reconstructed from the exact integrated baseline `e36eeb959af3db81482450ddf21d8c0f1d9a9c55`.
 2. **Stale `LastPersonnel.sql` references (non-blocking for manual WPF runtime)**: `HR.Tests/SqlServerFixture.cs`, `HR/Pages/LoginWindow.xaml.cs`, `HR.Core/Services/Files/DocumentLinkService.cs`, and `README.md` still reference the deleted `HR/DB/LastPersonnel.sql`. Fixing those requires a separate source-change task.
-3. **Static preparation only**: `CREATE-SMOKE-DATABASES.sql` and `VERIFY-SMOKE-DATABASES.sql` were statically audited only and have **not** been executed against SQL Server / LocalDB.
+3. **Static preparation only**: `CREATE-SMOKE-DATABASES.sql` and `VERIFY-SMOKE-DATABASES.sql`, including the instance identity guard, were statically audited only and have **not** been executed against SQL Server / LocalDB.
 4. **Interactive WPF runtime still NOT TESTED (B-01)**: Manual execution of G0, G1, E1–E6, E5R, E8–E10, and F1–F18 requires a human operator at the interactive Windows desktop session.
+5. **Instance guard limits**: The guard acts only after the connection is open, and it relies on LocalDB metadata and the LocalDB system-file location. See section 6 and [INSTANCE-SAFETY-REVIEW.md](INSTANCE-SAFETY-REVIEW.md).
