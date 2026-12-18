@@ -1,0 +1,61 @@
+Build started 12/18/2026 4:46:24 AM.
+     1>Project "<WORK_DIR>\repo\HR.slnx" on node 1 (Restore target(s)).
+     1>ValidateSolutionConfiguration:
+         Building solution configuration "Debug|Any CPU".
+       _GetAllRestoreProjectPathItems:
+         Determining projects to restore...
+     1>Project "<WORK_DIR>\repo\HR.slnx" (1) is building "<WORK_DIR>\repo\HR\HR.csproj" (4:5) on node 2 (_GenerateProjectRestoreGraph target(s)).
+     4>AddPrunePackageReferences:
+         Loading prune package data from PrunePackageData folder
+     1>Project "<WORK_DIR>\repo\HR.slnx" (1) is building "<WORK_DIR>\repo\HR.Core\HR.Core.csproj" (2:7) on node 1 (_GenerateProjectRestoreGraph target(s)).
+     2>AddPrunePackageReferences:
+         Loading prune package data from PrunePackageData folder
+     4>AddPrunePackageReferences:
+         Loading prune package data from PrunePackageData folder
+     1>Project "<WORK_DIR>\repo\HR.slnx" (1) is building "<WORK_DIR>\repo\HR.Tests\HR.Tests.csproj" (3:5) on node 3 (_GenerateProjectRestoreGraph target(s)).
+     3>AddPrunePackageReferences:
+         Loading prune package data from PrunePackageData folder
+     4>Done Building Project "<WORK_DIR>\repo\HR\HR.csproj" (_GenerateProjectRestoreGraph target(s)).
+     2>Done Building Project "<WORK_DIR>\repo\HR.Core\HR.Core.csproj" (_GenerateProjectRestoreGraph target(s)).
+     3>Done Building Project "<WORK_DIR>\repo\HR.Tests\HR.Tests.csproj" (_GenerateProjectRestoreGraph target(s)).
+     1>Restore:
+         X.509 certificate chain validation will use the default trust store selected by .NET for code signing.
+         X.509 certificate chain validation will use the default trust store selected by .NET for timestamping.
+         Restoring packages for <WORK_DIR>\repo\HR.Tests\HR.Tests.csproj...
+         Restoring packages for <WORK_DIR>\repo\HR\HR.csproj...
+         Restoring packages for <WORK_DIR>\repo\HR.Core\HR.Core.csproj...
+           GET https://api.nuget.org/v3/vulnerabilities/index.json
+           OK https://api.nuget.org/v3/vulnerabilities/index.json 472ms
+           GET https://api.nuget.org/v3-vulnerabilities/2026.12.12.05.31.20/vulnerability.base.json
+           GET https://api.nuget.org/v3-vulnerabilities/2026.12.12.05.31.20/2026.12.18.09.23.42/vulnerability.update.json
+           OK https://api.nuget.org/v3-vulnerabilities/2026.12.12.05.31.20/vulnerability.base.json 521ms
+           OK https://api.nuget.org/v3-vulnerabilities/2026.12.12.05.31.20/2026.12.18.09.23.42/vulnerability.update.json 1249ms
+         Generating MSBuild file <WORK_DIR>\repo\HR.Tests\obj\HR.Tests.csproj.nuget.g.props.
+         Generating MSBuild file <WORK_DIR>\repo\HR.Core\obj\HR.Core.csproj.nuget.g.props.
+         Generating MSBuild file <WORK_DIR>\repo\HR.Tests\obj\HR.Tests.csproj.nuget.g.targets.
+         Generating MSBuild file <WORK_DIR>\repo\HR.Core\obj\HR.Core.csproj.nuget.g.targets.
+         Writing assets file to disk. Path: <WORK_DIR>\repo\HR.Tests\obj\project.assets.json
+         Writing assets file to disk. Path: <WORK_DIR>\repo\HR.Core\obj\project.assets.json
+         Restored <WORK_DIR>\repo\HR.Core\HR.Core.csproj (in 3.73 sec).
+         Restored <WORK_DIR>\repo\HR.Tests\HR.Tests.csproj (in 3.73 sec).
+         Generating MSBuild file <WORK_DIR>\repo\HR\obj\HR.csproj.nuget.g.props.
+         Generating MSBuild file <WORK_DIR>\repo\HR\obj\HR.csproj.nuget.g.targets.
+         Writing assets file to disk. Path: <WORK_DIR>\repo\HR\obj\project.assets.json
+         Restored <WORK_DIR>\repo\HR\HR.csproj (in 3.75 sec).
+         
+         NuGet Config files used:
+             <USER_PROFILE>\AppData\Roaming\NuGet\NuGet.Config
+             C:\Program Files (x86)\NuGet\Config\Microsoft.VisualStudio.FallbackLocation.config
+             C:\Program Files (x86)\NuGet\Config\Microsoft.VisualStudio.Offline.config
+         
+         Feeds used:
+             https://api.nuget.org/v3/index.json
+             C:\Program Files (x86)\Microsoft SDKs\NuGetPackages\
+             C:\Program Files\dotnet\library-packs
+     1>Done Building Project "<WORK_DIR>\repo\HR.slnx" (Restore target(s)).
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:04.50

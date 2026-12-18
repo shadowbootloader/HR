@@ -1,0 +1,7 @@
+git.exe : HEAD is now at e36eeb9 integrate(ui): combine UI-007 ancestry with UI-005 on the DI baseline
+At <TEMP_DIR>\ps-script-8868bf17-eb21-403c-b6f5-7eb775664e81.ps1:661 char:1
++ & git checkout --detach e36eeb959af3db81482450ddf21d8c0f1d9a9c55 2>&1 ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (HEAD is now at ...the DI baseline:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

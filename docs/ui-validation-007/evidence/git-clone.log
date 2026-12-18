@@ -1,0 +1,7 @@
+git.exe : Cloning into '<WORK_DIR>\repo'...
+At <TEMP_DIR>\ps-script-8868bf17-eb21-403c-b6f5-7eb775664e81.ps1:654 char:1
++ & git clone --no-checkout https://github.com/shadowbootloader/HR.git  ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Cloning into 'C...7-work\repo'...:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

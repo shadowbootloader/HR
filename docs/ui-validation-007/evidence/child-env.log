@@ -1,0 +1,1 @@
+CHILD_ENV: PERSONNEL_CONNECTION=Server=127.0.0.1,1;Database=HR_OFFLINE_BLOCKED_NON_PERSONNEL;Integrated Security=True;Connect Timeout=1;Encrypt=False; HR_TEST_SQL=<unset>; HR_TEST_SQL_RECOVERY=<unset>; HR_FILE_STORAGE=<unset>
