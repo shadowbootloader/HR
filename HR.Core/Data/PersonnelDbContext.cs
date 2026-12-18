@@ -95,6 +95,11 @@ namespace HR.Data
         public DbSet<GeoType> GeoTypes => Set<GeoType>();
         public DbSet<DocumentType> DocumentTypes => Set<DocumentType>();
         public DbSet<Document> Documents => Set<Document>();
+        public DbSet<DocumentStorageControl> DocumentStorageControls => Set<DocumentStorageControl>();
+        public DbSet<DocumentOperationGroup> DocumentOperationGroups => Set<DocumentOperationGroup>();
+        public DbSet<DocumentOperationItem> DocumentOperationItems => Set<DocumentOperationItem>();
+        public DbSet<DocumentOperationAlert> DocumentOperationAlerts => Set<DocumentOperationAlert>();
+        public DbSet<DocumentOperationAudit> DocumentOperationAudits => Set<DocumentOperationAudit>();
         public DbSet<Assessment> Assessments => Set<Assessment>();
         public DbSet<AssessmentDimension> AssessmentDimensions => Set<AssessmentDimension>();
         public DbSet<AssessmentLevel> AssessmentLevels => Set<AssessmentLevel>();
@@ -756,6 +761,141 @@ namespace HR.Data
                 entity.HasIndex(e => new { e.EmployeeId, e.AssessmentId }).IsUnique();
                 entity.HasOne(e => e.Employee).WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasOne(e => e.Assessment).WithMany().HasForeignKey(e => e.AssessmentId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            ConfigureRecoveryJournal(modelBuilder);
+        }
+
+        /// <summary>
+        /// Phase 1 journal tables. No foreign key to Employee, Department, InterviewRecord, or Document.
+        /// The filtered unique index locks one open group per owner. It is not a global open-group lock.
+        /// The filtered unique index on Document.StoredRelativePath is phase 4 and is not created here.
+        /// </summary>
+        private static void ConfigureRecoveryJournal(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<DocumentStorageControl>(entity =>
+            {
+                entity.ToTable("DocumentStorageControl", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_DocumentStorageControl_Singleton",
+                        "[Id] = 1");
+                    table.HasCheckConstraint(
+                        DocumentStorageSchema.SchemaVersionCheckName,
+                        DocumentStorageSchema.SchemaVersionCheckSql);
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.SchemaVersion)
+                    .HasDefaultValue(DocumentStorageSchema.SupportedVersion)
+                    .IsRequired();
+                entity.Property(e => e.FeatureEnabled).HasDefaultValue(false).IsRequired();
+                entity.HasData(new DocumentStorageControl
+                {
+                    Id = 1,
+                    SchemaVersion = DocumentStorageSchema.SupportedVersion,
+                    FeatureEnabled = false
+                });
+            });
+
+            modelBuilder.Entity<DocumentOperationGroup>(entity =>
+            {
+                entity.ToTable("DocumentOperationGroup", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_DocumentOperationGroup_OwnerKind",
+                        "[OwnerKind] IN (N'Employee', N'Department')");
+                });
+                entity.HasKey(e => e.GroupId);
+                entity.Property(e => e.IdempotencyKey).HasMaxLength(128).IsRequired();
+                entity.Property(e => e.OwnerKind).HasMaxLength(16).IsRequired();
+                entity.Property(e => e.OwnerId).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.Open).HasDefaultValue(true).IsRequired();
+                entity.Property(e => e.LeaseOwner).HasMaxLength(64);
+                entity.Property(e => e.LeaseUntil).HasColumnType("datetime2");
+                entity.Property(e => e.LeaseVersion).HasDefaultValue(0L).IsRequired();
+                entity.Property(e => e.RowVersion).IsRowVersion().IsRequired();
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.HasIndex(e => e.IdempotencyKey).IsUnique();
+                entity.HasIndex(e => new { e.OwnerKind, e.OwnerId })
+                    .IsUnique()
+                    .HasFilter("[Open] = 1")
+                    .HasDatabaseName("UX_DocumentOperationGroup_Owner_Open");
+                entity.HasIndex(e => new { e.Open, e.LeaseUntil, e.CreatedAt })
+                    .HasDatabaseName("IX_DocumentOperationGroup_Claim");
+            });
+
+            modelBuilder.Entity<DocumentOperationItem>(entity =>
+            {
+                entity.ToTable("DocumentOperationItem", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_DocumentOperationItem_Kind",
+                        "[Kind] IN (N'Promote', N'PhysicalDelete')");
+                    table.HasCheckConstraint(
+                        "CK_DocumentOperationItem_State",
+                        "[State] IN (N'AwaitingPromotion', N'Promoted', N'ReferenceSwitched', N'DeletionCommitted', N'Completed', N'NeedsManualAttention')");
+                });
+                entity.HasKey(e => e.ItemId);
+                entity.Property(e => e.Kind).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.State).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.Slot).HasMaxLength(80).IsRequired();
+                entity.Property(e => e.StagedRelativePath).HasMaxLength(500);
+                entity.Property(e => e.FinalRelativePath).HasMaxLength(500);
+                entity.Property(e => e.PendingDeletePath).HasMaxLength(500);
+                entity.Property(e => e.ContentHash).HasMaxLength(64);
+                entity.Property(e => e.OriginalFileName).HasMaxLength(260);
+                entity.Property(e => e.LastError).HasMaxLength(1000);
+                entity.Property(e => e.AttemptCount).HasDefaultValue(0).IsRequired();
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.HasIndex(e => new { e.GroupId, e.Slot }).IsUnique();
+                entity.HasIndex(e => new { e.GroupId, e.State });
+                entity.HasOne(e => e.Group)
+                    .WithMany(g => g.Items)
+                    .HasForeignKey(e => e.GroupId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<DocumentOperationAlert>(entity =>
+            {
+                entity.ToTable("DocumentOperationAlert");
+                entity.HasKey(e => e.AlertId);
+                entity.Property(e => e.Summary).HasMaxLength(1000).IsRequired();
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.ResolvedAt).HasColumnType("datetime2");
+                entity.HasIndex(e => e.ResolvedAt);
+                entity.HasOne(e => e.Group)
+                    .WithMany()
+                    .HasForeignKey(e => e.GroupId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Item)
+                    .WithMany()
+                    .HasForeignKey(e => e.ItemId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<DocumentOperationAudit>(entity =>
+            {
+                entity.ToTable("DocumentOperationAudit", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_DocumentOperationAudit_Action",
+                        "[Action] IN (N'EnteredNeedsManualAttention', N'RetryPromotion', N'ConfirmPromoted', N'RetryPhysicalDelete')");
+                });
+                entity.HasKey(e => e.AuditId);
+                entity.Property(e => e.Action).HasMaxLength(40).IsRequired();
+                entity.Property(e => e.Actor).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.Reason).HasMaxLength(1000);
+                entity.Property(e => e.PriorState).HasMaxLength(40).IsRequired();
+                entity.Property(e => e.NewState).HasMaxLength(40).IsRequired();
+                entity.Property(e => e.At).HasColumnType("datetime2").IsRequired();
+                entity.HasOne(e => e.Group)
+                    .WithMany()
+                    .HasForeignKey(e => e.GroupId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Item)
+                    .WithMany()
+                    .HasForeignKey(e => e.ItemId)
+                    .OnDelete(DeleteBehavior.NoAction);
             });
         }
     }
