@@ -1,0 +1,141 @@
+COMMAND: C:\Program Files\dotnet\dotnet.exe test HR.Tests/HR.Tests.csproj -c Release --no-build --nologo --list-tests --filter FullyQualifiedName!~.AssignmentTests.&FullyQualifiedName!~.AuthFlowTests.&FullyQualifiedName!~.DashboardFlowTests.&FullyQualifiedName!~.DashboardTests.&FullyQualifiedName!~.DepartmentRulesTests.&FullyQualifiedName!~.DirectManagerTests.&FullyQualifiedName!~.EmployeeDeleteTests.&FullyQualifiedName!~.EmployeeDepartmentFlowTests.&FullyQualifiedName!~.EmployeeFileFlowTests.&FullyQualifiedName!~.EmployeeFormFieldFlowTests.&FullyQualifiedName!~.EmployeeFormFieldRules.&FullyQualifiedName!~.InterviewTests.&FullyQualifiedName!~.LeaveFlowTests.&FullyQualifiedName!~.LeaveTests.&FullyQualifiedName!~.LookupSeedTests.&FullyQualifiedName!~.PhotoSelfAssessmentUpdateTests.&FullyQualifiedName!~.AuthServiceFactoryLifetimeTests.&FullyQualifiedName!~.LeaveServiceFactoryLifetimeTests.
+CWD: <WORK_DIR>\wt-ui-007
+CHILD ENV VERIFIED: PERSONNEL_CONNECTION=Server=tcp:127.0.0.1,1;Database=HR_VALIDATION_UNREACHABLE;Integrated Security=True;Connect Timeout=1;ConnectRetryCount=0;Pooling=False;Encrypt=False;TrustServerCertificate=True; HR_TEST_SQL=<unset>; HR_TEST_SQL_RECOVERY=<unset>
+EXIT CODE: 0
+--- STDOUT ---
+Test run for <WORK_DIR>\wt-ui-007\HR.Tests\bin\Release\net10.0\HR.Tests.dll (.NETCoreApp,Version=v10.0)
+The following Tests are available:
+    HR.Tests.AppCompositionFactoryTests.Factory_IsSingleton_AndCreatesIndependentClosedContexts
+    HR.Tests.AppCompositionFactoryTests.RootProvider_DoesNotResolvePersonnelDbContext
+    HR.Tests.AssessmentScoringIntegrityTests.ValidScale_IgnoresClientTotal_AndUsesDefinition
+    HR.Tests.AssessmentScoringIntegrityTests.TamperedTotal_IsNotAnInput
+    HR.Tests.AssessmentScoringIntegrityTests.UnknownQuestion_IsRejected
+    HR.Tests.AssessmentScoringIntegrityTests.OptionFromAnotherQuestion_IsRejected
+    HR.Tests.AssessmentScoringIntegrityTests.DuplicateAnswer_IsRejected
+    HR.Tests.AssessmentScoringIntegrityTests.MissingRequiredAnswer_IsRejected_AndDoesNotScoreTheRest
+    HR.Tests.AssessmentScoringIntegrityTests.InvalidRequest_DoesNotProduceAStorableAttempt
+    HR.Tests.AssessmentScoringIntegrityTests.DimensionWeighted_UsesStoredDimensionWeights
+    HR.Tests.AssessmentSeedTests.ManagerSeed_KeepsTheExistingQuestions_AndNothingElse
+    HR.Tests.AssessmentSeedTests.RoundTrip_PreservesQuestionCodesAndScores
+    HR.Tests.AssessmentSeedTests.SelfAssessment_ReusesTheSliderLabels_AndAveragesThem
+    HR.Tests.AuthTests.Hash_VerifiesTheSamePassword_AndRejectsAnother
+    HR.Tests.AuthTests.TwoHashesOfTheSamePassword_UseDifferentSalts
+    HR.Tests.AuthTests.FifthFailure_LocksTheAccount_UntilTheWindowEnds
+    HR.Tests.AuthTests.InactiveUser_CannotSignIn
+    HR.Tests.AuthTests.Roles_GatePeopleAndUserManagement
+    HR.Tests.DashboardServiceFactoryLifetimeTests.FactoryConstructor_CreatesOneOwnedContext_AndDoesNotKeepTheFactory
+    HR.Tests.DashboardServiceFactoryLifetimeTests.OwnedContext_IsDisposedWithTheService_AndGetAsyncThenThrows
+    HR.Tests.DashboardServiceFactoryLifetimeTests.BorrowedContext_StaysAlive_AfterServiceDispose
+    HR.Tests.EmployeeServiceFactoryLifetimeTests.FactoryConstructor_DoesNotCreateAContext_AndDisposeDoesNotDisposeTheFactory
+    HR.Tests.EmployeeServiceFactoryLifetimeTests.Read_CreatesOneContext_AndDisposesItWhenTheQueryThrows
+    HR.Tests.EmployeeServiceFactoryLifetimeTests.Search_ReusesTheOperationContext_WhenItDelegatesToGetAll
+    HR.Tests.EmployeeServiceFactoryLifetimeTests.CreateAndUpdate_CreateOneContext_AndDisposeItBeforeAnySave
+    HR.Tests.EmployeeServiceFactoryLifetimeTests.FactoryDispose_DoesNotStopTheNextOperationFromCreatingAContext
+    HR.Tests.EmployeeServiceFactoryLifetimeTests.ParameterlessConstructor_OwnsItsContext_AndUseAfterDisposeThrows
+    HR.Tests.EmployeeServiceFactoryLifetimeTests.BorrowedContext_StaysAlive_AfterServiceDispose
+    HR.Tests.EmployeeServiceFactoryLifetimeTests.OwnedInjectedContext_IsDisposedWithTheService
+    HR.Tests.EmployeeValidatorTests.ValidEmployee_HasNoProblem
+    HR.Tests.EmployeeValidatorTests.EmployeeWithoutSupplement_IsStillValid
+    HR.Tests.EmployeeValidatorTests.BlankEmail_IsRejected(email: "")
+    HR.Tests.EmployeeValidatorTests.BlankEmail_IsRejected(email: "   ")
+    HR.Tests.EmployeeValidatorTests.MalformedEmail_IsRejected(email: "not-an-email")
+    HR.Tests.EmployeeValidatorTests.MalformedEmail_IsRejected(email: "a@")
+    HR.Tests.EmployeeValidatorTests.MalformedEmail_IsRejected(email: "Negar <negar@example.com>")
+    HR.Tests.EmployeeValidatorTests.TooLongName_IsRejected
+    HR.Tests.EmployeeValidatorTests.TooLongInsuranceNumber_IsRejected
+    HR.Tests.EmployeeValidatorTests.TooLongPersonnelCode_IsRejected
+    HR.Tests.EmployeeValidatorTests.FutureBirthDate_IsRejected
+    HR.Tests.EmployeeValidatorTests.DefaultBirthDate_IsRejected
+    HR.Tests.EmployeeValidatorTests.IssueDateBeforeBirthDate_IsRejected
+    HR.Tests.EmployeeValidatorTests.BlankPositionTitle_IsRejected
+    HR.Tests.EmployeeValidatorTests.NegativeSalary_IsRejected
+    HR.Tests.EmployeeValidatorTests.EndDateBeforeStartDate_IsRejected
+    HR.Tests.EmployeeValidatorTests.EndDateOnStartDate_IsAllowed
+    HR.Tests.FileStorageTests.Stage_CopiesAnImageUnderStaging_AndRemembersTheOriginalName
+    HR.Tests.FileStorageTests.Stage_RejectsAnExecutable_AndAnOversizedFile
+    HR.Tests.FileStorageTests.Promote_MovesTheFileUnderTheOwner_AndCleanupRemovesOrphans
+    HR.Tests.FileStorageTests.MatchingPath_ReusesTheExistingFileForTheSameHash
+    HR.Tests.GeoServiceFactoryLifetimeTests.FactoryConstructor_DoesNotCreateAContext_AndDisposeDoesNotDisposeTheFactory
+    HR.Tests.GeoServiceFactoryLifetimeTests.BlankInputs_DoNotCreateAContext
+    HR.Tests.GeoServiceFactoryLifetimeTests.QueryingOperations_CreateOneContext_AndDisposeItWhenTheQueryThrows
+    HR.Tests.GeoServiceFactoryLifetimeTests.FactoryDispose_DoesNotStopTheNextOperationFromCreatingAContext
+    HR.Tests.GeoServiceFactoryLifetimeTests.ParameterlessConstructor_OwnsItsContext_AndUseAfterDisposeThrows
+    HR.Tests.GeoServiceFactoryLifetimeTests.BorrowedContext_StaysAlive_AfterServiceDispose
+    HR.Tests.GeoServiceFactoryLifetimeTests.OwnedInjectedContext_IsDisposedWithTheService
+    HR.Tests.LookupCacheLifetimeTests.R1_ConcurrentGetAsync_LoadsOnce_AndDisposesTheSession
+    HR.Tests.LookupCacheLifetimeTests.R2_ReloadWaitsForBlockedInsert_AndDoesNotLoad
+    HR.Tests.LookupCacheLifetimeTests.R3_ConcurrentResolve_InsertsTheSameTitleOnce
+    HR.Tests.LookupCacheLifetimeTests.E1_ExpiredInstance_RejectsResolve_AndStillReadsPreviousRows
+    HR.Tests.LookupCacheLifetimeTests.E2_GetAsyncAfterReload_LoadsANewInstance
+    HR.Tests.LookupCacheLifetimeTests.D1_SuccessfulLoad_DisposesTheSessionOnce
+    HR.Tests.LookupCacheLifetimeTests.D2_LoadFailure_DisposesTheSession_AndLeavesTheCacheUnpublished
+    HR.Tests.LookupCacheLifetimeTests.D3_InsertFailure_DisposesTheWrite_AndDoesNotAppend
+    HR.Tests.LookupCacheLifetimeTests.D4_SuccessfulInsert_DisposesTheWrite_AndAppends
+    HR.Tests.LookupCacheLifetimeTests.F1_MissingFactory_Throws_AndDoesNotOpenALoad
+    HR.Tests.LookupCacheLifetimeTests.F2_NullFactory_ThrowsArgumentNull
+    HR.Tests.LookupCacheLifetimeTests.C1_NonCatalog_DoesNotInsert
+    HR.Tests.LookupCacheLifetimeTests.C2_EmptyAndDash_DoNotInsert
+    HR.Tests.LookupCacheLifetimeTests.C3_CaseDifference_MatchesWithoutASecondInsert
+    HR.Tests.LookupCacheLifetimeTests.S1_TwoSnapshots_AreIndependent
+    HR.Tests.LookupCacheLifetimeTests.S2_EnumeratingAnEarlierSnapshot_DuringInsert_DoesNotChangeIt
+    HR.Tests.LookupCacheLifetimeTests.S3_SnapshotTakenAfterInsert_ContainsTheNewItem
+    HR.Tests.LookupCacheLifetimeTests.S4_MutatingASnapshot_DoesNotChangeTheCache
+    HR.Tests.LookupCacheLifetimeTests.S5_SnapshotRaceWithReload_KeepsTheEarlierRows
+    HR.Tests.LookupCacheLifetimeTests.S6_SnapshotDuringResolveOrCreate_DoesNotSeeTheUncommittedRow
+    HR.Tests.LookupCacheLifetimeTests.S7_SnapshotCompletesWhileInsertHoldsTheGate
+    HR.Tests.LookupCacheLifetimeTests.UnknownKey_ReturnsAnEmptySnapshot
+    HR.Tests.LookupCacheLifetimeTests.Dispose_CanBeCalledTwice
+    HR.Tests.NationalCodeTests.CheckDigit_MatchesTheIranianRule(code: "1234567891", expected: True)
+    HR.Tests.NationalCodeTests.CheckDigit_MatchesTheIranianRule(code: "1234567890", expected: False)
+    HR.Tests.NationalCodeTests.CheckDigit_MatchesTheIranianRule(code: "0000000000", expected: False)
+    HR.Tests.NationalCodeTests.CheckDigit_MatchesTheIranianRule(code: "123456789", expected: False)
+    HR.Tests.NationalCodeTests.CheckDigit_MatchesTheIranianRule(code: "", expected: False)
+    HR.Tests.NationalCodeTests.CheckDigit_MatchesTheIranianRule(code: null, expected: False)
+    HR.Tests.OrgChartLayoutTests.AlwaysOneHeadquarters_AndPeopleSitUnderTheirDepartment
+    HR.Tests.OrgChartLayoutTests.Focus_ShowsOnlyThatDepartmentTree
+    HR.Tests.OrgChartMapperTests.Build_LinksDepartments_CountsLiveMembers_AndKeepsEmployeesOptional
+    HR.Tests.OrgChartMapperTests.ToJson_UsesTheFieldsTheChartReads
+    HR.Tests.OverviewFactsTests.MissingDates_ShowADash_AndCountsWhatExists
+    HR.Tests.OverviewFactsTests.EmptyEmployee_UsesDashes
+    HR.Tests.PersonalityAssessmentTests.Catalog_HasFiveScoredInstruments
+    HR.Tests.PersonalityAssessmentTests.UntakenAttempt_HasNoStatus_AndSubmittedAttempt_IsCompleted
+    HR.Tests.ProfileCompletenessTests.EmptyProfile_ScoresZero_AndListsEveryGap
+    HR.Tests.ProfileCompletenessTests.FullProfile_ScoresAllPoints
+    HR.Tests.ProfileInsightsTests.WithoutARecord_EveryChartIsEmpty
+    HR.Tests.ProfileInsightsTests.Sliders_SplitStrengthsAndImprovements_AndSkillsUseTheSeededScale
+    HR.Tests.SecurityLevelTests.Ranks_MatchTheOfficialList
+    HR.Tests.SelfAssessmentLevelTests.InMemoryDefaults_AreClosed_AndRounded
+    HR.Tests.SelfAssessmentLevelTests.SelfAssessment_UsesFourUnroundedBands(value: 0, label: "نیازمند بهبود فوری")
+    HR.Tests.SelfAssessmentLevelTests.SelfAssessment_UsesFourUnroundedBands(value: 24.998999999999999, label: "نیازمند بهبود فوری")
+    HR.Tests.SelfAssessmentLevelTests.SelfAssessment_UsesFourUnroundedBands(value: 25, label: "نیاز به توسعه")
+    HR.Tests.SelfAssessmentLevelTests.SelfAssessment_UsesFourUnroundedBands(value: 49.999000000000002, label: "نیاز به توسعه")
+    HR.Tests.SelfAssessmentLevelTests.SelfAssessment_UsesFourUnroundedBands(value: 50, label: "قابل قبول")
+    HR.Tests.SelfAssessmentLevelTests.SelfAssessment_UsesFourUnroundedBands(value: 74.998999999999995, label: "قابل قبول")
+    HR.Tests.SelfAssessmentLevelTests.SelfAssessment_UsesFourUnroundedBands(value: 75, label: "قوی")
+    HR.Tests.SelfAssessmentLevelTests.SelfAssessment_UsesFourUnroundedBands(value: 100, label: "قوی")
+    HR.Tests.SelfAssessmentLevelTests.EveryPointInClosedUnitInterval_MatchesExactlyOneBand
+    HR.Tests.SelfAssessmentLevelTests.OutOfRange_IsClamped_ThenClassified
+    HR.Tests.SelfAssessmentLevelTests.ToAttemptLabel_UsesTheUnroundedFourBands(average: 0, label: "نیازمند بهبود فوری")
+    HR.Tests.SelfAssessmentLevelTests.ToAttemptLabel_UsesTheUnroundedFourBands(average: 24.998999999999999, label: "نیازمند بهبود فوری")
+    HR.Tests.SelfAssessmentLevelTests.ToAttemptLabel_UsesTheUnroundedFourBands(average: 25, label: "نیاز به توسعه")
+    HR.Tests.SelfAssessmentLevelTests.ToAttemptLabel_UsesTheUnroundedFourBands(average: 49.999000000000002, label: "نیاز به توسعه")
+    HR.Tests.SelfAssessmentLevelTests.ToAttemptLabel_UsesTheUnroundedFourBands(average: 50, label: "قابل قبول")
+    HR.Tests.SelfAssessmentLevelTests.ToAttemptLabel_UsesTheUnroundedFourBands(average: 74.998999999999995, label: "قابل قبول")
+    HR.Tests.SelfAssessmentLevelTests.ToAttemptLabel_UsesTheUnroundedFourBands(average: 75, label: "قوی")
+    HR.Tests.SelfAssessmentLevelTests.ToAttemptLabel_UsesTheUnroundedFourBands(average: 100, label: "قوی")
+    HR.Tests.SelfAssessmentLevelTests.ToAttempt_CopiesTheSharedLabel_AndStillRoundsTheScoreToTwoDigits
+    HR.Tests.SelfAssessmentLevelTests.ClientLevelLabel_IsNotAnInput
+    HR.Tests.SelfAssessmentLevelTests.NoLevels_StaysDash
+    HR.Tests.SelfAssessmentLevelTests.InvalidBasis_FallsBackToRoundedScore
+    HR.Tests.SelfAssessmentLevelTests.UnroundedSplit_KeepsValueBelowRoundedEdge
+    HR.Tests.SelfAssessmentLevelTests.NoMatch_UsesNearestClosedBand
+    HR.Tests.SelfAssessmentLevelTests.OpenBound_IsOutside_AndFallsBackToNearest
+    HR.Tests.SelfAssessmentLevelTests.OpenEdge_DoesNotStealAnInclusiveNeighbor
+    HR.Tests.SelfAssessmentLevelTests.UndefinedBasis_IsRejectedWhenCreatingADefinition
+    HR.Tests.SelfAssessmentLevelTests.RepeatedSeed_DoesNotDuplicateLevels
+    HR.Tests.SelfAssessmentLevelTests.ExistingThreeLevelDefinition_BecomesExactlyFour_WithoutRewritingHistory
+    HR.Tests.SelfAssessmentLevelTests.StoredLevels_LoadOnlyForSelfSliders
+    HR.Tests.SelfAssessmentLevelTests.OtherAssessments_KeepClosedRoundedBands
+
+--- STDERR ---
+

@@ -1,0 +1,13 @@
+COMMAND: C:\Program Files\Git\cmd\git.exe bundle list-heads <STAGING_DIR>\HR-ui-validation.bundle
+CWD: <WORK_DIR>\bundle-check.git
+EXIT CODE: 0
+--- STDOUT ---
+b1f83b36cd8ac456728066505955cfd3c11d612d refs/heads/baseline-b1f83b3
+2fcfed7f6c4409bd9d69db3a8c1bdb8e605e1f8b refs/heads/ui-004/department-static-event-lifetime
+49283b34f4f8c7d60c43c768eddd8b33b303d89f refs/heads/ui-005/loginwindow-constructor-injection
+a2e8015d79de7ba62886c282655422eca81835ff refs/heads/ui-006/department-staff-refresh
+b2707627914976a6d03e4bb2c4f4f67612058ea0 refs/heads/ui-006/department-staff-refresh-review-fixes
+44f48dd7fbce96a3ca49103231f1f0858f84767b refs/heads/ui-007/department-kpi-refresh
+
+--- STDERR ---
+

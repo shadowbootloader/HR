@@ -1,0 +1,8 @@
+COMMAND: C:\Program Files\dotnet\dotnet.exe --version
+CWD: <WORK_DIR>\wt-ui-005
+EXIT CODE: 0
+--- STDOUT ---
+11.0.101
+
+--- STDERR ---
+

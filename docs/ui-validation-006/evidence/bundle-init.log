@@ -1,0 +1,7 @@
+COMMAND: C:\Program Files\Git\cmd\git.exe init --bare --quiet <WORK_DIR>\bundle-check.git
+CWD: <WORK_DIR>
+EXIT CODE: 0
+--- STDOUT ---
+
+--- STDERR ---
+

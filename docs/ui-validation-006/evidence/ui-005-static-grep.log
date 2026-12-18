@@ -1,0 +1,7 @@
+COMMAND: C:\Program Files\Git\cmd\git.exe grep -n -F -e App.Services -- HR/Pages/LoginWindow.xaml.cs
+CWD: <WORK_DIR>\wt-ui-005
+EXIT CODE: 1
+--- STDOUT ---
+
+--- STDERR ---
+

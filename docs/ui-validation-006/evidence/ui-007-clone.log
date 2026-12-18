@@ -1,0 +1,7 @@
+COMMAND: C:\Program Files\Git\cmd\git.exe -c core.autocrlf=false -c core.longpaths=true clone --quiet --no-tags --branch ui-007/department-kpi-refresh <STAGING_DIR>\HR-ui-validation.bundle <WORK_DIR>\wt-ui-007
+CWD: <WORK_DIR>
+EXIT CODE: 0
+--- STDOUT ---
+
+--- STDERR ---
+

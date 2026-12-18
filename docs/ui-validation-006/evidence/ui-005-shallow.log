@@ -1,0 +1,8 @@
+COMMAND: C:\Program Files\Git\cmd\git.exe rev-parse --is-shallow-repository
+CWD: <WORK_DIR>\wt-ui-005
+EXIT CODE: 0
+--- STDOUT ---
+false
+
+--- STDERR ---
+

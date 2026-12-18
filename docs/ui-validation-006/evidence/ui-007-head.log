@@ -1,0 +1,8 @@
+COMMAND: C:\Program Files\Git\cmd\git.exe rev-parse HEAD
+CWD: <WORK_DIR>\wt-ui-007
+EXIT CODE: 0
+--- STDOUT ---
+44f48dd7fbce96a3ca49103231f1f0858f84767b
+
+--- STDERR ---
+

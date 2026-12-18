@@ -1,0 +1,11 @@
+COMMAND: C:\Program Files\dotnet\dotnet.exe restore HR.slnx --nologo
+CWD: <WORK_DIR>\wt-ui-007
+EXIT CODE: 0
+--- STDOUT ---
+  Determining projects to restore...
+  Restored <WORK_DIR>\wt-ui-007\HR.Core\HR.Core.csproj (in 151 ms).
+  Restored <WORK_DIR>\wt-ui-007\HR.Tests\HR.Tests.csproj (in 156 ms).
+  Restored <WORK_DIR>\wt-ui-007\HR\HR.csproj (in 203 ms).
+
+--- STDERR ---
+

@@ -1,0 +1,7 @@
+COMMAND: C:\Program Files\Git\cmd\git.exe fsck --full
+CWD: <WORK_DIR>\wt-ui-007
+EXIT CODE: 0
+--- STDOUT ---
+
+--- STDERR ---
+

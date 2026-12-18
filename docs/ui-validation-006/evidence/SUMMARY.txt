@@ -1,0 +1,87 @@
+2026-12-18T04:29:17.1830340-08:00 == Environment ==
+2026-12-18T04:29:17.1903053-08:00 PowerShell: 7.4.6
+2026-12-18T04:29:17.1917973-08:00 OS: Microsoft Windows 10.0.26300
+2026-12-18T04:29:17.2467392-08:00 git: git version 2.56.1.windows.1
+2026-12-18T04:29:17.2477075-08:00 Guards: HR_TEST_SQL unset, HR_TEST_SQL_RECOVERY unset, PERSONNEL_CONNECTION unset (caller env)
+2026-12-18T04:29:17.2486116-08:00 Bundle: <STAGING_DIR>\HR-ui-validation.bundle
+2026-12-18T04:29:17.2586666-08:00 [BUNDLE] sha256 : PASS 3646a47989270a7353189d65dc84ed85ddb21da008b418929f44bb12bfc97990
+2026-12-18T04:29:17.3363189-08:00 [BUNDLE] bundle-verify : PASS git bundle verify: okay, complete history
+2026-12-18T04:29:17.3751233-08:00 REF OK baseline-b1f83b3 b1f83b36cd8ac456728066505955cfd3c11d612d
+2026-12-18T04:29:17.3762651-08:00 REF OK ui-004/department-static-event-lifetime 2fcfed7f6c4409bd9d69db3a8c1bdb8e605e1f8b
+2026-12-18T04:29:17.3772596-08:00 REF OK ui-005/loginwindow-constructor-injection 49283b34f4f8c7d60c43c768eddd8b33b303d89f
+2026-12-18T04:29:17.3782076-08:00 REF OK ui-006/department-staff-refresh a2e8015d79de7ba62886c282655422eca81835ff
+2026-12-18T04:29:17.3792162-08:00 REF OK ui-006/department-staff-refresh-review-fixes b2707627914976a6d03e4bb2c4f4f67612058ea0
+2026-12-18T04:29:17.3800979-08:00 REF OK ui-007/department-kpi-refresh 44f48dd7fbce96a3ca49103231f1f0858f84767b
+2026-12-18T04:29:17.3855672-08:00 [BUNDLE] six-refs : PASS all six refs match
+2026-12-18T04:29:17.3876067-08:00 == UI-007 : ui-007/department-kpi-refresh ==
+2026-12-18T04:29:17.6521537-08:00 [UI-007 (ui-007/department-kpi-refresh)] clone : PASS fresh clone at <WORK_DIR>\wt-ui-007
+2026-12-18T04:29:17.6817986-08:00 [UI-007 (ui-007/department-kpi-refresh)] head==expected : PASS 44f48dd7fbce96a3ca49103231f1f0858f84767b
+2026-12-18T04:29:17.7125113-08:00 [UI-007 (ui-007/department-kpi-refresh)] not-shallow : PASS shallow=false
+2026-12-18T04:29:17.8437687-08:00 [UI-007 (ui-007/department-kpi-refresh)] git-fsck : PASS fsck exit 0
+2026-12-18T04:29:17.9378350-08:00 [UI-007 (ui-007/department-kpi-refresh)] clean-tree : PASS clean, no untracked files, no bin/obj
+2026-12-18T04:29:17.9872796-08:00 [UI-007 (ui-007/department-kpi-refresh)] fixture-scan(fail-closed) : PASS scan found 20 fixture-dependent classes, all in allowlist
+2026-12-18T04:29:18.0810911-08:00 [UI-007] SDK 11.0.101; global.json absent (latest installed SDK used)
+2026-12-18T04:29:18.0823368-08:00 [UI-007 (ui-007/department-kpi-refresh)] sdk+global.json : PASS SDK 11.0.101; global.json absent (latest installed SDK used)
+2026-12-18T04:29:18.8021064-08:00 [UI-007 (ui-007/department-kpi-refresh)] restore : PASS restore exit 0
+2026-12-18T04:29:33.1697532-08:00 [UI-007] app binary for runtime checklist: <WORK_DIR>\wt-ui-007\HR\bin\Release\net10.0-windows\HR.exe
+2026-12-18T04:29:33.1746061-08:00 [UI-007 (ui-007/department-kpi-refresh)] build (TreatWarningsAsErrors) : PASS exit 0; warnings=0 errors=0; app=<WORK_DIR>\wt-ui-007\HR\bin\Release\net10.0-windows\HR.exe
+2026-12-18T04:29:37.7851763-08:00 [UI-007 (ui-007/department-kpi-refresh)] test-discovery + filter proof : PASS all=162 selected=131 excluded-in-all=31 excluded-in-selected=0
+2026-12-18T04:29:50.8831033-08:00 [UI-007] TEST COUNTS: total=131 executed=131 passed=131 failed=0 skipped=0 errors/timeouts/aborted=0 dotnet-exit=0
+2026-12-18T04:29:50.8872892-08:00 [UI-007 (ui-007/department-kpi-refresh)] test (offline, SQL fixtures excluded) : PASS total=131 executed=131 passed=131 failed=0 skipped=0 errors/timeouts/aborted=0 dotnet-exit=0
+2026-12-18T04:29:50.8897544-08:00 == UI-007 RESULT: PASS ==
+2026-12-18T04:29:50.8921201-08:00 == UI-005 : ui-005/loginwindow-constructor-injection ==
+2026-12-18T04:29:51.1892449-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] clone : PASS fresh clone at <WORK_DIR>\wt-ui-005
+2026-12-18T04:29:51.2254967-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] head==expected : PASS 49283b34f4f8c7d60c43c768eddd8b33b303d89f
+2026-12-18T04:29:51.2696610-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] not-shallow : PASS shallow=false
+2026-12-18T04:29:51.4235477-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] git-fsck : PASS fsck exit 0
+2026-12-18T04:29:51.5517857-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] clean-tree : PASS clean, no untracked files, no bin/obj
+2026-12-18T04:29:51.5878547-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] fixture-scan(fail-closed) : PASS scan found 20 fixture-dependent classes, all in allowlist
+2026-12-18T04:29:51.6976307-08:00 [UI-005] SDK 11.0.101; global.json absent (latest installed SDK used)
+2026-12-18T04:29:51.7003248-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] sdk+global.json : PASS SDK 11.0.101; global.json absent (latest installed SDK used)
+2026-12-18T04:29:51.7426454-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] static: no App.Services in LoginWindow : PASS git grep exit 1 = no match
+2026-12-18T04:29:52.5435520-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] restore : PASS restore exit 0
+2026-12-18T04:29:59.8778312-08:00 [UI-005] app binary for runtime checklist: <WORK_DIR>\wt-ui-005\HR\bin\Release\net10.0-windows\HR.exe
+2026-12-18T04:29:59.8810152-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] build (TreatWarningsAsErrors) : PASS exit 0; warnings=0 errors=0; app=<WORK_DIR>\wt-ui-005\HR\bin\Release\net10.0-windows\HR.exe
+2026-12-18T04:30:04.4106585-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] test-discovery + filter proof : PASS all=162 selected=131 excluded-in-all=31 excluded-in-selected=0
+2026-12-18T04:30:13.9019315-08:00 [UI-005] TEST COUNTS: total=131 executed=131 passed=131 failed=0 skipped=0 errors/timeouts/aborted=0 dotnet-exit=0
+2026-12-18T04:30:13.9030472-08:00 [UI-005 (ui-005/loginwindow-constructor-injection)] test (offline, SQL fixtures excluded) : PASS total=131 executed=131 passed=131 failed=0 skipped=0 errors/timeouts/aborted=0 dotnet-exit=0
+2026-12-18T04:30:13.9038663-08:00 == UI-005 RESULT: PASS ==
+
+================ FINAL SUMMARY ================
+PASS     BUNDLE
+    PASS     sha256 3646a47989270a7353189d65dc84ed85ddb21da008b418929f44bb12bfc97990
+    PASS     bundle-verify git bundle verify: okay, complete history
+    PASS     six-refs all six refs match
+PASS     UI-007 (ui-007/department-kpi-refresh)
+    PASS     clone fresh clone at <WORK_DIR>\wt-ui-007
+    PASS     head==expected 44f48dd7fbce96a3ca49103231f1f0858f84767b
+    PASS     not-shallow shallow=false
+    PASS     git-fsck fsck exit 0
+    PASS     clean-tree clean, no untracked files, no bin/obj
+    PASS     fixture-scan(fail-closed) scan found 20 fixture-dependent classes, all in allowlist
+    PASS     sdk+global.json SDK 11.0.101; global.json absent (latest installed SDK used)
+    PASS     restore restore exit 0
+    PASS     build (TreatWarningsAsErrors) exit 0; warnings=0 errors=0; app=<WORK_DIR>\wt-ui-007\HR\bin\Release\net10.0-windows\HR.exe
+    PASS     test-discovery + filter proof all=162 selected=131 excluded-in-all=31 excluded-in-selected=0
+    PASS     test (offline, SQL fixtures excluded) total=131 executed=131 passed=131 failed=0 skipped=0 errors/timeouts/aborted=0 dotnet-exit=0
+PASS     UI-005 (ui-005/loginwindow-constructor-injection)
+    PASS     clone fresh clone at <WORK_DIR>\wt-ui-005
+    PASS     head==expected 49283b34f4f8c7d60c43c768eddd8b33b303d89f
+    PASS     not-shallow shallow=false
+    PASS     git-fsck fsck exit 0
+    PASS     clean-tree clean, no untracked files, no bin/obj
+    PASS     fixture-scan(fail-closed) scan found 20 fixture-dependent classes, all in allowlist
+    PASS     sdk+global.json SDK 11.0.101; global.json absent (latest installed SDK used)
+    PASS     static: no App.Services in LoginWindow git grep exit 1 = no match
+    PASS     restore restore exit 0
+    PASS     build (TreatWarningsAsErrors) exit 0; warnings=0 errors=0; app=<WORK_DIR>\wt-ui-005\HR\bin\Release\net10.0-windows\HR.exe
+    PASS     test-discovery + filter proof all=162 selected=131 excluded-in-all=31 excluded-in-selected=0
+    PASS     test (offline, SQL fixtures excluded) total=131 executed=131 passed=131 failed=0 skipped=0 errors/timeouts/aborted=0 dotnet-exit=0
+VERIFIED baseline-b1f83b3 (head == expected; not built)
+VERIFIED ui-004/department-static-event-lifetime (head == expected; not built)
+VERIFIED ui-006/department-staff-refresh (head == expected; not built)
+VERIFIED ui-006/department-staff-refresh-review-fixes (head == expected; not built)
+
+OVERALL: PASS
+Scope: bundle integrity + exact refs + build + offline tests of UI-007 and UI-005 only.
+This is NOT Windows runtime validation: complete RUNTIME-SMOKE-CHECKLIST.md manually; attach logs.

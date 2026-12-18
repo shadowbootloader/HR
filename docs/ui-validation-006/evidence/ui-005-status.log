@@ -1,0 +1,7 @@
+COMMAND: C:\Program Files\Git\cmd\git.exe status --porcelain --untracked-files=all
+CWD: <WORK_DIR>\wt-ui-005
+EXIT CODE: 0
+--- STDOUT ---
+
+--- STDERR ---
+

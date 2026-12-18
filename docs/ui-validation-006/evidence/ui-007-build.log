@@ -1,0 +1,16 @@
+COMMAND: C:\Program Files\dotnet\dotnet.exe build HR.slnx -c Release --no-restore --nologo -p:TreatWarningsAsErrors=true
+CWD: <WORK_DIR>\wt-ui-007
+EXIT CODE: 0
+--- STDOUT ---
+  HR.Core -> <WORK_DIR>\wt-ui-007\HR.Core\bin\Release\net10.0\HR.Core.dll
+  HR.Tests -> <WORK_DIR>\wt-ui-007\HR.Tests\bin\Release\net10.0\HR.Tests.dll
+  HR -> <WORK_DIR>\wt-ui-007\HR\bin\Release\net10.0-windows\HR.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:14.15
+
+--- STDERR ---
+

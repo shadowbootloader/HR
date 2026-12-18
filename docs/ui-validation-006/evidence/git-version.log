@@ -1,0 +1,8 @@
+COMMAND: C:\Program Files\Git\cmd\git.exe --version
+CWD: <WORK_DIR>
+EXIT CODE: 0
+--- STDOUT ---
+git version 2.56.1.windows.1
+
+--- STDERR ---
+
