@@ -23,9 +23,15 @@
    - Uses default instance data/log paths (compatible with LocalDB).
    - These checks were reviewed statically. This script has not been executed.
 
-   USAGE (run with sqlcmd -b -f 65001 so UTF-8 Persian literals are preserved
-   and any error stops execution immediately):
-     sqlcmd -S "(localdb)\HRSmoke" -E -f 65001 -b -v SMOKE_DATE=20261218 -i CREATE-SMOKE-DATABASES.sql
+   RECOMMENDED USAGE: run this script through Invoke-SmokeDatabases.ps1 in this folder.
+   The wrapper validates the date suffix before sqlcmd starts and uses the fixed
+   target (localdb)\HRSmoke. Direct sqlcmd execution with an arbitrary SMOKE_DATE
+   value is not the recommended procedure, because sqlcmd substitutes the value
+   into the script text before T-SQL is parsed.
+     powershell -NoProfile -ExecutionPolicy Bypass -File .\Invoke-SmokeDatabases.ps1 -SmokeDate 20261218 -Action Create
+
+   sqlcmd substitutes $(SMOKE_DATE) as text before the T-SQL date check runs.
+   The T-SQL date check therefore cannot reject a value that changes the script text.
 
    TEST-ONLY CREDENTIALS (for HR_SMOKE_$(SMOKE_DATE) ONLY):
      smoke_admin  (Role: Admin)  -> SmokeAdmin#2026!

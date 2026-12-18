@@ -19,8 +19,15 @@
    - Aborts immediately if $(SMOKE_DATE) is missing or invalid (must be YYYYMMDD).
    - These checks were reviewed statically. This script has not been executed.
 
-   USAGE:
-     sqlcmd -S "(localdb)\HRSmoke" -E -f 65001 -b -v SMOKE_DATE=20261218 -i VERIFY-SMOKE-DATABASES.sql
+   RECOMMENDED USAGE: run this script through Invoke-SmokeDatabases.ps1 in this folder.
+   The wrapper validates the date suffix before sqlcmd starts and uses the fixed
+   target (localdb)\HRSmoke. Direct sqlcmd execution with an arbitrary SMOKE_DATE
+   value is not the recommended procedure, because sqlcmd substitutes the value
+   into the script text before T-SQL is parsed.
+     powershell -NoProfile -ExecutionPolicy Bypass -File .\Invoke-SmokeDatabases.ps1 -SmokeDate 20261218 -Action Verify
+
+   sqlcmd substitutes $(SMOKE_DATE) as text before the T-SQL date check runs.
+   The T-SQL date check therefore cannot reject a value that changes the script text.
    ============================================================================ */
 
 :on error exit
