@@ -300,6 +300,30 @@ namespace HR.Services.Data
 
             return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
+                // FeatureEnabled stays false by default. Legacy keeps the P0-7
+                // transaction, FileConsistencyScope, and document-link order.
+                var decision = await EmployeeJournalGate.DecideAsync(Db, employee.EmployeeId);
+                if (decision.Kind == EmployeeJournalKind.Blocked)
+                {
+                    await DrainOpenGroupAsync(decision.OpenGroupId);
+                    throw new InvalidOperationException(EmployeeJournalGate.OpenGroupMessage);
+                }
+
+                if (decision.Kind == EmployeeJournalKind.Journal)
+                {
+                    if (await ReplayIdempotentGroupAsync(employee))
+                        return employee;
+
+                    var storage = FileStorageService.Load();
+                    var plan = EmployeeJournalPlanner.PlanCreate(employee, storage, ResolveIdempotencyKey());
+                    var processor = NewJournalProcessor(storage);
+                    await EmployeeJournalSave.RunAsync(
+                        () => CommitCreateAsync(employee, plan),
+                        plan.Group == null ? null : () => processor.PassAsync(plan.Group.GroupId),
+                        plan.RequiresActiveFile);
+                    return employee;
+                }
+
                 try
                 {
                     // Join an ambient transaction when a caller (employee+interview unit of work)
@@ -335,6 +359,29 @@ namespace HR.Services.Data
                     throw new InvalidOperationException(FormatDbError(ex), ex);
                 }
             });
+        }
+
+        private async Task CommitCreateAsync(Employee employee, EmployeeJournalPlan plan)
+        {
+            try
+            {
+                await using var tx = await Db.Database.BeginTransactionAsync();
+                Db.Employees.Add(employee);
+                if (plan.Group != null)
+                    Db.DocumentOperationGroups.Add(plan.Group);
+                await Db.SaveChangesAsync();
+                if (employee.SelfAssessment != null)
+                {
+                    if (Db.Database.CurrentTransaction == null)
+                        throw new InvalidOperationException("Self-assessment must join the employee transaction.");
+                    await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                }
+                await tx.CommitAsync();
+            }
+            catch (DbUpdateException ex)
+            {
+                throw new InvalidOperationException(FormatJournalDbError(ex), ex);
+            }
         }
 
         public async Task<Employee> UpdateAsync(Employee employee)
@@ -384,6 +431,17 @@ namespace HR.Services.Data
             if (existing == null)
                 throw new InvalidOperationException("کارمند یافت نشد.");
 
+            var decision = await EmployeeJournalGate.DecideAsync(Db, employee.EmployeeId);
+            if (decision.Kind == EmployeeJournalKind.Blocked)
+            {
+                await DrainOpenGroupAsync(decision.OpenGroupId);
+                throw new InvalidOperationException(EmployeeJournalGate.OpenGroupMessage);
+            }
+
+            var journal = decision.Kind == EmployeeJournalKind.Journal;
+            if (journal && await ReplayIdempotentGroupAsync(existing))
+                return existing;
+
             await ValidateAsync(employee);
             DetachLookups(employee);
 
@@ -422,7 +480,21 @@ namespace HR.Services.Data
             ReplaceChildren(existing.BackgroundRecords, employee.BackgroundRecords, id, (x, empId) => { x.EmployeeId = empId; if (x.BackgroundRecordId == Guid.Empty) x.BackgroundRecordId = Guid.NewGuid(); });
             ReplaceChildren(existing.Addresses, employee.Addresses, id, (x, empId) => { x.EmployeeId = empId; x.RelatedPersonId = null; if (x.AddressId == Guid.Empty) x.AddressId = Guid.NewGuid(); });
             ReplaceChildren(existing.PhoneNumbers, employee.PhoneNumbers, id, (x, empId) => { x.EmployeeId = empId; if (x.PhoneNumberId == Guid.Empty) x.PhoneNumberId = Guid.NewGuid(); });
-            ReplaceChildren(existing.PersonFiles, employee.PersonFiles, id, (x, empId) => { x.EmployeeId = empId; if (x.PersonFileId == Guid.Empty) x.PersonFileId = Guid.NewGuid(); });
+            EmployeeJournalPlan? journalPlan = null;
+            if (journal)
+            {
+                journalPlan = EmployeeJournalPlanner.PlanUpdate(
+                    id,
+                    existing.PersonFiles.ToList(),
+                    employee,
+                    FileStorageService.Load(),
+                    ResolveIdempotencyKey());
+                ApplyJournalPersonFiles(existing.PersonFiles, journalPlan, id);
+            }
+            else
+            {
+                ReplaceChildren(existing.PersonFiles, employee.PersonFiles, id, (x, empId) => { x.EmployeeId = empId; if (x.PersonFileId == Guid.Empty) x.PersonFileId = Guid.NewGuid(); });
+            }
             foreach (var person in existing.RelatedPersons.ToList())
                 Db.RemoveRange(person.ForeignCooperations);
 
@@ -474,6 +546,17 @@ namespace HR.Services.Data
                     : null;
             }
 
+            if (journal)
+            {
+                var updateStorage = FileStorageService.Load();
+                var updateProcessor = NewJournalProcessor(updateStorage);
+                await EmployeeJournalSave.RunAsync(
+                    () => CommitUpdateAsync(existing, journalPlan),
+                    journalPlan?.Group == null ? null : () => updateProcessor.PassAsync(journalPlan.Group.GroupId),
+                    journalPlan?.RequiresActiveFile == true);
+                return existing;
+            }
+
             try
             {
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
@@ -506,6 +589,28 @@ namespace HR.Services.Data
             }
 
             return existing;
+        }
+
+        private async Task CommitUpdateAsync(Employee existing, EmployeeJournalPlan? plan)
+        {
+            try
+            {
+                await using var tx = await Db.Database.BeginTransactionAsync();
+                if (plan?.Group != null)
+                    Db.DocumentOperationGroups.Add(plan.Group);
+                await Db.SaveChangesAsync();
+                if (existing.SelfAssessment != null)
+                {
+                    if (Db.Database.CurrentTransaction == null)
+                        throw new InvalidOperationException("Self-assessment must join the employee transaction.");
+                    await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                }
+                await tx.CommitAsync();
+            }
+            catch (DbUpdateException ex)
+            {
+                throw new InvalidOperationException(FormatJournalDbError(ex), ex);
+            }
         }
 
         private static void DetachLookups(Employee employee)
@@ -1171,6 +1276,84 @@ namespace HR.Services.Data
             }
 
             return "خطا در ذخیره در پایگاه داده: " + root;
+        }
+
+        /// <summary>Optional click id. A new key is generated when this is empty. The feature flag is never turned on here.</summary>
+        internal string? JournalIdempotencyKey { get; set; }
+
+        private string ResolveIdempotencyKey()
+        {
+            var key = string.IsNullOrWhiteSpace(JournalIdempotencyKey)
+                ? Guid.NewGuid().ToString("N")
+                : JournalIdempotencyKey.Trim();
+            JournalIdempotencyKey = null;
+            return key;
+        }
+
+        private DocumentJournalProcessor NewJournalProcessor(FileStorageService storage)
+            => new(new EfDocumentJournalStore(Db), new W30Publisher(), storage);
+
+        private async Task DrainOpenGroupAsync(Guid? groupId)
+        {
+            if (groupId is not Guid id)
+                return;
+            var storage = FileStorageService.Load();
+            await NewJournalProcessor(storage).PassAsync(id);
+        }
+
+        private async Task<bool> ReplayIdempotentGroupAsync(Employee employee)
+        {
+            if (string.IsNullOrWhiteSpace(JournalIdempotencyKey))
+                return false;
+
+            var key = JournalIdempotencyKey.Trim();
+            var groupId = await Db.DocumentOperationGroups.AsNoTracking()
+                .Where(group => group.IdempotencyKey == key)
+                .Select(group => (Guid?)group.GroupId)
+                .FirstOrDefaultAsync();
+            if (groupId is not Guid id)
+                return false;
+
+            JournalIdempotencyKey = null;
+            var storage = FileStorageService.Load();
+            var pass = await NewJournalProcessor(storage).PassAsync(id);
+            var requiresFile = await Db.DocumentOperationItems.AsNoTracking()
+                .AnyAsync(item => item.GroupId == id && item.Kind == DocumentOperationKind.Promote);
+            if (requiresFile && !pass.FilesActive)
+                throw new InvalidOperationException(EmployeeJournalSave.SavedButFileInactive);
+            return true;
+        }
+
+        private void ApplyJournalPersonFiles(ICollection<PersonFile> existing, EmployeeJournalPlan plan, Guid employeeId)
+        {
+            foreach (var personFileId in plan.RemovePersonFileIds)
+            {
+                var file = existing.FirstOrDefault(item => item.PersonFileId == personFileId);
+                if (file == null)
+                    continue;
+                existing.Remove(file);
+                Db.Remove(file);
+            }
+
+            foreach (var file in plan.InsertPersonFiles)
+            {
+                JournalPaths.RejectStagedAddress(file.FileAddress);
+                file.EmployeeId = employeeId;
+                existing.Add(file);
+                Db.Entry(file).State = EntityState.Added;
+            }
+        }
+
+        private static string FormatJournalDbError(DbUpdateException ex)
+        {
+            var root = ex.GetBaseException()?.Message ?? ex.Message;
+            if (root.Contains("UX_DocumentOperationGroup_Owner_Open", StringComparison.OrdinalIgnoreCase)
+                || root.Contains("OwnerKind", StringComparison.OrdinalIgnoreCase) && root.Contains("duplicate", StringComparison.OrdinalIgnoreCase))
+            {
+                return EmployeeJournalGate.OpenGroupMessage;
+            }
+
+            return FormatDbError(ex);
         }
 
         public void Dispose()
