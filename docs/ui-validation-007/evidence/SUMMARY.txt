@@ -1,0 +1,19 @@
+TASK-UI-VALIDATION-007 - Integrated Baseline Validation Summary
+BaselineCommit: e36eeb959af3db81482450ddf21d8c0f1d9a9c55
+ExpectedTree:   2ce2d1bbaa3bd898cee6b2655ad1103407e1c085
+VerifiedTree:   2ce2d1bbaa3bd898cee6b2655ad1103407e1c085
+CleanTree:      True (pre- and post-execution)
+RestoreExit:    0
+BuildCommand:   dotnet build HR.slnx -c Release --no-restore -p:TreatWarningsAsErrors=true
+BuildExit:      0
+DiscoveredAll:  162
+ExcludedSql:    31
+SafeOffline:    131
+Executed:       131
+Passed:         131
+Failed:         0
+Skipped:        0
+TestExit:       0
+TrxOutcome:     Completed
+PhaseBRuntime:  BLOCKED / NOT TESTED (no interactive desktop/WPF GUI interaction capability)
+FinalStatus:    PARTIALLY VALIDATED (AUTOMATED PASS; Interactive Runtime NOT TESTED)
