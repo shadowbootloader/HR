@@ -1015,8 +1015,11 @@ namespace HR.Services.Data
             return key;
         }
 
+        /// <summary>Test seam. Production leaves this unset and uses <see cref="W30Publisher"/>.</summary>
+        internal Func<IW30Publisher>? JournalPublisherFactory { get; set; }
+
         private DocumentJournalProcessor NewJournalProcessor(FileStorageService storage)
-            => new(new EfDocumentJournalStore(Db), new W30Publisher(), storage);
+            => new(new EfDocumentJournalStore(Db), JournalPublisherFactory?.Invoke() ?? new W30Publisher(), storage);
 
         private async Task DrainOpenGroupAsync(Guid? groupId)
         {
@@ -1044,8 +1047,7 @@ namespace HR.Services.Data
             var pass = await NewJournalProcessor(storage).PassAsync(id);
             var requiresFile = await Db.DocumentOperationItems.AsNoTracking()
                 .AnyAsync(item => item.GroupId == id && item.Kind == DocumentOperationKind.Promote);
-            if (requiresFile && !pass.FilesActive)
-                throw new InvalidOperationException(EmployeeJournalSave.SavedButFileInactive);
+            EmployeeJournalSave.ThrowIfIncomplete(pass, requiresFile);
             return true;
         }
 

@@ -25,15 +25,6 @@ public class RecoveryR2EmployeeJournalTests
         Assert.True(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(RecoverySqlGuard.EnvironmentVariable)));
     }
 
-    [SkippableFact]
-    public void SqlServer_lease_fence_is_not_executed_when_the_recovery_database_is_unset()
-    {
-        Skip.If(
-            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(RecoverySqlGuard.EnvironmentVariable)),
-            "HR_TEST_SQL_RECOVERY is unset. The SQL Server lease fence was not executed.");
-        throw new InvalidOperationException("This phase does not execute live SQL.");
-    }
-
     [Fact]
     public void Lease_sql_fences_updates_and_renewal_does_not_change_the_version()
     {
@@ -450,8 +441,24 @@ public class RecoveryR2EmployeeJournalTests
             store.Groups.Add(group);
             store.Items.Add(Assert.Single(group.Items));
 
-            await new DocumentJournalProcessor(store, new W30Publisher(), storage, "worker-a", () => clock.UtcNow)
-                .PassAsync(group.GroupId);
+            JournalPassResult? captured = null;
+            var committed = false;
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => EmployeeJournalSave.RunAsync(
+                () =>
+                {
+                    committed = true;
+                    return Task.CompletedTask;
+                },
+                async () => captured = await new DocumentJournalProcessor(store, new W30Publisher(), storage, "worker-a", () => clock.UtcNow)
+                    .PassAsync(group.GroupId),
+                true));
+
+            Assert.True(committed);
+            Assert.Equal(EmployeeJournalSave.SavedButDeletionPending, error.Message);
+            Assert.NotNull(captured);
+            Assert.True(captured.DeletionPending);
+            Assert.True(captured.ReferenceActive);
+            Assert.False(captured.FilesActive);
 
             var item = Assert.Single(await store.ReadItemsAsync(group.GroupId, CancellationToken.None));
             Assert.Equal(DocumentOperationState.DeletionCommitted, item.State);
@@ -460,6 +467,19 @@ public class RecoveryR2EmployeeJournalTests
             Assert.Equal(new byte[] { 2, 2, 2 }, File.ReadAllBytes(storage.FullPath(item.FinalRelativePath!)));
             Assert.Equal(item.FinalRelativePath, store.PersonFiles.Single().FileAddress);
             Assert.True(File.Exists(storage.FullPath(staged)));
+
+            var again = EmployeeJournalGate.Decide(1, true, group.GroupId);
+            Assert.Equal(EmployeeJournalKind.Blocked, again.Kind);
+            var applied = false;
+            var blocked = Assert.Throws<InvalidOperationException>(() =>
+            {
+                if (again.Kind == EmployeeJournalKind.Blocked)
+                    throw new InvalidOperationException(EmployeeJournalGate.OpenGroupMessage);
+                applied = true;
+            });
+            Assert.False(applied);
+            Assert.Contains("اعمال نشد", blocked.Message, StringComparison.Ordinal);
+            Assert.Equal(oldBytes, File.ReadAllBytes(storage.FullPath(oldRelative)));
         }
         finally
         {

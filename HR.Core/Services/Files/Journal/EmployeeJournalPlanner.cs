@@ -101,9 +101,42 @@ internal static class EmployeeJournalPlanner
             items.Add(CreatePromoteItem(incoming, storage, stage, targetPersonFileId: null, pendingDeletePath: null));
         }
 
-        // Phase 2 does not remove a PersonFile or delete its bytes. An omitted file stays
-        // on the employee until a later phase records the physical delete.
+        foreach (var omitted in unpaired)
+        {
+            if (IsBlank(omitted.FileAddress))
+                continue;
+            items.Add(CreatePhysicalDeleteItem(omitted));
+        }
+
+        // The PersonFile row and its bytes stay until a later phase completes the delete item.
+        // The omission is journaled here so the primary commit cannot drop it silently.
         return Finish(employeeId, idempotencyKey, items, Array.Empty<Guid>(), inserts);
+    }
+
+    private static DocumentOperationItem CreatePhysicalDeleteItem(PersonFile existing)
+    {
+        if (JournalPaths.IsStaged(existing.FileAddress))
+            throw new InvalidOperationException("An omitted file still has a staged address. The save was not applied.");
+
+        var normalized = JournalPaths.Normalize(existing.FileAddress);
+        if (normalized.Length is < 1 or > 500)
+            throw new InvalidOperationException("Omitted file address cannot be journaled. The save was not applied.");
+
+        var pending = JournalPaths.TryCanonicalize(existing.FileAddress, out var canonical)
+            ? canonical
+            : normalized;
+        if (existing.PersonFileId == Guid.Empty)
+            existing.PersonFileId = Guid.NewGuid();
+
+        return new DocumentOperationItem
+        {
+            ItemId = Guid.NewGuid(),
+            Kind = DocumentOperationKind.PhysicalDelete,
+            State = DocumentOperationState.DeletionCommitted,
+            Slot = JournalSlots.ForPersonFile(existing.PersonFileId, null, null),
+            PendingDeletePath = pending,
+            CreatedAt = DateTime.UtcNow
+        };
     }
 
     private static EmployeeJournalPlan Finish(

@@ -6,6 +6,8 @@ internal sealed class JournalPassResult
 {
     public bool FilesActive { get; init; }
     public bool LostLease { get; init; }
+    public bool DeletionPending { get; init; }
+    public bool ReferenceActive { get; init; }
 }
 
 /// <summary>
@@ -19,6 +21,7 @@ internal sealed class DocumentJournalProcessor
     private readonly FileStorageService _storage;
     private readonly string _leaseOwner;
     private readonly Func<DateTime> _utcNow;
+    private LeaseSession? _session;
 
     public DocumentJournalProcessor(
         IDocumentJournalStore store,
@@ -50,13 +53,14 @@ internal sealed class DocumentJournalProcessor
         var lease = await _store.ClaimAsync(groupId, _leaseOwner, cancellationToken);
         if (lease == null)
             return new JournalPassResult { FilesActive = false, LostLease = true };
+        _session = new LeaseSession { Lease = lease, LastRenew = _utcNow() };
 
         var items = await _store.ReadItemsAsync(groupId, cancellationToken);
         foreach (var item in items)
         {
-            lease = await EnsureLeaseAsync(lease, cancellationToken);
-            if (lease == null)
+            if (!await MaintainLeaseAsync(beforeFilesystem: false, cancellationToken))
                 return new JournalPassResult { FilesActive = false, LostLease = true };
+            lease = _session.Lease;
 
             if (item.Kind == DocumentOperationKind.PhysicalDelete)
                 continue;
@@ -67,22 +71,30 @@ internal sealed class DocumentJournalProcessor
             var advanced = await AdvancePromoteAsync(lease, employeeId, item, cancellationToken);
             if (advanced == Advance.LostLease)
                 return new JournalPassResult { FilesActive = false, LostLease = true };
-            lease = await _store.ClaimAsync(groupId, _leaseOwner, cancellationToken) ?? lease;
+
+            var refreshed = await _store.ClaimAsync(groupId, _leaseOwner, cancellationToken);
+            if (refreshed == null || refreshed.Version != _session.Lease.Version)
+                return new JournalPassResult { FilesActive = false, LostLease = true };
+            _session.Lease = refreshed;
+            lease = refreshed;
         }
 
         items = await _store.ReadItemsAsync(groupId, cancellationToken);
         if (items.Count > 0 && items.All(item => item.State == DocumentOperationState.Completed))
         {
-            lease = await EnsureLeaseAsync(lease, cancellationToken);
-            if (lease != null)
-                await _store.TryCloseIfCompletedAsync(lease, cancellationToken);
+            if (!await MaintainLeaseAsync(beforeFilesystem: false, cancellationToken))
+                return new JournalPassResult { FilesActive = false, LostLease = true };
+            await _store.TryCloseIfCompletedAsync(_session.Lease, cancellationToken);
         }
 
         items = await _store.ReadItemsAsync(groupId, cancellationToken);
         var promotes = items.Where(item => item.Kind == DocumentOperationKind.Promote).ToList();
+        var deletionPending = items.Any(item => item.State == DocumentOperationState.DeletionCommitted);
         return new JournalPassResult
         {
-            FilesActive = promotes.All(item => DocumentOperationState.ReferenceIsActive(item.State))
+            FilesActive = !deletionPending && promotes.All(item => item.State == DocumentOperationState.Completed),
+            DeletionPending = deletionPending,
+            ReferenceActive = promotes.Count > 0 && promotes.All(item => DocumentOperationState.ReferenceIsActive(item.State))
         };
     }
 
@@ -101,10 +113,10 @@ internal sealed class DocumentJournalProcessor
         if (item.State == DocumentOperationState.AwaitingPromotion)
         {
             var reused = await TryReuseAsync(lease, employeeId, item, cancellationToken);
-            if (reused == Advance.LostLease)
+            if (reused is Advance.LostLease or Advance.Halted)
                 return reused;
             if (reused == Advance.Done)
-                return await FinishAfterReferenceAsync(lease, item, cancellationToken);
+                return await FinishAfterReferenceAsync(_session?.Lease ?? lease, item, cancellationToken);
         }
 
         if (item.State is DocumentOperationState.AwaitingPromotion or DocumentOperationState.Promoted)
@@ -150,25 +162,33 @@ internal sealed class DocumentJournalProcessor
             return await AttentionAsync(lease, item, item.State, "Promote item is missing its stored final path or content hash.", cancellationToken);
 
         var extension = Path.GetExtension(item.FinalRelativePath);
-        var result = _publisher.Publish(new W30PublishRequest
+        var result = await _publisher.PublishAsync(new W30PublishRequest
         {
             Storage = _storage,
             ItemId = item.ItemId,
-            LeaseVersion = lease.Version,
+            LeaseVersion = (_session?.Lease ?? lease).Version,
             FinalRelativePath = item.FinalRelativePath,
             SourceRelativePath = item.StagedRelativePath,
             ContentHash = item.ContentHash,
             OriginalFileName = item.OriginalFileName ?? Path.GetFileName(item.StagedRelativePath ?? item.FinalRelativePath),
             ContentType = FileStorageService.ContentTypeFor(extension),
-            SizeBytes = item.SizeBytes ?? 0
-        });
+            SizeBytes = item.SizeBytes ?? 0,
+            MaintainLease = (beforeFilesystem, token) => MaintainLeaseAsync(beforeFilesystem, token)
+        }, cancellationToken);
 
+        if (_session is { Lost: true } || result.Status == W30PublishStatus.LostLease)
+            return Advance.LostLease;
+
+        lease = _session?.Lease ?? lease;
         if (result.Status is W30PublishStatus.Published or W30PublishStatus.AlreadyMatched)
         {
             item.State = DocumentOperationState.Promoted;
             item.LastError = null;
             return await PersistAsync(lease, item, cancellationToken) ? Advance.Done : Advance.LostLease;
         }
+
+        if (result.Status == W30PublishStatus.OwnSidecarPending)
+            return Advance.Continue;
 
         if (result.Status == W30PublishStatus.NeedsManualAttention)
             return await AttentionAsync(lease, item, item.State, result.Error ?? "Publication needs manual attention.", cancellationToken);
@@ -225,8 +245,10 @@ internal sealed class DocumentJournalProcessor
                 return Advance.Done;
             case ReferenceCommitStatus.LostLease:
                 return Advance.LostLease;
-            case ReferenceCommitStatus.HashRejected when reusePath != null:
+            case ReferenceCommitStatus.HashRejected when reusePath != null && !File.Exists(_storage.FullPath(canonical)):
                 return Advance.Continue;
+            case ReferenceCommitStatus.HashRejected when reusePath != null:
+                return await AttentionAsync(lease, item, item.State, "Reuse candidate hash does not match the journal content hash.", cancellationToken);
             case ReferenceCommitStatus.HashRejected:
                 return await AttentionAsync(lease, item, DocumentOperationState.Promoted, "Final file hash did not match under the reference lock.", cancellationToken);
             case ReferenceCommitStatus.TypeMissing:
@@ -286,7 +308,7 @@ internal sealed class DocumentJournalProcessor
         item.LastError = error;
         var summary = Trim(groupSummary(item, error), 1000);
         var saved = await _store.TryMarkNeedsAttentionAsync(lease, item, priorState, summary, cancellationToken);
-        return saved ? Advance.Done : Advance.LostLease;
+        return saved ? Advance.Halted : Advance.LostLease;
 
         static string groupSummary(DocumentOperationItem current, string message)
             => current.Slot + " " + DocumentOperationState.NeedsManualAttention + " " + message;
@@ -295,11 +317,29 @@ internal sealed class DocumentJournalProcessor
     private async Task<bool> PersistAsync(JournalLease lease, DocumentOperationItem item, CancellationToken cancellationToken)
         => await _store.TryUpdateItemAsync(lease, item, cancellationToken);
 
-    private async Task<JournalLease?> EnsureLeaseAsync(JournalLease lease, CancellationToken cancellationToken)
+    private async Task<bool> MaintainLeaseAsync(bool beforeFilesystem, CancellationToken cancellationToken)
     {
-        if (lease.Until - _utcNow() >= JournalLeaseRules.RenewWhenRemaining)
-            return lease;
-        return await _store.RenewAsync(lease, cancellationToken);
+        if (_session == null || _session.Lost)
+            return false;
+
+        var now = _utcNow();
+        var elapsed = now - _session.LastRenew;
+        var remaining = _session.Lease.Until - now;
+        var cadenceDue = elapsed >= JournalLeaseRules.RenewCadence;
+        var filesystemDue = beforeFilesystem && remaining < JournalLeaseRules.RenewWhenRemaining;
+        if (!cadenceDue && !filesystemDue)
+            return true;
+
+        var renewed = await _store.RenewAsync(_session.Lease, cancellationToken);
+        if (renewed == null || renewed.Version != _session.Lease.Version)
+        {
+            _session.Lost = true;
+            return false;
+        }
+
+        _session.Lease = renewed;
+        _session.LastRenew = now;
+        return true;
     }
 
     private static bool SamePath(string? left, string? right)
@@ -314,6 +354,14 @@ internal sealed class DocumentJournalProcessor
     {
         Done,
         Continue,
-        LostLease
+        LostLease,
+        Halted
+    }
+
+    private sealed class LeaseSession
+    {
+        public required JournalLease Lease { get; set; }
+        public DateTime LastRenew { get; set; }
+        public bool Lost { get; set; }
     }
 }
