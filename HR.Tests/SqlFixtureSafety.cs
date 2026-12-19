@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
@@ -41,6 +42,10 @@ internal static class SqlFixtureSafety
 
     private static readonly Regex InstanceNamePattern = new(
         "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex LocalDbAutomaticIdentityPattern = new(
+        "^LOCALDB#[A-Z0-9]{1,128}$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly HashSet<string> OperationalSeedTables = new(StringComparer.OrdinalIgnoreCase)
@@ -297,6 +302,43 @@ internal static class SqlFixtureSafety
         {
             throw new InvalidOperationException("Expected SQL server identity must be set explicitly.");
         }
+
+        var value = identity.Trim();
+        if (value.Contains(',', StringComparison.Ordinal) ||
+            value.Contains('/', StringComparison.Ordinal) ||
+            value.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase) ||
+            value.StartsWith("lpc:", StringComparison.OrdinalIgnoreCase) ||
+            value.StartsWith("np:", StringComparison.OrdinalIgnoreCase) ||
+            value.StartsWith("admin:", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Expected SQL server identity must be the real SQL Server name, not a protocol, port, or pipe alias.");
+        }
+
+        SplitHostInstance(value, out var host, out var instance);
+        host = UnwrapIpv6(host);
+        if (IsRejectedExpectedIdentityHost(host))
+        {
+            throw new InvalidOperationException(
+                "Expected SQL server identity cannot use a local alias such as localhost, ., (local), 127.0.0.1, ::1, or (localdb). Supply the real SERVERPROPERTY('ServerName') / @@SERVERNAME value.");
+        }
+
+        if (string.IsNullOrWhiteSpace(host) ||
+            (host.Trim().Length < 2 && !IsLocalDbAutomaticIdentity(host)))
+        {
+            throw new InvalidOperationException("Expected SQL server identity machine name is missing or unverifiable.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(instance) && !InstanceNamePattern.IsMatch(instance))
+        {
+            throw new InvalidOperationException("Expected SQL server identity instance name contains unrecognized characters.");
+        }
+
+        if (IsLocalDbAutomaticIdentity(host) && !string.IsNullOrWhiteSpace(instance))
+        {
+            throw new InvalidOperationException(
+                "LocalDB automatic identity LOCALDB#... cannot include a separate instance suffix.");
+        }
     }
 
     public static string BuildMasterConnection(string configured)
@@ -428,45 +470,130 @@ internal static class SqlFixtureSafety
         string? instanceName)
     {
         ValidateExpectedServerIdentity(expectedIdentity);
-        if (string.IsNullOrWhiteSpace(serverName) || string.IsNullOrWhiteSpace(machineName))
+        RequireReportedIdentityField(serverName, "@@SERVERNAME");
+        RequireReportedIdentityField(serverProperty, "SERVERPROPERTY('ServerName')");
+        RequireReportedIdentityField(machineName, "SERVERPROPERTY('MachineName')");
+        if (instanceName != null && instanceName.Length > 0 && string.IsNullOrWhiteSpace(instanceName))
         {
-            throw new InvalidOperationException("SQL server identity is incomplete.");
+            throw new InvalidOperationException("SQL instance identity is whitespace; identity is unverifiable.");
         }
 
-        var expected = NormalizeIdentity(expectedIdentity);
-        var normalizedServer = NormalizeIdentity(serverName);
-        var normalizedProperty = NormalizeIdentity(serverProperty);
-        var matchesServer = string.Equals(normalizedServer, expected, StringComparison.Ordinal);
-        var matchesProperty = !string.IsNullOrWhiteSpace(normalizedProperty) &&
-                              string.Equals(normalizedProperty, expected, StringComparison.Ordinal);
-        if (!matchesServer && !matchesProperty)
+        var expected = NormalizeServerIdentity(expectedIdentity);
+        var reportedServerName = NormalizeServerIdentity(serverName);
+        var reportedServerProperty = NormalizeServerIdentity(serverProperty);
+        var reportedMachine = NormalizeMachineIdentity(machineName);
+        var reportedInstance = string.IsNullOrWhiteSpace(instanceName)
+            ? string.Empty
+            : NormalizeIdentity(instanceName);
+
+        if (!string.Equals(reportedServerName, reportedServerProperty, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "SQL @@SERVERNAME disagrees with SERVERPROPERTY('ServerName'); rewritten or spoofed identity is rejected.");
+        }
+
+        if (!string.Equals(expected, reportedServerProperty, StringComparison.Ordinal))
         {
             throw new InvalidOperationException("SQL server identity does not match the expected value.");
         }
 
+        if (IsRejectedExpectedIdentityHost(reportedMachine) ||
+            IsRejectedExpectedIdentityHost(MachinePart(reportedServerName)) ||
+            IsRejectedExpectedIdentityHost(MachinePart(reportedServerProperty)) ||
+            IsRejectedExpectedIdentityHost(MachinePart(expected)))
+        {
+            throw new InvalidOperationException(
+                "SQL machine identity cannot be proven with a local alias such as localhost, ., (local), 127.0.0.1, or ::1.");
+        }
+
         var expectedMachine = MachinePart(expected);
-        var actualMachine = NormalizeIdentity(machineName);
-        var serverMachine = MachinePart(normalizedServer);
-        if (!string.Equals(actualMachine, expectedMachine, StringComparison.Ordinal) &&
-            !string.Equals(actualMachine, serverMachine, StringComparison.Ordinal) &&
-            !IsAllowlistedLocalHost(actualMachine) &&
-            !IsAllowlistedLocalHost(expectedMachine))
+        var serverMachine = MachinePart(reportedServerProperty);
+        var localDbAutomatic = IsLocalDbAutomaticIdentity(reportedServerProperty);
+        if (localDbAutomatic)
+        {
+            if (!IsLocalDbAutomaticIdentity(expected) ||
+                !IsLocalDbAutomaticIdentity(reportedServerName) ||
+                IsLocalDbAutomaticIdentity(reportedMachine))
+            {
+                throw new InvalidOperationException(
+                    "LocalDB automatic identity is incomplete or inconsistent with SERVERPROPERTY('MachineName').");
+            }
+        }
+        else if (!string.Equals(reportedMachine, expectedMachine, StringComparison.Ordinal) ||
+                 !string.Equals(reportedMachine, serverMachine, StringComparison.Ordinal) ||
+                 !string.Equals(expectedMachine, serverMachine, StringComparison.Ordinal))
         {
             throw new InvalidOperationException("SQL machine identity does not match the expected server identity.");
         }
 
-        if (!string.IsNullOrWhiteSpace(instanceName))
+        AssertInstanceIdentity(expected, reportedServerProperty, reportedInstance, localDbAutomatic);
+    }
+
+    /// <summary>
+    /// Shared initialize/cleanup identity gate. Connection strings may use loopback
+    /// hosts, but the answering server must report this computer's real machine name.
+    /// </summary>
+    public static void AssertConnectedServerIdentity(
+        string expectedIdentity,
+        string dataSource,
+        string? serverName,
+        string? serverProperty,
+        string? machineName,
+        string? instanceName,
+        string? localMachineName = null)
+    {
+        AssertServerIdentity(expectedIdentity, serverName, serverProperty, machineName, instanceName);
+        ValidateLocalDataSource(dataSource);
+
+        var localMachine = NormalizeMachineIdentity(
+            string.IsNullOrWhiteSpace(localMachineName) ? Environment.MachineName : localMachineName);
+        if (string.IsNullOrWhiteSpace(localMachine) || IsRejectedExpectedIdentityHost(localMachine))
         {
-            var expectedInstance = InstancePart(expected);
-            var actualInstance = NormalizeIdentity(instanceName);
-            if (!string.IsNullOrWhiteSpace(expectedInstance) &&
-                !string.Equals(actualInstance, expectedInstance, StringComparison.Ordinal) &&
-                !normalizedServer.EndsWith("\\" + expectedInstance, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException("SQL instance identity does not match the expected server identity.");
-            }
+            throw new InvalidOperationException(
+                "Local machine identity is missing or is a local alias; SQL fixture identity cannot be verified.");
+        }
+
+        var reportedMachine = NormalizeMachineIdentity(machineName);
+        if (!string.Equals(reportedMachine, localMachine, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "SQL machine identity does not match this computer; loopback tunnels, port forwards, and redirected local aliases are rejected.");
         }
     }
+
+    public static void AssertInitializationServerIdentity(
+        string expectedIdentity,
+        string dataSource,
+        string? serverName,
+        string? serverProperty,
+        string? machineName,
+        string? instanceName,
+        string? localMachineName = null)
+        => AssertConnectedServerIdentity(
+            expectedIdentity,
+            dataSource,
+            serverName,
+            serverProperty,
+            machineName,
+            instanceName,
+            localMachineName);
+
+    public static void AssertCleanupServerIdentity(
+        string expectedIdentity,
+        string dataSource,
+        string? serverName,
+        string? serverProperty,
+        string? machineName,
+        string? instanceName,
+        string? localMachineName = null)
+        => AssertConnectedServerIdentity(
+            expectedIdentity,
+            dataSource,
+            serverName,
+            serverProperty,
+            machineName,
+            instanceName,
+            localMachineName);
 
     public static void AssertServerFingerprint(string expectedFingerprint, string actualFingerprint)
     {
@@ -973,6 +1100,117 @@ internal static class SqlFixtureSafety
                normalized.Equals("::1", StringComparison.OrdinalIgnoreCase) ||
                normalized.Equals("(local)", StringComparison.OrdinalIgnoreCase) ||
                normalized.Equals(".", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsRejectedExpectedIdentityHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+            return true;
+
+        var normalized = UnwrapIpv6(host).Trim();
+        if (normalized.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("(local)", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals(".", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals("(localdb)", StringComparison.OrdinalIgnoreCase) ||
+            IsAllowlistedLocalHost(normalized))
+        {
+            return true;
+        }
+
+        if (IPAddress.TryParse(normalized, out var address) &&
+            (IPAddress.IsLoopback(address) ||
+             address.Equals(IPAddress.Any) ||
+             address.Equals(IPAddress.IPv6Any)))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsLocalDbAutomaticIdentity(string? identity)
+    {
+        if (string.IsNullOrWhiteSpace(identity))
+            return false;
+
+        var normalized = NormalizeServerIdentity(identity);
+        return LocalDbAutomaticIdentityPattern.IsMatch(normalized);
+    }
+
+    private static void RequireReportedIdentityField(string? value, string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new InvalidOperationException("SQL server identity is incomplete: " + fieldName + " is missing.");
+        }
+    }
+
+    private static string NormalizeServerIdentity(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return string.Empty;
+
+        var trimmed = value.Trim();
+        SplitHostInstance(trimmed, out var host, out var instance);
+        host = UnwrapIpv6(host).ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(instance))
+            return host;
+        return host + "\\" + instance.ToUpperInvariant();
+    }
+
+    private static string NormalizeMachineIdentity(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return string.Empty;
+        return UnwrapIpv6(value.Trim()).ToUpperInvariant();
+    }
+
+    private static void AssertInstanceIdentity(
+        string expected,
+        string reportedServerProperty,
+        string reportedInstance,
+        bool localDbAutomatic)
+    {
+        var expectedInstance = InstancePart(expected);
+        var serverInstance = InstancePart(reportedServerProperty);
+
+        if (localDbAutomatic)
+        {
+            if (!string.IsNullOrWhiteSpace(expectedInstance) || !string.IsNullOrWhiteSpace(serverInstance))
+            {
+                throw new InvalidOperationException(
+                    "LocalDB automatic identity LOCALDB#... cannot include a named-instance suffix.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(reportedInstance) && !InstanceNamePattern.IsMatch(reportedInstance))
+            {
+                throw new InvalidOperationException("SQL instance identity contains unrecognized characters.");
+            }
+
+            return;
+        }
+
+        if (!string.Equals(expectedInstance, serverInstance, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("SQL instance identity does not match the expected server identity.");
+        }
+
+        if (string.IsNullOrWhiteSpace(expectedInstance))
+        {
+            if (!string.IsNullOrWhiteSpace(reportedInstance))
+            {
+                throw new InvalidOperationException(
+                    "SQL instance identity is present for a default-instance expected identity; identity is ambiguous.");
+            }
+
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(reportedInstance) ||
+            !string.Equals(reportedInstance, expectedInstance, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("SQL instance identity does not match the expected server identity.");
+        }
     }
 
     private static bool IsLocalDbHost(string host)

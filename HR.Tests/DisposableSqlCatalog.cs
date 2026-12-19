@@ -101,6 +101,7 @@ internal sealed class DisposableSqlCatalog
                     _serverFingerprint));
         }
 
+        SqlFixtureSafety.ValidateExpectedServerIdentity(_expectedServerIdentity);
         SqlFixtureSafety.AssertCleanupTarget(
             _databaseName,
             _prefix,
@@ -159,7 +160,13 @@ internal sealed class DisposableSqlCatalog
         var instanceName = reader.IsDBNull(3) ? null : reader.GetString(3);
         var personnelId = reader.IsDBNull(4) ? (int?)null : reader.GetInt32(4);
 
-        SqlFixtureSafety.AssertServerIdentity(expectedIdentity, serverName, serverProperty, machineName, instanceName);
+        SqlFixtureSafety.AssertConnectedServerIdentity(
+            expectedIdentity,
+            master.DataSource,
+            serverName,
+            serverProperty,
+            machineName,
+            instanceName);
         if (personnelId != null)
         {
             throw new InvalidOperationException(

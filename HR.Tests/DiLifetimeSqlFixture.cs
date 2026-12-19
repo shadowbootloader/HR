@@ -242,6 +242,23 @@ internal static class DiLifetimeSqlSafety
         string? instanceName = null)
         => SqlFixtureSafety.AssertServerIdentity(expectedIdentity, serverName, serverProperty, machineName, instanceName);
 
+    public static void AssertConnectedServerIdentity(
+        string expectedIdentity,
+        string dataSource,
+        string? serverName,
+        string? serverProperty,
+        string? machineName,
+        string? instanceName = null,
+        string? localMachineName = null)
+        => SqlFixtureSafety.AssertConnectedServerIdentity(
+            expectedIdentity,
+            dataSource,
+            serverName,
+            serverProperty,
+            machineName,
+            instanceName,
+            localMachineName);
+
     public static void AssertCleanupTarget(
         string? databaseName,
         bool createdByThisFixture,

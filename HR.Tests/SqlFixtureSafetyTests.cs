@@ -148,7 +148,29 @@ public class SqlFixtureSafetyTests
         Assert.Throws<InvalidOperationException>(() =>
             SqlFixtureSafety.AssertServerIdentity("EXPECTED", "EXPECTED", "EXPECTED", "", null));
         Assert.Throws<InvalidOperationException>(() =>
+            SqlFixtureSafety.AssertServerIdentity("EXPECTED", "EXPECTED", null, "EXPECTED", null));
+        Assert.Throws<InvalidOperationException>(() =>
             SqlFixtureSafety.AssertServerFingerprint("A|B|C|D", "A|B|C|CHANGED"));
+    }
+
+    [Theory]
+    [InlineData("localhost")]
+    [InlineData(".")]
+    [InlineData("(local)")]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    [InlineData(@"localhost\SQLEXPRESS")]
+    [InlineData(@".\SQLEXPRESS")]
+    public void LocalAliasExpectedIdentity_FailsClosedBeforeConnect(string identity)
+    {
+        Assert.Throws<InvalidOperationException>(() => SqlFixtureSafety.ValidateExpectedServerIdentity(identity));
+        Assert.Equal(
+            SqlFixtureSetupDecision.FailClosed,
+            SqlFixtureSafety.EvaluateSetup(
+                SqlFixtureSafety.LegacyOptInValue,
+                SqlFixtureSafety.LegacyOptInValue,
+                "Server=localhost;Database=master;Trusted_Connection=True",
+                identity));
     }
 
     [Fact]
