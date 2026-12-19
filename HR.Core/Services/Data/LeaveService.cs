@@ -168,72 +168,94 @@ namespace HR.Services.Data
                 throw new InvalidOperationException(InvalidRangeMessage);
         }
 
-        private async Task<LeaveRecord> RegisterCoreAsync(PersonnelDbContext db, Guid employeeId, string leaveType, DateTime start, DateTime end)
+        private static Task<LeaveRecord> RegisterCoreAsync(PersonnelDbContext db, Guid employeeId, string leaveType, DateTime start, DateTime end)
         {
-            if (!await db.Employees.AnyAsync(employee => employee.EmployeeId == employeeId && !employee.IsDeleted))
-                throw new InvalidOperationException(MissingEmployeeMessage);
-
-            var startDate = NormalizeDate(start);
-            var endDate = NormalizeDate(end);
-            await EnsureNoOverlapAsync(db, employeeId, startDate, endDate, excludeLeaveId: null);
-
-            var open = await FindOpenAsync(db, employeeId, DateTime.Today);
-            if (open != null)
-                throw new InvalidOperationException(OpenLeaveMessage);
-
-            AccessGuard.RequirePeopleManagement();
-
-            var leave = new LeaveRecord
+            return LeaveEmployeeCoordinator.ExecuteAsync(db, employeeId, async () =>
             {
-                LeaveId = Guid.NewGuid(),
-                EmployeeId = employeeId,
-                LeaveType = leaveType,
-                StartDate = startDate,
-                EndDate = endDate,
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = AuthSession.ActorName
-            };
-            db.LeaveRecords.Add(leave);
-            await db.SaveChangesAsync();
-            return leave;
+                if (!await db.Employees.AnyAsync(employee => employee.EmployeeId == employeeId && !employee.IsDeleted))
+                    throw new InvalidOperationException(MissingEmployeeMessage);
+
+                var startDate = NormalizeDate(start);
+                var endDate = NormalizeDate(end);
+                await EnsureNoOverlapAsync(db, employeeId, startDate, endDate, excludeLeaveId: null);
+
+                var open = await FindOpenAsync(db, employeeId, DateTime.Today);
+                if (open != null)
+                    throw new InvalidOperationException(OpenLeaveMessage);
+
+                AccessGuard.RequirePeopleManagement();
+
+                var leave = new LeaveRecord
+                {
+                    LeaveId = Guid.NewGuid(),
+                    EmployeeId = employeeId,
+                    LeaveType = leaveType,
+                    StartDate = startDate,
+                    EndDate = endDate,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = AuthSession.ActorName
+                };
+                db.LeaveRecords.Add(leave);
+                await db.SaveChangesAsync();
+                return leave;
+            });
         }
 
         private static async Task<LeaveRecord> UpdateCoreAsync(PersonnelDbContext db, Guid leaveId, string leaveType, DateTime start, DateTime end)
         {
-            var leave = await db.LeaveRecords.FirstOrDefaultAsync(item => item.LeaveId == leaveId)
+            var employeeId = await db.LeaveRecords.AsNoTracking()
+                .Where(item => item.LeaveId == leaveId)
+                .Select(item => (Guid?)item.EmployeeId)
+                .FirstOrDefaultAsync()
                 ?? throw new InvalidOperationException(MissingLeaveMessage);
-            if (leave.IsCancelled)
-                throw new InvalidOperationException(CancelledLeaveEditMessage);
 
-            var startDate = NormalizeDate(start);
-            var endDate = NormalizeDate(end);
-            await EnsureNoOverlapAsync(db, leave.EmployeeId, startDate, endDate, leave.LeaveId);
+            return await LeaveEmployeeCoordinator.ExecuteAsync(db, employeeId, async () =>
+            {
+                var leave = await db.LeaveRecords.FirstOrDefaultAsync(item => item.LeaveId == leaveId)
+                    ?? throw new InvalidOperationException(MissingLeaveMessage);
+                if (leave.IsCancelled)
+                    throw new InvalidOperationException(CancelledLeaveEditMessage);
 
-            AccessGuard.RequirePeopleManagement();
+                var startDate = NormalizeDate(start);
+                var endDate = NormalizeDate(end);
+                await EnsureNoOverlapAsync(db, leave.EmployeeId, startDate, endDate, leave.LeaveId);
 
-            leave.LeaveType = leaveType;
-            leave.StartDate = startDate;
-            leave.EndDate = endDate;
-            await db.SaveChangesAsync();
-            return leave;
+                AccessGuard.RequirePeopleManagement();
+
+                leave.LeaveType = leaveType;
+                leave.StartDate = startDate;
+                leave.EndDate = endDate;
+                await db.SaveChangesAsync();
+                return leave;
+            });
         }
 
         private static async Task EndCoreAsync(PersonnelDbContext db, Guid leaveId, DateTime? today)
         {
-            var leave = await db.LeaveRecords.FirstOrDefaultAsync(item => item.LeaveId == leaveId);
-            if (leave == null)
+            var employeeId = await db.LeaveRecords.AsNoTracking()
+                .Where(item => item.LeaveId == leaveId)
+                .Select(item => (Guid?)item.EmployeeId)
+                .FirstOrDefaultAsync();
+            if (employeeId is not Guid lockedEmployeeId)
                 return;
 
-            var day = (today ?? DateTime.Today).Date;
-            if (IsAlreadyClosed(leave, day))
-                return;
+            await LeaveEmployeeCoordinator.ExecuteAsync(db, lockedEmployeeId, async () =>
+            {
+                var leave = await db.LeaveRecords.FirstOrDefaultAsync(item => item.LeaveId == leaveId);
+                if (leave == null)
+                    return;
 
-            AccessGuard.RequirePeopleManagement();
+                var day = (today ?? DateTime.Today).Date;
+                if (IsAlreadyClosed(leave, day))
+                    return;
 
-            var closed = Close(leave.StartDate, leave.EndDate, day);
-            leave.EndDate = closed.EndDate;
-            leave.IsCancelled = closed.IsCancelled;
-            await db.SaveChangesAsync();
+                AccessGuard.RequirePeopleManagement();
+
+                var closed = Close(leave.StartDate, leave.EndDate, day);
+                leave.EndDate = closed.EndDate;
+                leave.IsCancelled = closed.IsCancelled;
+                await db.SaveChangesAsync();
+            });
         }
 
         private static async Task EnsureNoOverlapAsync(
