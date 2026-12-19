@@ -165,9 +165,9 @@ Perform these steps **only on the authorized Windows machine** when ready to exe
 ### Step 1 — Verify Prerequisites and Ensure Dedicated LocalDB Instance Exists (One-Time)
 
 **Required Windows prerequisites**:
-1. **SQL Server LocalDB engine version `>= 15.0` (SQL Server 2019 or 2022 LocalDB)**: `CREATE-SMOKE-DATABASES.sql` uses `OPTIMIZE_FOR_SEQUENTIAL_KEY = OFF` (introduced in SQL Server 2019 / 15.0), and the fail-closed instance guard aborts if `TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) < 15`.
+1. **SQL Server LocalDB engine version `>= 15.0` (SQL Server 2019 `15.x`, SQL Server 2022 `16.x`, or SQL Server 2025 `17.x` LocalDB)**: `CREATE-SMOKE-DATABASES.sql` uses `OPTIMIZE_FOR_SEQUENTIAL_KEY = OFF` (introduced in SQL Server 2019 / 15.0), and the fail-closed instance guard aborts if `TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) < 15`. See Section 8 (Architecture Addendum — 2026-12-19) for SQL Server 2025 LocalDB `17.x` compatibility details.
 2. **Supported `sqlcmd.exe` edition on `PATH`**:
-   - **Primary**: Microsoft ODBC Driver 17 `SQLCMD.EXE` (typically `...\Client SDK\ODBC\170\Tools\Binn\SQLCMD.EXE`).
+   - **Primary**: Microsoft ODBC Driver 17 `SQLCMD.EXE` (typically `...\Client SDK\ODBC\170\Tools\Binn\SQLCMD.EXE`). When targeting SQL Server 2025 LocalDB (`17.x`), confirm `C:\Windows\System32\msodbcsql17.dll` is version **`17.10` or newer** (official Microsoft SQL Server 2025 support begins at ODBC Driver 17.10).
    - **Supported**: Microsoft ODBC Driver 18 `SQLCMD.EXE` (`...\Client SDK\ODBC\180\Tools\Binn\SQLCMD.EXE`) — `Invoke-SmokeDatabases.ps1` detects ODBC 18 from path/file metadata without executing `sqlcmd` and automatically adds `-C` (TrustServerCertificate for the local LocalDB named-pipe connection).
    - **Unsupported**: Go-based `sqlcmd` (`go-sqlcmd`) — rejected by `Invoke-SmokeDatabases.ps1` with exit code `3` before launch.
 
@@ -178,7 +178,7 @@ SqlLocalDB create HRSmoke
 SqlLocalDB start HRSmoke
 SqlLocalDB info HRSmoke
 ```
-Confirm that `SqlLocalDB versions` includes a `15.x` (SQL Server 2019) or `16.x` (SQL Server 2022) runtime used by `HRSmoke`, that the reported name is `HRSmoke`, and that the instance state is `Running`. These commands are for the human operator at a later execution time. They were not run while this package was prepared.
+Confirm that `SqlLocalDB versions` includes a `>= 15.0` runtime (`15.x` SQL Server 2019, `16.x` SQL Server 2022, or `17.x` SQL Server 2025) used by `HRSmoke`, that the reported name is `HRSmoke`, and that the instance state is `Running`. These commands are for the human operator at a later execution time. They were not run while this package was prepared.
 
 ### Step 1A — Independently Verify the Connected Instance Before Running Either Script
 Do this before running `CREATE-SMOKE-DATABASES.sql` or `VERIFY-SMOKE-DATABASES.sql`.
@@ -306,3 +306,28 @@ After saving all screenshots, logs, and checklist results, the operator may manu
 4. **Interactive WPF runtime still NOT TESTED (B-01)**: Manual execution of G0, G1, E1–E6, E5R, E8–E10, and F1–F18 requires a human operator at the interactive Windows desktop session.
 5. **Instance guard limits**: The guard acts only after the connection is open, and it relies on LocalDB metadata and the LocalDB system-file location. It does not protect against a deliberately impersonated server. See section 6 and [INSTANCE-SAFETY-REVIEW.md](INSTANCE-SAFETY-REVIEW.md).
 6. **Direct sqlcmd bypass, file integrity, and line endings (D-2)**: The T-SQL date check cannot stop a `SMOKE_DATE` value that changes the script text during direct `sqlcmd` substitution. The recommended procedure is `Invoke-SmokeDatabases.ps1`, which has been verified on Windows PowerShell 5.1 with negative and mock-`sqlcmd` tests only (real `sqlcmd`, SQL Server, and LocalDB execution remain **NOT EXECUTED**). The wrapper does not verify SHA-256 hashes of the `.sql` files before running them, and package files use LF-only UTF-8 (no BOM, compatible with `sqlcmd -f 65001`). See [SQLCMD-INPUT-HARDENING-REPORT.md](SQLCMD-INPUT-HARDENING-REPORT.md), [WRAPPER-NEGATIVE-TEST-REPORT.md](WRAPPER-NEGATIVE-TEST-REPORT.md), and [SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md](../windows-smoke-db-package-audit-001/SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md).
+
+---
+
+## 8. Architecture Addendum — LocalDB `17.x` (SQL Server 2025) Version Decision (2026-12-19)
+
+- **Date**: `2026-12-19`
+- **Reference review**: [LOCALDB-17-COMPATIBILITY-REVIEW.md](../windows-smoke-db-live-execution-001/LOCALDB-17-COMPATIBILITY-REVIEW.md)
+- **Trigger**: During `TASK-MARTIN-SMOKE-DB-FIRST-LIVE-EXECUTION-001` on `DESKTOP-C119185`, precondition checking stopped cleanly (`STOP AND REVIEW`) because only **Microsoft SQL Server 2025 LocalDB (`17.0.4025.3`)** was installed, whereas Final Safety Audit Condition `C-3` (`866540c2514a9305a464db67c88d4b37658f301a`) and Step 1 of this runbook explicitly named only `15.x`/`16.x`.
+
+### Why the Discrepancy Occurred
+- Remediation item `I-1` (`f01ce8b64d716a06324d40f2cdcbc87271af656a`) intentionally implemented `TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) >= 15` in all seven fail-closed SQL guards because the minimum required engine feature is `OPTIMIZE_FOR_SEQUENTIAL_KEY = OFF` (SQL Server 2019 / `15.0`).
+- The runbook and Condition `C-3` prose listed `15.x` and `16.x` as concrete examples of `>= 15.0`, inadvertently excluding SQL Server 2025 (`17.x`).
+
+### Compatibility Decision
+- **SQL Server 2025 LocalDB (`17.x`) is technically compatible** with `CREATE-SMOKE-DATABASES.sql`, `VERIFY-SMOKE-DATABASES.sql`, and `Invoke-SmokeDatabases.ps1` without modifying any SQL script or wrapper code:
+  - All 81 tables, 10 `hierarchyid` columns, persisted `[Level]` computed column, 13 non-constraint indexes (including 5 filtered indexes and `OPTIMIZE_FOR_SEQUENTIAL_KEY = OFF`), 110 FKs, 43 UQs, 12 CHECKs, 34 DEFAULTs, and all 7 system catalog views/DMVs are supported on SQL Server 2025.
+  - None of the documented SQL Server 2025 Database Engine breaking changes (linked servers, replication, remote log shipping monitoring, legacy Full-Text Search v1 indexes) apply to this package.
+  - New databases on LocalDB `17.x` default to compatibility level `170`, which introduces no DDL or catalog-count differences for `VERIFY-SMOKE-DATABASES.sql`.
+- **ODBC 17 `sqlcmd.exe` requirement on `17.x`**: Microsoft's official ODBC Driver compatibility matrix lists SQL Server 2025 support starting at **ODBC Driver `17.10`** (`17.10`–`17.12`) and across all **ODBC Driver `18.x`** releases. When running against LocalDB `17.x` with ODBC 17 `sqlcmd.exe`, operators must verify `C:\Windows\System32\msodbcsql17.dll` is `>= 17.10` (or use ODBC 18 `sqlcmd.exe`, for which `Invoke-SmokeDatabases.ps1` automatically appends `-C`).
+
+### Proposed Replacement for Final Safety Audit Condition `C-3` (Pending Architect Sign-Off)
+> **C-3 (Revised 2026-12-19)**: Step 1 and Step 1A of the runbook are completed on an authorized Windows host:
+> 1. `SqlLocalDB versions` shows an installed LocalDB runtime with major version **`>= 15`** (`15.x` SQL Server 2019, `16.x` SQL Server 2022, or `17.x` SQL Server 2025), and `(localdb)\HRSmoke` has been created and started under that runtime (`SqlLocalDB info HRSmoke` reports `Name: HRSmoke` and `State: Running`).
+> 2. When `(localdb)\HRSmoke` runs on SQL Server 2025 LocalDB (`17.x`) and `sqlcmd.exe` is Microsoft ODBC 17, confirm `C:\Windows\System32\msodbcsql17.dll` is version **`17.10` or newer** (or use Microsoft ODBC 18 `sqlcmd.exe`).
+> 3. Step 1A read-only identity verification succeeds against `(localdb)\HRSmoke` (confirming `ProductMajorVersion >= 15`, `InstanceName` matching `SqlLocalDB info HRSmoke` pipe ID, `master.mdf` under `...\Instances\HRSmoke\`, `NetTransport = Named pipe`, `CurrentDatabase = master`, and `DB_ID(N'Personnel') IS NULL`).
