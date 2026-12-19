@@ -111,6 +111,121 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Create_WithDocumentAssessmentAndInterview_CommitsAllSqlRowsTogether()
+    {
+        var employee = NewEmployee("create-all");
+        AttachResume(employee);
+        employee.SelfAssessment = NewSelfAssessment();
+
+        await new EmployeeInterviewAtomicService(CreateFactory(), _storage)
+            .CreateAsync(employee, new[] { NewDraft("کامل", "با سند و ارزیابی") });
+
+        await using var fresh = CreateReadDb();
+        Assert.True(await fresh.Db.Employees.AnyAsync(item => item.EmployeeId == employee.EmployeeId));
+        Assert.Equal(1, await fresh.Db.PersonFiles.CountAsync(item => item.EmployeeId == employee.EmployeeId));
+        Assert.Equal(1, await fresh.Db.Documents.CountAsync(item => item.EmployeeId == employee.EmployeeId && !item.IsDeleted));
+        Assert.Equal(1, await fresh.Db.EmployeeSelfAssessments.CountAsync(item => item.EmployeeId == employee.EmployeeId));
+        Assert.Equal(1, await fresh.Db.AssessmentAttempts.CountAsync(item => item.EmployeeId == employee.EmployeeId));
+        Assert.Equal(1, await fresh.Db.InterviewRecords.CountAsync(item => item.EmployeeId == employee.EmployeeId));
+    }
+
+    [Fact]
+    public async Task Create_DocumentLinkFailureAfterEmployeeInsert_RollsBackEmployeeDocumentAndInterviewRows()
+    {
+        var employee = NewEmployee("create-doc-fail");
+        AttachResume(employee);
+        var interceptor = new FailOnTableInsertInterceptor("Document", "forced document-link insert failure");
+        var factory = CreateFactory(interceptor);
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            new EmployeeInterviewAtomicService(factory, _storage)
+                .CreateAsync(employee, new[] { NewDraft("سند", "نباید بماند") }));
+        Assert.Contains("document-link insert", error.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.True(interceptor.SawInsert);
+        Assert.Contains(interceptor.CommandTexts, sql =>
+            sql.Contains("INSERT", StringComparison.OrdinalIgnoreCase) &&
+            sql.Contains("Employee", StringComparison.OrdinalIgnoreCase) &&
+            !sql.Contains("EmployeeSupplement", StringComparison.OrdinalIgnoreCase) &&
+            !sql.Contains("EmployeeSelfAssessment", StringComparison.OrdinalIgnoreCase));
+
+        await AssertNoPartialEmployeeGraphAsync(employee.EmployeeId);
+    }
+
+    [Fact]
+    public async Task Create_AssessmentFailureAfterEmployeeInsert_RollsBackEmployeeAssessmentAndInterviewRows()
+    {
+        var employee = NewEmployee("create-assess-fail");
+        employee.SelfAssessment = NewSelfAssessment();
+        var interceptor = new FailOnTableInsertInterceptor("AssessmentAttempt", "forced assessment insert failure");
+        var factory = CreateFactory(interceptor);
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            new EmployeeInterviewAtomicService(factory, _storage)
+                .CreateAsync(employee, new[] { NewDraft("ارزیابی", "نباید بماند") }));
+        Assert.Contains("assessment insert", error.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.True(interceptor.SawInsert);
+
+        await AssertNoPartialEmployeeGraphAsync(employee.EmployeeId);
+        await using var fresh = CreateReadDb();
+        Assert.Equal(0, await fresh.Db.Assessments.CountAsync());
+        Assert.Equal(0, await fresh.Db.AssessmentAttempts.CountAsync());
+        Assert.Equal(0, await fresh.Db.EmployeeSelfAssessments.CountAsync());
+    }
+
+    [Fact]
+    public async Task Update_DocumentLinkFailure_RestoresOriginalEmployeeDocumentAndInterviewRows()
+    {
+        var employee = NewEmployee("update-doc-fail");
+        AttachResume(employee);
+        await new EmployeeInterviewAtomicService(CreateFactory(), _storage)
+            .CreateAsync(Clone(employee), new[] { NewDraft("اصلی", "سند اصلی") });
+
+        employee.FirstName = "نباید";
+        AttachResume(employee, "resume-2.pdf", new byte[] { 7, 7, 7, 7 });
+        var interceptor = new FailOnTableInsertInterceptor("Document", "forced document-link insert failure");
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            new EmployeeInterviewAtomicService(CreateFactory(interceptor), _storage)
+                .UpdateAsync(Clone(employee), new[] { NewDraft("جدید", "نباید بنشیند") }));
+        Assert.Contains("document-link insert", error.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        await using var fresh = CreateReadDb();
+        var stored = await fresh.Db.Employees.AsNoTracking().SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+        Assert.Equal("آوا", stored.FirstName);
+        Assert.Equal(1, await fresh.Db.Documents.CountAsync(item => item.EmployeeId == employee.EmployeeId && !item.IsDeleted));
+        Assert.Equal(1, await fresh.Db.InterviewRecords.CountAsync(item => item.EmployeeId == employee.EmployeeId));
+        var interview = await fresh.Db.InterviewRecords.AsNoTracking().SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+        Assert.Equal("اصلی", interview.Interviewer);
+    }
+
+    [Fact]
+    public async Task Update_AssessmentFailure_RestoresOriginalEmployeeAssessmentAndInterviewRows()
+    {
+        var employee = NewEmployee("update-assess-fail");
+        employee.SelfAssessment = NewSelfAssessment();
+        await new EmployeeInterviewAtomicService(CreateFactory(), _storage)
+            .CreateAsync(Clone(employee), new[] { NewDraft("اصلی", "ارزیابی اصلی") });
+
+        employee.FirstName = "نباید";
+        employee.SelfAssessment = NewSelfAssessment(score: 90);
+        var interceptor = new FailOnTableInsertInterceptor("AssessmentAttempt", "forced assessment insert failure");
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            new EmployeeInterviewAtomicService(CreateFactory(interceptor), _storage)
+                .UpdateAsync(Clone(employee), new[] { NewDraft("جدید", "نباید بنشیند") }));
+        Assert.Contains("assessment insert", error.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        await using var fresh = CreateReadDb();
+        var stored = await fresh.Db.Employees.AsNoTracking().SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+        Assert.Equal("آوا", stored.FirstName);
+        var self = await fresh.Db.EmployeeSelfAssessments.AsNoTracking().SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+        Assert.Equal((byte)40, self.Discipline);
+        Assert.Equal(1, await fresh.Db.AssessmentAttempts.CountAsync(item => item.EmployeeId == employee.EmployeeId));
+        var interview = await fresh.Db.InterviewRecords.AsNoTracking().SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+        Assert.Equal("اصلی", interview.Interviewer);
+    }
+
+    [Fact]
     public async Task Create_InterviewFailureAfterEmployeeInsert_RollsBackEmployeeAndInterviewRows()
     {
         var employee = NewEmployee("create-int-fail");
@@ -376,6 +491,52 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         Assert.Equal(0, await fresh.Db.EmployeeSupplements.CountAsync(item => item.EmployeeId == employeeId));
     }
 
+    private async Task AssertNoPartialEmployeeGraphAsync(Guid employeeId)
+    {
+        await AssertNoEmployeeOrInterviewAsync(employeeId);
+        await using var fresh = CreateReadDb();
+        Assert.Equal(0, await fresh.Db.PersonFiles.CountAsync(item => item.EmployeeId == employeeId));
+        Assert.Equal(0, await fresh.Db.Documents.CountAsync(item => item.EmployeeId == employeeId));
+        Assert.Equal(0, await fresh.Db.EmployeeSelfAssessments.CountAsync(item => item.EmployeeId == employeeId));
+        Assert.Equal(0, await fresh.Db.AssessmentAttempts.CountAsync(item => item.EmployeeId == employeeId));
+    }
+
+    private void AttachResume(Employee employee, string fileName = "resume.pdf", byte[]? bytes = null)
+    {
+        var staged = Stage(fileName, bytes ?? new byte[] { 9, 9, 9 });
+        employee.PersonFiles.Add(new PersonFile
+        {
+            PersonFileId = Guid.NewGuid(),
+            EmployeeId = employee.EmployeeId,
+            FileTypeId = 1,
+            FileAddress = staged
+        });
+    }
+
+    private string Stage(string name, byte[] bytes)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "hr-atom-src-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var source = Path.Combine(folder, name);
+        File.WriteAllBytes(source, bytes);
+        return _storage.Stage(source, FileKind.Document).RelativePath;
+    }
+
+    private static EmployeeSelfAssessment NewSelfAssessment(byte score = 40) => new()
+    {
+        EmployeeSelfAssessmentId = Guid.NewGuid(),
+        Discipline = score,
+        Speed = score,
+        Effort = score,
+        Negotiation = score,
+        Patience = score,
+        Creativity = score,
+        Punctuality = score,
+        Teamwork = score,
+        Accuracy = score,
+        Planning = score
+    };
+
     private static async Task SeedLookupsAsync(PersonnelDbContext db)
     {
         db.Genders.Add(new Gender { GenderId = 1, Title = "مرد" });
@@ -383,6 +544,8 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         db.MaritalStatuses.Add(new MaritalStatus { MaritalStatusId = 1, Title = "مجرد" });
         db.InsuranceTypes.Add(new InsuranceType { InsuranceTypeId = 1, Title = "تامین اجتماعی" });
         db.CooperationTypes.Add(new CooperationType { CooperationTypeId = 1, Title = "تمام‌وقت" });
+        db.FileTypes.Add(new FileType { FileTypeId = 1, Title = "رزومه" });
+        db.DocumentTypes.Add(new DocumentType { DocumentTypeId = 1, Title = "رزومه" });
         await db.SaveChangesAsync();
     }
 
@@ -441,6 +604,30 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
             CooperationTypeId = source.Supplement.CooperationTypeId,
             StartDate = source.Supplement.StartDate,
             Salary = source.Supplement.Salary
+        },
+        PersonFiles = source.PersonFiles.Select(file => new PersonFile
+        {
+            PersonFileId = file.PersonFileId,
+            EmployeeId = source.EmployeeId,
+            FileTypeId = file.FileTypeId,
+            FileAddress = file.FileAddress,
+            FileSize = file.FileSize
+        }).ToList(),
+        SelfAssessment = source.SelfAssessment == null ? null : new EmployeeSelfAssessment
+        {
+            EmployeeSelfAssessmentId = source.SelfAssessment.EmployeeSelfAssessmentId,
+            EmployeeId = source.EmployeeId,
+            Discipline = source.SelfAssessment.Discipline,
+            Speed = source.SelfAssessment.Speed,
+            Effort = source.SelfAssessment.Effort,
+            Negotiation = source.SelfAssessment.Negotiation,
+            Patience = source.SelfAssessment.Patience,
+            Creativity = source.SelfAssessment.Creativity,
+            Punctuality = source.SelfAssessment.Punctuality,
+            Teamwork = source.SelfAssessment.Teamwork,
+            Accuracy = source.SelfAssessment.Accuracy,
+            Planning = source.SelfAssessment.Planning,
+            Description = source.SelfAssessment.Description
         }
     };
 
@@ -560,6 +747,75 @@ internal sealed class SqliteTrackingFactory : IDbContextFactory<PersonnelDbConte
         var context = new SqliteTrackingContext(builder.Options);
         Created.Add(context);
         return context;
+    }
+}
+
+internal sealed class FailOnTableInsertInterceptor : DbCommandInterceptor
+{
+    private readonly string _table;
+    private readonly string _message;
+
+    public FailOnTableInsertInterceptor(string table, string message)
+    {
+        _table = table;
+        _message = message;
+    }
+
+    public bool SawInsert { get; private set; }
+    public List<string> CommandTexts { get; } = new();
+
+    public override InterceptionResult<int> NonQueryExecuting(
+        DbCommand command,
+        CommandEventData eventData,
+        InterceptionResult<int> result)
+    {
+        Inspect(command);
+        return result;
+    }
+
+    public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+        DbCommand command,
+        CommandEventData eventData,
+        InterceptionResult<int> result,
+        CancellationToken cancellationToken = default)
+    {
+        Inspect(command);
+        return ValueTask.FromResult(result);
+    }
+
+    public override InterceptionResult<DbDataReader> ReaderExecuting(
+        DbCommand command,
+        CommandEventData eventData,
+        InterceptionResult<DbDataReader> result)
+    {
+        Inspect(command);
+        return result;
+    }
+
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command,
+        CommandEventData eventData,
+        InterceptionResult<DbDataReader> result,
+        CancellationToken cancellationToken = default)
+    {
+        Inspect(command);
+        return ValueTask.FromResult(result);
+    }
+
+    private void Inspect(DbCommand command)
+    {
+        var sql = command.CommandText;
+        CommandTexts.Add(sql);
+        if (!sql.Contains("INSERT", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var quoted = "\"" + _table + "\"";
+        if (sql.Contains("INTO " + quoted, StringComparison.OrdinalIgnoreCase) ||
+            sql.Contains("INTO " + _table, StringComparison.OrdinalIgnoreCase))
+        {
+            SawInsert = true;
+            throw new InvalidOperationException(_message);
+        }
     }
 }
 
