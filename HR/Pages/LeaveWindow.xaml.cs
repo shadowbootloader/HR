@@ -1,5 +1,6 @@
 using System.Windows;
 using HR.Data;
+using HR.Services.Auth;
 using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,8 +12,14 @@ namespace HR.Pages
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private Guid? _openId;
 
+        public Guid EmployeeId => _employeeId;
+        public IDbContextFactory<PersonnelDbContext> DbContextFactory => _dbContextFactory;
+
         public LeaveWindow(Guid employeeId, string fullName, IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            if (employeeId == Guid.Empty)
+                throw new ArgumentException("شناسه کارمند برای مرخصی لازم است.", nameof(employeeId));
+
             _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             _employeeId = employeeId;
@@ -21,10 +28,28 @@ namespace HR.Pages
             TypeBox.SelectedIndex = 0;
             StartPicker.SelectedDate = DateTime.Today;
             EndPicker.SelectedDate = DateTime.Today;
+            ApplyWriteAccess();
             Loaded += async (_, _) => await LoadCurrentAsync();
         }
 
+        private static bool CanWriteLeave => AuthSession.Current?.CanManagePeople == true;
+
         private LeaveService CreateService() => new(_dbContextFactory);
+
+        private void ApplyWriteAccess()
+        {
+            var canWrite = CanWriteLeave;
+            RegisterButton.Visibility = canWrite ? Visibility.Visible : Visibility.Collapsed;
+            RegisterButton.IsEnabled = canWrite;
+            TypeBox.IsEnabled = canWrite;
+            StartPicker.IsEnabled = canWrite;
+            EndPicker.IsEnabled = canWrite;
+            if (!canWrite)
+            {
+                EndButton.Visibility = Visibility.Collapsed;
+                EndButton.IsEnabled = false;
+            }
+        }
 
         private async System.Threading.Tasks.Task LoadCurrentAsync()
         {
@@ -39,7 +64,8 @@ namespace HR.Pages
             }
 
             CurrentText.Text = $"مرخصی {open.LeaveType} از {open.StartDate:yyyy/MM/dd} تا {open.EndDate:yyyy/MM/dd}";
-            EndButton.Visibility = Visibility.Visible;
+            EndButton.Visibility = CanWriteLeave ? Visibility.Visible : Visibility.Collapsed;
+            EndButton.IsEnabled = CanWriteLeave;
         }
 
         private async void Register_Click(object sender, RoutedEventArgs e)
@@ -47,6 +73,8 @@ namespace HR.Pages
             ErrorText.Text = string.Empty;
             try
             {
+                AccessGuard.RequirePeopleManagement();
+
                 if (StartPicker.SelectedDate is not DateTime start || EndPicker.SelectedDate is not DateTime end)
                 {
                     ErrorText.Text = "تاریخ شروع و پایان لازم است.";
@@ -75,6 +103,7 @@ namespace HR.Pages
             ErrorText.Text = string.Empty;
             try
             {
+                AccessGuard.RequirePeopleManagement();
                 using var leaves = CreateService();
                 await leaves.EndAsync(_openId.Value);
                 DialogResult = true;
