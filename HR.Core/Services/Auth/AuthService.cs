@@ -47,28 +47,31 @@ namespace HR.Services.Auth
 
         public Task<bool> HasUsersAsync() => RunAsync(db => db.AppUsers.AnyAsync());
 
-        public Task EnsureRolesAsync() => RunAsync(EnsureRolesCoreAsync);
+        public Task EnsureRolesAsync()
+            => RunAsync(db => ExecuteBorrowedContextWriteAsync(db, () => EnsureRolesCoreAsync(db)));
 
         public Task<CurrentUser> CreateInitialAdminAsync(string username, string password, string? displayName)
-            => RunAsync(async db =>
+            => RunAsync(db => ExecuteBorrowedContextWriteAsync(db, async () =>
             {
                 if (await db.AppUsers.AnyAsync())
                     throw new InvalidOperationException("کاربری از قبل وجود دارد. مدیر اولیه فقط وقتی ساخته می‌شود که جدول کاربران خالی باشد.");
 
                 var user = await CreateUserCoreAsync(db, username, password, displayName, new[] { AppRoles.Admin }, employeeId: null);
                 return ToCurrent(user);
-            });
+            }));
 
         public Task<AppUser> CreateUserAsync(string username, string password, string? displayName, IEnumerable<string> roles, Guid? employeeId)
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(db => CreateUserCoreAsync(db, username, password, displayName, roles, employeeId));
+            return RunAsync(db => ExecuteBorrowedContextWriteAsync(
+                db,
+                () => CreateUserCoreAsync(db, username, password, displayName, roles, employeeId)));
         }
 
         public Task ResetPasswordAsync(Guid userId, string password)
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(async db =>
+            return RunAsync(db => ExecuteBorrowedContextWriteAsync(db, async () =>
             {
                 ValidatePassword(password);
                 var user = await RequireUserAsync(db, userId);
@@ -76,7 +79,7 @@ namespace HR.Services.Auth
                 user.FailedAttemptCount = 0;
                 user.LockoutEndUtc = null;
                 await db.SaveChangesAsync();
-            });
+            }));
         }
 
         public Task SetActiveAsync(Guid userId, bool isActive)
@@ -89,9 +92,12 @@ namespace HR.Services.Auth
 
                 if (isActive)
                 {
-                    var activated = await RequireUserAsync(db, userId);
-                    activated.IsActive = true;
-                    await db.SaveChangesAsync();
+                    await ExecuteBorrowedContextWriteAsync(db, async () =>
+                    {
+                        var activated = await RequireUserAsync(db, userId);
+                        activated.IsActive = true;
+                        await db.SaveChangesAsync();
+                    });
                     return;
                 }
 
@@ -110,12 +116,12 @@ namespace HR.Services.Auth
         public Task UpdateDisplayNameAsync(Guid userId, string? displayName)
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(async db =>
+            return RunAsync(db => ExecuteBorrowedContextWriteAsync(db, async () =>
             {
                 var user = await RequireUserAsync(db, userId);
                 ApplyDisplayName(user, displayName);
                 await db.SaveChangesAsync();
-            });
+            }));
         }
 
         /// <summary>
@@ -183,7 +189,7 @@ namespace HR.Services.Auth
         }
 
         public Task<(LoginOutcome Outcome, CurrentUser? User, string Message)> LoginAsync(string username, string password)
-            => RunAsync(async db =>
+            => RunAsync(db => ExecuteBorrowedContextWriteAsync(db, async () =>
             {
                 await EnsureRolesCoreAsync(db);
                 var name = (username ?? string.Empty).Trim();
@@ -224,7 +230,7 @@ namespace HR.Services.Auth
                 };
 
                 return (decision.Outcome, decision.Outcome == LoginOutcome.Success ? ToCurrent(user!) : null, message);
-            });
+            }));
 
         private async Task EnsureRolesCoreAsync(PersonnelDbContext db)
         {
@@ -332,15 +338,22 @@ namespace HR.Services.Auth
         private static async Task ExecuteAdminSensitiveMutationAsync(PersonnelDbContext db, Func<Task> action)
         {
             await AdminMutationGate.WaitAsync();
+            db.ChangeTracker.DetectChanges();
             var trackerSnapshot = ChangeTrackerSnapshot.Capture(db);
+            var parked = CallerPendingChanges.Park(db);
             try
             {
                 try
                 {
-                    await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                    var ownsTransaction = db.Database.CurrentTransaction == null;
+                    await using var transaction = ownsTransaction
+                        ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+                        : null;
                     await AcquireSqlServerAdminMutationLockAsync(db);
                     await action();
-                    await transaction.CommitAsync();
+                    if (transaction != null)
+                        await transaction.CommitAsync();
+                    parked.Restore(db);
                 }
                 catch
                 {
@@ -351,6 +364,35 @@ namespace HR.Services.Auth
             finally
             {
                 AdminMutationGate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Runs a borrowed-context write without flushing caller-owned pending Added,
+        /// Modified, or Deleted entities. Failed writes restore the pre-call tracker.
+        /// </summary>
+        private static Task ExecuteBorrowedContextWriteAsync(PersonnelDbContext db, Func<Task> action)
+            => ExecuteBorrowedContextWriteAsync(db, async () =>
+            {
+                await action();
+                return true;
+            });
+
+        private static async Task<T> ExecuteBorrowedContextWriteAsync<T>(PersonnelDbContext db, Func<Task<T>> action)
+        {
+            db.ChangeTracker.DetectChanges();
+            var trackerSnapshot = ChangeTrackerSnapshot.Capture(db);
+            var parked = CallerPendingChanges.Park(db);
+            try
+            {
+                var result = await action();
+                parked.Restore(db);
+                return result;
+            }
+            catch
+            {
+                trackerSnapshot.Restore(db);
+                throw;
             }
         }
 
@@ -444,6 +486,7 @@ namespace HR.Services.Auth
 
             public static ChangeTrackerSnapshot Capture(DbContext db)
             {
+                db.ChangeTracker.DetectChanges();
                 var entries = db.ChangeTracker.Entries()
                     .Select(entry => TrackedEntrySnapshot.From(entry))
                     .ToList();
@@ -467,24 +510,58 @@ namespace HR.Services.Auth
             }
         }
 
+        /// <summary>
+        /// Temporarily removes caller-owned pending work from the unit of work so a
+        /// successful mutation SaveChanges cannot persist it, then puts that work back.
+        /// </summary>
+        private sealed class CallerPendingChanges
+        {
+            private readonly List<TrackedEntrySnapshot> _entries;
+
+            private CallerPendingChanges(List<TrackedEntrySnapshot> entries) => _entries = entries;
+
+            public static CallerPendingChanges Park(DbContext db)
+            {
+                db.ChangeTracker.DetectChanges();
+                var pending = db.ChangeTracker.Entries()
+                    .Where(entry => entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+                    .Select(entry => TrackedEntrySnapshot.From(entry))
+                    .ToList();
+
+                foreach (var snapshot in pending)
+                    snapshot.Park(db);
+
+                return new CallerPendingChanges(pending);
+            }
+
+            public void Restore(DbContext db)
+            {
+                foreach (var snapshot in _entries)
+                    snapshot.Restore(db);
+            }
+        }
+
         private sealed class TrackedEntrySnapshot
         {
             private TrackedEntrySnapshot(
                 object entity,
                 EntityState state,
                 PropertyValues currentValues,
-                PropertyValues? originalValues)
+                PropertyValues? originalValues,
+                HashSet<string>? modifiedProperties)
             {
                 Entity = entity;
                 State = state;
                 CurrentValues = currentValues;
                 OriginalValues = originalValues;
+                ModifiedProperties = modifiedProperties;
             }
 
             public object Entity { get; }
             private EntityState State { get; }
             private PropertyValues CurrentValues { get; }
             private PropertyValues? OriginalValues { get; }
+            private HashSet<string>? ModifiedProperties { get; }
 
             public static TrackedEntrySnapshot From(EntityEntry entry)
             {
@@ -492,16 +569,45 @@ namespace HR.Services.Auth
                 if (entry.State is EntityState.Unchanged or EntityState.Modified or EntityState.Deleted)
                     originalValues = entry.OriginalValues.Clone();
 
+                HashSet<string>? modifiedProperties = null;
+                if (entry.State == EntityState.Modified)
+                {
+                    modifiedProperties = entry.Properties
+                        .Where(property => property.IsModified)
+                        .Select(property => property.Metadata.Name)
+                        .ToHashSet(StringComparer.Ordinal);
+                }
+
                 return new TrackedEntrySnapshot(
                     entry.Entity,
                     entry.State,
                     entry.CurrentValues.Clone(),
-                    originalValues);
+                    originalValues,
+                    modifiedProperties);
+            }
+
+            public void Park(DbContext db)
+            {
+                var entry = db.Entry(Entity);
+                if (State == EntityState.Added)
+                {
+                    entry.State = EntityState.Detached;
+                    return;
+                }
+
+                if (OriginalValues != null)
+                    entry.CurrentValues.SetValues(OriginalValues);
+
+                entry.State = EntityState.Unchanged;
             }
 
             public void Restore(DbContext db)
             {
                 var entry = db.Entry(Entity);
+                if (entry.State == EntityState.Detached)
+                    db.Attach(Entity);
+
+                entry = db.Entry(Entity);
                 entry.CurrentValues.SetValues(CurrentValues);
                 if (OriginalValues != null &&
                     entry.State is EntityState.Unchanged or EntityState.Modified or EntityState.Deleted)
@@ -510,6 +616,11 @@ namespace HR.Services.Auth
                 }
 
                 entry.State = State;
+                if (State == EntityState.Modified && ModifiedProperties != null)
+                {
+                    foreach (var property in entry.Properties)
+                        property.IsModified = ModifiedProperties.Contains(property.Metadata.Name);
+                }
             }
         }
 
