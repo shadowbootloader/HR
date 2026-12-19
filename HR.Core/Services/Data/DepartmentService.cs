@@ -156,18 +156,26 @@ namespace HR.Services.Data
                     office.OfficeId = Guid.NewGuid();
             }
 
+            using var files = FileConsistencyScope.Enter(completeOnSuccess: true);
             try
             {
                 Db.Departments.Add(department);
                 await Db.SaveChangesAsync();
                 await new DocumentLinkService().SyncDepartmentLogoAsync(Db, department);
                 await Db.SaveChangesAsync();
+                files.Succeed();
                 return department;
             }
             catch (DbUpdateException ex)
             {
+                files.Fail();
                 throw new InvalidOperationException(
                     "خطا در ذخیره دپارتمان: " + (ex.GetBaseException()?.Message ?? ex.Message), ex);
+            }
+            catch
+            {
+                files.Fail();
+                throw;
             }
         }
 
@@ -261,16 +269,24 @@ namespace HR.Services.Data
                 }
             }
 
+            using var files = FileConsistencyScope.Enter(completeOnSuccess: true);
             try
             {
                 await new DocumentLinkService().SyncDepartmentLogoAsync(Db, existing);
                 await Db.SaveChangesAsync();
+                files.Succeed();
                 return existing;
             }
             catch (DbUpdateException ex)
             {
+                files.Fail();
                 throw new InvalidOperationException(
                     "خطا در به‌روزرسانی دپارتمان: " + (ex.GetBaseException()?.Message ?? ex.Message), ex);
+            }
+            catch
+            {
+                files.Fail();
+                throw;
             }
         }
 
@@ -333,10 +349,20 @@ namespace HR.Services.Data
             if (dept.Employees.Any())
                 throw new InvalidOperationException("پرونده کارمند حذف‌شده هنوز به این دپارتمان وصل است و قابل حذف نیست.");
 
-            await new DocumentLinkService().RemoveDepartmentAsync(Db, id);
-            Db.Departments.Remove(dept);
-            await Db.SaveChangesAsync();
-            return true;
+            using var files = FileConsistencyScope.Enter(completeOnSuccess: true);
+            try
+            {
+                await new DocumentLinkService().RemoveDepartmentAsync(Db, id);
+                Db.Departments.Remove(dept);
+                await Db.SaveChangesAsync();
+                files.Succeed();
+                return true;
+            }
+            catch
+            {
+                files.Fail();
+                throw;
+            }
         }
 
         /// <summary>حدود طول و مقادیر منفی را قبل از رسیدن به SQL بررسی می‌کند (پیام فارسی به‌جای خطای مبهم).</summary>

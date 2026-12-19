@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Files
@@ -25,6 +26,8 @@ namespace HR.Services.Files
 
         private PersonnelDbContext Db => _operation.Value ?? _owned
             ?? throw new InvalidOperationException("زمینه مصاحبه در دسترس نیست.");
+
+        private bool IsolateBorrowedTracker => _factory == null && !_owns;
 
         public InterviewService(PersonnelDbContext? db = null, FileStorageService? storage = null)
         {
@@ -74,17 +77,20 @@ namespace HR.Services.Files
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
-            var existing = await ListCoreAsync(employeeId);
-            var all = existing.Select(item => new InterviewDraft
+            await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
-                InterviewId = item.InterviewId,
-                HeldOn = item.HeldOn,
-                Interviewer = item.Interviewer,
-                Notes = item.Notes,
-                TranscriptPath = item.TranscriptPath,
-                AudioPath = item.AudioPath
-            }).Concat(drafts).ToList();
-            await ReplaceCoreAsync(employeeId, all);
+                var existing = await ListCoreAsync(employeeId);
+                var all = existing.Select(item => new InterviewDraft
+                {
+                    InterviewId = item.InterviewId,
+                    HeldOn = item.HeldOn,
+                    Interviewer = item.Interviewer,
+                    Notes = item.Notes,
+                    TranscriptPath = item.TranscriptPath,
+                    AudioPath = item.AudioPath
+                }).Concat(drafts).ToList();
+                await ReplaceCoreAsync(employeeId, all);
+            });
         }
 
         public async Task ReplaceAsync(Guid employeeId, IReadOnlyList<InterviewDraft> drafts)
@@ -93,7 +99,8 @@ namespace HR.Services.Files
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
-            await ReplaceCoreAsync(employeeId, drafts);
+            await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
+                ReplaceCoreAsync(employeeId, drafts));
         }
 
         private async Task<IReadOnlyList<InterviewRecord>> ListCoreAsync(Guid employeeId)
@@ -113,6 +120,7 @@ namespace HR.Services.Files
             }
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
+            using var files = FileConsistencyScope.Enter(completeOnSuccess: ownsTransaction);
             await using var tx = ownsTransaction
                 ? await Db.Database.BeginTransactionAsync()
                 : null;
@@ -139,11 +147,13 @@ namespace HR.Services.Files
                 await Db.SaveChangesAsync();
                 if (tx != null)
                     await tx.CommitAsync();
+                files.Succeed();
             }
             catch
             {
                 if (tx != null)
                     await tx.RollbackAsync();
+                files.Fail();
                 throw;
             }
         }
@@ -152,8 +162,28 @@ namespace HR.Services.Files
         {
             if (string.IsNullOrWhiteSpace(path)) return null;
             var full = _storage.FullPath(path);
-            if (!File.Exists(full)) return path.Trim();
-            return _storage.Promote(path, $"employees/{employeeId:N}/interviews").RelativePath;
+            if (!File.Exists(full))
+            {
+                if (_storage.IsStagingPath(path))
+                {
+                    throw new InvalidOperationException(
+                        "فایل مرحله‌ای مصاحبه پیدا نشد. ذخیره را دوباره با همان فایل‌های انتخاب‌شده تکرار کنید.");
+                }
+
+                throw new InvalidOperationException("فایل مصاحبه پیدا نشد.");
+            }
+
+            var promoted = _storage.PromotePreservingSource(path, $"employees/{employeeId:N}/interviews");
+            var sourceRelative = path.Replace('\\', '/').TrimStart('/');
+            if (!string.Equals(sourceRelative, promoted.RelativePath, StringComparison.OrdinalIgnoreCase))
+            {
+                FileConsistencyScope.Current?.RegisterPromotion(
+                    _storage,
+                    promoted.RelativePath,
+                    _storage.IsStagingPath(path) ? sourceRelative : null);
+            }
+
+            return promoted.RelativePath;
         }
 
         public void Dispose()
