@@ -33,22 +33,20 @@ namespace HR.Controls.AddEmployees
             return true;
         }
 
+        public System.Collections.Generic.IReadOnlyList<InterviewDraft> PendingDrafts => _drafts;
+
+        public void ClearPendingDrafts()
+        {
+            _drafts.Clear();
+            ListText.Text = string.Empty;
+        }
+
         public async System.Threading.Tasks.Task PersistAsync(Guid employeeId)
         {
             if (_drafts.Count == 0) return;
             using var interviews = new InterviewService(_dbContextFactory);
-            var existing = await interviews.ListAsync(employeeId);
-            var all = existing.Select(item => new InterviewDraft
-            {
-                InterviewId = item.InterviewId,
-                HeldOn = item.HeldOn,
-                Interviewer = item.Interviewer,
-                Notes = item.Notes,
-                TranscriptPath = item.TranscriptPath,
-                AudioPath = item.AudioPath
-            }).Concat(_drafts).ToList();
-            await interviews.ReplaceAsync(employeeId, all);
-            _drafts.Clear();
+            await interviews.AppendAsync(employeeId, _drafts);
+            ClearPendingDrafts();
         }
 
         private void PickText_Click(object sender, RoutedEventArgs e)

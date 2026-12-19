@@ -53,12 +53,38 @@ namespace HR.Services.Files
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             EmployeeReadAccess.RequireEmployeeRecord(employeeId);
-            var rows = await Db.InterviewRecords.AsNoTracking()
-                .Where(item => item.EmployeeId == employeeId)
-                .OrderByDescending(item => item.HeldOn)
-                .ToListAsync();
+            var rows = await ListCoreAsync(employeeId);
             EmployeeReadAccess.Apply(rows);
             return rows;
+        }
+
+        /// <summary>
+        /// Reads existing interview rows and replaces the full set in one context
+        /// and one transaction. Used by the employee form so list + replace cannot
+        /// split across factory operations.
+        /// </summary>
+        public async Task AppendAsync(Guid employeeId, IReadOnlyList<InterviewDraft> drafts)
+        {
+            AccessGuard.RequirePeopleManagement();
+            if (drafts == null)
+                throw new ArgumentNullException(nameof(drafts));
+            if (drafts.Count == 0)
+                return;
+
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
+            var existing = await ListCoreAsync(employeeId);
+            var all = existing.Select(item => new InterviewDraft
+            {
+                InterviewId = item.InterviewId,
+                HeldOn = item.HeldOn,
+                Interviewer = item.Interviewer,
+                Notes = item.Notes,
+                TranscriptPath = item.TranscriptPath,
+                AudioPath = item.AudioPath
+            }).Concat(drafts).ToList();
+            await ReplaceCoreAsync(employeeId, all);
         }
 
         public async Task ReplaceAsync(Guid employeeId, IReadOnlyList<InterviewDraft> drafts)
@@ -67,25 +93,59 @@ namespace HR.Services.Files
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
-            var existing = await Db.InterviewRecords.Where(item => item.EmployeeId == employeeId).ToListAsync();
-            Db.InterviewRecords.RemoveRange(existing);
+            await ReplaceCoreAsync(employeeId, drafts);
+        }
+
+        private async Task<IReadOnlyList<InterviewRecord>> ListCoreAsync(Guid employeeId)
+        {
+            return await Db.InterviewRecords.AsNoTracking()
+                .Where(item => item.EmployeeId == employeeId)
+                .OrderByDescending(item => item.HeldOn)
+                .ToListAsync();
+        }
+
+        private async Task ReplaceCoreAsync(Guid employeeId, IReadOnlyList<InterviewDraft> drafts)
+        {
             foreach (var draft in drafts)
             {
                 if (string.IsNullOrWhiteSpace(draft.Interviewer))
                     throw new InvalidOperationException("نام مصاحبه‌کننده الزامی است.");
-                Db.InterviewRecords.Add(new InterviewRecord
-                {
-                    InterviewId = draft.InterviewId == Guid.Empty ? Guid.NewGuid() : draft.InterviewId,
-                    EmployeeId = employeeId,
-                    HeldOn = draft.HeldOn == default ? DateTime.Today : draft.HeldOn.Date,
-                    Interviewer = draft.Interviewer.Trim(),
-                    Notes = string.IsNullOrWhiteSpace(draft.Notes) ? null : draft.Notes.Trim(),
-                    TranscriptPath = Promote(draft.TranscriptPath, employeeId),
-                    AudioPath = Promote(draft.AudioPath, employeeId)
-                });
             }
 
-            await Db.SaveChangesAsync();
+            var ownsTransaction = Db.Database.CurrentTransaction == null;
+            await using var tx = ownsTransaction
+                ? await Db.Database.BeginTransactionAsync()
+                : null;
+            try
+            {
+                var existing = await Db.InterviewRecords.Where(item => item.EmployeeId == employeeId).ToListAsync();
+                Db.InterviewRecords.RemoveRange(existing);
+                await Db.SaveChangesAsync();
+
+                foreach (var draft in drafts)
+                {
+                    Db.InterviewRecords.Add(new InterviewRecord
+                    {
+                        InterviewId = draft.InterviewId == Guid.Empty ? Guid.NewGuid() : draft.InterviewId,
+                        EmployeeId = employeeId,
+                        HeldOn = draft.HeldOn == default ? DateTime.Today : draft.HeldOn.Date,
+                        Interviewer = draft.Interviewer.Trim(),
+                        Notes = string.IsNullOrWhiteSpace(draft.Notes) ? null : draft.Notes.Trim(),
+                        TranscriptPath = Promote(draft.TranscriptPath, employeeId),
+                        AudioPath = Promote(draft.AudioPath, employeeId)
+                    });
+                }
+
+                await Db.SaveChangesAsync();
+                if (tx != null)
+                    await tx.CommitAsync();
+            }
+            catch
+            {
+                if (tx != null)
+                    await tx.RollbackAsync();
+                throw;
+            }
         }
 
         private string? Promote(string? path, Guid employeeId)
