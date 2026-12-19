@@ -1,3 +1,4 @@
+using System.Data;
 using HR.Data;
 using HR.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -7,6 +8,16 @@ namespace HR.Services.Auth
     public sealed class AuthService : IDisposable
     {
         public const int MinimumPasswordLength = 8;
+        public const string LastActiveAdminDemotionMessage = "آخرین مدیر فعال را نمی‌توان از نقش مدیر خارج کرد.";
+        public const string LastActiveAdminDeactivationMessage = "آخرین مدیر فعال را نمی‌توان غیرفعال کرد.";
+        public const string LastActiveAdminDeletionMessage = "آخرین مدیر فعال را نمی‌توان حذف کرد.";
+        public const string LastActiveAdminLockFailedMessage = "قفل تغییر مدیران سامانه گرفته نشد. دوباره تلاش کنید.";
+
+        /// <summary>
+        /// Serializes admin-reducing mutations inside this process. SQL Server also takes a
+        /// transaction-owned application lock so a second process cannot race the same invariant.
+        /// </summary>
+        private static readonly SemaphoreSlim AdminMutationGate = new(1, 1);
 
         private readonly PersonnelDbContext? _db;
         private readonly bool _ownsContext;
@@ -72,9 +83,23 @@ namespace HR.Services.Auth
                 if (AuthSession.Current?.UserId == userId && !isActive)
                     throw new InvalidOperationException("نمی‌توانید حساب خود را غیرفعال کنید.");
 
-                var user = await RequireUserAsync(db, userId);
-                user.IsActive = isActive;
-                await db.SaveChangesAsync();
+                if (isActive)
+                {
+                    var activated = await RequireUserAsync(db, userId);
+                    activated.IsActive = true;
+                    await db.SaveChangesAsync();
+                    return;
+                }
+
+                await ExecuteAdminSensitiveMutationAsync(db, async () =>
+                {
+                    var user = await RequireUserWithRolesAsync(db, userId);
+                    if (user.IsActive && IsAdmin(user) && await CountOtherActiveAdminsAsync(db, userId) == 0)
+                        throw new InvalidOperationException(LastActiveAdminDeactivationMessage);
+
+                    user.IsActive = false;
+                    await db.SaveChangesAsync();
+                });
             });
         }
 
@@ -98,23 +123,16 @@ namespace HR.Services.Auth
                 if (AuthSession.Current?.UserId == userId)
                     throw new InvalidOperationException("نمی‌توانید حساب خود را حذف کنید.");
 
-                var user = await db.AppUsers.Include(item => item.Roles).ThenInclude(link => link.Role)
-                    .FirstOrDefaultAsync(item => item.AppUserId == userId)
-                    ?? throw new InvalidOperationException("کاربر یافت نشد.");
-
-                var isAdmin = user.Roles.Any(link => link.Role?.Name == AppRoles.Admin);
-                if (isAdmin && user.IsActive)
+                await ExecuteAdminSensitiveMutationAsync(db, async () =>
                 {
-                    var otherAdmins = await db.AppUsers.CountAsync(item =>
-                        item.AppUserId != userId && item.IsActive &&
-                        item.Roles.Any(link => link.Role.Name == AppRoles.Admin));
-                    if (otherAdmins == 0)
-                        throw new InvalidOperationException("آخرین مدیر فعال را نمی‌توان حذف کرد.");
-                }
+                    var user = await RequireUserWithRolesAsync(db, userId);
+                    if (IsAdmin(user) && user.IsActive && await CountOtherActiveAdminsAsync(db, userId) == 0)
+                        throw new InvalidOperationException(LastActiveAdminDeletionMessage);
 
-                db.UserRoles.RemoveRange(user.Roles);
-                db.AppUsers.Remove(user);
-                await db.SaveChangesAsync();
+                    db.UserRoles.RemoveRange(user.Roles);
+                    db.AppUsers.Remove(user);
+                    await db.SaveChangesAsync();
+                });
             });
         }
 
@@ -123,15 +141,23 @@ namespace HR.Services.Auth
             AccessGuard.RequireAdmin();
             return RunAsync(async db =>
             {
-                var user = await db.AppUsers.Include(item => item.Roles).FirstOrDefaultAsync(item => item.AppUserId == userId)
-                    ?? throw new InvalidOperationException("کاربر یافت نشد.");
+                await ExecuteAdminSensitiveMutationAsync(db, async () =>
+                {
+                    var user = await RequireUserWithRolesAsync(db, userId);
+                    var wanted = await ResolveRolesAsync(db, roles);
+                    var remainsAdmin = wanted.Any(role => role.Name == AppRoles.Admin);
+                    if (user.IsActive && IsAdmin(user) && !remainsAdmin &&
+                        await CountOtherActiveAdminsAsync(db, userId) == 0)
+                    {
+                        throw new InvalidOperationException(LastActiveAdminDemotionMessage);
+                    }
 
-                var wanted = await ResolveRolesAsync(db, roles);
-                db.UserRoles.RemoveRange(user.Roles);
-                foreach (var role in wanted)
-                    db.UserRoles.Add(new UserRole { AppUserId = user.AppUserId, RoleId = role.RoleId });
+                    db.UserRoles.RemoveRange(user.Roles);
+                    foreach (var role in wanted)
+                        db.UserRoles.Add(new UserRole { AppUserId = user.AppUserId, RoleId = role.RoleId });
 
-                await db.SaveChangesAsync();
+                    await db.SaveChangesAsync();
+                });
             });
         }
 
@@ -253,6 +279,64 @@ namespace HR.Services.Auth
         private async Task<AppUser> RequireUserAsync(PersonnelDbContext db, Guid userId)
             => await db.AppUsers.FirstOrDefaultAsync(user => user.AppUserId == userId)
                ?? throw new InvalidOperationException("کاربر یافت نشد.");
+
+        private static async Task<AppUser> RequireUserWithRolesAsync(PersonnelDbContext db, Guid userId)
+            => await db.AppUsers.Include(item => item.Roles).ThenInclude(link => link.Role)
+                   .FirstOrDefaultAsync(item => item.AppUserId == userId)
+               ?? throw new InvalidOperationException("کاربر یافت نشد.");
+
+        private static bool IsAdmin(AppUser user)
+            => user.Roles.Any(link => link.Role?.Name == AppRoles.Admin);
+
+        private static Task<int> CountOtherActiveAdminsAsync(PersonnelDbContext db, Guid userId)
+            => db.AppUsers.CountAsync(item =>
+                item.AppUserId != userId && item.IsActive &&
+                item.Roles.Any(link => link.Role.Name == AppRoles.Admin));
+
+        /// <summary>
+        /// Holds the process gate, opens a serializable transaction, and on SQL Server also
+        /// takes a transaction-owned exclusive application lock before the last-admin recount.
+        /// </summary>
+        private static async Task ExecuteAdminSensitiveMutationAsync(PersonnelDbContext db, Func<Task> action)
+        {
+            await AdminMutationGate.WaitAsync();
+            try
+            {
+                await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                await AcquireSqlServerAdminMutationLockAsync(db);
+                await action();
+                await transaction.CommitAsync();
+            }
+            finally
+            {
+                AdminMutationGate.Release();
+            }
+        }
+
+        private static async Task AcquireSqlServerAdminMutationLockAsync(PersonnelDbContext db)
+        {
+            if (!db.Database.IsSqlServer())
+                return;
+
+            try
+            {
+                await db.Database.ExecuteSqlRawAsync(
+                    """
+                    DECLARE @lockResult int;
+                    EXEC @lockResult = sp_getapplock
+                        @Resource = N'HR.Auth.LastActiveAdmin',
+                        @LockMode = N'Exclusive',
+                        @LockOwner = N'Transaction',
+                        @LockTimeout = 15000;
+                    IF @lockResult < 0
+                        THROW 50001, N'قفل تغییر مدیران سامانه گرفته نشد. دوباره تلاش کنید.', 1;
+                    """);
+            }
+            catch (Exception ex) when (ex is not InvalidOperationException)
+            {
+                throw new InvalidOperationException(LastActiveAdminLockFailedMessage, ex);
+            }
+        }
 
         private async Task RunAsync(Func<PersonnelDbContext, Task> action)
         {
