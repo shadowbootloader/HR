@@ -86,7 +86,7 @@ internal static class DiLifetimeSql
     }
 }
 
-[CollectionDefinition("DiLifetimeSql")]
+[CollectionDefinition("DiLifetimeSql", DisableParallelization = true)]
 public sealed class DiLifetimeSqlCollection : ICollectionFixture<DiLifetimeSqlFixture>;
 
 public sealed class DiLifetimeSqlFixture : IAsyncLifetime

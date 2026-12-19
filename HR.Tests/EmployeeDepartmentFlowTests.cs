@@ -198,5 +198,5 @@ public class EmployeeDepartmentFlowTests
     };
 }
 
-[CollectionDefinition("AuthSession")]
+[CollectionDefinition("AuthSession", DisableParallelization = true)]
 public sealed class SqlServerCollection : ICollectionFixture<SqlServerFixture>;

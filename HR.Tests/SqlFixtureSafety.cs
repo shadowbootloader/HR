@@ -131,17 +131,7 @@ internal static class SqlFixtureSafety
             throw new InvalidOperationException("SQL test connection string is invalid.", ex);
         }
 
-        if (string.IsNullOrWhiteSpace(builder.DataSource))
-        {
-            throw new InvalidOperationException("SQL test server is not specified.");
-        }
-
-        ValidateLocalDataSource(builder.DataSource);
-
-        if (!string.IsNullOrWhiteSpace(builder.AttachDBFilename))
-        {
-            throw new InvalidOperationException("AttachDbFilename is not allowed for SQL test fixtures.");
-        }
+        ValidateConnectionDestinations(builder, requireAllowlistedDataSource: true);
 
         AssertNotProductionCatalog(builder.InitialCatalog);
         if (!string.IsNullOrWhiteSpace(builder.InitialCatalog) &&
@@ -150,6 +140,98 @@ internal static class SqlFixtureSafety
             throw new InvalidOperationException(
                 "SQL test connection strings may target master or omit the catalog; other catalogs are rejected.");
         }
+    }
+
+    /// <summary>
+    /// Rejects failover, attach-file, context, and multi-destination keys before any connection is opened.
+    /// SqlConnectionStringBuilder maps Server, Data Source, Addr, Address, and Network Address onto DataSource,
+    /// and maps Initial File Name onto AttachDBFilename.
+    /// </summary>
+    public static void ValidateConnectionDestinations(
+        SqlConnectionStringBuilder builder,
+        bool requireAllowlistedDataSource)
+    {
+        if (HasContextConnection(builder))
+        {
+            throw new InvalidOperationException("Context Connection is not allowed for SQL test fixtures.");
+        }
+
+        if (requireAllowlistedDataSource && string.IsNullOrWhiteSpace(builder.DataSource))
+        {
+            throw new InvalidOperationException("SQL test server is not specified.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(builder.DataSource))
+            ValidateLocalDataSource(builder.DataSource);
+
+        if (!string.IsNullOrWhiteSpace(builder.FailoverPartner))
+        {
+            throw new InvalidOperationException(
+                "Failover Partner is not allowed for SQL test fixtures; alternate destinations are rejected before connect.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(builder.AttachDBFilename))
+        {
+            throw new InvalidOperationException("AttachDbFilename is not allowed for SQL test fixtures.");
+        }
+
+        if (builder.UserInstance)
+        {
+            throw new InvalidOperationException("User Instance attach destinations are not allowed for SQL test fixtures.");
+        }
+
+        if (builder.MultiSubnetFailover)
+        {
+            throw new InvalidOperationException(
+                "MultiSubnetFailover is not allowed for SQL test fixtures; unvalidated multi-subnet destinations are rejected.");
+        }
+
+        if (builder.ApplicationIntent == ApplicationIntent.ReadOnly)
+        {
+            throw new InvalidOperationException(
+                "ApplicationIntent=ReadOnly is not allowed for SQL test fixtures; secondary routing is rejected.");
+        }
+    }
+
+    public static SqlConnectionStringBuilder ParseAndSanitizeConfiguredConnection(string connectionString)
+    {
+        SqlConnectionStringBuilder builder;
+        try
+        {
+            builder = new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException("SQL test connection string is invalid.", ex);
+        }
+
+        ValidateConnectionDestinations(builder, requireAllowlistedDataSource: true);
+        ClearUnvalidatedDestinations(builder);
+        ValidateConnectionDestinations(builder, requireAllowlistedDataSource: true);
+        return builder;
+    }
+
+    public static void ClearUnvalidatedDestinations(SqlConnectionStringBuilder builder)
+    {
+        builder.FailoverPartner = string.Empty;
+        builder.AttachDBFilename = string.Empty;
+        builder.UserInstance = false;
+        builder.MultiSubnetFailover = false;
+        if (builder.ContainsKey("Context Connection"))
+            builder["Context Connection"] = false;
+        if (builder.ApplicationIntent == ApplicationIntent.ReadOnly)
+            builder.ApplicationIntent = ApplicationIntent.ReadWrite;
+    }
+
+    private static bool HasContextConnection(SqlConnectionStringBuilder builder)
+    {
+        if (!builder.ContainsKey("Context Connection"))
+            return false;
+
+        var value = builder["Context Connection"];
+        if (value is bool flag)
+            return flag;
+        return bool.TryParse(Convert.ToString(value), out var parsed) && parsed;
     }
 
     public static void ValidateLocalDataSource(string dataSource)
@@ -220,12 +302,20 @@ internal static class SqlFixtureSafety
     public static string BuildMasterConnection(string configured)
     {
         ValidateConfiguredConnection(configured);
-        var builder = new SqlConnectionStringBuilder(configured)
-        {
-            InitialCatalog = "master"
-        };
+        var builder = ParseAndSanitizeConfiguredConnection(configured);
+        builder.InitialCatalog = "master";
+        ClearUnvalidatedDestinations(builder);
         AssertNotProductionCatalog(builder.InitialCatalog);
-        ValidateLocalDataSource(builder.DataSource);
+        ValidateConnectionDestinations(builder, requireAllowlistedDataSource: true);
+        if (!string.IsNullOrWhiteSpace(builder.FailoverPartner) ||
+            !string.IsNullOrWhiteSpace(builder.AttachDBFilename) ||
+            HasContextConnection(builder) ||
+            builder.MultiSubnetFailover)
+        {
+            throw new InvalidOperationException(
+                "Master connection retained an unvalidated destination after sanitization.");
+        }
+
         return builder.ConnectionString;
     }
 
@@ -233,13 +323,22 @@ internal static class SqlFixtureSafety
     {
         ValidateConfiguredConnection(configured);
         ValidateDatabaseName(databaseName, prefix);
-        var builder = new SqlConnectionStringBuilder(configured)
-        {
-            InitialCatalog = databaseName,
-            MultipleActiveResultSets = true
-        };
+        var builder = ParseAndSanitizeConfiguredConnection(configured);
+        builder.InitialCatalog = databaseName;
+        builder.MultipleActiveResultSets = true;
+        ClearUnvalidatedDestinations(builder);
         AssertNotProductionCatalog(builder.InitialCatalog);
-        ValidateLocalDataSource(builder.DataSource);
+        ValidateDatabaseName(builder.InitialCatalog, prefix);
+        ValidateConnectionDestinations(builder, requireAllowlistedDataSource: true);
+        if (!string.IsNullOrWhiteSpace(builder.FailoverPartner) ||
+            !string.IsNullOrWhiteSpace(builder.AttachDBFilename) ||
+            HasContextConnection(builder) ||
+            builder.MultiSubnetFailover)
+        {
+            throw new InvalidOperationException(
+                "Test connection retained an unvalidated destination after sanitization.");
+        }
+
         return builder.ConnectionString;
     }
 
@@ -255,9 +354,14 @@ internal static class SqlFixtureSafety
             throw new InvalidOperationException("SQL test connection string is invalid.", ex);
         }
 
-        ValidateLocalDataSource(builder.DataSource);
+        ValidateConnectionDestinations(builder, requireAllowlistedDataSource: true);
         AssertNotProductionCatalog(builder.InitialCatalog);
         ValidateDatabaseName(builder.InitialCatalog, prefix);
+        if (!string.IsNullOrWhiteSpace(builder.FailoverPartner))
+        {
+            throw new InvalidOperationException(
+                "Published SQL test connection still contains a Failover Partner destination.");
+        }
     }
 
     public static void AssertOpenCatalog(SqlConnection connection, string expectedCatalog, string prefix)
@@ -384,7 +488,13 @@ internal static class SqlFixtureSafety
         if (!createdByThisFixture || !ownershipMarkerWritten)
         {
             throw new InvalidOperationException(
-                "Cleanup is allowed only for a database created by this fixture instance after the ownership marker was written.");
+                DescribeCleanupRefusal(
+                    databaseName,
+                    prefix,
+                    createdByThisFixture,
+                    ownershipMarkerWritten,
+                    serverIdentity: null,
+                    serverFingerprint: null));
         }
 
         ValidateDatabaseName(databaseName, prefix);
@@ -414,8 +524,50 @@ internal static class SqlFixtureSafety
         }
     }
 
+    public static string DescribeCleanupRefusal(
+        string? databaseName,
+        string prefix,
+        bool createdByThisFixture,
+        bool ownershipMarkerWritten,
+        string? serverIdentity,
+        string? serverFingerprint)
+    {
+        var name = string.IsNullOrWhiteSpace(databaseName) ? "(unnamed)" : databaseName.Trim();
+        var identity = string.IsNullOrWhiteSpace(serverIdentity) ? "(unrecorded)" : serverIdentity.Trim();
+        var fingerprint = string.IsNullOrWhiteSpace(serverFingerprint) ? "(unrecorded)" : serverFingerprint.Trim();
+        var state = "createdByThisFixture=" + createdByThisFixture +
+                    "; ownershipMarkerWritten=" + ownershipMarkerWritten +
+                    "; prefix=" + prefix;
+        return "Cleanup refused; disposable catalog left untouched. " +
+               "database=" + name +
+               "; serverIdentity=" + identity +
+               "; serverFingerprint=" + fingerprint +
+               "; state={" + state + "}. " +
+               "Ownership was not verified, so the catalog was not dropped.";
+    }
+
+    public static string DescribeMarkerWriteFailure(
+        string databaseName,
+        string prefix,
+        string? serverIdentity,
+        string? serverFingerprint,
+        string failure)
+    {
+        ValidateDatabaseName(databaseName, prefix);
+        return "Ownership marker write failed after CREATE DATABASE. " +
+               DescribeCleanupRefusal(
+                   databaseName,
+                   prefix,
+                   createdByThisFixture: true,
+                   ownershipMarkerWritten: false,
+                   serverIdentity,
+                   serverFingerprint) +
+               " Marker failure: " + failure;
+    }
+
     public static IReadOnlyList<string> SplitSqlBatches(string script)
     {
+        AssertSqlLexicalFormIsClosed(script);
         var batches = new List<string>();
         var current = new StringBuilder();
         var i = 0;
@@ -446,6 +598,7 @@ internal static class SqlFixtureSafety
 
     public static bool ShouldSkipSchemaBatch(string sql)
     {
+        AssertSqlLexicalFormIsClosed(sql);
         var stripped = StripCommentsAndStrings(sql);
         if (string.IsNullOrWhiteSpace(stripped))
             return true;
@@ -456,19 +609,172 @@ internal static class SqlFixtureSafety
         return false;
     }
 
+    /// <summary>
+    /// Fail-closed schema-batch scanner. This is not a complete T-SQL parser.
+    /// It tokenizes comments, strings, and quoted identifiers, then rejects a
+    /// bounded set of catalog, mutation, backup/restore, attach/detach, and
+    /// remote-rowset constructs. Ambiguous or unclosed lexical forms are rejected.
+    /// </summary>
     public static void AssertSchemaBatchIsSafe(string sql, string databaseName, string prefix)
     {
         ValidateDatabaseName(databaseName, prefix);
+        AssertSqlLexicalFormIsClosed(sql);
         var withoutComments = StripComments(sql);
         var stripped = StripCommentsAndStrings(sql);
 
         if (ContainsDatabaseLevelMutation(stripped) ||
             ContainsUseStatement(stripped) ||
             ContainsUnsafeDynamicSql(withoutComments) ||
-            ContainsProductionCatalogReference(stripped))
+            ContainsProductionCatalogReference(stripped) ||
+            ContainsBackupRestoreOrAttachDetach(stripped) ||
+            ContainsBackupRestoreOrAttachDetach(withoutComments) ||
+            ContainsRemoteRowsetConstruct(stripped) ||
+            ContainsRemoteRowsetConstruct(withoutComments))
         {
             throw new InvalidOperationException(
-                "Schema batch still targets Personnel, switches catalog, mutates a database, or uses unsafe dynamic SQL.");
+                "Schema batch still targets Personnel, switches catalog, mutates a database, uses unsafe dynamic SQL, or contains backup/restore/attach/rowset constructs.");
+        }
+    }
+
+    public static void AssertSqlLexicalFormIsClosed(string sql)
+    {
+        var i = 0;
+        while (i < sql.Length)
+        {
+            var c = sql[i];
+            if (c == '-' && i + 1 < sql.Length && sql[i + 1] == '-')
+            {
+                i += 2;
+                while (i < sql.Length && sql[i] != '\n')
+                    i++;
+                continue;
+            }
+
+            if (c == '/' && i + 1 < sql.Length && sql[i + 1] == '*')
+            {
+                i += 2;
+                var closed = false;
+                while (i < sql.Length)
+                {
+                    if (sql[i] == '/' && i + 1 < sql.Length && sql[i + 1] == '*')
+                    {
+                        throw new InvalidOperationException(
+                            "SQL batch contains nested or ambiguous block comments; scanner fails closed.");
+                    }
+
+                    if (sql[i] == '*' && i + 1 < sql.Length && sql[i + 1] == '/')
+                    {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
+
+                    i++;
+                }
+
+                if (!closed)
+                {
+                    throw new InvalidOperationException(
+                        "SQL batch contains an unclosed block comment; scanner fails closed.");
+                }
+
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                i++;
+                var closed = false;
+                while (i < sql.Length)
+                {
+                    if (sql[i] == '\'')
+                    {
+                        if (i + 1 < sql.Length && sql[i + 1] == '\'')
+                        {
+                            i += 2;
+                            continue;
+                        }
+
+                        i++;
+                        closed = true;
+                        break;
+                    }
+
+                    i++;
+                }
+
+                if (!closed)
+                {
+                    throw new InvalidOperationException(
+                        "SQL batch contains an unclosed string literal; scanner fails closed.");
+                }
+
+                continue;
+            }
+
+            if (c == '[')
+            {
+                i++;
+                var closed = false;
+                while (i < sql.Length)
+                {
+                    if (sql[i] == ']')
+                    {
+                        if (i + 1 < sql.Length && sql[i + 1] == ']')
+                        {
+                            i += 2;
+                            continue;
+                        }
+
+                        i++;
+                        closed = true;
+                        break;
+                    }
+
+                    i++;
+                }
+
+                if (!closed)
+                {
+                    throw new InvalidOperationException(
+                        "SQL batch contains an unclosed bracket identifier; scanner fails closed.");
+                }
+
+                continue;
+            }
+
+            if (c == '"')
+            {
+                i++;
+                var closed = false;
+                while (i < sql.Length)
+                {
+                    if (sql[i] == '"')
+                    {
+                        if (i + 1 < sql.Length && sql[i + 1] == '"')
+                        {
+                            i += 2;
+                            continue;
+                        }
+
+                        i++;
+                        closed = true;
+                        break;
+                    }
+
+                    i++;
+                }
+
+                if (!closed)
+                {
+                    throw new InvalidOperationException(
+                        "SQL batch contains an unclosed quoted identifier; scanner fails closed.");
+                }
+
+                continue;
+            }
+
+            i++;
         }
     }
 
@@ -500,6 +806,7 @@ internal static class SqlFixtureSafety
 
     public static string StripCommentsAndStrings(string sql)
     {
+        AssertSqlLexicalFormIsClosed(sql);
         var withoutComments = StripComments(sql);
         var builder = new StringBuilder(withoutComments.Length);
         for (var i = 0; i < withoutComments.Length; i++)
@@ -537,6 +844,7 @@ internal static class SqlFixtureSafety
 
     public static string StripComments(string sql)
     {
+        AssertSqlLexicalFormIsClosed(sql);
         var builder = new StringBuilder(sql.Length);
         for (var i = 0; i < sql.Length; i++)
         {
@@ -551,6 +859,56 @@ internal static class SqlFixtureSafety
                     if (sql[i] == '\'')
                     {
                         if (i + 1 < sql.Length && sql[i + 1] == '\'')
+                        {
+                            builder.Append(sql[i + 1]);
+                            i += 2;
+                            continue;
+                        }
+
+                        break;
+                    }
+
+                    i++;
+                }
+
+                continue;
+            }
+
+            if (c == '[')
+            {
+                builder.Append(c);
+                i++;
+                while (i < sql.Length)
+                {
+                    builder.Append(sql[i]);
+                    if (sql[i] == ']')
+                    {
+                        if (i + 1 < sql.Length && sql[i + 1] == ']')
+                        {
+                            builder.Append(sql[i + 1]);
+                            i += 2;
+                            continue;
+                        }
+
+                        break;
+                    }
+
+                    i++;
+                }
+
+                continue;
+            }
+
+            if (c == '"')
+            {
+                builder.Append(c);
+                i++;
+                while (i < sql.Length)
+                {
+                    builder.Append(sql[i]);
+                    if (sql[i] == '"')
+                    {
+                        if (i + 1 < sql.Length && sql[i + 1] == '"')
                         {
                             builder.Append(sql[i + 1]);
                             i += 2;
@@ -879,9 +1237,22 @@ internal static class SqlFixtureSafety
     private static bool ContainsUseStatement(string stripped)
         => Regex.IsMatch(stripped, @"\bUSE\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static bool ContainsBackupRestoreOrAttachDetach(string stripped)
+        => Regex.IsMatch(stripped, @"\bRESTORE\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+           Regex.IsMatch(stripped, @"\bBACKUP\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+           Regex.IsMatch(stripped, @"\bsp_detach_db\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+           Regex.IsMatch(stripped, @"\bsp_attach_db\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+           Regex.IsMatch(stripped, @"\bsp_attach_single_file_db\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static bool ContainsRemoteRowsetConstruct(string sql)
+        => Regex.IsMatch(sql, @"\bOPENROWSET\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+           Regex.IsMatch(sql, @"\bOPENDATASOURCE\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+           Regex.IsMatch(sql, @"\bOPENQUERY\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static bool ContainsUnsafeDynamicSql(string withoutComments)
     {
-        if (Regex.IsMatch(withoutComments, @"\bsp_executesql\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        if (Regex.IsMatch(withoutComments, @"\bsp_executesql\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+            Regex.IsMatch(withoutComments, @"\bsp_sqlexec\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return true;
 
         var matches = Regex.Matches(withoutComments, @"\bEXEC(UTE)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -964,6 +1335,12 @@ internal static class SqlFixtureSafety
                     i++;
                 }
 
+                if (i >= sql.Length || sql[i] != ']')
+                {
+                    throw new InvalidOperationException(
+                        "SQL batch contains an unclosed bracket identifier; scanner fails closed.");
+                }
+
                 tokens.Add((builder.ToString(), start, Math.Min(i + 1, sql.Length)));
                 continue;
             }
@@ -989,6 +1366,12 @@ internal static class SqlFixtureSafety
 
                     builder.Append(sql[i]);
                     i++;
+                }
+
+                if (i >= sql.Length || sql[i] != '"')
+                {
+                    throw new InvalidOperationException(
+                        "SQL batch contains an unclosed quoted identifier; scanner fails closed.");
                 }
 
                 tokens.Add((builder.ToString(), start, Math.Min(i + 1, sql.Length)));

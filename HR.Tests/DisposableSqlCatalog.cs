@@ -54,8 +54,23 @@ internal sealed class DisposableSqlCatalog
         await ExecuteAsync(master, "CREATE DATABASE " + SqlFixtureSafety.QuoteValidatedDatabaseName(_databaseName, _prefix) + ";");
         _createdByThisFixture = true;
 
-        _testConnection = SqlFixtureSafety.BuildTestConnection(configuredConnection, _databaseName, _prefix);
-        await WriteOwnershipMarkerAsync();
+        try
+        {
+            _testConnection = SqlFixtureSafety.BuildTestConnection(configuredConnection, _databaseName, _prefix);
+            await WriteOwnershipMarkerAsync();
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                SqlFixtureSafety.DescribeMarkerWriteFailure(
+                    _databaseName,
+                    _prefix,
+                    _expectedServerIdentity,
+                    _serverFingerprint,
+                    ex.GetBaseException().Message),
+                ex);
+        }
+
         await ApplySchemaAsync();
         await SeedSelfAssessmentLevelsAsync();
     }
@@ -72,6 +87,18 @@ internal sealed class DisposableSqlCatalog
         {
             throw new InvalidOperationException(
                 "SQL fixture cleanup identity is incomplete; no database was changed.");
+        }
+
+        if (!_ownershipMarkerWritten)
+        {
+            throw new InvalidOperationException(
+                SqlFixtureSafety.DescribeCleanupRefusal(
+                    _databaseName,
+                    _prefix,
+                    _createdByThisFixture,
+                    _ownershipMarkerWritten,
+                    _expectedServerIdentity,
+                    _serverFingerprint));
         }
 
         SqlFixtureSafety.AssertCleanupTarget(
@@ -188,7 +215,14 @@ internal sealed class DisposableSqlCatalog
         if (!_createdByThisFixture || !_ownershipMarkerWritten ||
             string.IsNullOrWhiteSpace(_databaseName) || string.IsNullOrWhiteSpace(_testConnection))
         {
-            throw new InvalidOperationException("Ownership marker is missing; drop refused.");
+            throw new InvalidOperationException(
+                SqlFixtureSafety.DescribeCleanupRefusal(
+                    _databaseName,
+                    _prefix,
+                    _createdByThisFixture,
+                    _ownershipMarkerWritten,
+                    _expectedServerIdentity,
+                    _serverFingerprint));
         }
 
         SqlFixtureSafety.ValidateDatabaseName(_databaseName, _prefix);
