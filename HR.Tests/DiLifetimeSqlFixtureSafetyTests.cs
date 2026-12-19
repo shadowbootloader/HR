@@ -119,6 +119,13 @@ public class DiLifetimeSqlFixtureSafetyTests
         var error = Assert.Throws<InvalidOperationException>(() =>
             DiLifetimeSqlSafety.AssertSchemaBatchIsSafe("SELECT * FROM [Personnel].dbo.Employee;", owned));
         Assert.Contains("Personnel", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            DiLifetimeSqlSafety.AssertSchemaBatchIsSafe("SELECT * FROM Personnel;", owned));
+        Assert.Throws<InvalidOperationException>(() =>
+            DiLifetimeSqlSafety.AssertSchemaBatchIsSafe("SELECT * FROM LinkedSrv.OtherDb.dbo.T;", owned));
+        DiLifetimeSqlSafety.AssertSchemaBatchIsSafe("SELECT Personnel FROM Employees;", owned);
+        DiLifetimeSqlSafety.AssertSchemaBatchIsSafe("SELECT e.Id FROM Employees AS Personnel;", owned);
     }
 
     [Fact]

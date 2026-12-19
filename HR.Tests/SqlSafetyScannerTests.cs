@@ -316,4 +316,170 @@ public class SqlSafetyScannerTests
         SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, legacyOwned, SqlFixtureSafety.LegacyDatabasePrefix);
         DiLifetimeSqlSafety.AssertSchemaBatchIsSafe(sql, lifetimeOwned);
     }
+
+    [Theory]
+    [InlineData("SELECT * FROM Personnel")]
+    [InlineData("SELECT * FROM [Personnel]")]
+    [InlineData("SELECT * FROM \"Personnel\"")]
+    [InlineData("SELECT * FROM personnel")]
+    [InlineData("SELECT * FROM dbo.A, Personnel")]
+    [InlineData("SELECT * FROM A, [Personnel]")]
+    [InlineData("SELECT * FROM Employees INNER JOIN Personnel ON 1 = 1")]
+    [InlineData("SELECT * FROM Employees JOIN Personnel ON 1 = 1")]
+    [InlineData("SELECT * FROM Employees LEFT JOIN Personnel ON 1 = 1")]
+    [InlineData("SELECT * FROM Employees LEFT OUTER JOIN Personnel ON 1 = 1")]
+    [InlineData("SELECT * FROM Employees RIGHT JOIN [Personnel] ON 1 = 1")]
+    [InlineData("SELECT * FROM Employees FULL OUTER JOIN \"Personnel\" ON 1 = 1")]
+    [InlineData("SELECT * FROM Employees CROSS JOIN Personnel")]
+    [InlineData("SELECT * FROM Employees CROSS APPLY Personnel")]
+    [InlineData("SELECT * FROM Employees OUTER APPLY [Personnel]")]
+    [InlineData("INSERT INTO Personnel VALUES (1)")]
+    [InlineData("INSERT Personnel VALUES (1)")]
+    [InlineData("INSERT TOP (1) INTO Personnel VALUES (1)")]
+    [InlineData("UPDATE Personnel SET Id = 1")]
+    [InlineData("UPDATE TOP (1) Personnel SET Id = 1")]
+    [InlineData("DELETE FROM Personnel")]
+    [InlineData("DELETE Personnel")]
+    [InlineData("DELETE TOP (1) FROM Personnel")]
+    [InlineData("ALTER TABLE Child ADD CONSTRAINT FK FOREIGN KEY (Id) REFERENCES Personnel (Id)")]
+    [InlineData("SELECT * INTO Personnel FROM Employees")]
+    [InlineData("MERGE Personnel AS t USING Source AS s ON t.Id = s.Id WHEN MATCHED THEN UPDATE SET t.Id = s.Id;")]
+    [InlineData("MERGE INTO [Personnel] AS t USING Source AS s ON t.Id = s.Id WHEN MATCHED THEN DELETE;")]
+    [InlineData("TRUNCATE TABLE Personnel")]
+    [InlineData("CREATE TABLE Personnel (Id int NOT NULL)")]
+    [InlineData("ALTER TABLE Personnel ADD Name nvarchar(20) NULL")]
+    [InlineData("DROP TABLE Personnel")]
+    [InlineData("DROP TABLE IF EXISTS [Personnel]")]
+    [InlineData("SELECT * FROM dbo.Personnel")]
+    [InlineData("SELECT * FROM (SELECT * FROM Personnel) x")]
+    [InlineData("SELECT * FROM Employees WHERE EXISTS (SELECT 1 FROM [Personnel])")]
+    [InlineData("WITH c AS (SELECT * FROM \"Personnel\") SELECT * FROM c")]
+    [InlineData("SELECT * FROM /*c*/ Personnel")]
+    [InlineData("SELECT * FROM\nPersonnel")]
+    [InlineData("SELECT * FROM -- hide\n[Personnel]")]
+    [InlineData("SELECT * FROM Employees JOIN /*c*/ \"personnel\" ON 1 = 1")]
+    public void BareOnePartPersonnelObjectNames_AreRejected(string sql)
+    {
+        AssertRejectedByBothFixtures(sql);
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM LinkedSrv.OtherDb.dbo.T")]
+    [InlineData("SELECT * FROM [LinkedSrv].[OtherDb].[dbo].[T]")]
+    [InlineData("SELECT * FROM \"LinkedSrv\".\"OtherDb\".\"dbo\".\"T\"")]
+    [InlineData("SELECT * FROM \"LinkedSrv\".OtherDb..T")]
+    [InlineData("SELECT * FROM Srv...T")]
+    [InlineData("SELECT * FROM Srv /*c*/ . Db . dbo . T")]
+    [InlineData("SELECT * FROM a.b.c.d")]
+    [InlineData("SELECT * FROM a..c.d")]
+    [InlineData("SELECT * FROM a.b..d")]
+    [InlineData("SELECT * FROM [Srv].OtherDb.[dbo].T")]
+    [InlineData("INSERT INTO LinkedSrv.OtherDb.dbo.T VALUES (1)")]
+    [InlineData("SELECT * FROM Employees JOIN LinkedSrv.OtherDb.dbo.T ON 1 = 1")]
+    public void FourPartLinkedServerObjectReferences_AreRejected(string sql)
+    {
+        AssertRejectedByBothFixtures(sql);
+    }
+
+    [Theory]
+    [InlineData("SELECT Personnel FROM Employees")]
+    [InlineData("SELECT e.Personnel FROM Employees e")]
+    [InlineData("SELECT * FROM Employees e WHERE e.Personnel = 1")]
+    [InlineData("SELECT * FROM Employees WHERE t.Personnel = 'x'")]
+    [InlineData("SELECT * FROM Employees ORDER BY Personnel")]
+    [InlineData("CREATE TABLE T (Personnel INT)")]
+    [InlineData("CREATE TABLE T (Personnel NVARCHAR(100) NOT NULL)")]
+    [InlineData("SELECT e.Id FROM Employees AS Personnel")]
+    [InlineData("SELECT 1 AS Personnel")]
+    [InlineData("SELECT e.Id FROM Employees Personnel")]
+    [InlineData("INSERT INTO Logs(Msg) VALUES ('FROM Personnel')")]
+    [InlineData("INSERT INTO Logs(Msg) VALUES (N'JOIN Personnel')")]
+    [InlineData("SELECT 'A.B.C.D'")]
+    [InlineData("SELECT PersonnelCode FROM EmployeeSupplement")]
+    [InlineData("SELECT PersonnelId FROM Employees")]
+    [InlineData("SELECT * FROM Personnel_Archive")]
+    [InlineData("SELECT * FROM Personnel_Backup")]
+    [InlineData("SELECT * FROM dbo.Employees")]
+    [InlineData("SELECT * FROM [dbo].[Employee]")]
+    [InlineData("SELECT * FROM OtherDb.dbo.Employee")]
+    [InlineData("SELECT 1.2, 39.99, 0.4")]
+    [InlineData("CREATE TABLE dbo.EmployeeSupplement (PersonnelCode nvarchar(20) NOT NULL);")]
+    public void LegitimatePersonnelColumnsAliasesStringsAndNonFourPartNames_RemainSafe(string sql)
+    {
+        AssertAcceptedByBothFixtures(sql);
+    }
+
+    [Fact]
+    public void CurrentDbScript_HasZeroBarePersonnelOrFourPartFalsePositives()
+    {
+        var script = SqlFixtureSafety.ReadDbScript(SqlFixtureSafety.FindDbScript());
+        var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
+        var lifetimeOwned = DiLifetimeSqlSafety.CreateUniqueDatabaseName();
+        var executed = 0;
+
+        foreach (var batch in SqlFixtureSafety.SplitSqlBatches(script))
+        {
+            if (SqlFixtureSafety.ShouldSkipSchemaBatch(batch))
+                continue;
+
+            SqlFixtureSafety.AssertSchemaBatchIsSafe(batch, owned, SqlFixtureSafety.LegacyDatabasePrefix);
+            DiLifetimeSqlSafety.AssertSchemaBatchIsSafe(batch, lifetimeOwned);
+            executed++;
+        }
+
+        Assert.True(executed > 100);
+    }
+
+    [Fact]
+    public void BothSqlFixtures_ContinueUsingTheSharedLexicalScanner()
+    {
+        var testsRoot = FindTestsRoot();
+        var catalog = File.ReadAllText(Path.Combine(testsRoot, "DisposableSqlCatalog.cs"));
+        var legacyFixture = File.ReadAllText(Path.Combine(testsRoot, "SqlServerFixture.cs"));
+        var lifetimeFixture = File.ReadAllText(Path.Combine(testsRoot, "DiLifetimeSqlFixture.cs"));
+        var safety = File.ReadAllText(Path.Combine(testsRoot, "SqlFixtureSafety.cs"));
+
+        Assert.Contains("DisposableSqlCatalog", legacyFixture, StringComparison.Ordinal);
+        Assert.Contains("DisposableSqlCatalog", lifetimeFixture, StringComparison.Ordinal);
+        Assert.Contains("SqlFixtureSafety.SplitSqlBatches", catalog, StringComparison.Ordinal);
+        Assert.Contains("SqlFixtureSafety.AssertSchemaBatchIsSafe", catalog, StringComparison.Ordinal);
+        Assert.Contains("SqlSafetyScanner.SplitSqlBatches", safety, StringComparison.Ordinal);
+        Assert.Contains("SqlSafetyScanner.AssertSchemaBatchIsSafe", safety, StringComparison.Ordinal);
+        Assert.Contains("SqlSafetyScanner.ShouldSkipSchemaBatch", safety, StringComparison.Ordinal);
+    }
+
+    private static void AssertRejectedByBothFixtures(string sql)
+    {
+        var legacyOwned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
+        var lifetimeOwned = DiLifetimeSqlSafety.CreateUniqueDatabaseName();
+        Assert.Throws<InvalidOperationException>(() =>
+            SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, legacyOwned, SqlFixtureSafety.LegacyDatabasePrefix));
+        Assert.Throws<InvalidOperationException>(() =>
+            DiLifetimeSqlSafety.AssertSchemaBatchIsSafe(sql, lifetimeOwned));
+        Assert.Throws<InvalidOperationException>(() =>
+            SqlSafetyScanner.AssertSchemaBatchIsSafe(sql));
+    }
+
+    private static void AssertAcceptedByBothFixtures(string sql)
+    {
+        var legacyOwned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
+        var lifetimeOwned = DiLifetimeSqlSafety.CreateUniqueDatabaseName();
+        SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, legacyOwned, SqlFixtureSafety.LegacyDatabasePrefix);
+        DiLifetimeSqlSafety.AssertSchemaBatchIsSafe(sql, lifetimeOwned);
+        SqlSafetyScanner.AssertSchemaBatchIsSafe(sql);
+    }
+
+    private static string FindTestsRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            var candidate = Path.Combine(dir.FullName, "HR.Tests", "SqlSafetyScanner.cs");
+            if (File.Exists(candidate))
+                return Path.Combine(dir.FullName, "HR.Tests");
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("HR.Tests source directory was not found.");
+    }
 }

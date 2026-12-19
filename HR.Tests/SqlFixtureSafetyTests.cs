@@ -119,12 +119,30 @@ public class SqlFixtureSafetyTests
     [InlineData("SELECT * FROM [personnel]..[Employee]")]
     [InlineData("SELECT * FROM mixed.Personnel.dbo.Employee")]
     [InlineData("SELECT * FROM [sqlhost].[Personnel].[dbo].[Employee]")]
+    [InlineData("SELECT * FROM Personnel")]
+    [InlineData("SELECT * FROM dbo.A, [Personnel]")]
+    [InlineData("INSERT INTO Personnel VALUES (1)")]
     public void QuotedAndUnquotedPersonnelReferences_AreRejected(string sql)
     {
         var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
         var error = Assert.Throws<InvalidOperationException>(() =>
             SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, owned, SqlFixtureSafety.LegacyDatabasePrefix));
         Assert.Contains("Personnel", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void FourPartLinkedServerReference_IsRejectedWithoutConnecting()
+    {
+        var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
+        Assert.Throws<InvalidOperationException>(() =>
+            SqlFixtureSafety.AssertSchemaBatchIsSafe(
+                "SELECT * FROM LinkedSrv.OtherDb.dbo.T",
+                owned,
+                SqlFixtureSafety.LegacyDatabasePrefix));
+        SqlFixtureSafety.AssertSchemaBatchIsSafe(
+            "SELECT Personnel FROM Employees;",
+            owned,
+            SqlFixtureSafety.LegacyDatabasePrefix);
     }
 
     [Fact]

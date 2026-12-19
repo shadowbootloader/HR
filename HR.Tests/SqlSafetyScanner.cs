@@ -252,10 +252,12 @@ internal static class SqlSafetyScanner
             ContainsUseStatement(tokens) ||
             ContainsUnsafeDynamicSql(tokens) ||
             ContainsProductionCatalogReference(tokens) ||
+            ContainsBareProductionObjectName(tokens) ||
+            ContainsLinkedServerObjectReference(tokens) ||
             ContainsForbiddenIdentifier(tokens))
         {
             throw new InvalidOperationException(
-                "Schema batch still targets Personnel, switches catalog, mutates a database, uses unsafe dynamic SQL, or contains backup/restore/attach/rowset constructs.");
+                "Schema batch still targets Personnel, switches catalog, mutates a database, uses unsafe dynamic SQL, contains a four-part linked-server object reference, or contains backup/restore/attach/rowset constructs.");
         }
     }
 
@@ -512,8 +514,14 @@ internal static class SqlSafetyScanner
 
             if (i + 1 < tokens.Count && IsDot(tokens[i + 1]))
                 return true;
-            if (i > 0 && IsDot(tokens[i - 1]))
+            if (i > 0 &&
+                IsDot(tokens[i - 1]) &&
+                i + 1 < tokens.Count &&
+                IsDot(tokens[i + 1]))
+            {
                 return true;
+            }
+
             if (i > 0 && IdentifierEquals(tokens[i - 1], "USE"))
                 return true;
             if (i > 1 &&
@@ -635,11 +643,484 @@ internal static class SqlSafetyScanner
         return true;
     }
 
+    private static bool ContainsBareProductionObjectName(List<SqlToken> tokens)
+    {
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (IdentifierEquals(tokens[i], "FROM") && FromClauseContainsProductionObject(tokens, i))
+                return true;
+
+            if ((IdentifierEquals(tokens[i], "JOIN") || IdentifierEquals(tokens[i], "APPLY")) &&
+                ObjectNameAtContainsProduction(tokens, i + 1))
+            {
+                return true;
+            }
+
+            if (IdentifierEquals(tokens[i], "INSERT") &&
+                ObjectNameAtContainsProduction(tokens, SkipOptionalInto(tokens, SkipTopClause(tokens, i + 1))))
+            {
+                return true;
+            }
+
+            if (IdentifierEquals(tokens[i], "UPDATE") &&
+                ObjectNameAtContainsProduction(tokens, SkipTopClause(tokens, i + 1)))
+            {
+                return true;
+            }
+
+            if (IdentifierEquals(tokens[i], "DELETE"))
+            {
+                var target = SkipTopClause(tokens, i + 1);
+                if (target < tokens.Count && IdentifierEquals(tokens[target], "FROM"))
+                    target++;
+                if (ObjectNameAtContainsProduction(tokens, target))
+                    return true;
+            }
+
+            if (IdentifierEquals(tokens[i], "MERGE") &&
+                ObjectNameAtContainsProduction(tokens, SkipOptionalInto(tokens, SkipTopClause(tokens, i + 1))))
+            {
+                return true;
+            }
+
+            if (IdentifierEquals(tokens[i], "INTO") &&
+                ObjectNameAtContainsProduction(tokens, i + 1))
+            {
+                return true;
+            }
+
+            if (IdentifierEquals(tokens[i], "REFERENCES") &&
+                ObjectNameAtContainsProduction(tokens, i + 1))
+            {
+                return true;
+            }
+
+            if (IdentifierEquals(tokens[i], "TRUNCATE") &&
+                i + 1 < tokens.Count &&
+                IdentifierEquals(tokens[i + 1], "TABLE") &&
+                ObjectNameAtContainsProduction(tokens, i + 2))
+            {
+                return true;
+            }
+
+            if ((IdentifierEquals(tokens[i], "CREATE") ||
+                 IdentifierEquals(tokens[i], "ALTER") ||
+                 IdentifierEquals(tokens[i], "DROP")) &&
+                TryGetTableKeywordIndex(tokens, i, out var tableIndex) &&
+                ObjectNameAtContainsProduction(tokens, SkipIfExists(tokens, tableIndex + 1)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool FromClauseContainsProductionObject(List<SqlToken> tokens, int fromIndex)
+    {
+        var i = fromIndex + 1;
+        while (i < tokens.Count)
+        {
+            if (IsFromClauseTerminator(tokens, i) || IsJoinOrApplyKeyword(tokens[i]))
+                return false;
+
+            if (IsPunctuation(tokens[i], "("))
+            {
+                i = SkipBalancedParentheses(tokens, i);
+                i = SkipTableHints(tokens, i);
+                i = SkipOptionalAlias(tokens, i);
+                if (i < tokens.Count && IsPunctuation(tokens[i], ","))
+                {
+                    i++;
+                    continue;
+                }
+
+                continue;
+            }
+
+            if (!TryReadMultipartName(tokens, i, out var parts, out var nextIndex, out var malformed))
+            {
+                if (tokens[i].IsIdentifier && IsProductionName(tokens[i].Value))
+                    return true;
+                return malformed;
+            }
+
+            if (malformed)
+            {
+                throw new InvalidOperationException(
+                    "SQL batch contains a malformed object-name chain; scanner fails closed.");
+            }
+
+            if (ObjectNameContainsProduction(parts))
+                return true;
+
+            i = SkipTableHints(tokens, nextIndex);
+            i = SkipOptionalAlias(tokens, i);
+            if (i < tokens.Count && IsPunctuation(tokens[i], ","))
+            {
+                i++;
+                continue;
+            }
+
+            if (i < tokens.Count &&
+                !IsFromClauseTerminator(tokens, i) &&
+                !IsJoinOrApplyKeyword(tokens[i]) &&
+                tokens[i].IsIdentifier &&
+                IsProductionName(tokens[i].Value))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    private static bool ObjectNameAtContainsProduction(List<SqlToken> tokens, int index)
+    {
+        if (index >= tokens.Count)
+            return false;
+
+        if (IsPunctuation(tokens[index], "("))
+            return false;
+
+        if (!TryReadMultipartName(tokens, index, out var parts, out _, out var malformed))
+        {
+            if (tokens[index].IsIdentifier && IsProductionName(tokens[index].Value))
+                return true;
+            if (malformed)
+            {
+                throw new InvalidOperationException(
+                    "SQL batch contains a malformed object-name chain; scanner fails closed.");
+            }
+
+            return false;
+        }
+
+        if (malformed)
+        {
+            throw new InvalidOperationException(
+                "SQL batch contains a malformed object-name chain; scanner fails closed.");
+        }
+
+        return ObjectNameContainsProduction(parts);
+    }
+
+    private static bool ContainsLinkedServerObjectReference(List<SqlToken> tokens)
+    {
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (tokens[i].IsIdentifier && (i == 0 || !IsDot(tokens[i - 1])))
+            {
+                if (!TryReadMultipartName(tokens, i, out var parts, out _, out var malformed))
+                    continue;
+
+                if (malformed && parts.Count >= 3)
+                {
+                    throw new InvalidOperationException(
+                        "SQL batch contains a malformed object-name chain; scanner fails closed.");
+                }
+
+                if (parts.Count >= 4)
+                    return true;
+            }
+
+            if (IsDot(tokens[i]) && (i == 0 || (!tokens[i - 1].IsIdentifier && !IsDot(tokens[i - 1]))))
+            {
+                if (TryReadLeadingDotChain(tokens, i, out var leadingParts, out var leadingMalformed) &&
+                    (leadingMalformed || leadingParts >= 4))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryReadMultipartName(
+        List<SqlToken> tokens,
+        int index,
+        out List<string> parts,
+        out int nextIndex,
+        out bool malformed)
+    {
+        parts = new List<string>();
+        nextIndex = index;
+        malformed = false;
+
+        if (index >= tokens.Count || !tokens[index].IsIdentifier)
+            return false;
+
+        parts.Add(tokens[index].Value);
+        var i = index + 1;
+        while (i < tokens.Count && IsDot(tokens[i]))
+        {
+            i++;
+            if (i < tokens.Count && tokens[i].IsIdentifier)
+            {
+                parts.Add(tokens[i].Value);
+                i++;
+                continue;
+            }
+
+            if (i < tokens.Count && IsDot(tokens[i]))
+            {
+                parts.Add(string.Empty);
+                continue;
+            }
+
+            malformed = true;
+            break;
+        }
+
+        nextIndex = i;
+        return true;
+    }
+
+    private static bool TryReadLeadingDotChain(
+        List<SqlToken> tokens,
+        int index,
+        out int partCount,
+        out bool malformed)
+    {
+        partCount = 0;
+        malformed = false;
+        if (index >= tokens.Count || !IsDot(tokens[index]))
+            return false;
+
+        var i = index;
+        while (i < tokens.Count && IsDot(tokens[i]))
+        {
+            partCount++;
+            i++;
+            if (i < tokens.Count && tokens[i].IsIdentifier)
+            {
+                partCount++;
+                i++;
+                while (i < tokens.Count && IsDot(tokens[i]))
+                {
+                    i++;
+                    if (i < tokens.Count && tokens[i].IsIdentifier)
+                    {
+                        partCount++;
+                        i++;
+                        continue;
+                    }
+
+                    if (i < tokens.Count && IsDot(tokens[i]))
+                    {
+                        partCount++;
+                        continue;
+                    }
+
+                    malformed = true;
+                    return true;
+                }
+
+                return true;
+            }
+
+            if (i < tokens.Count && IsDot(tokens[i]))
+                continue;
+
+            malformed = true;
+            return true;
+        }
+
+        return partCount > 0;
+    }
+
+    private static bool ObjectNameContainsProduction(List<string> parts)
+    {
+        foreach (var part in parts)
+        {
+            if (IsProductionName(part))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsProductionName(string value)
+        => string.Equals(value, SqlFixtureSafety.ProductionDatabaseName, StringComparison.OrdinalIgnoreCase);
+
+    private static int SkipTopClause(List<SqlToken> tokens, int index)
+    {
+        if (index >= tokens.Count || !IdentifierEquals(tokens[index], "TOP"))
+            return index;
+
+        index++;
+        if (index < tokens.Count && IsPunctuation(tokens[index], "("))
+            index = SkipBalancedParentheses(tokens, index);
+        else if (index < tokens.Count &&
+                 (tokens[index].Kind == SqlTokenKind.Number || tokens[index].IsIdentifier))
+        {
+            index++;
+        }
+
+        if (index < tokens.Count && IdentifierEquals(tokens[index], "PERCENT"))
+            index++;
+        if (index + 1 < tokens.Count &&
+            IdentifierEquals(tokens[index], "WITH") &&
+            IdentifierEquals(tokens[index + 1], "TIES"))
+        {
+            index += 2;
+        }
+
+        return index;
+    }
+
+    private static int SkipOptionalInto(List<SqlToken> tokens, int index)
+        => index < tokens.Count && IdentifierEquals(tokens[index], "INTO") ? index + 1 : index;
+
+    private static int SkipIfExists(List<SqlToken> tokens, int index)
+    {
+        if (index + 1 < tokens.Count &&
+            IdentifierEquals(tokens[index], "IF") &&
+            IdentifierEquals(tokens[index + 1], "EXISTS"))
+        {
+            return index + 2;
+        }
+
+        return index;
+    }
+
+    private static bool TryGetTableKeywordIndex(List<SqlToken> tokens, int verbIndex, out int tableIndex)
+    {
+        tableIndex = -1;
+        var i = verbIndex + 1;
+        if (i < tokens.Count && IdentifierEquals(tokens[i], "TABLE"))
+        {
+            tableIndex = i;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static int SkipTableHints(List<SqlToken> tokens, int index)
+    {
+        if (index < tokens.Count && IdentifierEquals(tokens[index], "WITH") &&
+            index + 1 < tokens.Count &&
+            IsPunctuation(tokens[index + 1], "("))
+        {
+            return SkipBalancedParentheses(tokens, index + 1);
+        }
+
+        if (index < tokens.Count && IsPunctuation(tokens[index], "("))
+            return SkipBalancedParentheses(tokens, index);
+
+        return index;
+    }
+
+    private static int SkipOptionalAlias(List<SqlToken> tokens, int index)
+    {
+        if (index < tokens.Count && IdentifierEquals(tokens[index], "AS"))
+        {
+            index++;
+            if (index < tokens.Count && tokens[index].IsIdentifier)
+                return index + 1;
+            return index;
+        }
+
+        if (index < tokens.Count &&
+            tokens[index].IsIdentifier &&
+            !IsAliasTerminator(tokens[index]))
+        {
+            return index + 1;
+        }
+
+        return index;
+    }
+
+    private static int SkipBalancedParentheses(List<SqlToken> tokens, int index)
+    {
+        if (index >= tokens.Count || !IsPunctuation(tokens[index], "("))
+            return index;
+
+        var depth = 0;
+        for (var i = index; i < tokens.Count; i++)
+        {
+            if (IsPunctuation(tokens[i], "("))
+                depth++;
+            else if (IsPunctuation(tokens[i], ")"))
+            {
+                depth--;
+                if (depth == 0)
+                    return i + 1;
+            }
+        }
+
+        throw new InvalidOperationException(
+            "SQL batch contains an unclosed parenthesis; scanner fails closed.");
+    }
+
+    private static bool IsFromClauseTerminator(List<SqlToken> tokens, int index)
+    {
+        if (index >= tokens.Count)
+            return true;
+
+        var token = tokens[index];
+        if (IsPunctuation(token, ";") || IsPunctuation(token, ")"))
+            return true;
+
+        if (!token.IsIdentifier)
+            return false;
+
+        return IdentifierEquals(token, "WHERE") ||
+               IdentifierEquals(token, "GROUP") ||
+               IdentifierEquals(token, "HAVING") ||
+               IdentifierEquals(token, "ORDER") ||
+               IdentifierEquals(token, "UNION") ||
+               IdentifierEquals(token, "EXCEPT") ||
+               IdentifierEquals(token, "INTERSECT") ||
+               IdentifierEquals(token, "FOR") ||
+               IdentifierEquals(token, "OPTION") ||
+               IdentifierEquals(token, "ON") ||
+               IdentifierEquals(token, "SET") ||
+               IdentifierEquals(token, "INTO");
+    }
+
+    private static bool IsJoinOrApplyKeyword(SqlToken token)
+        => IdentifierEquals(token, "JOIN") ||
+           IdentifierEquals(token, "APPLY") ||
+           IdentifierEquals(token, "INNER") ||
+           IdentifierEquals(token, "LEFT") ||
+           IdentifierEquals(token, "RIGHT") ||
+           IdentifierEquals(token, "FULL") ||
+           IdentifierEquals(token, "CROSS") ||
+           IdentifierEquals(token, "OUTER");
+
+    private static bool IsAliasTerminator(SqlToken token)
+        => IsJoinOrApplyKeyword(token) ||
+           IdentifierEquals(token, "WHERE") ||
+           IdentifierEquals(token, "GROUP") ||
+           IdentifierEquals(token, "HAVING") ||
+           IdentifierEquals(token, "ORDER") ||
+           IdentifierEquals(token, "UNION") ||
+           IdentifierEquals(token, "EXCEPT") ||
+           IdentifierEquals(token, "INTERSECT") ||
+           IdentifierEquals(token, "FOR") ||
+           IdentifierEquals(token, "OPTION") ||
+           IdentifierEquals(token, "ON") ||
+           IdentifierEquals(token, "SET") ||
+           IdentifierEquals(token, "INTO") ||
+           IdentifierEquals(token, "WITH") ||
+           IdentifierEquals(token, "PIVOT") ||
+           IdentifierEquals(token, "UNPIVOT") ||
+           IdentifierEquals(token, "WHEN") ||
+           IdentifierEquals(token, "USING");
+
     private static bool IdentifierEquals(SqlToken token, string value)
         => token.IsIdentifier && string.Equals(token.Value, value, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsDot(SqlToken token)
         => token.Kind == SqlTokenKind.Punctuation && token.Value == ".";
+
+    private static bool IsPunctuation(SqlToken token, string value)
+        => token.Kind == SqlTokenKind.Punctuation && token.Value == value;
 
     private static int ReadBlockComment(string sql, int start, ref int line)
     {
