@@ -234,12 +234,12 @@ namespace HR.Services.Data
 
             NormalizeForInsert(employee);
             await ValidateAsync(employee);
-            await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
 
             try
             {
                 await using var tx = await Db.Database.BeginTransactionAsync();
                 Db.Employees.Add(employee);
+                await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
                 await Db.SaveChangesAsync();
                 if (employee.SelfAssessment != null)
                     await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
@@ -381,11 +381,10 @@ namespace HR.Services.Data
                     : null;
             }
 
-            await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
-
             try
             {
                 await using var tx = await Db.Database.BeginTransactionAsync();
+                await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
                 await Db.SaveChangesAsync();
                 if (existing.SelfAssessment != null)
                     await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
@@ -504,6 +503,8 @@ namespace HR.Services.Data
         {
             await using var operation = Enter();
             AccessGuard.RequirePeopleManagement();
+
+            await using var tx = await Db.Database.BeginTransactionAsync();
             var employee = await Db.Employees
                 .Include(e => e.Supplement)
                 .Include(e => e.SelfAssessment)
@@ -532,7 +533,11 @@ namespace HR.Services.Data
                 .Include(e => e.RelatedPersons)
                 .FirstOrDefaultAsync(e => e.EmployeeId == employeeId);
 
-            if (employee == null) return false;
+            if (employee == null)
+            {
+                await tx.CommitAsync();
+                return false;
+            }
 
             var managedDepartments = await Db.Departments
                 .Where(d => d.ManagerEmployeeId == employeeId
@@ -587,6 +592,7 @@ namespace HR.Services.Data
             if (employee.SelfAssessment != null) Db.Remove(employee.SelfAssessment);
             Db.Employees.Remove(employee);
             await Db.SaveChangesAsync();
+            await tx.CommitAsync();
             return true;
         }
 
