@@ -120,4 +120,38 @@ public class DiLifetimeSqlFixtureSafetyTests
             DiLifetimeSqlSafety.AssertSchemaBatchIsSafe("SELECT * FROM [Personnel].dbo.Employee;", owned));
         Assert.Contains("Personnel", error.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void CurrentDbScript_UsesSharedScannerAndHasNoSurvivingUnsafeBatches()
+    {
+        var script = SqlFixtureSafety.ReadDbScript(SqlFixtureSafety.FindDbScript());
+        var owned = DiLifetimeSqlSafety.CreateUniqueDatabaseName();
+        var shared = SqlFixtureSafety.SplitSqlBatches(script);
+        var lifetime = DiLifetimeSqlSafety.SplitSqlBatches(script);
+        Assert.Equal(shared.Count, lifetime.Count);
+
+        var executed = 0;
+        var skippedOperational = 0;
+        foreach (var batch in lifetime)
+        {
+            if (DiLifetimeSqlSafety.ShouldSkipSchemaBatch(batch))
+            {
+                if (batch.Contains("INSERT [dbo].[AppUser]", StringComparison.OrdinalIgnoreCase) ||
+                    batch.Contains("INSERT [dbo].[Employee]", StringComparison.OrdinalIgnoreCase))
+                {
+                    skippedOperational++;
+                }
+
+                continue;
+            }
+
+            DiLifetimeSqlSafety.AssertSchemaBatchIsSafe(batch, owned);
+            executed++;
+        }
+
+        Assert.True(executed > 100);
+        Assert.True(skippedOperational > 0);
+        Assert.Contains(lifetime, batch => batch.Contains("CREATE TABLE", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(lifetime, batch => batch.Contains("INSERT [dbo].[Geo]", StringComparison.OrdinalIgnoreCase));
+    }
 }

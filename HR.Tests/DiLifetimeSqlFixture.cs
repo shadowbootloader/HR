@@ -274,6 +274,9 @@ internal static class DiLifetimeSqlSafety
     public static bool ShouldSkipSchemaBatch(string sql)
         => SqlFixtureSafety.ShouldSkipSchemaBatch(sql);
 
+    public static IReadOnlyList<string> SplitSqlBatches(string script)
+        => SqlFixtureSafety.SplitSqlBatches(script);
+
     public static void AssertSchemaBatchIsSafe(string sql, string databaseName)
         => SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, databaseName, DatabasePrefix);
 }

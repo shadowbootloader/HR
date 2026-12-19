@@ -244,12 +244,13 @@ public class SqlFixtureSafetyTests
             SELECT 3
             """;
         var batches = SqlFixtureSafety.SplitSqlBatches(script);
-        Assert.Equal(4, batches.Count);
+        Assert.Equal(5, batches.Count);
         Assert.Contains("SELECT 1", batches[0], StringComparison.Ordinal);
         Assert.Contains("still string", batches[1], StringComparison.Ordinal);
         Assert.Contains("-- GO", batches[2], StringComparison.Ordinal);
         Assert.Contains("SELECT 2", batches[2], StringComparison.Ordinal);
-        Assert.Contains("SELECT 3", batches[3], StringComparison.Ordinal);
+        Assert.Contains("SELECT 2", batches[3], StringComparison.Ordinal);
+        Assert.Contains("SELECT 3", batches[4], StringComparison.Ordinal);
     }
 
     [Fact]

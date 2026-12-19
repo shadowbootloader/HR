@@ -266,6 +266,8 @@ internal sealed class DisposableSqlCatalog
         }
 
         var script = SqlFixtureSafety.ReadDbScript(SqlFixtureSafety.FindDbScript());
+        // Both SqlServerFixture and DiLifetimeSqlFixture share this catalog path and
+        // therefore the same lexical scanner for GO splitting and batch safety checks.
         var batches = SqlFixtureSafety.SplitSqlBatches(script);
         await using var connection = new SqlConnection(_testConnection);
         await connection.OpenAsync();

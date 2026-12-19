@@ -192,9 +192,9 @@ public class SqlFixtureHardeningTests
     [Theory]
     [InlineData("SELECT 1 -- RESTORE DATABASE Personnel\nRESTORE DATABASE Personnel FROM DISK = N'x'")]
     [InlineData("SELECT 1 /* hide */ BACKUP DATABASE Personnel TO DISK = N'x'")]
-    [InlineData("/* /* nested */ */ SELECT 1")]
-    [InlineData("SELECT 1 /* outer /* inner */ still */")]
-    public void CommentObfuscatedOrNestedBackupRestore_FailsClosed(string sql)
+    [InlineData("SELECT 1 /* outer /* inner */ still */ RESTORE DATABASE Personnel FROM DISK = N'x'")]
+    [InlineData("DROP /*x*/ DATABASE Personnel")]
+    public void CommentObfuscatedBackupRestore_FailsClosed(string sql)
     {
         var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
         Assert.Throws<InvalidOperationException>(() =>
@@ -202,16 +202,37 @@ public class SqlFixtureHardeningTests
     }
 
     [Theory]
-    [InlineData("SELECT 'RESTORE DATABASE Personnel'")]
-    [InlineData("SELECT N'BACKUP DATABASE Personnel'")]
-    [InlineData("SELECT 'it''s OPENROWSET hidden'")]
+    [InlineData("/* /* nested */ */ SELECT 1")]
+    [InlineData("SELECT 1 /* outer /* inner */ still */")]
+    public void BalancedNestedBlockComments_AreAccepted(string sql)
+    {
+        var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
+        SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, owned, SqlFixtureSafety.LegacyDatabasePrefix);
+    }
+
+    [Theory]
     [InlineData("SELECT [RESTORE], [BACKUP], [OPENQUERY]")]
     [InlineData("SELECT \"OPENDATASOURCE\"")]
-    public void ForbiddenTokensInsideStringsOrIdentifiers_AreStillRejectedFailClosed(string sql)
+    public void ForbiddenTokensInsideIdentifiers_AreStillRejectedFailClosed(string sql)
     {
         var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
         Assert.Throws<InvalidOperationException>(() =>
             SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, owned, SqlFixtureSafety.LegacyDatabasePrefix));
+        Assert.Throws<InvalidOperationException>(() =>
+            SqlFixtureSafety.AssertSchemaBatchIsSafe(
+                sql + "; RESTORE DATABASE Personnel FROM DISK = N'x'",
+                owned,
+                SqlFixtureSafety.LegacyDatabasePrefix));
+    }
+
+    [Theory]
+    [InlineData("SELECT 'RESTORE DATABASE Personnel'")]
+    [InlineData("SELECT N'BACKUP DATABASE Personnel'")]
+    [InlineData("SELECT 'it''s OPENROWSET hidden'")]
+    public void ForbiddenWordsInsideStringLiterals_AreNotFalsePositiveStatements(string sql)
+    {
+        var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
+        SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, owned, SqlFixtureSafety.LegacyDatabasePrefix);
         Assert.Throws<InvalidOperationException>(() =>
             SqlFixtureSafety.AssertSchemaBatchIsSafe(
                 sql + "; RESTORE DATABASE Personnel FROM DISK = N'x'",
