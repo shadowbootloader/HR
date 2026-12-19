@@ -11,6 +11,7 @@ using HR.Models;
 using HR.Services;
 using HR.Services.Auth;
 using HR.Services.Data;
+using HR.Services.Files;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
@@ -269,20 +270,25 @@ namespace HR.Pages
                         return;
                     }
 
+                    var interviewSection = GetOrCreate("Interview") as HR.Controls.AddEmployees.InterviewInfo;
+                    IReadOnlyList<InterviewDraft> interviewDrafts = interviewSection?.PendingDrafts
+                        ?? Array.Empty<InterviewDraft>();
+
+                    // Employee rows and interview rows share one context and one SQL transaction.
+                    using var writes = new EmployeeInterviewAtomicService(_dbContextFactory);
+
                     if (_editingId.HasValue)
                     {
-                        await employeeService.UpdateAsync(entity);
-                        if (GetOrCreate("Interview") is HR.Controls.AddEmployees.InterviewInfo interviews)
-                            await interviews.PersistAsync(entity.EmployeeId);
+                        await writes.UpdateAsync(entity, interviewDrafts);
+                        interviewSection?.ClearPendingDrafts();
                         NotificationService.Success(
                             "ویرایش موفق",
                             $"کارمند «{entity.FirstName} {entity.LastName}» با موفقیت به‌روز شد.");
                     }
                     else
                     {
-                        await employeeService.CreateAsync(entity);
-                        if (GetOrCreate("Interview") is HR.Controls.AddEmployees.InterviewInfo createdInterviews)
-                            await createdInterviews.PersistAsync(entity.EmployeeId);
+                        await writes.CreateAsync(entity, interviewDrafts);
+                        interviewSection?.ClearPendingDrafts();
                         NotificationService.Success(
                             "ثبت موفق",
                             $"کارمند «{entity.FirstName} {entity.LastName}» با موفقیت ذخیره شد.");

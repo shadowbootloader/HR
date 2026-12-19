@@ -237,13 +237,19 @@ namespace HR.Services.Data
 
             try
             {
-                await using var tx = await Db.Database.BeginTransactionAsync();
+                // Join an ambient transaction when a caller (employee+interview unit of work)
+                // already owns the boundary. Standalone calls still begin, commit, and dispose.
+                var ownsTransaction = Db.Database.CurrentTransaction == null;
+                await using var tx = ownsTransaction
+                    ? await Db.Database.BeginTransactionAsync()
+                    : null;
                 Db.Employees.Add(employee);
                 await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
                 await Db.SaveChangesAsync();
                 if (employee.SelfAssessment != null)
                     await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
-                await tx.CommitAsync();
+                if (tx != null)
+                    await tx.CommitAsync();
                 return employee;
             }
             catch (DbUpdateException ex)
@@ -383,12 +389,16 @@ namespace HR.Services.Data
 
             try
             {
-                await using var tx = await Db.Database.BeginTransactionAsync();
+                var ownsTransaction = Db.Database.CurrentTransaction == null;
+                await using var tx = ownsTransaction
+                    ? await Db.Database.BeginTransactionAsync()
+                    : null;
                 await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
                 await Db.SaveChangesAsync();
                 if (existing.SelfAssessment != null)
                     await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
-                await tx.CommitAsync();
+                if (tx != null)
+                    await tx.CommitAsync();
             }
             catch (DbUpdateException ex)
             {
