@@ -143,7 +143,8 @@ namespace HR.Pages
             IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
             ArgumentNullException.ThrowIfNull(dbContextFactory);
-            using (var completeness = new ProfileCompletenessReader())
+            await using var completenessDb = dbContextFactory.CreateDbContext();
+            using (var completeness = new ProfileCompletenessReader(completenessDb))
             {
                 var reports = await completeness.ReadAllAsync();
                 foreach (var row in rows)

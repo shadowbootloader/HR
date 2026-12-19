@@ -1,16 +1,20 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Services.Assessments;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
     public partial class AssessmentEditorPage : Page
     {
         private readonly ObservableCollection<QuestionRecord> _questions = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
-        public AssessmentEditorPage()
+        public AssessmentEditorPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             QuestionList.ItemsSource = _questions;
             QuestionList.DisplayMemberPath = nameof(QuestionRecord.Text);
@@ -90,7 +94,7 @@ namespace HR.Pages
         {
             try
             {
-                using var assessments = new AssessmentService();
+                using var assessments = new AssessmentService(_dbContextFactory);
                 var saved = await assessments.CreateAsync(new AssessmentRecord
                 {
                     Title = TitleBox.Text,

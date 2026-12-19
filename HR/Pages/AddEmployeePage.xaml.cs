@@ -159,7 +159,7 @@ namespace HR.Pages
                 "Recruitment" => new Recruitment(),
                 "Sacrifice" => new Sacrifice(),
                 "Supplementary" => new Supplementary(_dbContextFactory),
-                "Interview" => new InterviewInfo(),
+                "Interview" => new InterviewInfo(_dbContextFactory),
                 "TripAbroad" => new TripAbroad(_dbContextFactory),
                 _ => throw new ArgumentOutOfRangeException(nameof(key), key, "بخش ناشناخته")
             };

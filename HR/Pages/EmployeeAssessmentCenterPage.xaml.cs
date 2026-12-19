@@ -590,7 +590,7 @@ namespace HR.Pages
                 return;
             }
 
-            NavigationService?.Navigate(new AssessmentEditorPage());
+            NavigationService?.Navigate(new AssessmentEditorPage(_dbContextFactory));
         }
 
         private void ProfileHeroControl_NextMedalClick(object sender, RoutedEventArgs e) { }

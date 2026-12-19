@@ -172,7 +172,7 @@ namespace HR.Pages
 
             try
             {
-                using var service = new DepartmentService();
+                using var service = new DepartmentService(_dbContextFactory);
                 var dept = await service.GetByIdAsync(_department.Id);
                 var members = dept == null
                     ? new List<DepartmentMemberRow>()
@@ -348,7 +348,7 @@ namespace HR.Pages
 
             try
             {
-                using var service = new DepartmentService();
+                using var service = new DepartmentService(_dbContextFactory);
                 var ok = await service.DeleteAsync(_department.Id);
                 if (!ok)
                 {

@@ -49,7 +49,7 @@ namespace HR.Pages
             try
             {
                 // والدین
-                using var departmentService = new DepartmentService();
+                using var departmentService = new DepartmentService(_dbContextFactory);
                 var departments = await departmentService.GetAllAsync();
                 var parentItems = departments
                     .Where(d => !_editingId.HasValue || d.DepartmentId != _editingId.Value)
@@ -101,7 +101,7 @@ namespace HR.Pages
 
         private async Task LoadForEditAsync(short id)
         {
-            using var departmentService = new DepartmentService();
+            using var departmentService = new DepartmentService(_dbContextFactory);
             var dept = await departmentService.GetByIdAsync(id);
             if (dept == null)
             {
@@ -169,7 +169,7 @@ namespace HR.Pages
                 var entity = BuildEntity(title);
 
                 // برای هر ذخیره یک DbContext تازه: شکست ذخیره، تلاش بعدی را خراب نمی‌کند.
-                using var departmentService = new DepartmentService();
+                using var departmentService = new DepartmentService(_dbContextFactory);
 
                 if (_editingId.HasValue)
                 {

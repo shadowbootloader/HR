@@ -26,6 +26,37 @@ public class DiFinalizationFactoryLifetimeTests
     }
 
     [Fact]
+    public async Task AssessmentCreate_CreatesOneContext_AndDisposesItWhenTheQueryThrows()
+    {
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "hr",
+            DisplayName = "منابع انسانی",
+            Roles = new[] { AppRoles.Hr }
+        });
+        try
+        {
+            var factory = new TrackingFactory();
+            var service = new AssessmentService(factory);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateAsync(new AssessmentRecord
+            {
+                Title = "آزمون عمر زمینه",
+                Questions = { new QuestionRecord { Code = "q1", Text = "سؤال", SortOrder = 1 } }
+            }));
+
+            Assert.Contains("HierarchyId", error.Message);
+            Assert.Equal(1, factory.CreateCalls);
+            Assert.Equal(1, factory.Created[0].DisposeAsyncCalls);
+            Assert.False(factory.Disposed);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
+    }
+
+    [Fact]
     public async Task AssessmentReads_CreateOneContext_AndDisposeItWhenTheQueryThrows()
     {
         var factory = new TrackingFactory();
@@ -142,6 +173,23 @@ public class DiFinalizationFactoryLifetimeTests
     }
 
     [Fact]
+    public async Task DepartmentSequentialReads_DoNotShareAContextAcrossIndependentOperations()
+    {
+        var factory = new TrackingFactory();
+        var service = new DepartmentService(factory);
+
+        await AssertOneUseAsync(factory, () => service.GetAllAsync());
+        Assert.Equal(1, factory.Created[0].DisposeAsyncCalls);
+
+        await AssertOneUseAsync(factory, () => service.CountMembersAsync());
+
+        Assert.Equal(2, factory.CreateCalls);
+        Assert.NotSame(factory.Created[0], factory.Created[1]);
+        Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeAsyncCalls));
+        Assert.False(factory.Disposed);
+    }
+
+    [Fact]
     public async Task DepartmentCreate_ReusesTheOperationContext_WhenTitleCheckRunsInsideTheSameOperation()
     {
         AuthSession.SignIn(new CurrentUser
@@ -231,6 +279,37 @@ public class DiFinalizationFactoryLifetimeTests
         Assert.Equal(1, factory.CreateCalls);
         Assert.Equal(1, factory.Created[0].DisposeAsyncCalls);
         Assert.False(factory.Disposed);
+    }
+
+    [Fact]
+    public async Task InterviewListThenReplace_UseIndependentContexts()
+    {
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "hr",
+            DisplayName = "منابع انسانی",
+            Roles = new[] { AppRoles.Hr }
+        });
+        try
+        {
+            var factory = new TrackingFactory();
+            var service = new InterviewService(factory, new FileStorageService(Path.GetTempPath()));
+
+            await AssertOneUseAsync(factory, () => service.ListAsync(Guid.NewGuid()));
+            Assert.Equal(1, factory.Created[0].DisposeAsyncCalls);
+
+            await AssertOneUseAsync(factory, () =>
+                service.ReplaceAsync(Guid.NewGuid(), Array.Empty<InterviewDraft>()));
+
+            Assert.Equal(2, factory.CreateCalls);
+            Assert.NotSame(factory.Created[0], factory.Created[1]);
+            Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeAsyncCalls));
+            Assert.False(factory.Disposed);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
