@@ -9,7 +9,7 @@ namespace HR.Tests;
 /// In-memory stand-in for <see cref="PersonnelDbContext"/>. SQL Server <c>hierarchyid</c>
 /// is stored as text so employee-read authorization can be exercised without SQL Server.
 /// </summary>
-internal sealed class OfflinePersonnelDbContext : PersonnelDbContext
+internal class OfflinePersonnelDbContext : PersonnelDbContext
 {
     private static readonly ValueConverter<HierarchyId, string> RequiredHierarchy = new(
         value => value.ToString(),

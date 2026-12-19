@@ -462,11 +462,9 @@ namespace HR.Pages
         private async System.Threading.Tasks.Task LoadChartAsync()
         {
             if (_department == null || _chartLoaded) return;
-            await using var db = _dbContextFactory.CreateDbContext();
-            var tree = OrgChartLayout.Build(
-                await OrgChartPage.LoadDepartmentsAsync(db),
-                await OrgChartPage.LoadPeopleAsync(db),
-                _department.Id);
+            using var orgChart = new OrgChartService(_dbContextFactory);
+            var snapshot = await orgChart.LoadAsync();
+            var tree = OrgChartLayout.Build(snapshot.Departments, snapshot.People, _department.Id);
             DeptChart.Show(tree);
             _chartLoaded = true;
         }
