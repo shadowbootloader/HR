@@ -13,6 +13,7 @@ namespace HR.Controls
     public partial class EmployeeRowControl : UserControl
     {
         public EmployeeModel? Employee => DataContext as EmployeeModel;
+        private bool _leaveDialogOpen;
 
         public static readonly DependencyProperty DbContextFactoryProperty =
             DependencyProperty.Register(nameof(DbContextFactory), typeof(IDbContextFactory<PersonnelDbContext>), typeof(EmployeeRowControl));
@@ -111,11 +112,20 @@ namespace HR.Controls
 
         private void LeaveBtn_Click(object sender, RoutedEventArgs e)
         {
+            if (_leaveDialogOpen) return;
             if (AuthSession.Current?.CanManagePeople != true) return;
             if (Employee == null || Employee.Id == Guid.Empty || Employee.IsDeleted) return;
-            var window = new LeaveWindow(Employee.Id, Employee.FullName, RequireFactory()) { Owner = Window.GetWindow(this) };
-            if (window.ShowDialog() == true)
-                ListRefreshRequested?.Invoke();
+            _leaveDialogOpen = true;
+            try
+            {
+                var window = new LeaveWindow(Employee.Id, Employee.FullName, RequireFactory()) { Owner = Window.GetWindow(this) };
+                if (window.ShowDialog() == true)
+                    ListRefreshRequested?.Invoke();
+            }
+            finally
+            {
+                _leaveDialogOpen = false;
+            }
         }
 
         private IDbContextFactory<PersonnelDbContext> RequireFactory()

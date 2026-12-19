@@ -11,6 +11,8 @@ namespace HR.Services.Data
 
         public const string InvalidTypeMessage = "نوع مرخصی معتبر نیست.";
         public const string InvalidRangeMessage = "تاریخ پایان نمی‌تواند قبل از شروع باشد.";
+        public const string MissingDateMessage = "تاریخ شروع و پایان لازم است.";
+        public const string InvalidDateMessage = "تاریخ شروع یا پایان معتبر نیست.";
         public const string OverlapMessage = "بازه مرخصی با مرخصی دیگری برای این کارمند هم‌پوشانی دارد.";
         public const string OpenLeaveMessage = "این کارمند هم‌اکنون مرخصی باز دارد.";
         public const string MissingEmployeeMessage = "کارمند یافت نشد.";
@@ -41,8 +43,46 @@ namespace HR.Services.Data
 
         public static DateTime NormalizeDate(DateTime value) => value.Date;
 
+        /// <summary>
+        /// A usable leave date is a real calendar day. Default/MinValue and
+        /// MaxValue are treated as missing or unusable input.
+        /// </summary>
+        public static bool IsUsableDate(DateTime value)
+        {
+            var date = NormalizeDate(value);
+            return date > DateTime.MinValue.Date && date < DateTime.MaxValue.Date;
+        }
+
         public static bool IsValidRange(DateTime start, DateTime end)
             => NormalizeDate(end) >= NormalizeDate(start);
+
+        /// <summary>
+        /// UI date entry: a null selection with empty text is missing; typed
+        /// text that did not become a usable date is unparseable/invalid.
+        /// </summary>
+        public static string? DescribeDateInput(DateTime? selected, string? text)
+        {
+            if (selected is DateTime value && IsUsableDate(value))
+                return null;
+            if (string.IsNullOrWhiteSpace(text) && selected is null)
+                return MissingDateMessage;
+            return InvalidDateMessage;
+        }
+
+        public static string? ValidateUiRange(DateTime? start, DateTime? end, string? startText = null, string? endText = null)
+        {
+            var startError = DescribeDateInput(start, startText ?? (start.HasValue ? start.Value.ToString("yyyy/MM/dd") : null));
+            var endError = DescribeDateInput(end, endText ?? (end.HasValue ? end.Value.ToString("yyyy/MM/dd") : null));
+            if (startError == MissingDateMessage || endError == MissingDateMessage)
+                return MissingDateMessage;
+            if (startError != null)
+                return startError;
+            if (endError != null)
+                return endError;
+            if (!IsValidRange(start!.Value, end!.Value))
+                return InvalidRangeMessage;
+            return null;
+        }
 
         /// <summary>
         /// Inclusive calendar-day overlap: [startA, endA] intersects [startB, endB]
@@ -82,6 +122,14 @@ namespace HR.Services.Data
             return (closed < start.Date ? start.Date : closed, false);
         }
 
+        /// <summary>
+        /// Ending is a no-op when the leave is already cancelled or already
+        /// finished before <paramref name="today"/>. Future and currently
+        /// covering leaves still close through <see cref="Close"/>.
+        /// </summary>
+        public static bool IsAlreadyClosed(LeaveRecord leave, DateTime today)
+            => leave.IsCancelled || leave.EndDate.Date < today.Date;
+
         public async Task<LeaveRecord> RegisterAsync(Guid employeeId, string leaveType, DateTime start, DateTime end)
         {
             AccessGuard.RequirePeopleManagement();
@@ -114,6 +162,8 @@ namespace HR.Services.Data
         {
             if (!Types.Contains(leaveType))
                 throw new InvalidOperationException(InvalidTypeMessage);
+            if (!IsUsableDate(start) || !IsUsableDate(end))
+                throw new InvalidOperationException(InvalidDateMessage);
             if (!IsValidRange(start, end))
                 throw new InvalidOperationException(InvalidRangeMessage);
         }
@@ -130,6 +180,8 @@ namespace HR.Services.Data
             var open = await FindOpenAsync(db, employeeId, DateTime.Today);
             if (open != null)
                 throw new InvalidOperationException(OpenLeaveMessage);
+
+            AccessGuard.RequirePeopleManagement();
 
             var leave = new LeaveRecord
             {
@@ -157,6 +209,8 @@ namespace HR.Services.Data
             var endDate = NormalizeDate(end);
             await EnsureNoOverlapAsync(db, leave.EmployeeId, startDate, endDate, leave.LeaveId);
 
+            AccessGuard.RequirePeopleManagement();
+
             leave.LeaveType = leaveType;
             leave.StartDate = startDate;
             leave.EndDate = endDate;
@@ -166,9 +220,16 @@ namespace HR.Services.Data
 
         private static async Task EndCoreAsync(PersonnelDbContext db, Guid leaveId, DateTime? today)
         {
-            var leave = await db.LeaveRecords.FirstOrDefaultAsync(item => item.LeaveId == leaveId)
-                ?? throw new InvalidOperationException(MissingLeaveMessage);
+            var leave = await db.LeaveRecords.FirstOrDefaultAsync(item => item.LeaveId == leaveId);
+            if (leave == null)
+                return;
+
             var day = (today ?? DateTime.Today).Date;
+            if (IsAlreadyClosed(leave, day))
+                return;
+
+            AccessGuard.RequirePeopleManagement();
+
             var closed = Close(leave.StartDate, leave.EndDate, day);
             leave.EndDate = closed.EndDate;
             leave.IsCancelled = closed.IsCancelled;
