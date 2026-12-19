@@ -9,6 +9,14 @@ namespace HR.Services.Data
     {
         public static readonly string[] Types = { "استحقاقی", "استعلاجی", "بدون حقوق", "زایمان" };
 
+        public const string InvalidTypeMessage = "نوع مرخصی معتبر نیست.";
+        public const string InvalidRangeMessage = "تاریخ پایان نمی‌تواند قبل از شروع باشد.";
+        public const string OverlapMessage = "بازه مرخصی با مرخصی دیگری برای این کارمند هم‌پوشانی دارد.";
+        public const string OpenLeaveMessage = "این کارمند هم‌اکنون مرخصی باز دارد.";
+        public const string MissingEmployeeMessage = "کارمند یافت نشد.";
+        public const string MissingLeaveMessage = "مرخصی یافت نشد.";
+        public const string CancelledLeaveEditMessage = "مرخصی لغو شده قابل ویرایش نیست.";
+
         private readonly PersonnelDbContext? _db;
         private readonly bool _ownsContext;
         private readonly IDbContextFactory<PersonnelDbContext>? _factory;
@@ -31,6 +39,37 @@ namespace HR.Services.Data
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
+        public static DateTime NormalizeDate(DateTime value) => value.Date;
+
+        public static bool IsValidRange(DateTime start, DateTime end)
+            => NormalizeDate(end) >= NormalizeDate(start);
+
+        /// <summary>
+        /// Inclusive calendar-day overlap: [startA, endA] intersects [startB, endB]
+        /// when each range starts on or before the other range's end.
+        /// Adjacent ranges (endA + 1 day == startB) do not overlap.
+        /// </summary>
+        public static bool Overlaps(DateTime startA, DateTime endA, DateTime startB, DateTime endB)
+        {
+            var a0 = NormalizeDate(startA);
+            var a1 = NormalizeDate(endA);
+            var b0 = NormalizeDate(startB);
+            var b1 = NormalizeDate(endB);
+            return a0 <= b1 && b0 <= a1;
+        }
+
+        /// <summary>
+        /// A stored leave blocks a new or edited range only when it is not cancelled
+        /// and its inclusive dates overlap the candidate range. The leave being edited
+        /// is excluded by <paramref name="excludeLeaveId"/>.
+        /// </summary>
+        public static bool BlocksOverlap(LeaveRecord leave, DateTime start, DateTime end, Guid? excludeLeaveId = null)
+        {
+            if (leave.IsCancelled) return false;
+            if (excludeLeaveId is Guid id && leave.LeaveId == id) return false;
+            return Overlaps(leave.StartDate, leave.EndDate, start, end);
+        }
+
         public static bool Covers(LeaveRecord leave, DateTime today)
             => !leave.IsCancelled && leave.StartDate.Date <= today.Date && leave.EndDate.Date >= today.Date;
 
@@ -46,12 +85,15 @@ namespace HR.Services.Data
         public async Task<LeaveRecord> RegisterAsync(Guid employeeId, string leaveType, DateTime start, DateTime end)
         {
             AccessGuard.RequirePeopleManagement();
-            if (!Types.Contains(leaveType))
-                throw new InvalidOperationException("نوع مرخصی معتبر نیست.");
-            if (end.Date < start.Date)
-                throw new InvalidOperationException("تاریخ پایان نمی‌تواند قبل از شروع باشد.");
-
+            ValidateTypeAndRange(leaveType, start, end);
             return await UseAsync(db => RegisterCoreAsync(db, employeeId, leaveType, start, end));
+        }
+
+        public async Task<LeaveRecord> UpdateAsync(Guid leaveId, string leaveType, DateTime start, DateTime end)
+        {
+            AccessGuard.RequirePeopleManagement();
+            ValidateTypeAndRange(leaveType, start, end);
+            return await UseAsync(db => UpdateCoreAsync(db, leaveId, leaveType, start, end));
         }
 
         public Task EndAsync(Guid leaveId, DateTime? today = null)
@@ -68,22 +110,34 @@ namespace HR.Services.Data
             if (_ownsContext) _db?.Dispose();
         }
 
+        private static void ValidateTypeAndRange(string leaveType, DateTime start, DateTime end)
+        {
+            if (!Types.Contains(leaveType))
+                throw new InvalidOperationException(InvalidTypeMessage);
+            if (!IsValidRange(start, end))
+                throw new InvalidOperationException(InvalidRangeMessage);
+        }
+
         private async Task<LeaveRecord> RegisterCoreAsync(PersonnelDbContext db, Guid employeeId, string leaveType, DateTime start, DateTime end)
         {
             if (!await db.Employees.AnyAsync(employee => employee.EmployeeId == employeeId && !employee.IsDeleted))
-                throw new InvalidOperationException("کارمند یافت نشد.");
+                throw new InvalidOperationException(MissingEmployeeMessage);
+
+            var startDate = NormalizeDate(start);
+            var endDate = NormalizeDate(end);
+            await EnsureNoOverlapAsync(db, employeeId, startDate, endDate, excludeLeaveId: null);
 
             var open = await FindOpenAsync(db, employeeId, DateTime.Today);
             if (open != null)
-                throw new InvalidOperationException("این کارمند هم‌اکنون مرخصی باز دارد.");
+                throw new InvalidOperationException(OpenLeaveMessage);
 
             var leave = new LeaveRecord
             {
                 LeaveId = Guid.NewGuid(),
                 EmployeeId = employeeId,
                 LeaveType = leaveType,
-                StartDate = start.Date,
-                EndDate = end.Date,
+                StartDate = startDate,
+                EndDate = endDate,
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = AuthSession.ActorName
             };
@@ -92,15 +146,51 @@ namespace HR.Services.Data
             return leave;
         }
 
+        private static async Task<LeaveRecord> UpdateCoreAsync(PersonnelDbContext db, Guid leaveId, string leaveType, DateTime start, DateTime end)
+        {
+            var leave = await db.LeaveRecords.FirstOrDefaultAsync(item => item.LeaveId == leaveId)
+                ?? throw new InvalidOperationException(MissingLeaveMessage);
+            if (leave.IsCancelled)
+                throw new InvalidOperationException(CancelledLeaveEditMessage);
+
+            var startDate = NormalizeDate(start);
+            var endDate = NormalizeDate(end);
+            await EnsureNoOverlapAsync(db, leave.EmployeeId, startDate, endDate, leave.LeaveId);
+
+            leave.LeaveType = leaveType;
+            leave.StartDate = startDate;
+            leave.EndDate = endDate;
+            await db.SaveChangesAsync();
+            return leave;
+        }
+
         private static async Task EndCoreAsync(PersonnelDbContext db, Guid leaveId, DateTime? today)
         {
             var leave = await db.LeaveRecords.FirstOrDefaultAsync(item => item.LeaveId == leaveId)
-                ?? throw new InvalidOperationException("مرخصی یافت نشد.");
+                ?? throw new InvalidOperationException(MissingLeaveMessage);
             var day = (today ?? DateTime.Today).Date;
             var closed = Close(leave.StartDate, leave.EndDate, day);
             leave.EndDate = closed.EndDate;
             leave.IsCancelled = closed.IsCancelled;
             await db.SaveChangesAsync();
+        }
+
+        private static async Task EnsureNoOverlapAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            DateTime startDate,
+            DateTime endDate,
+            Guid? excludeLeaveId)
+        {
+            var query = db.LeaveRecords.AsNoTracking()
+                .Where(item => item.EmployeeId == employeeId && !item.IsCancelled)
+                .Where(item => item.StartDate <= endDate && item.EndDate >= startDate);
+
+            if (excludeLeaveId is Guid leaveId)
+                query = query.Where(item => item.LeaveId != leaveId);
+
+            if (await query.AnyAsync())
+                throw new InvalidOperationException(OverlapMessage);
         }
 
         private static async Task<LeaveRecord?> FindOpenAsync(PersonnelDbContext db, Guid employeeId, DateTime today)
