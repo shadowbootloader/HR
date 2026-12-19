@@ -11,7 +11,7 @@ namespace HR.Tests;
 /// SaveChanges failure, and rollback cannot run on the offline HierarchyId stub.
 /// These tests skip unless HR_DI_LIFETIME_SQL_OPT_IN is set. They never target Personnel.
 /// </summary>
-[Collection("AuthSession")]
+[Collection("DiLifetimeSql")]
 public class DiLifetimeSqlServerTests
 {
     [SkippableFact]
@@ -19,21 +19,36 @@ public class DiLifetimeSqlServerTests
     public async Task SuccessfulIndependentReads_UseAndDisposeSeparateContexts()
     {
         var connection = await DiLifetimeSql.RequireConnectionAsync();
-        var factory = DiLifetimeSql.CreateFactory();
-        var service = new EmployeeService(factory);
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            var setup = DiLifetimeSql.CreateFactory();
+            var created = await new EmployeeService(setup).CreateAsync(
+                DiLifetimeSupport.ValidEmployee(DiLifetimeSupport.NextNationalCode(), "SQL-RD", "sql-read"));
 
-        var first = await service.GetAllAsync(includeDeleted: true);
-        var second = await service.GetAllAsync(includeDeleted: true);
+            var factory = DiLifetimeSql.CreateFactory();
+            var service = new EmployeeService(factory);
 
-        Assert.True(first.Count >= 0);
-        Assert.Equal(first.Count, second.Count);
-        Assert.Equal(2, factory.CreateCalls);
-        Assert.False(ReferenceEquals(factory.Created[0], factory.Created[1]));
-        Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeCalls));
-        Assert.All(factory.Created, context => Assert.True(context.IsDisposed));
+            var first = await service.GetAllAsync(includeDeleted: true);
+            var second = await service.GetAllAsync(includeDeleted: true);
 
-        await using var check = DiLifetimeSql.Open(connection);
-        Assert.Equal(first.Count, await check.Employees.CountAsync());
+            Assert.Contains(first, employee => employee.EmployeeId == created.EmployeeId);
+            Assert.Contains(second, employee => employee.EmployeeId == created.EmployeeId);
+            Assert.Equal(
+                first.Select(employee => employee.EmployeeId).OrderBy(id => id),
+                second.Select(employee => employee.EmployeeId).OrderBy(id => id));
+            Assert.Equal(2, factory.CreateCalls);
+            Assert.False(ReferenceEquals(factory.Created[0], factory.Created[1]));
+            Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeCalls));
+            Assert.All(factory.Created, context => Assert.True(context.IsDisposed));
+
+            await using var check = DiLifetimeSql.Open(connection);
+            Assert.True(await check.Employees.AnyAsync(item => item.EmployeeId == created.EmployeeId));
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [SkippableFact]

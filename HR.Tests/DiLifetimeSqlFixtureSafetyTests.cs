@@ -27,7 +27,8 @@ public class DiLifetimeSqlFixtureSafetyTests
     public void InvalidOrProductionDatabaseNames_AreRejected(string name)
     {
         var error = Assert.Throws<InvalidOperationException>(() => DiLifetimeSqlSafety.ValidateDatabaseName(name));
-        Assert.Contains("HR_DI_LIFETIME_", error.Message);
+        Assert.Contains("HR_DI_LIFETIME_", error.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => SqlFixtureSafety.ValidateDatabaseName("Personnel", SqlFixtureSafety.LegacyDatabasePrefix));
     }
 
     [Fact]
@@ -35,9 +36,9 @@ public class DiLifetimeSqlFixtureSafetyTests
     {
         var error = Assert.Throws<InvalidOperationException>(() =>
             DiLifetimeSqlSafety.ValidateConfiguredConnection(
-                "Server=isolated-di-lifetime;Database=Personnel;Trusted_Connection=True;TrustServerCertificate=True"));
+                "Server=localhost;Database=Personnel;Trusted_Connection=True;TrustServerCertificate=True"));
 
-        Assert.Contains("Personnel", error.Message);
+        Assert.Contains("Personnel", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -48,9 +49,16 @@ public class DiLifetimeSqlFixtureSafetyTests
 
         var ignoredLegacy = DiLifetimeSqlSafety.EvaluateSetup(
             optIn: " ",
-            connection: "Server=isolated-di-lifetime;Database=master;Trusted_Connection=True",
-            serverIdentity: "ISOLATED-SQL");
+            connection: "Server=localhost;Database=master;Trusted_Connection=True",
+            serverIdentity: "LOCAL-SQL");
         Assert.Equal(DiLifetimeSqlSetupDecision.SkipOffline, ignoredLegacy);
+
+        var ignoredHrTestSql = SqlFixtureSafety.EvaluateSetup(
+            optIn: null,
+            SqlFixtureSafety.LegacyOptInValue,
+            connection: "Server=localhost;Database=master;Trusted_Connection=True",
+            serverIdentity: "LOCAL-SQL");
+        Assert.Equal(SqlFixtureSetupDecision.SkipOffline, ignoredHrTestSql);
     }
 
     [Fact]
@@ -61,19 +69,25 @@ public class DiLifetimeSqlFixtureSafetyTests
             DiLifetimeSqlSafety.EvaluateSetup(DiLifetimeSqlSafety.OptInValue, connection: null, serverIdentity: null));
         Assert.Equal(
             DiLifetimeSqlSetupDecision.FailClosed,
-            DiLifetimeSqlSafety.EvaluateSetup("yes", "Server=isolated-di-lifetime;Database=master", "ISOLATED-SQL"));
+            DiLifetimeSqlSafety.EvaluateSetup("yes", "Server=localhost;Database=master", "LOCAL-SQL"));
         Assert.Equal(
             DiLifetimeSqlSetupDecision.FailClosed,
             DiLifetimeSqlSafety.EvaluateSetup(
                 DiLifetimeSqlSafety.OptInValue,
-                "Server=isolated-di-lifetime;Database=Personnel;Trusted_Connection=True",
-                "ISOLATED-SQL"));
+                "Server=localhost;Database=Personnel;Trusted_Connection=True",
+                "LOCAL-SQL"));
+        Assert.Equal(
+            DiLifetimeSqlSetupDecision.FailClosed,
+            DiLifetimeSqlSafety.EvaluateSetup(
+                DiLifetimeSqlSafety.OptInValue,
+                "Server=prod-sql,1433;Database=master;Trusted_Connection=True",
+                "PROD-SQL"));
         Assert.Equal(
             DiLifetimeSqlSetupDecision.Proceed,
             DiLifetimeSqlSafety.EvaluateSetup(
                 DiLifetimeSqlSafety.OptInValue,
-                "Server=isolated-di-lifetime;Database=master;Trusted_Connection=True;TrustServerCertificate=True",
-                "ISOLATED-SQL"));
+                "Server=localhost;Database=master;Trusted_Connection=True;TrustServerCertificate=True",
+                "LOCAL-SQL"));
     }
 
     [Fact]
@@ -104,6 +118,6 @@ public class DiLifetimeSqlFixtureSafetyTests
 
         var error = Assert.Throws<InvalidOperationException>(() =>
             DiLifetimeSqlSafety.AssertSchemaBatchIsSafe("SELECT * FROM [Personnel].dbo.Employee;", owned));
-        Assert.Contains("Personnel", error.Message);
+        Assert.Contains("Personnel", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 }
