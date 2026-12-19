@@ -9,7 +9,7 @@ public class LastAdminInvariantSourceTests
     [Fact]
     public void AssignRolesSetActiveAndDelete_UseTheAdminMutationGateAndSerializableTransaction()
     {
-        foreach (var method in new[] { "AssignRolesAsync", "SetActiveAsync", "DeleteUserAsync" })
+        foreach (var method in new[] { "AssignRolesAsync", "UpdateRolesAndDisplayNameAsync", "SetActiveAsync", "DeleteUserAsync" })
         {
             var body = MethodBody("HR.Core/Services/Auth/AuthService.cs", method);
             Assert.Contains("ExecuteAdminSensitiveMutationAsync", body);
@@ -49,7 +49,7 @@ public class LastAdminInvariantSourceTests
     {
         var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Pages", "UsersPage.xaml.cs"));
 
-        Assert.Contains("await auth.AssignRolesAsync(_selectedId.Value, new[] { SelectedRole() });", source);
+        Assert.Contains("await auth.UpdateRolesAndDisplayNameAsync(_selectedId.Value, new[] { SelectedRole() }, DisplayNameBox.Text);", source);
         Assert.Contains("await ShowMutationErrorAsync(ex, _selectedId);", source);
         Assert.Contains("await ShowMutationErrorAsync(ex, row.Id);", source);
         Assert.Contains("await ReloadCoreAsync();", source);
@@ -57,9 +57,9 @@ public class LastAdminInvariantSourceTests
         Assert.Contains("StatusText.Text = error.Message;", source);
 
         var save = HandlerBody(source, "SaveChanges_Click");
-        var assign = IndexOf(save, "AssignRolesAsync");
-        var display = IndexOf(save, "UpdateDisplayNameAsync");
-        Assert.True(assign < display, "SaveChanges must attempt the role change before the display-name write.");
+        Assert.Contains("UpdateRolesAndDisplayNameAsync", save);
+        Assert.DoesNotContain("AssignRolesAsync", save);
+        Assert.DoesNotContain("UpdateDisplayNameAsync", save);
         Assert.Contains("ShowMutationErrorAsync", save);
 
         var toggle = HandlerBody(source, "ToggleActive_Click");

@@ -1,7 +1,9 @@
 using System.Data;
 using HR.Data;
 using HR.Data.Entities;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace HR.Services.Auth
 {
@@ -12,6 +14,8 @@ namespace HR.Services.Auth
         public const string LastActiveAdminDeactivationMessage = "آخرین مدیر فعال را نمی‌توان غیرفعال کرد.";
         public const string LastActiveAdminDeletionMessage = "آخرین مدیر فعال را نمی‌توان حذف کرد.";
         public const string LastActiveAdminLockFailedMessage = "قفل تغییر مدیران سامانه گرفته نشد. دوباره تلاش کنید.";
+        public const string AdminMutationSqlFailedMessage = "تغییر مدیران سامانه انجام نشد. دوباره تلاش کنید.";
+        internal const int SqlServerAdminMutationLockErrorNumber = 50001;
 
         /// <summary>
         /// Serializes admin-reducing mutations inside this process. SQL Server also takes a
@@ -109,9 +113,27 @@ namespace HR.Services.Auth
             return RunAsync(async db =>
             {
                 var user = await RequireUserAsync(db, userId);
-                var name = displayName?.Trim();
-                user.DisplayName = string.IsNullOrEmpty(name) ? null : name;
+                ApplyDisplayName(user, displayName);
                 await db.SaveChangesAsync();
+            });
+        }
+
+        /// <summary>
+        /// Saves the role assignment and display name as one unit on a single context and transaction.
+        /// A failure in either write leaves both persisted values unchanged.
+        /// </summary>
+        public Task UpdateRolesAndDisplayNameAsync(Guid userId, IEnumerable<string> roles, string? displayName)
+        {
+            AccessGuard.RequireAdmin();
+            return RunAsync(async db =>
+            {
+                await ExecuteAdminSensitiveMutationAsync(db, async () =>
+                {
+                    var user = await RequireUserWithRolesAsync(db, userId);
+                    await ApplyRoleAssignmentAsync(db, user, roles);
+                    ApplyDisplayName(user, displayName);
+                    await db.SaveChangesAsync();
+                });
             });
         }
 
@@ -144,18 +166,7 @@ namespace HR.Services.Auth
                 await ExecuteAdminSensitiveMutationAsync(db, async () =>
                 {
                     var user = await RequireUserWithRolesAsync(db, userId);
-                    var wanted = await ResolveRolesAsync(db, roles);
-                    var remainsAdmin = wanted.Any(role => role.Name == AppRoles.Admin);
-                    if (user.IsActive && IsAdmin(user) && !remainsAdmin &&
-                        await CountOtherActiveAdminsAsync(db, userId) == 0)
-                    {
-                        throw new InvalidOperationException(LastActiveAdminDemotionMessage);
-                    }
-
-                    db.UserRoles.RemoveRange(user.Roles);
-                    foreach (var role in wanted)
-                        db.UserRoles.Add(new UserRole { AppUserId = user.AppUserId, RoleId = role.RoleId });
-
+                    await ApplyRoleAssignmentAsync(db, user, roles);
                     await db.SaveChangesAsync();
                 });
             });
@@ -263,7 +274,28 @@ namespace HR.Services.Auth
             return user;
         }
 
-        private async Task<List<Role>> ResolveRolesAsync(PersonnelDbContext db, IEnumerable<string> roles)
+        private static void ApplyDisplayName(AppUser user, string? displayName)
+        {
+            var name = displayName?.Trim();
+            user.DisplayName = string.IsNullOrEmpty(name) ? null : name;
+        }
+
+        private static async Task ApplyRoleAssignmentAsync(PersonnelDbContext db, AppUser user, IEnumerable<string> roles)
+        {
+            var wanted = await ResolveRolesAsync(db, roles);
+            var remainsAdmin = wanted.Any(role => role.Name == AppRoles.Admin);
+            if (user.IsActive && IsAdmin(user) && !remainsAdmin &&
+                await CountOtherActiveAdminsAsync(db, user.AppUserId) == 0)
+            {
+                throw new InvalidOperationException(LastActiveAdminDemotionMessage);
+            }
+
+            db.UserRoles.RemoveRange(user.Roles);
+            foreach (var role in wanted)
+                db.UserRoles.Add(new UserRole { AppUserId = user.AppUserId, RoleId = role.RoleId });
+        }
+
+        private static async Task<List<Role>> ResolveRolesAsync(PersonnelDbContext db, IEnumerable<string> roles)
         {
             var names = roles.Where(role => !string.IsNullOrWhiteSpace(role)).Distinct(StringComparer.Ordinal).ToList();
             if (names.Count == 0)
@@ -300,12 +332,21 @@ namespace HR.Services.Auth
         private static async Task ExecuteAdminSensitiveMutationAsync(PersonnelDbContext db, Func<Task> action)
         {
             await AdminMutationGate.WaitAsync();
+            var trackerSnapshot = ChangeTrackerSnapshot.Capture(db);
             try
             {
-                await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-                await AcquireSqlServerAdminMutationLockAsync(db);
-                await action();
-                await transaction.CommitAsync();
+                try
+                {
+                    await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                    await AcquireSqlServerAdminMutationLockAsync(db);
+                    await action();
+                    await transaction.CommitAsync();
+                }
+                catch
+                {
+                    trackerSnapshot.Restore(db);
+                    throw;
+                }
             }
             finally
             {
@@ -332,9 +373,143 @@ namespace HR.Services.Auth
                         THROW 50001, N'قفل تغییر مدیران سامانه گرفته نشد. دوباره تلاش کنید.', 1;
                     """);
             }
-            catch (Exception ex) when (ex is not InvalidOperationException)
+            catch (OperationCanceledException)
             {
-                throw new InvalidOperationException(LastActiveAdminLockFailedMessage, ex);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw MapAdminMutationLockFailure(ex);
+            }
+        }
+
+        /// <summary>
+        /// Maps a SQL Server application-lock batch failure to a stable domain error.
+        /// Lock acquisition failures keep <see cref="LastActiveAdminLockFailedMessage"/>.
+        /// Unrelated SQL failures keep a different domain message. Both preserve the original exception.
+        /// </summary>
+        internal static Exception MapAdminMutationLockFailure(Exception exception)
+        {
+            ArgumentNullException.ThrowIfNull(exception);
+
+            if (exception is InvalidOperationException alreadyMapped &&
+                alreadyMapped.Message == LastActiveAdminLockFailedMessage)
+            {
+                return alreadyMapped;
+            }
+
+            if (IsAdminMutationLockFailure(exception))
+                return new InvalidOperationException(LastActiveAdminLockFailedMessage, exception);
+
+            return new InvalidOperationException(AdminMutationSqlFailedMessage, exception);
+        }
+
+        internal static bool IsAdminMutationLockFailure(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                if (current is SqlException sqlException && SqlExceptionIsAdminLockFailure(sqlException))
+                    return true;
+
+                if (string.Equals(current.Message, LastActiveAdminLockFailedMessage, StringComparison.Ordinal))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool SqlExceptionIsAdminLockFailure(SqlException exception)
+        {
+            if (exception.Number == SqlServerAdminMutationLockErrorNumber)
+                return true;
+
+            foreach (SqlError error in exception.Errors)
+            {
+                if (error.Number == SqlServerAdminMutationLockErrorNumber)
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Captures caller-owned tracked entities so a failed mutation can restore them
+        /// without clearing unrelated pending changes that belong to the shared context caller.
+        /// </summary>
+        private sealed class ChangeTrackerSnapshot
+        {
+            private readonly List<TrackedEntrySnapshot> _entries;
+
+            private ChangeTrackerSnapshot(List<TrackedEntrySnapshot> entries) => _entries = entries;
+
+            public static ChangeTrackerSnapshot Capture(DbContext db)
+            {
+                var entries = db.ChangeTracker.Entries()
+                    .Select(entry => TrackedEntrySnapshot.From(entry))
+                    .ToList();
+                return new ChangeTrackerSnapshot(entries);
+            }
+
+            public void Restore(DbContext db)
+            {
+                var preserved = new HashSet<object>(
+                    _entries.Select(entry => entry.Entity),
+                    ReferenceEqualityComparer.Instance);
+
+                foreach (var entry in db.ChangeTracker.Entries().ToList())
+                {
+                    if (!preserved.Contains(entry.Entity))
+                        entry.State = EntityState.Detached;
+                }
+
+                foreach (var snapshot in _entries)
+                    snapshot.Restore(db);
+            }
+        }
+
+        private sealed class TrackedEntrySnapshot
+        {
+            private TrackedEntrySnapshot(
+                object entity,
+                EntityState state,
+                PropertyValues currentValues,
+                PropertyValues? originalValues)
+            {
+                Entity = entity;
+                State = state;
+                CurrentValues = currentValues;
+                OriginalValues = originalValues;
+            }
+
+            public object Entity { get; }
+            private EntityState State { get; }
+            private PropertyValues CurrentValues { get; }
+            private PropertyValues? OriginalValues { get; }
+
+            public static TrackedEntrySnapshot From(EntityEntry entry)
+            {
+                PropertyValues? originalValues = null;
+                if (entry.State is EntityState.Unchanged or EntityState.Modified or EntityState.Deleted)
+                    originalValues = entry.OriginalValues.Clone();
+
+                return new TrackedEntrySnapshot(
+                    entry.Entity,
+                    entry.State,
+                    entry.CurrentValues.Clone(),
+                    originalValues);
+            }
+
+            public void Restore(DbContext db)
+            {
+                var entry = db.Entry(Entity);
+                entry.CurrentValues.SetValues(CurrentValues);
+                if (OriginalValues != null &&
+                    entry.State is EntityState.Unchanged or EntityState.Modified or EntityState.Deleted)
+                {
+                    entry.OriginalValues.SetValues(OriginalValues);
+                }
+
+                entry.State = State;
             }
         }
 

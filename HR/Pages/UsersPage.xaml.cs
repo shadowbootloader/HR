@@ -152,8 +152,7 @@ namespace HR.Pages
             try
             {
                 using var auth = new AuthService(_dbContextFactory);
-                await auth.AssignRolesAsync(_selectedId.Value, new[] { SelectedRole() });
-                await auth.UpdateDisplayNameAsync(_selectedId.Value, DisplayNameBox.Text);
+                await auth.UpdateRolesAndDisplayNameAsync(_selectedId.Value, new[] { SelectedRole() }, DisplayNameBox.Text);
                 await ReloadAsync();
                 StatusText.Text = "تغییرات ذخیره شد.";
             }
