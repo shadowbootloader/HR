@@ -8,6 +8,8 @@ namespace HR.Tests;
 [Collection("AuthSession")]
 public class DiLifetimeFailurePathTests
 {
+    public DiLifetimeFailurePathTests() => DiLifetimeSupport.SignInHr();
+
     [Fact]
     public async Task NestedCallException_DisposesTheSharedOperationContextOnce()
     {

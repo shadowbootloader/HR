@@ -1,11 +1,15 @@
 using HR.Data;
+using HR.Services.Auth;
 using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
+[Collection("AuthSession")]
 public class DiLifetimeNestedOperationTests
 {
+    public DiLifetimeNestedOperationTests() => DiLifetimeSupport.SignInHr();
+
     [Fact]
     public async Task NestedSearch_ReusesTheOuterOperationContext()
     {

@@ -48,11 +48,14 @@ namespace HR.Services.Files
 
         public async Task<IReadOnlyList<InterviewRecord>> ListAsync(Guid employeeId)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
-            return await Db.InterviewRecords.AsNoTracking()
+            var rows = await Db.InterviewRecords.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId)
                 .OrderByDescending(item => item.HeldOn)
                 .ToListAsync();
+            EmployeeReadAccess.Apply(rows);
+            return rows;
         }
 
         public async Task ReplaceAsync(Guid employeeId, IReadOnlyList<InterviewDraft> drafts)

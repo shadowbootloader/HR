@@ -62,6 +62,7 @@ namespace HR.Services.Data
 
         public async Task<List<Department>> GetAllAsync(bool onlyActive = false)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
             var query = Db.Departments
                 .Include(d => d.Parent)
@@ -71,16 +72,19 @@ namespace HR.Services.Data
             if (onlyActive)
                 query = query.Where(d => d.IsActive);
 
-            return await query
+            var rows = await query
                 .OrderBy(d => d.Title)
                 .AsNoTracking()
                 .ToListAsync();
+            EmployeeReadAccess.Apply(rows);
+            return rows;
         }
 
         public async Task<Department?> GetByIdAsync(short id)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
-            return await Db.Departments
+            var department = await Db.Departments
                 .Include(d => d.Parent)
                 .Include(d => d.Children)
                 .Include(d => d.Offices)
@@ -89,10 +93,13 @@ namespace HR.Services.Data
                 .Include(d => d.CashCustodian)
                 .AsNoTracking()
                 .FirstOrDefaultAsync(d => d.DepartmentId == id);
+            EmployeeReadAccess.Apply(department);
+            return department;
         }
 
         public async Task<List<Department>> GetTreeAsync()
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
             var all = await Db.Departments.AsNoTracking().ToListAsync();
             var lookup = all.ToLookup(d => d.ParentDepartmentId);
@@ -105,6 +112,7 @@ namespace HR.Services.Data
 
         public async Task<bool> ExistsTitleAsync(string title, short? parentId = null, short? excludeId = null)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
             title = title.Trim();
             var query = Db.Departments.Where(d => d.Title == title && d.ParentDepartmentId == parentId);
@@ -258,6 +266,7 @@ namespace HR.Services.Data
 
         public async Task<List<DepartmentMemberRow>> ListMembersAsync(short departmentId)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
             return await Db.EmployeeSupplements.AsNoTracking()
                 .Where(item => item.DepartmentId == departmentId && !item.Employee.IsDeleted)
@@ -275,6 +284,7 @@ namespace HR.Services.Data
 
         public async Task<Dictionary<short, int>> CountMembersAsync()
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
             var rows = await Db.EmployeeSupplements
                 .Where(s => s.DepartmentId != null && !s.Employee.IsDeleted)

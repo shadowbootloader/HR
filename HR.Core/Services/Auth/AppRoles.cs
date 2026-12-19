@@ -58,6 +58,9 @@ namespace HR.Services.Auth
 
     public static class AccessGuard
     {
+        public static void RequireAuthenticated()
+            => EmployeeReadAccess.RequireAuthenticated();
+
         public static void RequirePeopleManagement()
         {
             if (!AppRoles.CanManagePeople(AuthSession.Current?.Roles))

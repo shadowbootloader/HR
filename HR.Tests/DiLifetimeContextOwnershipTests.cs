@@ -10,6 +10,8 @@ namespace HR.Tests;
 [Collection("AuthSession")]
 public class DiLifetimeContextOwnershipTests
 {
+    public DiLifetimeContextOwnershipTests() => DiLifetimeSupport.SignInHr();
+
     [Fact]
     public async Task IndependentPublicOperations_ReceiveIndependentContexts()
     {

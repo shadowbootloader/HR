@@ -1,10 +1,12 @@
 using System.Text.RegularExpressions;
 using HR.Data;
+using HR.Services.Auth;
 using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
+[Collection("AuthSession")]
 public class UiCreationSiteAuditTests
 {
     private static readonly string[] UiRoots =
@@ -125,7 +127,15 @@ public class UiCreationSiteAuditTests
     {
         var reader = new ProfileCompletenessReader();
         reader.Dispose();
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => reader.ReadAllAsync());
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => reader.ReadAllAsync());
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     private static List<string> ScanUi(IEnumerable<string> patterns)

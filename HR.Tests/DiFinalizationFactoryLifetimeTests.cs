@@ -183,6 +183,9 @@ public class DiFinalizationFactoryLifetimeTests
     [Fact]
     public async Task DepartmentReads_CreateOneContext_AndDisposeItWhenTheQueryThrows()
     {
+        DiLifetimeSupport.SignInHr();
+        try
+        {
         var factory = new TrackingFactory();
         var service = new DepartmentService(factory);
 
@@ -196,11 +199,19 @@ public class DiFinalizationFactoryLifetimeTests
         Assert.Equal(6, factory.CreateCalls);
         Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeAsyncCalls));
         Assert.False(factory.Disposed);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
     public async Task DepartmentSequentialReads_DoNotShareAContextAcrossIndependentOperations()
     {
+        DiLifetimeSupport.SignInHr();
+        try
+        {
         var factory = new TrackingFactory();
         var service = new DepartmentService(factory);
 
@@ -213,6 +224,11 @@ public class DiFinalizationFactoryLifetimeTests
         Assert.NotSame(factory.Created[0], factory.Created[1]);
         Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeAsyncCalls));
         Assert.False(factory.Disposed);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
@@ -260,7 +276,15 @@ public class DiFinalizationFactoryLifetimeTests
     {
         var service = new DepartmentService();
         service.Dispose();
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => service.GetAllAsync());
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.GetAllAsync());
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
@@ -297,6 +321,9 @@ public class DiFinalizationFactoryLifetimeTests
     [Fact]
     public async Task InterviewList_CreatesOneContext_AndDisposesItWhenTheQueryThrows()
     {
+        DiLifetimeSupport.SignInHr();
+        try
+        {
         var factory = new TrackingFactory();
         var service = new InterviewService(factory, new FileStorageService(Path.GetTempPath()));
 
@@ -305,6 +332,11 @@ public class DiFinalizationFactoryLifetimeTests
         Assert.Equal(1, factory.CreateCalls);
         Assert.Equal(1, factory.Created[0].DisposeAsyncCalls);
         Assert.False(factory.Disposed);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
@@ -383,7 +415,15 @@ public class DiFinalizationFactoryLifetimeTests
     {
         var service = new InterviewService(storage: new FileStorageService(Path.GetTempPath()));
         service.Dispose();
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => service.ListAsync(Guid.NewGuid()));
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.ListAsync(Guid.NewGuid()));
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]

@@ -172,7 +172,7 @@ namespace HR.Pages
                 Id = e.EmployeeId,
                 FullName = $"{e.FirstName} {e.LastName}".Trim(),
                 Email = e.Email,
-                NationalCode = e.NationalCode,
+                NationalCode = EmployeeReadAccess.CanReadFullEmployeeFile ? e.NationalCode : string.Empty,
                 PersonnelCode = e.Supplement?.PersonnelCode ?? "—",
                 Position = e.Supplement?.PositionTitle ?? "—",
                 Department = e.Supplement?.Department?.Title ?? "—",
@@ -224,7 +224,7 @@ namespace HR.Pages
                     x.FullName.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
                     x.Position.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
                     x.Department.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
-                    x.NationalCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
+                    (EmployeeReadAccess.CanReadFullEmployeeFile && x.NationalCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase)) ||
                     x.PersonnelCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
                     x.Email.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase));
             }

@@ -1,4 +1,5 @@
 using HR.Data;
+using HR.Services.Auth;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Data
@@ -32,6 +33,7 @@ namespace HR.Services.Data
 
         public async Task<DashboardSnapshot> GetAsync(DateTime? today = null)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             var day = (today ?? DateTime.Today).Date;
             var rows = await _db.Employees.AsNoTracking()
                 .Select(employee => new DashboardPerson

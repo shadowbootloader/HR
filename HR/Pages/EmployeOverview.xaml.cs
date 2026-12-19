@@ -114,7 +114,7 @@ namespace HR.Pages
                 ShowProfile(snapshot);
                 ShowAttempts(history);
                 Insights.ShowFacts(OverviewFacts.Build(entity, history, DateTime.Today));
-                CompletenessCard.Show(entity == null ? null : ProfileCompleteness.Score(ProfileCompleteness.FromEmployee(entity)));
+                CompletenessCard.Show(entity == null ? null : await ReadCompletenessAsync(entity.EmployeeId));
 
                 using (var interviews = new HR.Services.Files.InterviewService(_dbContextFactory))
                 {
@@ -144,6 +144,14 @@ namespace HR.Pages
                 Evaluations.ClearItems();
                 Evaluations.AddItem("آزمون‌ها", ex.Message, PackIconKind.Alert, Brushes.Transparent, "");
             }
+        }
+
+        private async System.Threading.Tasks.Task<ProfileReport?> ReadCompletenessAsync(Guid employeeId)
+        {
+            await using var db = _dbContextFactory.CreateDbContext();
+            using var reader = new ProfileCompletenessReader(db);
+            var reports = await reader.ReadAllAsync();
+            return reports.TryGetValue(employeeId, out var report) ? report : null;
         }
 
         private void PlayInterview_Click(object sender, RoutedEventArgs e)
