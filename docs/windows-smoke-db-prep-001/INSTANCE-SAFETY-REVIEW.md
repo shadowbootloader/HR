@@ -30,12 +30,13 @@ The operator instructions named `-S "(localdb)\HRSmoke"`, but the scripts did no
 
 ## 4. Instance Identity Guard
 
-Both scripts now contain the same guard. It allows execution to continue only when all four of these conditions are true:
+Both scripts now contain the same guard (expanded to five conditions in `TASK-MARTIN-SMOKE-DB-PACKAGE-REMEDIATION-001`). It allows execution to continue only when all five of these conditions are true:
 
 1. The sqlcmd scripting variable `$(SQLCMDSERVER)` equals `(localdb)\HRSmoke`. The comparison ignores letter case and requires the whole value to match.
 2. `SERVERPROPERTY('InstanceName')` starts with `LOCALDB#` followed by a hexadecimal character.
 3. The data file of the `master` database, read from `sys.master_files` where `database_id = 1`, `file_id = 1`, and `type = 0`, ends with `\AppData\Local\Microsoft\Microsoft SQL Server Local DB\Instances\HRSmoke\master.mdf`.
 4. `net_transport` for the current session in `sys.dm_exec_connections` is `Named pipe`.
+5. `TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) >= 15` (SQL Server 2019 / 15.0 or newer, required because `CREATE-SMOKE-DATABASES.sql` uses `OPTIMIZE_FOR_SEQUENTIAL_KEY = OFF`). Operators should also confirm `SqlLocalDB versions` reports a `15.x` or `16.x` runtime.
 
 The metadata reads are inside `BEGIN TRY ... BEGIN CATCH`. If a read fails, the guard treats the identity as rejected. A `NULL` value also fails the comparison. If the guard rejects the identity, it raises `ABORTED: Instance identity check failed` with severity 16 and runs `SET NOEXEC ON`, so later statements are not executed.
 
@@ -59,6 +60,7 @@ Both scripts start with the sqlcmd command `:on error exit`. If an error occurs,
 | Shared LocalDB connection `(localdb)\.\HRSmoke` | `$(SQLCMDSERVER)` differs. |
 | Direct LocalDB pipe name `np:\\.\pipe\LOCALDB#...` | `$(SQLCMDSERVER)` differs. |
 | Client that does not substitute sqlcmd variables | The literal text `$(SQLCMDSERVER)` does not equal `(localdb)\HRSmoke`. |
+| Unsupported older LocalDB engine (SQL Server 2016/2017, 13.x/14.x) | `TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) >= 15` fails before any DDL executes. |
 | Unknown or unreadable identity | Missing values or a metadata error cause rejection. |
 
 ## 5. Independent Check by the Operator
@@ -66,8 +68,8 @@ Both scripts start with the sqlcmd command `:on error exit`. If an error occurs,
 Before running either package script, the operator can check the instance without relying on the guard inside the scripts. Section 6, Step 1A of [DISPOSABLE-DB-PREPARATION.md](DISPOSABLE-DB-PREPARATION.md) gives the procedure.
 
 1. `SqlLocalDB info HRSmoke` reports the instance name, its state, and its `Instance pipe name`.
-2. A separate read-only sqlcmd query, run with `-S "(localdb)\HRSmoke"`, reports `$(SQLCMDSERVER)`, `@@SERVERNAME`, `SERVERPROPERTY('InstanceName')`, the master data file, the connection transport, and `DB_NAME()`.
-3. The operator continues only if the requested server is `(localdb)\HRSmoke`, the instance name starts with `LOCALDB#`, the master file is under `Instances\HRSmoke`, the transport is `Named pipe`, the current database is not `Personnel`, and the `LOCALDB#` identifier matches the pipe name from `SqlLocalDB info HRSmoke`.
+2. A separate read-only sqlcmd query, run with `-S "(localdb)\HRSmoke" -d master -E -b -X -W` (plus `-C` if using ODBC 18 `sqlcmd`), reports `$(SQLCMDSERVER)`, `@@SERVERNAME`, `SERVERPROPERTY('InstanceName')`, `ProductMajorVersion`, the master data file, the connection transport, and `DB_NAME()`.
+3. The operator continues only if the requested server is `(localdb)\HRSmoke`, the instance name starts with `LOCALDB#`, `ProductMajorVersion` is `>= 15`, the master file is under `Instances\HRSmoke`, the transport is `Named pipe`, the current database is `master` (not `Personnel`), and the `LOCALDB#` identifier matches the pipe name from `SqlLocalDB info HRSmoke`.
 
 The query in that procedure is enclosed in PowerShell single quotes. In a double-quoted PowerShell string, `$(SQLCMDSERVER)` would be evaluated by PowerShell before sqlcmd receives it.
 

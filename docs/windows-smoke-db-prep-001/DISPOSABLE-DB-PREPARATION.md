@@ -11,9 +11,13 @@
 | Package Commit Before Instance Hardening | `080450c8c744f0bd6d126fa30257e3c9e1504ad1` (parent: `e36eeb959af3db81482450ddf21d8c0f1d9a9c55`) |
 | Instance Safety Correction | `TASK-WINDOWS-SMOKE-DB-PREP-002`; see [INSTANCE-SAFETY-REVIEW.md](INSTANCE-SAFETY-REVIEW.md) |
 | sqlcmd Input Hardening | `TASK-WINDOWS-SMOKE-DB-PREP-003`; see [SQLCMD-INPUT-HARDENING-REPORT.md](SQLCMD-INPUT-HARDENING-REPORT.md) |
+| Wrapper Negative & Mock Tests | `TASK-WINDOWS-SMOKE-DB-PREP-004`; see [WRAPPER-NEGATIVE-TEST-REPORT.md](WRAPPER-NEGATIVE-TEST-REPORT.md) |
+| Independent Package Audit | `TASK-MARTIN-SMOKE-DB-PACKAGE-AUDIT-001`; see [SMOKE-DB-PACKAGE-AUDIT.md](../windows-smoke-db-package-audit-001/SMOKE-DB-PACKAGE-AUDIT.md) |
+| Package Remediation | `TASK-MARTIN-SMOKE-DB-PACKAGE-REMEDIATION-001`; see [SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md](../windows-smoke-db-package-audit-001/SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md) |
 | Corrected Runtime Checklist | [`docs/ui-validation-001/RUNTIME-SMOKE-CHECKLIST.md`](https://github.com/shadowbootloader/HR/blob/1e2f816c8df494fd405e89ac9bd6eda88ab816be/docs/ui-validation-001/RUNTIME-SMOKE-CHECKLIST.md) |
 | Schema Completeness | **COMPLETE** (100% reconstructed verbatim from `HR/DB/DbScript.sql` at baseline; zero invented tables or columns) |
-| SQL Execution Status | **NOT EXECUTED** (static inspection and script preparation only; no SQL was executed, and no SQL Server or LocalDB instance was created, started, stopped, deleted, or connected to) |
+| Wrapper Verification Status | **MOCK-TESTED ON WINDOWS POWERSHELL 5.1** (negative input tests and mock `sqlcmd` tests executed; real `sqlcmd` execution remains **NOT EXECUTED**) |
+| SQL Execution Status | **NOT EXECUTED** (static inspection and script preparation only; no real `sqlcmd` or SQL was executed, and no SQL Server or LocalDB instance was created, started, stopped, deleted, or connected to) |
 | Interactive WPF Runtime Status | **NOT TESTED** (G0, G1, E1–E6, E5R, E8–E10, F1–F18 remain open pending human interactive execution) |
 
 ### Deliverables in This Package
@@ -23,6 +27,9 @@
 4. `docs/windows-smoke-db-prep-001/INSTANCE-SAFETY-REVIEW.md` — review of the instance identity guard and of the safety claims in this package.
 5. `docs/windows-smoke-db-prep-001/Invoke-SmokeDatabases.ps1` — PowerShell wrapper that validates the date suffix before starting sqlcmd and always targets `(localdb)\HRSmoke`.
 6. `docs/windows-smoke-db-prep-001/SQLCMD-INPUT-HARDENING-REPORT.md` — audit of the sqlcmd variable substitution points and description of the wrapper.
+7. `docs/windows-smoke-db-prep-001/WRAPPER-NEGATIVE-TEST-REPORT.md` — Windows PowerShell 5.1 negative input and mock-`sqlcmd` verification report (`TASK-WINDOWS-SMOKE-DB-PREP-004`).
+8. `docs/windows-smoke-db-package-audit-001/SMOKE-DB-PACKAGE-AUDIT.md` — independent read-only package audit (`TASK-MARTIN-SMOKE-DB-PACKAGE-AUDIT-001`).
+9. `docs/windows-smoke-db-package-audit-001/SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md` — remediation and verification report (`TASK-MARTIN-SMOKE-DB-PACKAGE-REMEDIATION-001`).
 
 ---
 
@@ -155,13 +162,23 @@ Both `HR_SMOKE_<date>` and `HR_SMOKE_EMPTY_<date>` receive the exact reference d
 
 Perform these steps **only on the authorized Windows machine** when ready to execute the manual WPF runtime checklist.
 
-### Step 1 — Ensure Dedicated LocalDB Instance Exists (One-Time)
+### Step 1 — Verify Prerequisites and Ensure Dedicated LocalDB Instance Exists (One-Time)
+
+**Required Windows prerequisites**:
+1. **SQL Server LocalDB engine version `>= 15.0` (SQL Server 2019 or 2022 LocalDB)**: `CREATE-SMOKE-DATABASES.sql` uses `OPTIMIZE_FOR_SEQUENTIAL_KEY = OFF` (introduced in SQL Server 2019 / 15.0), and the fail-closed instance guard aborts if `TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) < 15`.
+2. **Supported `sqlcmd.exe` edition on `PATH`**:
+   - **Primary**: Microsoft ODBC Driver 17 `SQLCMD.EXE` (typically `...\Client SDK\ODBC\170\Tools\Binn\SQLCMD.EXE`).
+   - **Supported**: Microsoft ODBC Driver 18 `SQLCMD.EXE` (`...\Client SDK\ODBC\180\Tools\Binn\SQLCMD.EXE`) — `Invoke-SmokeDatabases.ps1` detects ODBC 18 from path/file metadata without executing `sqlcmd` and automatically adds `-C` (TrustServerCertificate for the local LocalDB named-pipe connection).
+   - **Unsupported**: Go-based `sqlcmd` (`go-sqlcmd`) — rejected by `Invoke-SmokeDatabases.ps1` with exit code `3` before launch.
+
 ```powershell
+SqlLocalDB versions
+Get-Command sqlcmd.exe -CommandType Application | Select-Object -First 1 -Property Source
 SqlLocalDB create HRSmoke
 SqlLocalDB start HRSmoke
 SqlLocalDB info HRSmoke
 ```
-Confirm that the reported name is `HRSmoke` and that the instance state is `Running`. These commands are for the human operator at a later execution time. They were not run while this package was prepared.
+Confirm that `SqlLocalDB versions` includes a `15.x` (SQL Server 2019) or `16.x` (SQL Server 2022) runtime used by `HRSmoke`, that the reported name is `HRSmoke`, and that the instance state is `Running`. These commands are for the human operator at a later execution time. They were not run while this package was prepared.
 
 ### Step 1A — Independently Verify the Connected Instance Before Running Either Script
 Do this before running `CREATE-SMOKE-DATABASES.sql` or `VERIFY-SMOKE-DATABASES.sql`.
@@ -170,24 +187,26 @@ Do this before running `CREATE-SMOKE-DATABASES.sql` or `VERIFY-SMOKE-DATABASES.s
 2. Run the following read-only identity query with the same server argument that the package scripts will use:
 
 ```powershell
-sqlcmd -S "(localdb)\HRSmoke" -E -b -W -Q 'SET NOCOUNT ON; SELECT N''$(SQLCMDSERVER)'' AS SqlcmdServer, @@SERVERNAME AS ServerName, CONVERT(nvarchar(128), SERVERPROPERTY(''InstanceName'')) AS InstanceName, (SELECT mf.physical_name FROM sys.master_files AS mf WHERE mf.database_id = 1 AND mf.file_id = 1 AND mf.type = 0) AS MasterDataFile, (SELECT c.net_transport FROM sys.dm_exec_connections AS c WHERE c.session_id = @@SPID) AS NetTransport, DB_NAME() AS CurrentDatabase;'
+# For ODBC 17 sqlcmd.exe (primary). If using ODBC 18 sqlcmd.exe, add -C after -X.
+sqlcmd -S "(localdb)\HRSmoke" -d master -E -b -X -W -Q 'SET NOCOUNT ON; SELECT N''$(SQLCMDSERVER)'' AS SqlcmdServer, @@SERVERNAME AS ServerName, CONVERT(nvarchar(128), SERVERPROPERTY(''InstanceName'')) AS InstanceName, TRY_CONVERT(int, SERVERPROPERTY(''ProductMajorVersion'')) AS ProductMajorVersion, (SELECT mf.physical_name FROM sys.master_files AS mf WHERE mf.database_id = 1 AND mf.file_id = 1 AND mf.type = 0) AS MasterDataFile, (SELECT c.net_transport FROM sys.dm_exec_connections AS c WHERE c.session_id = @@SPID) AS NetTransport, DB_NAME() AS CurrentDatabase;'
 ```
 
-The query is enclosed in PowerShell single quotes so that PowerShell passes `$(SQLCMDSERVER)` to sqlcmd unchanged. Connecting to `(localdb)\HRSmoke` starts that LocalDB instance if it is stopped.
+The query is enclosed in PowerShell single quotes so that PowerShell passes `$(SQLCMDSERVER)` to sqlcmd unchanged. `-X` disables `ED`, `!!`, `SQLCMDINI`, and environment scripting variables, and `-d master` pins the initial database, matching `Invoke-SmokeDatabases.ps1`. Connecting to `(localdb)\HRSmoke` starts that LocalDB instance if it is stopped.
 
 3. Continue only if all of the following are true:
    - `SqlcmdServer` is exactly `(localdb)\HRSmoke`, ignoring letter case.
    - `InstanceName` starts with `LOCALDB#`.
+   - `ProductMajorVersion` is `>= 15` (SQL Server 2019 / 15.0 or newer).
    - `MasterDataFile` ends with `\AppData\Local\Microsoft\Microsoft SQL Server Local DB\Instances\HRSmoke\master.mdf`.
    - `NetTransport` is `Named pipe`.
-   - `CurrentDatabase` is not `Personnel`.
+   - `CurrentDatabase` is `master` (and not `Personnel`).
    - The value after `LOCALDB#` in `InstanceName` matches the value after `LOCALDB#` in the `Instance pipe name` reported by `SqlLocalDB info HRSmoke`.
 4. If any value is missing, different, or cannot be read, stop. Do not run either package script.
 
 `@@SERVERNAME` on LocalDB normally has the form `<computer>\LOCALDB#<id>`. It does not contain the name `HRSmoke`, so it is not sufficient by itself to identify the instance.
 
 ### Instance Identity Guard in Both Scripts
-`CREATE-SMOKE-DATABASES.sql` and `VERIFY-SMOKE-DATABASES.sql` apply the same fail-closed instance check. The check passes only when all four conditions hold:
+`CREATE-SMOKE-DATABASES.sql` and `VERIFY-SMOKE-DATABASES.sql` apply the same fail-closed instance check. The check passes only when all five conditions hold:
 
 | Condition | Required value | What it rejects |
 |---|---|---|
@@ -195,6 +214,7 @@ The query is enclosed in PowerShell single quotes so that PowerShell passes `$(S
 | `SERVERPROPERTY('InstanceName')` | Starts with `LOCALDB#` followed by a hexadecimal character | Ordinary SQL Server instances, including the default instance, whose instance name is `NULL`, and named instances whose names do not have this form. |
 | Data file of `master` in `sys.master_files` | Ends with `\AppData\Local\Microsoft\Microsoft SQL Server Local DB\Instances\HRSmoke\master.mdf` | Other LocalDB instances, such as `MSSQLLocalDB`, and servers whose system files are stored elsewhere. |
 | `net_transport` of the current session in `sys.dm_exec_connections` | `Named pipe` | Connections that use TCP or shared memory, including remote TCP connections. |
+| `TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion'))` | `>= 15` (SQL Server 2019 / 15.0 or newer) | Unsupported older LocalDB engines (SQL Server 2016/2017, 13.x/14.x) that reject `OPTIMIZE_FOR_SEQUENTIAL_KEY = OFF`, and unreadable version metadata. |
 
 If any condition fails, if a value is `NULL`, or if reading the metadata raises an error, the guard reports `ABORTED: Instance identity check failed` with severity 16 and runs `SET NOEXEC ON`. Later statements in the session are then compiled but not executed. Both scripts also begin with `:on error exit`, so sqlcmd stops when an error occurs, including an error that prevents the guard batch from compiling.
 
@@ -227,7 +247,9 @@ The wrapper behaves as follows:
 - If `-SmokeDate` is supplied, it must contain exactly eight ASCII digits and must be a valid calendar date. Any other value, including an empty value, is rejected with exit code 2, and sqlcmd is not started.
 - It accepts only `-SmokeDate` and `-Action`. `-Action` can be `Create`, `Verify`, or `Both`. It has no parameter for a server, an instance, a database, or a script file. Other arguments are rejected before sqlcmd starts.
 - It always starts sqlcmd with `-S "(localdb)\HRSmoke"` and `-d master`.
-- It passes `-E`, `-f 65001`, `-b`, and `-X`. `-X` disables the sqlcmd commands `ED` and `!!`, the startup script named by `SQLCMDINI`, and scripting variables supplied through environment variables.
+- It inspects the resolved `sqlcmd.exe` path and file `VersionInfo` metadata without executing `sqlcmd`: ODBC 17 (primary) uses the standard flags; ODBC 18 automatically adds `-C` (TrustServerCertificate for local LocalDB); Go-based `sqlcmd` (`go-sqlcmd`) is rejected with exit code 3.
+- It passes `-E`, `-f 65001`, `-b`, and `-X` (plus `-C` for ODBC 18). `-X` disables the sqlcmd commands `ED` and `!!`, the startup script named by `SQLCMDINI`, and scripting variables supplied through environment variables.
+- During native `sqlcmd.exe` invocation, it temporarily sets `$ErrorActionPreference = 'Continue'` (restored in `finally`) so stderr output under `2>&1` redirection in Windows PowerShell 5.1 preserves `$LASTEXITCODE` instead of masking it as exit code 3.
 - It runs only `CREATE-SMOKE-DATABASES.sql` and `VERIFY-SMOKE-DATABASES.sql` from its own folder.
 
 Exit codes of the wrapper:
@@ -236,7 +258,7 @@ Exit codes of the wrapper:
 |---:|---|
 | 0 | Every requested sqlcmd run ended with exit code 0. |
 | 2 | The wrapper rejected the input. sqlcmd was not started. |
-| 3 | `sqlcmd.exe` or a required script file was not found, or sqlcmd could not be started. |
+| 3 | `sqlcmd.exe` or a required script file was not found, an unsupported Go `sqlcmd` binary was detected, or sqlcmd could not be started. |
 | Any other nonzero value | The exit code returned by sqlcmd, passed through unchanged. |
 
 PowerShell rejects an unknown parameter name, such as `-Server`, and an `-Action` value outside `Create`, `Verify`, and `Both` before the wrapper body runs. That rejection also ends with a nonzero exit code, and sqlcmd is not started.
@@ -254,7 +276,7 @@ $VerifyExitCode
 Use the same `$SmokeDate` value that was used for creation. Treat the verification as successful only if `$VerifyExitCode` is 0 and the output matches the expected values below.
 Verify from the output:
 - Primary DB identity: `CurrentDatabase = HR_SMOKE_<YYYYMMDD>`, `DatabaseNameIsNotPersonnel = OK`. This column checks only that the current database name is not `Personnel`.
-- Instance identity in both identity sections: `SqlcmdServer_ExpectedLocalDbHRSmoke = (localdb)\HRSmoke`, `InstanceName_ExpectedLocalDbHash` starts with `LOCALDB#`, `MasterDataFile` ends with `\Instances\HRSmoke\master.mdf`, and `NetTransport_ExpectedNamedPipe = Named pipe`.
+- Instance identity in both identity sections: `SqlcmdServer_ExpectedLocalDbHRSmoke = (localdb)\HRSmoke`, `InstanceName_ExpectedLocalDbHash` starts with `LOCALDB#`, `ProductMajorVersion_ExpectedGte15 >= 15`, `MasterDataFile` ends with `\Instances\HRSmoke\master.mdf`, and `NetTransport_ExpectedNamedPipe = Named pipe`.
 - Schema counts: `TableCount = 81`, `ForeignKeyCount = 110`, `CheckConstraintCount = 12`, `UniqueConstraintCount = 43`, `NonConstraintIndexCount = 13`.
 - Users: `TotalUsers = 2` (`smoke_admin` = `Admin`, `smoke_viewer` = `Viewer`, `Iterations = 100000`, `SaltBytes = 16`, `HashBytes = 32`).
 - Employees: `SMOKE-A = 5`, `SMOKE-DELETE = 2`, `SMOKE-EMPTY = 0`, `SMOKE-PAGING = 60`, `TotalActive = 67`, `TotalDeleted = 0`.
@@ -283,4 +305,4 @@ After saving all screenshots, logs, and checklist results, the operator may manu
 3. **Static preparation only**: `CREATE-SMOKE-DATABASES.sql` and `VERIFY-SMOKE-DATABASES.sql`, including the instance identity guard, were statically audited only and have **not** been executed against SQL Server / LocalDB.
 4. **Interactive WPF runtime still NOT TESTED (B-01)**: Manual execution of G0, G1, E1–E6, E5R, E8–E10, and F1–F18 requires a human operator at the interactive Windows desktop session.
 5. **Instance guard limits**: The guard acts only after the connection is open, and it relies on LocalDB metadata and the LocalDB system-file location. It does not protect against a deliberately impersonated server. See section 6 and [INSTANCE-SAFETY-REVIEW.md](INSTANCE-SAFETY-REVIEW.md).
-6. **Direct sqlcmd execution**: The T-SQL date check cannot stop a `SMOKE_DATE` value that changes the script text during sqlcmd substitution. The recommended procedure is `Invoke-SmokeDatabases.ps1`, which rejects such values before sqlcmd starts. The wrapper has not been executed. See [SQLCMD-INPUT-HARDENING-REPORT.md](SQLCMD-INPUT-HARDENING-REPORT.md).
+6. **Direct sqlcmd bypass, file integrity, and line endings (D-2)**: The T-SQL date check cannot stop a `SMOKE_DATE` value that changes the script text during direct `sqlcmd` substitution. The recommended procedure is `Invoke-SmokeDatabases.ps1`, which has been verified on Windows PowerShell 5.1 with negative and mock-`sqlcmd` tests only (real `sqlcmd`, SQL Server, and LocalDB execution remain **NOT EXECUTED**). The wrapper does not verify SHA-256 hashes of the `.sql` files before running them, and package files use LF-only UTF-8 (no BOM, compatible with `sqlcmd -f 65001`). See [SQLCMD-INPUT-HARDENING-REPORT.md](SQLCMD-INPUT-HARDENING-REPORT.md), [WRAPPER-NEGATIVE-TEST-REPORT.md](WRAPPER-NEGATIVE-TEST-REPORT.md), and [SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md](../windows-smoke-db-package-audit-001/SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md).

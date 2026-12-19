@@ -10,10 +10,10 @@
 | Branch | `docs/windows-smoke-db-prep-001` |
 | SQL execution status | **NOT EXECUTED** |
 | LocalDB operations | **NONE** |
-| Wrapper execution status | **NOT EXECUTED** |
+| Wrapper execution status | **MOCK-TESTED ON WINDOWS POWERSHELL 5.1** (negative input and mock-`sqlcmd` tests only; real `sqlcmd` remains **NOT EXECUTED**) |
 | Interactive WPF runtime status | **NOT TESTED** |
 
-No SQL was executed during this task. No SQL Server connection was opened. No LocalDB instance was created, started, stopped, or deleted. No database was created, altered, or deleted. Application source code, migrations, and Recovery were not changed. The PowerShell wrapper was not run.
+No SQL or real `sqlcmd` was executed during this task or its subsequent remediation. No SQL Server connection was opened. No LocalDB instance was created, started, stopped, or deleted. No database was created, altered, or deleted. Application source code, migrations, and Recovery were not changed. Wrapper behavior was verified on Windows PowerShell 5.1 using negative input and mock-`sqlcmd` tests only (see [WRAPPER-NEGATIVE-TEST-REPORT.md](WRAPPER-NEGATIVE-TEST-REPORT.md) and [SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md](../windows-smoke-db-package-audit-001/SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md)).
 
 ## 2. Files Changed
 
@@ -55,50 +55,50 @@ Neither script contains `:setvar`, `:r`, `:connect`, or `!!`.
 | `CREATE-SMOKE-DATABASES.sql` | 21 | `$(SMOKE_DATE)` | Comment | `- Aborts immediately if $(SMOKE_DATE) is missing or invalid (must be YYYYMMDD).` |
 | `CREATE-SMOKE-DATABASES.sql` | 33 | `$(SMOKE_DATE)` | Comment | `sqlcmd substitutes $(SMOKE_DATE) as text before the T-SQL date check runs.` |
 | `CREATE-SMOKE-DATABASES.sql` | 36 | `$(SMOKE_DATE)` | Comment | `TEST-ONLY CREDENTIALS (for HR_SMOKE_$(SMOKE_DATE) ONLY):` |
-| `CREATE-SMOKE-DATABASES.sql` | 49 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
-| `CREATE-SMOKE-DATABASES.sql` | 85 | `$(SMOKE_DATE)` | Comment | `/* --- SAFETY GUARD 1: Validate $(SMOKE_DATE) placeholder & refuse operational DB --- */` |
-| `CREATE-SMOKE-DATABASES.sql` | 86 | `$(SMOKE_DATE)` | String literal | `DECLARE @SmokeDate nvarchar(32) = N'$(SMOKE_DATE)';` |
-| `CREATE-SMOKE-DATABASES.sql` | 100 | `$(SMOKE_DATE)` | String literal | `IF DB_ID(N'HR_SMOKE_$(SMOKE_DATE)') IS NOT NULL` |
-| `CREATE-SMOKE-DATABASES.sql` | 102 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database [HR_SMOKE_$(SMOKE_DATE)] already exists. Choose a fresh date suffix or review before removing manually.', 16, 1);` |
-| `CREATE-SMOKE-DATABASES.sql` | 105 | `$(SMOKE_DATE)` | String literal | `IF DB_ID(N'HR_SMOKE_EMPTY_$(SMOKE_DATE)') IS NOT NULL` |
-| `CREATE-SMOKE-DATABASES.sql` | 107 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database [HR_SMOKE_EMPTY_$(SMOKE_DATE)] already exists. Choose a fresh date suffix or review before removing manually.', 16, 1);` |
-| `CREATE-SMOKE-DATABASES.sql` | 113 | `$(SMOKE_DATE)` | Comment | `PART 1: CREATE & INITIALIZE PRIMARY SMOKE DATABASE [HR_SMOKE_$(SMOKE_DATE)]` |
-| `CREATE-SMOKE-DATABASES.sql` | 121 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
-| `CREATE-SMOKE-DATABASES.sql` | 157 | `$(SMOKE_DATE)` | Bracketed identifier | `CREATE DATABASE [HR_SMOKE_$(SMOKE_DATE)];` |
-| `CREATE-SMOKE-DATABASES.sql` | 160 | `$(SMOKE_DATE)` | Bracketed identifier | `USE [HR_SMOKE_$(SMOKE_DATE)];` |
-| `CREATE-SMOKE-DATABASES.sql` | 163 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
-| `CREATE-SMOKE-DATABASES.sql` | 165 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Active database identity check failed for [HR_SMOKE_$(SMOKE_DATE)].', 16, 1);` |
-| `CREATE-SMOKE-DATABASES.sql` | 3453 | `$(SMOKE_DATE)` | Comment | `PART 1D: DETERMINISTIC SMOKE SEED DATA FOR [HR_SMOKE_$(SMOKE_DATE)]` |
-| `CREATE-SMOKE-DATABASES.sql` | 3462 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
-| `CREATE-SMOKE-DATABASES.sql` | 3498 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
-| `CREATE-SMOKE-DATABASES.sql` | 3683 | `$(SMOKE_DATE)` | Comment | `PART 2: CREATE & INITIALIZE EMPTY-USER SMOKE DATABASE [HR_SMOKE_EMPTY_$(SMOKE_DATE)]` |
-| `CREATE-SMOKE-DATABASES.sql` | 3693 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
-| `CREATE-SMOKE-DATABASES.sql` | 3729 | `$(SMOKE_DATE)` | Bracketed identifier | `CREATE DATABASE [HR_SMOKE_EMPTY_$(SMOKE_DATE)];` |
-| `CREATE-SMOKE-DATABASES.sql` | 3732 | `$(SMOKE_DATE)` | Bracketed identifier | `USE [HR_SMOKE_EMPTY_$(SMOKE_DATE)];` |
-| `CREATE-SMOKE-DATABASES.sql` | 3735 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_EMPTY_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
-| `CREATE-SMOKE-DATABASES.sql` | 3737 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Active database identity check failed for [HR_SMOKE_EMPTY_$(SMOKE_DATE)].', 16, 1);` |
-| `CREATE-SMOKE-DATABASES.sql` | 7026 | `$(SMOKE_DATE)` | String literal | `PRINT N'SUCCESS: Disposable smoke databases [HR_SMOKE_$(SMOKE_DATE)] and [HR_SMOKE_EMPTY_$(SMOKE_DATE)] created and initialized.';` |
-| `CREATE-SMOKE-DATABASES.sql` | 7026 | `$(SMOKE_DATE)` | String literal | `PRINT N'SUCCESS: Disposable smoke databases [HR_SMOKE_$(SMOKE_DATE)] and [HR_SMOKE_EMPTY_$(SMOKE_DATE)] created and initialized.';` |
+| `CREATE-SMOKE-DATABASES.sql` | 50 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
+| `CREATE-SMOKE-DATABASES.sql` | 88 | `$(SMOKE_DATE)` | Comment | `/* --- SAFETY GUARD 1: Validate $(SMOKE_DATE) placeholder & refuse operational DB --- */` |
+| `CREATE-SMOKE-DATABASES.sql` | 89 | `$(SMOKE_DATE)` | String literal | `DECLARE @SmokeDate nvarchar(32) = N'$(SMOKE_DATE)';` |
+| `CREATE-SMOKE-DATABASES.sql` | 103 | `$(SMOKE_DATE)` | String literal | `IF DB_ID(N'HR_SMOKE_$(SMOKE_DATE)') IS NOT NULL` |
+| `CREATE-SMOKE-DATABASES.sql` | 105 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database [HR_SMOKE_$(SMOKE_DATE)] already exists. Choose a fresh date suffix or review before removing manually.', 16, 1);` |
+| `CREATE-SMOKE-DATABASES.sql` | 108 | `$(SMOKE_DATE)` | String literal | `IF DB_ID(N'HR_SMOKE_EMPTY_$(SMOKE_DATE)') IS NOT NULL` |
+| `CREATE-SMOKE-DATABASES.sql` | 110 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database [HR_SMOKE_EMPTY_$(SMOKE_DATE)] already exists. Choose a fresh date suffix or review before removing manually.', 16, 1);` |
+| `CREATE-SMOKE-DATABASES.sql` | 116 | `$(SMOKE_DATE)` | Comment | `PART 1: CREATE & INITIALIZE PRIMARY SMOKE DATABASE [HR_SMOKE_$(SMOKE_DATE)]` |
+| `CREATE-SMOKE-DATABASES.sql` | 125 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
+| `CREATE-SMOKE-DATABASES.sql` | 163 | `$(SMOKE_DATE)` | Bracketed identifier | `CREATE DATABASE [HR_SMOKE_$(SMOKE_DATE)];` |
+| `CREATE-SMOKE-DATABASES.sql` | 166 | `$(SMOKE_DATE)` | Bracketed identifier | `USE [HR_SMOKE_$(SMOKE_DATE)];` |
+| `CREATE-SMOKE-DATABASES.sql` | 169 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
+| `CREATE-SMOKE-DATABASES.sql` | 171 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Active database identity check failed for [HR_SMOKE_$(SMOKE_DATE)].', 16, 1);` |
+| `CREATE-SMOKE-DATABASES.sql` | 3459 | `$(SMOKE_DATE)` | Comment | `PART 1D: DETERMINISTIC SMOKE SEED DATA FOR [HR_SMOKE_$(SMOKE_DATE)]` |
+| `CREATE-SMOKE-DATABASES.sql` | 3469 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
+| `CREATE-SMOKE-DATABASES.sql` | 3507 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
+| `CREATE-SMOKE-DATABASES.sql` | 3692 | `$(SMOKE_DATE)` | Comment | `PART 2: CREATE & INITIALIZE EMPTY-USER SMOKE DATABASE [HR_SMOKE_EMPTY_$(SMOKE_DATE)]` |
+| `CREATE-SMOKE-DATABASES.sql` | 3703 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
+| `CREATE-SMOKE-DATABASES.sql` | 3741 | `$(SMOKE_DATE)` | Bracketed identifier | `CREATE DATABASE [HR_SMOKE_EMPTY_$(SMOKE_DATE)];` |
+| `CREATE-SMOKE-DATABASES.sql` | 3744 | `$(SMOKE_DATE)` | Bracketed identifier | `USE [HR_SMOKE_EMPTY_$(SMOKE_DATE)];` |
+| `CREATE-SMOKE-DATABASES.sql` | 3747 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_EMPTY_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
+| `CREATE-SMOKE-DATABASES.sql` | 3749 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Active database identity check failed for [HR_SMOKE_EMPTY_$(SMOKE_DATE)].', 16, 1);` |
+| `CREATE-SMOKE-DATABASES.sql` | 7038 | `$(SMOKE_DATE)` | String literal | `PRINT N'SUCCESS: Disposable smoke databases [HR_SMOKE_$(SMOKE_DATE)] and [HR_SMOKE_EMPTY_$(SMOKE_DATE)] created and initialized.';` |
+| `CREATE-SMOKE-DATABASES.sql` | 7038 | `$(SMOKE_DATE)` | String literal | `PRINT N'SUCCESS: Disposable smoke databases [HR_SMOKE_$(SMOKE_DATE)] and [HR_SMOKE_EMPTY_$(SMOKE_DATE)] created and initialized.';` |
 | `VERIFY-SMOKE-DATABASES.sql` | 19 | `$(SMOKE_DATE)` | Comment | `- Aborts immediately if $(SMOKE_DATE) is missing or invalid (must be YYYYMMDD).` |
 | `VERIFY-SMOKE-DATABASES.sql` | 29 | `$(SMOKE_DATE)` | Comment | `sqlcmd substitutes $(SMOKE_DATE) as text before the T-SQL date check runs.` |
-| `VERIFY-SMOKE-DATABASES.sql` | 41 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
-| `VERIFY-SMOKE-DATABASES.sql` | 77 | `$(SMOKE_DATE)` | String literal | `DECLARE @SmokeDate nvarchar(32) = N'$(SMOKE_DATE)';` |
-| `VERIFY-SMOKE-DATABASES.sql` | 91 | `$(SMOKE_DATE)` | String literal | `IF DB_ID(N'HR_SMOKE_$(SMOKE_DATE)') IS NULL` |
-| `VERIFY-SMOKE-DATABASES.sql` | 93 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database [HR_SMOKE_$(SMOKE_DATE)] does not exist.', 16, 1);` |
-| `VERIFY-SMOKE-DATABASES.sql` | 96 | `$(SMOKE_DATE)` | String literal | `IF DB_ID(N'HR_SMOKE_EMPTY_$(SMOKE_DATE)') IS NULL` |
-| `VERIFY-SMOKE-DATABASES.sql` | 98 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database [HR_SMOKE_EMPTY_$(SMOKE_DATE)] does not exist.', 16, 1);` |
-| `VERIFY-SMOKE-DATABASES.sql` | 104 | `$(SMOKE_DATE)` | Comment | `SECTION 1: PRIMARY SMOKE DATABASE [HR_SMOKE_$(SMOKE_DATE)]` |
-| `VERIFY-SMOKE-DATABASES.sql` | 109 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
-| `VERIFY-SMOKE-DATABASES.sql` | 145 | `$(SMOKE_DATE)` | Bracketed identifier | `USE [HR_SMOKE_$(SMOKE_DATE)];` |
-| `VERIFY-SMOKE-DATABASES.sql` | 148 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
-| `VERIFY-SMOKE-DATABASES.sql` | 150 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database identity check failed for [HR_SMOKE_$(SMOKE_DATE)].', 16, 1);` |
-| `VERIFY-SMOKE-DATABASES.sql` | 158 | `$(SQLCMDSERVER)` | String literal | `N'$(SQLCMDSERVER)'                                      AS SqlcmdServer_ExpectedLocalDbHRSmoke,` |
-| `VERIFY-SMOKE-DATABASES.sql` | 232 | `$(SMOKE_DATE)` | Comment | `SECTION 2: EMPTY-USER SMOKE DATABASE [HR_SMOKE_EMPTY_$(SMOKE_DATE)]` |
-| `VERIFY-SMOKE-DATABASES.sql` | 237 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
-| `VERIFY-SMOKE-DATABASES.sql` | 273 | `$(SMOKE_DATE)` | Bracketed identifier | `USE [HR_SMOKE_EMPTY_$(SMOKE_DATE)];` |
-| `VERIFY-SMOKE-DATABASES.sql` | 276 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_EMPTY_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
-| `VERIFY-SMOKE-DATABASES.sql` | 278 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database identity check failed for [HR_SMOKE_EMPTY_$(SMOKE_DATE)].', 16, 1);` |
-| `VERIFY-SMOKE-DATABASES.sql` | 286 | `$(SQLCMDSERVER)` | String literal | `N'$(SQLCMDSERVER)'                                           AS SqlcmdServer_ExpectedLocalDbHRSmoke,` |
+| `VERIFY-SMOKE-DATABASES.sql` | 42 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
+| `VERIFY-SMOKE-DATABASES.sql` | 80 | `$(SMOKE_DATE)` | String literal | `DECLARE @SmokeDate nvarchar(32) = N'$(SMOKE_DATE)';` |
+| `VERIFY-SMOKE-DATABASES.sql` | 94 | `$(SMOKE_DATE)` | String literal | `IF DB_ID(N'HR_SMOKE_$(SMOKE_DATE)') IS NULL` |
+| `VERIFY-SMOKE-DATABASES.sql` | 96 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database [HR_SMOKE_$(SMOKE_DATE)] does not exist.', 16, 1);` |
+| `VERIFY-SMOKE-DATABASES.sql` | 99 | `$(SMOKE_DATE)` | String literal | `IF DB_ID(N'HR_SMOKE_EMPTY_$(SMOKE_DATE)') IS NULL` |
+| `VERIFY-SMOKE-DATABASES.sql` | 101 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database [HR_SMOKE_EMPTY_$(SMOKE_DATE)] does not exist.', 16, 1);` |
+| `VERIFY-SMOKE-DATABASES.sql` | 107 | `$(SMOKE_DATE)` | Comment | `SECTION 1: PRIMARY SMOKE DATABASE [HR_SMOKE_$(SMOKE_DATE)]` |
+| `VERIFY-SMOKE-DATABASES.sql` | 113 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
+| `VERIFY-SMOKE-DATABASES.sql` | 151 | `$(SMOKE_DATE)` | Bracketed identifier | `USE [HR_SMOKE_$(SMOKE_DATE)];` |
+| `VERIFY-SMOKE-DATABASES.sql` | 154 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
+| `VERIFY-SMOKE-DATABASES.sql` | 156 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database identity check failed for [HR_SMOKE_$(SMOKE_DATE)].', 16, 1);` |
+| `VERIFY-SMOKE-DATABASES.sql` | 164 | `$(SQLCMDSERVER)` | String literal | `N'$(SQLCMDSERVER)'                                      AS SqlcmdServer_ExpectedLocalDbHRSmoke,` |
+| `VERIFY-SMOKE-DATABASES.sql` | 239 | `$(SMOKE_DATE)` | Comment | `SECTION 2: EMPTY-USER SMOKE DATABASE [HR_SMOKE_EMPTY_$(SMOKE_DATE)]` |
+| `VERIFY-SMOKE-DATABASES.sql` | 245 | `$(SQLCMDSERVER)` | String literal | `DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';` |
+| `VERIFY-SMOKE-DATABASES.sql` | 283 | `$(SMOKE_DATE)` | Bracketed identifier | `USE [HR_SMOKE_EMPTY_$(SMOKE_DATE)];` |
+| `VERIFY-SMOKE-DATABASES.sql` | 286 | `$(SMOKE_DATE)` | String literal | `IF DB_NAME() <> N'HR_SMOKE_EMPTY_$(SMOKE_DATE)' OR DB_NAME() = N'Personnel'` |
+| `VERIFY-SMOKE-DATABASES.sql` | 288 | `$(SMOKE_DATE)` | String literal | `RAISERROR(N'ABORTED: Database identity check failed for [HR_SMOKE_EMPTY_$(SMOKE_DATE)].', 16, 1);` |
+| `VERIFY-SMOKE-DATABASES.sql` | 296 | `$(SQLCMDSERVER)` | String literal | `N'$(SQLCMDSERVER)'                                           AS SqlcmdServer_ExpectedLocalDbHRSmoke,` |
 
 ## 4. Can a Malformed or Crafted Value Change SQL Parsing Before the T-SQL Validation?
 
@@ -161,6 +161,7 @@ All input checks run before the wrapper looks for `sqlcmd.exe` and before it sta
 | `-f 65001` | Read the UTF-8 script files correctly, including Persian text. |
 | `-b` | Return a nonzero exit code when a SQL error occurs. |
 | `-X` | Disable the sqlcmd commands `ED` and `!!`, prevent the startup script named by `SQLCMDINI` from running, and prevent environment variables from being passed to sqlcmd as scripting variables. |
+| `-C` *(ODBC 18 only)* | Automatically added when `sqlcmd.exe` path or `VersionInfo` indicates Microsoft ODBC Driver 18 `sqlcmd.exe` (TrustServerCertificate for local LocalDB named-pipe connection). Not added for ODBC 17 (primary). Go-based `sqlcmd` (`go-sqlcmd`) is rejected with exit code 3 before launch. |
 | `-v SMOKE_DATE=<validated date>` | Pass only the validated date suffix. |
 | `-i <fixed script>` | Run the fixed script file. |
 
@@ -172,10 +173,10 @@ The SQL scripts also begin with `:on error exit`.
 |---:|---|
 | 0 | Every requested sqlcmd run ended with exit code 0. |
 | 2 | The wrapper rejected the input. sqlcmd was not started. |
-| 3 | `sqlcmd.exe` was not found on `PATH`, a required script file was not found, sqlcmd could not be started, or sqlcmd returned no exit code. |
+| 3 | `sqlcmd.exe` was not found on `PATH`, a required script file was not found, an unsupported Go-based `sqlcmd` binary was detected, sqlcmd could not be started, or sqlcmd returned no exit code. |
 | Any other nonzero value | The exit code returned by sqlcmd, returned unchanged by the wrapper. |
 
-When `-Action Both` is used and the creation script returns a nonzero exit code, the wrapper returns that code and does not start the verification script.
+When `-Action Both` is used and the creation script returns a nonzero exit code, the wrapper returns that code and does not start the verification script. During native `sqlcmd.exe` execution, the wrapper temporarily sets `$ErrorActionPreference = 'Continue'` (restored in `finally`) so stderr emission under `2>&1` redirection in Windows PowerShell 5.1 does not raise a terminating `NativeCommandError` or mask `$LASTEXITCODE` as exit code 3.
 
 The operator runbook records `$LASTEXITCODE` immediately after each wrapper call.
 
@@ -187,12 +188,13 @@ The read-only instance identity query in Step 1A remains a separate sqlcmd comma
 
 ## 7. Review of the SQLCMD Instance Identity Guard
 
-The instance identity guard added in `TASK-WINDOWS-SMOKE-DB-PREP-002` is unchanged in its logic. It allows the scripts to continue only when all of these conditions hold:
+The instance identity guard added in `TASK-WINDOWS-SMOKE-DB-PREP-002` was expanded in `TASK-MARTIN-SMOKE-DB-PACKAGE-REMEDIATION-001` to enforce SQL Server 2019+ (15.0+). It allows the scripts to continue only when all five of these conditions hold:
 
 1. `$(SQLCMDSERVER)` equals `(localdb)\HRSmoke`, ignoring letter case.
 2. `SERVERPROPERTY('InstanceName')` starts with `LOCALDB#` followed by a hexadecimal character.
 3. The `master` data file is under `\AppData\Local\Microsoft\Microsoft SQL Server Local DB\Instances\HRSmoke\`.
 4. The current session uses `Named pipe`.
+5. `TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) >= 15` (SQL Server 2019 / 15.0 or newer).
 
 Limitations:
 - The guard runs after sqlcmd has opened the connection. It can stop later statements, but it cannot prevent the connection from being opened.
@@ -206,7 +208,7 @@ Limitations:
 
 - Every occurrence of `$(SMOKE_DATE)` and `$(SQLCMDSERVER)` in both SQL scripts is listed in section 3.
 - The wrapper source was reviewed to confirm that input validation precedes the lookup and launch of sqlcmd, that the server and initial database are constants, and that nonzero sqlcmd exit codes are returned.
-- The wrapper and the SQL scripts were not executed. Runtime behavior remains **NOT TESTED**.
+- The wrapper was verified on Windows PowerShell 5.1 using negative input and mock-`sqlcmd` tests only (see [WRAPPER-NEGATIVE-TEST-REPORT.md](WRAPPER-NEGATIVE-TEST-REPORT.md) and [SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md](../windows-smoke-db-package-audit-001/SMOKE-DB-PACKAGE-REMEDIATION-REPORT.md)). Real `sqlcmd`, SQL Server, and LocalDB execution remain **NOT EXECUTED** / **NOT TESTED**.
 - The wrapper controls only executions that go through it. It cannot prevent someone from running sqlcmd directly on the SQL files.
 - The wrapper does not verify that the SQL script files are unchanged. If those files are modified, the wrapper runs the modified files.
 - Interactive WPF runtime validation remains **NOT TESTED**.

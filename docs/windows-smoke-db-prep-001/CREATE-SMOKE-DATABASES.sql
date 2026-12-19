@@ -44,10 +44,12 @@ SET NOCOUNT ON;
 GO
 
 /* --- INSTANCE IDENTITY GUARD (fail-closed): allow only (localdb)\HRSmoke --- */
-/* All four conditions must hold. A missing value, a failed metadata read, an
-   unsubstituted sqlcmd variable, or any mismatch disables the rest of the script. */
+/* All five conditions must hold. A missing value, a failed metadata read, an
+   unsubstituted sqlcmd variable, an unsupported engine version (< SQL Server 2019 / 15.0),
+   or any mismatch disables the rest of the script. */
 DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';
 DECLARE @GuardInstanceName nvarchar(128) = CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'));
+DECLARE @GuardProductMajorVersion int = TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion'));
 DECLARE @GuardMasterDataFile nvarchar(260) = NULL;
 DECLARE @GuardTransport nvarchar(40) = NULL;
 DECLARE @GuardIdentityOk bit = 0;
@@ -68,6 +70,7 @@ BEGIN TRY
        AND LOWER(REPLACE(@GuardMasterDataFile, N'/', N'\')) COLLATE Latin1_General_BIN2
            LIKE N'%\appdata\local\microsoft\microsoft sql server local db\instances\hrsmoke\master.mdf'
        AND @GuardTransport = N'Named pipe'
+       AND @GuardProductMajorVersion >= 15
         SET @GuardIdentityOk = 1;
 END TRY
 BEGIN CATCH
@@ -76,8 +79,8 @@ END CATCH;
 
 IF ISNULL(@GuardIdentityOk, 0) <> 1
 BEGIN
-    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke. Requested server: %s. Server instance name: %s. Master data file: %s. Transport: %s.', 16, 1,
-        @GuardSqlcmdServer, @GuardInstanceName, @GuardMasterDataFile, @GuardTransport);
+    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke on SQL Server 2019+ (ProductMajorVersion >= 15). Requested server: %s. Server instance name: %s. ProductMajorVersion: %d. Master data file: %s. Transport: %s.', 16, 1,
+        @GuardSqlcmdServer, @GuardInstanceName, @GuardProductMajorVersion, @GuardMasterDataFile, @GuardTransport);
     SET NOEXEC ON;
 END
 GO
@@ -116,10 +119,12 @@ USE [master];
 GO
 
 /* --- INSTANCE IDENTITY GUARD (fail-closed): allow only (localdb)\HRSmoke --- */
-/* All four conditions must hold. A missing value, a failed metadata read, an
-   unsubstituted sqlcmd variable, or any mismatch disables the rest of the script. */
+/* All five conditions must hold. A missing value, a failed metadata read, an
+   unsubstituted sqlcmd variable, an unsupported engine version (< SQL Server 2019 / 15.0),
+   or any mismatch disables the rest of the script. */
 DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';
 DECLARE @GuardInstanceName nvarchar(128) = CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'));
+DECLARE @GuardProductMajorVersion int = TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion'));
 DECLARE @GuardMasterDataFile nvarchar(260) = NULL;
 DECLARE @GuardTransport nvarchar(40) = NULL;
 DECLARE @GuardIdentityOk bit = 0;
@@ -140,6 +145,7 @@ BEGIN TRY
        AND LOWER(REPLACE(@GuardMasterDataFile, N'/', N'\')) COLLATE Latin1_General_BIN2
            LIKE N'%\appdata\local\microsoft\microsoft sql server local db\instances\hrsmoke\master.mdf'
        AND @GuardTransport = N'Named pipe'
+       AND @GuardProductMajorVersion >= 15
         SET @GuardIdentityOk = 1;
 END TRY
 BEGIN CATCH
@@ -148,8 +154,8 @@ END CATCH;
 
 IF ISNULL(@GuardIdentityOk, 0) <> 1
 BEGIN
-    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke. Requested server: %s. Server instance name: %s. Master data file: %s. Transport: %s.', 16, 1,
-        @GuardSqlcmdServer, @GuardInstanceName, @GuardMasterDataFile, @GuardTransport);
+    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke on SQL Server 2019+ (ProductMajorVersion >= 15). Requested server: %s. Server instance name: %s. ProductMajorVersion: %d. Master data file: %s. Transport: %s.', 16, 1,
+        @GuardSqlcmdServer, @GuardInstanceName, @GuardProductMajorVersion, @GuardMasterDataFile, @GuardTransport);
     SET NOEXEC ON;
 END
 GO
@@ -3457,10 +3463,12 @@ GO
    - Total active employees: 67, deleted: 0
    ============================================================================ */
 /* --- INSTANCE IDENTITY GUARD (fail-closed): allow only (localdb)\HRSmoke --- */
-/* All four conditions must hold. A missing value, a failed metadata read, an
-   unsubstituted sqlcmd variable, or any mismatch disables the rest of the script. */
+/* All five conditions must hold. A missing value, a failed metadata read, an
+   unsubstituted sqlcmd variable, an unsupported engine version (< SQL Server 2019 / 15.0),
+   or any mismatch disables the rest of the script. */
 DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';
 DECLARE @GuardInstanceName nvarchar(128) = CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'));
+DECLARE @GuardProductMajorVersion int = TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion'));
 DECLARE @GuardMasterDataFile nvarchar(260) = NULL;
 DECLARE @GuardTransport nvarchar(40) = NULL;
 DECLARE @GuardIdentityOk bit = 0;
@@ -3481,6 +3489,7 @@ BEGIN TRY
        AND LOWER(REPLACE(@GuardMasterDataFile, N'/', N'\')) COLLATE Latin1_General_BIN2
            LIKE N'%\appdata\local\microsoft\microsoft sql server local db\instances\hrsmoke\master.mdf'
        AND @GuardTransport = N'Named pipe'
+       AND @GuardProductMajorVersion >= 15
         SET @GuardIdentityOk = 1;
 END TRY
 BEGIN CATCH
@@ -3489,8 +3498,8 @@ END CATCH;
 
 IF ISNULL(@GuardIdentityOk, 0) <> 1
 BEGIN
-    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke. Requested server: %s. Server instance name: %s. Master data file: %s. Transport: %s.', 16, 1,
-        @GuardSqlcmdServer, @GuardInstanceName, @GuardMasterDataFile, @GuardTransport);
+    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke on SQL Server 2019+ (ProductMajorVersion >= 15). Requested server: %s. Server instance name: %s. ProductMajorVersion: %d. Master data file: %s. Transport: %s.', 16, 1,
+        @GuardSqlcmdServer, @GuardInstanceName, @GuardProductMajorVersion, @GuardMasterDataFile, @GuardTransport);
     SET NOEXEC ON;
 END
 GO
@@ -3688,10 +3697,12 @@ USE [master];
 GO
 
 /* --- INSTANCE IDENTITY GUARD (fail-closed): allow only (localdb)\HRSmoke --- */
-/* All four conditions must hold. A missing value, a failed metadata read, an
-   unsubstituted sqlcmd variable, or any mismatch disables the rest of the script. */
+/* All five conditions must hold. A missing value, a failed metadata read, an
+   unsubstituted sqlcmd variable, an unsupported engine version (< SQL Server 2019 / 15.0),
+   or any mismatch disables the rest of the script. */
 DECLARE @GuardSqlcmdServer nvarchar(256) = N'$(SQLCMDSERVER)';
 DECLARE @GuardInstanceName nvarchar(128) = CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'));
+DECLARE @GuardProductMajorVersion int = TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion'));
 DECLARE @GuardMasterDataFile nvarchar(260) = NULL;
 DECLARE @GuardTransport nvarchar(40) = NULL;
 DECLARE @GuardIdentityOk bit = 0;
@@ -3712,6 +3723,7 @@ BEGIN TRY
        AND LOWER(REPLACE(@GuardMasterDataFile, N'/', N'\')) COLLATE Latin1_General_BIN2
            LIKE N'%\appdata\local\microsoft\microsoft sql server local db\instances\hrsmoke\master.mdf'
        AND @GuardTransport = N'Named pipe'
+       AND @GuardProductMajorVersion >= 15
         SET @GuardIdentityOk = 1;
 END TRY
 BEGIN CATCH
@@ -3720,8 +3732,8 @@ END CATCH;
 
 IF ISNULL(@GuardIdentityOk, 0) <> 1
 BEGIN
-    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke. Requested server: %s. Server instance name: %s. Master data file: %s. Transport: %s.', 16, 1,
-        @GuardSqlcmdServer, @GuardInstanceName, @GuardMasterDataFile, @GuardTransport);
+    RAISERROR(N'ABORTED: Instance identity check failed. Execution is allowed only when sqlcmd is connected to (localdb)\HRSmoke on SQL Server 2019+ (ProductMajorVersion >= 15). Requested server: %s. Server instance name: %s. ProductMajorVersion: %d. Master data file: %s. Transport: %s.', 16, 1,
+        @GuardSqlcmdServer, @GuardInstanceName, @GuardProductMajorVersion, @GuardMasterDataFile, @GuardTransport);
     SET NOEXEC ON;
 END
 GO
