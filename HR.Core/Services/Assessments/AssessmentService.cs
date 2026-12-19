@@ -99,6 +99,7 @@ namespace HR.Services.Assessments
 
         public async Task RecordSelfAssessmentAsync(Guid employeeId, SelfAssessmentScores scores, DateTime? when = null)
         {
+            AccessGuard.RequirePeopleManagement();
             await using var operation = Enter();
             await EnsureSelfAssessmentAsync();
             var attempt = SelfAssessmentCatalog.ToAttempt(employeeId, scores, when ?? DateTime.UtcNow);
@@ -240,6 +241,7 @@ namespace HR.Services.Assessments
 
         public async Task<Guid> SaveAttemptAsync(AttemptSave save)
         {
+            AccessGuard.RequirePeopleManagement();
             if (save.EmployeeId == Guid.Empty)
                 throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
 

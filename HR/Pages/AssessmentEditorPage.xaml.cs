@@ -18,10 +18,33 @@ namespace HR.Pages
             InitializeComponent();
             QuestionList.ItemsSource = _questions;
             QuestionList.DisplayMemberPath = nameof(QuestionRecord.Text);
+            ApplyEditorGate();
+        }
+
+        private void ApplyEditorGate()
+        {
+            var allowed = AssessmentAccess.CanOpenEditor;
+            EditorForm.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
+            UnauthorizedText.Visibility = allowed ? Visibility.Collapsed : Visibility.Visible;
+            UnauthorizedText.Text = AssessmentAccess.EditDeniedMessage;
+            AddQuestionButton.IsEnabled = allowed;
+            SaveButton.IsEnabled = allowed;
+        }
+
+        private bool EnsureEditorAccess()
+        {
+            if (AssessmentAccess.CanOpenEditor)
+                return true;
+
+            ApplyEditorGate();
+            return false;
         }
 
         private void AddQuestion_Click(object sender, RoutedEventArgs e)
         {
+            if (!EnsureEditorAccess())
+                return;
+
             var text = QuestionBox.Text.Trim();
             if (text.Length == 0)
             {
@@ -92,6 +115,9 @@ namespace HR.Pages
 
         private async void Save_Click(object sender, RoutedEventArgs e)
         {
+            if (!EnsureEditorAccess())
+                return;
+
             try
             {
                 using var assessments = new AssessmentService(_dbContextFactory);

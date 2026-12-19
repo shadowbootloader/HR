@@ -89,31 +89,57 @@ public class DiFinalizationFactoryLifetimeTests
     [Fact]
     public async Task AssessmentSaveAttempt_DisposesTheContext_WhenTheEmployeeCheckThrows()
     {
-        var factory = new TrackingFactory();
-        var service = new AssessmentService(factory);
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveAttemptAsync(new AttemptSave
+        AuthSession.SignIn(new CurrentUser
         {
-            EmployeeId = Guid.NewGuid(),
-            AssessmentCode = "missing"
-        }));
+            Username = "hr",
+            DisplayName = "منابع انسانی",
+            Roles = new[] { AppRoles.Hr }
+        });
+        try
+        {
+            var factory = new TrackingFactory();
+            var service = new AssessmentService(factory);
 
-        Assert.Contains("HierarchyId", error.Message);
-        Assert.Equal(1, factory.CreateCalls);
-        Assert.Equal(1, factory.Created[0].DisposeAsyncCalls);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveAttemptAsync(new AttemptSave
+            {
+                EmployeeId = Guid.NewGuid(),
+                AssessmentCode = "missing"
+            }));
+
+            Assert.Contains("HierarchyId", error.Message);
+            Assert.Equal(1, factory.CreateCalls);
+            Assert.Equal(1, factory.Created[0].DisposeAsyncCalls);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
     public async Task AssessmentEmptyEmployee_DoesNotCreateAContext()
     {
-        var factory = new TrackingFactory();
-        var service = new AssessmentService(factory);
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "hr",
+            DisplayName = "منابع انسانی",
+            Roles = new[] { AppRoles.Hr }
+        });
+        try
+        {
+            var factory = new TrackingFactory();
+            var service = new AssessmentService(factory);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.SaveAttemptAsync(new AttemptSave { EmployeeId = Guid.Empty }));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SaveAttemptAsync(new AttemptSave { EmployeeId = Guid.Empty }));
 
-        Assert.Equal("کارمند آزمون مشخص نیست.", error.Message);
-        Assert.Equal(0, factory.CreateCalls);
+            Assert.Equal("کارمند آزمون مشخص نیست.", error.Message);
+            Assert.Equal(0, factory.CreateCalls);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
