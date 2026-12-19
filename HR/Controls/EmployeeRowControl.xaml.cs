@@ -85,12 +85,12 @@ namespace HR.Controls
                 DeleteBtn.Visibility = Visibility.Collapsed;
                 RestoreBtn.Visibility = Visibility.Collapsed;
                 HardDeleteBtn.Visibility = Visibility.Collapsed;
-                //LeaveBtn.Visibility = Visibility.Collapsed;
+                LeaveBtn.Visibility = Visibility.Collapsed;
                 return;
             }
 
             var deleted = Employee?.IsDeleted == true;
-            //LeaveBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;
+            LeaveBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;
             DeleteBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;
             RestoreBtn.Visibility = deleted ? Visibility.Visible : Visibility.Collapsed;
             HardDeleteBtn.Visibility = deleted ? Visibility.Visible : Visibility.Collapsed;
@@ -111,7 +111,8 @@ namespace HR.Controls
 
         private void LeaveBtn_Click(object sender, RoutedEventArgs e)
         {
-            if (Employee == null || Employee.Id == Guid.Empty) return;
+            if (AuthSession.Current?.CanManagePeople != true) return;
+            if (Employee == null || Employee.Id == Guid.Empty || Employee.IsDeleted) return;
             var window = new LeaveWindow(Employee.Id, Employee.FullName, RequireFactory()) { Owner = Window.GetWindow(this) };
             if (window.ShowDialog() == true)
                 ListRefreshRequested?.Invoke();
