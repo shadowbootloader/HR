@@ -53,6 +53,12 @@ namespace HR.Pages
                     return;
                 }
 
+                if (!LeaveService.IsValidRange(start, end))
+                {
+                    ErrorText.Text = LeaveService.InvalidRangeMessage;
+                    return;
+                }
+
                 using var leaves = CreateService();
                 await leaves.RegisterAsync(_employeeId, TypeBox.SelectedItem as string ?? "", start, end);
                 DialogResult = true;
@@ -66,6 +72,7 @@ namespace HR.Pages
         private async void End_Click(object sender, RoutedEventArgs e)
         {
             if (_openId == null) return;
+            ErrorText.Text = string.Empty;
             try
             {
                 using var leaves = CreateService();
