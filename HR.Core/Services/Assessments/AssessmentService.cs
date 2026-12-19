@@ -8,29 +8,40 @@ namespace HR.Services.Assessments
 {
     public sealed class AssessmentService : IDisposable
     {
-        private readonly PersonnelDbContext _db;
+        private readonly PersonnelDbContext? _owned;
         private readonly bool _ownsContext;
+        private readonly IDbContextFactory<PersonnelDbContext>? _factory;
+        private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
+
+        private PersonnelDbContext Db => _operation.Value ?? _owned
+            ?? throw new InvalidOperationException("زمینه آزمون در دسترس نیست.");
 
         public AssessmentService(PersonnelDbContext? db = null)
         {
             if (db == null)
             {
-                _db = new PersonnelDbContext();
+                _owned = new PersonnelDbContext();
                 _ownsContext = true;
             }
             else
             {
-                _db = db;
+                _owned = db;
             }
+        }
+
+        public AssessmentService(IDbContextFactory<PersonnelDbContext> factory)
+        {
+            _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
         public async Task EnsureManagerSeedAsync()
         {
-            if (await _db.Assessments.AnyAsync(item => item.Code == ManagerAssessmentSeed.Code))
+            await using var operation = Enter();
+            if (await Db.Assessments.AnyAsync(item => item.Code == ManagerAssessmentSeed.Code))
                 return;
 
-            _db.Assessments.Add(ToEntity(ManagerAssessmentSeed.Create(), AuthSession.ActorName));
-            await _db.SaveChangesAsync();
+            Db.Assessments.Add(ToEntity(ManagerAssessmentSeed.Create(), AuthSession.ActorName));
+            await Db.SaveChangesAsync();
         }
 
         public static readonly IReadOnlyDictionary<string, string> CategoryByCode = new Dictionary<string, string>
@@ -46,14 +57,15 @@ namespace HR.Services.Assessments
 
         public async Task EnsurePersonalityAsync()
         {
+            await using var operation = Enter();
             foreach (var definition in PersonalityAssessmentCatalog.All())
             {
-                if (await _db.Assessments.AnyAsync(item => item.Code == definition.Code))
+                if (await Db.Assessments.AnyAsync(item => item.Code == definition.Code))
                     continue;
-                _db.Assessments.Add(ToEntity(definition, AuthSession.ActorName));
+                Db.Assessments.Add(ToEntity(definition, AuthSession.ActorName));
             }
 
-            var rows = await _db.Assessments.ToListAsync();
+            var rows = await Db.Assessments.ToListAsync();
             foreach (var row in rows)
             {
                 if (CategoryByCode.TryGetValue(row.Code, out var category) && row.Category != category)
@@ -62,23 +74,24 @@ namespace HR.Services.Assessments
                     row.Category = "عمومی";
             }
 
-            await _db.SaveChangesAsync();
+            await Db.SaveChangesAsync();
         }
 
         public async Task EnsureSelfAssessmentAsync()
         {
-            var existing = await _db.Assessments
+            await using var operation = Enter();
+            var existing = await Db.Assessments
                 .Include(item => item.Levels)
                 .FirstOrDefaultAsync(item => item.Code == SelfAssessmentCatalog.Code);
             if (existing == null)
             {
-                _db.Assessments.Add(ToEntity(SelfAssessmentCatalog.Create(), AuthSession.ActorName));
-                await _db.SaveChangesAsync();
+                Db.Assessments.Add(ToEntity(SelfAssessmentCatalog.Create(), AuthSession.ActorName));
+                await Db.SaveChangesAsync();
                 return;
             }
 
             if (SelfAssessmentCatalog.ApplyStoredLevels(existing))
-                await _db.SaveChangesAsync();
+                await Db.SaveChangesAsync();
         }
 
         public static bool LoadsStoredLevels(string? assessmentCode)
@@ -86,9 +99,10 @@ namespace HR.Services.Assessments
 
         public async Task RecordSelfAssessmentAsync(Guid employeeId, SelfAssessmentScores scores, DateTime? when = null)
         {
+            await using var operation = Enter();
             await EnsureSelfAssessmentAsync();
             var attempt = SelfAssessmentCatalog.ToAttempt(employeeId, scores, when ?? DateTime.UtcNow);
-            var latest = await _db.AssessmentAttempts
+            var latest = await Db.AssessmentAttempts
                 .Include(item => item.Answers).ThenInclude(answer => answer.Question)
                 .Where(item => item.EmployeeId == employeeId && item.Assessment.Code == SelfAssessmentCatalog.Code)
                 .OrderByDescending(item => item.SubmittedAt)
@@ -114,6 +128,7 @@ namespace HR.Services.Assessments
 
         public async Task<IReadOnlyList<AssessmentRecord>> ListAsync()
         {
+            await using var operation = Enter();
             await EnsureManagerSeedAsync();
             await EnsureSelfAssessmentAsync();
             await EnsurePersonalityAsync();
@@ -126,6 +141,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord?> GetByCodeAsync(string code)
         {
+            await using var operation = Enter();
             await EnsureManagerSeedAsync();
             var row = await Query().FirstOrDefaultAsync(item => item.Code == code);
             return row == null ? null : ToRecord(row);
@@ -134,17 +150,18 @@ namespace HR.Services.Assessments
         public async Task AssignAsync(Guid employeeId, string assessmentCode, DateTime dueDate)
         {
             AccessGuard.RequirePeopleManagement();
+            await using var operation = Enter();
             await EnsureManagerSeedAsync();
             await EnsurePersonalityAsync();
-            var assessment = await _db.Assessments.FirstOrDefaultAsync(item => item.Code == assessmentCode)
+            var assessment = await Db.Assessments.FirstOrDefaultAsync(item => item.Code == assessmentCode)
                 ?? throw new InvalidOperationException("آزمون پیدا نشد.");
-            if (!await _db.Employees.AnyAsync(item => item.EmployeeId == employeeId && !item.IsDeleted))
+            if (!await Db.Employees.AnyAsync(item => item.EmployeeId == employeeId && !item.IsDeleted))
                 throw new InvalidOperationException("کارمند یافت نشد.");
 
-            var existing = await _db.AssessmentAssignments.FirstOrDefaultAsync(item => item.EmployeeId == employeeId && item.AssessmentId == assessment.AssessmentId);
+            var existing = await Db.AssessmentAssignments.FirstOrDefaultAsync(item => item.EmployeeId == employeeId && item.AssessmentId == assessment.AssessmentId);
             if (existing == null)
             {
-                _db.AssessmentAssignments.Add(new AssessmentAssignment
+                Db.AssessmentAssignments.Add(new AssessmentAssignment
                 {
                     AssignmentId = Guid.NewGuid(),
                     EmployeeId = employeeId,
@@ -156,20 +173,21 @@ namespace HR.Services.Assessments
             }
             else
             {
-                var submitted = await _db.AssessmentAttempts.AnyAsync(attempt =>
+                var submitted = await Db.AssessmentAttempts.AnyAsync(attempt =>
                     attempt.EmployeeId == employeeId && attempt.AssessmentId == assessment.AssessmentId && attempt.SubmittedAt != null);
                 if (!submitted)
                     throw new InvalidOperationException("این آزمون همین حالا برای این کارمند در انتظار است و دوباره اختصاص داده نمی‌شود.");
                 existing.DueDate = dueDate.Date;
             }
 
-            await _db.SaveChangesAsync();
+            await Db.SaveChangesAsync();
         }
 
         public async Task<IReadOnlyList<AttemptSummary>> PendingAsync(Guid employeeId, DateTime? today = null)
         {
+            await using var operation = Enter();
             var day = (today ?? DateTime.Today).Date;
-            var rows = await _db.AssessmentAssignments.AsNoTracking()
+            var rows = await Db.AssessmentAssignments.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId && !item.Employee.IsDeleted)
                 .Select(item => new
                 {
@@ -202,8 +220,9 @@ namespace HR.Services.Assessments
             if (draft.Questions.Any(question => string.IsNullOrWhiteSpace(question.Text)))
                 throw new InvalidOperationException("متن همه سؤال‌ها الزامی است.");
 
+            await using var operation = Enter();
             draft.Code = string.IsNullOrWhiteSpace(draft.Code) ? "a-" + Guid.NewGuid().ToString("N") : draft.Code.Trim();
-            if (await _db.Assessments.AnyAsync(item => item.Code == draft.Code))
+            if (await Db.Assessments.AnyAsync(item => item.Code == draft.Code))
                 throw new InvalidOperationException("این شناسه آزمون قبلاً ثبت شده است.");
 
             if (draft.Levels.Count == 0)
@@ -214,8 +233,8 @@ namespace HR.Services.Assessments
             }
 
             var entity = ToEntity(draft, AuthSession.ActorName);
-            _db.Assessments.Add(entity);
-            await _db.SaveChangesAsync();
+            Db.Assessments.Add(entity);
+            await Db.SaveChangesAsync();
             return ToRecord(entity);
         }
 
@@ -223,10 +242,12 @@ namespace HR.Services.Assessments
         {
             if (save.EmployeeId == Guid.Empty)
                 throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
-            if (!await _db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
+
+            await using var operation = Enter();
+            if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
-            IQueryable<Assessment> assessed = _db.Assessments
+            IQueryable<Assessment> assessed = Db.Assessments
                 .Include(item => item.Questions).ThenInclude(question => question.Options);
             if (LoadsStoredLevels(save.AssessmentCode))
                 assessed = assessed.Include(item => item.Levels);
@@ -262,12 +283,12 @@ namespace HR.Services.Assessments
                 });
             }
 
-            var ownsTransaction = _db.Database.CurrentTransaction == null;
-            await using var transaction = ownsTransaction ? await _db.Database.BeginTransactionAsync() : null;
+            var ownsTransaction = Db.Database.CurrentTransaction == null;
+            await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
             try
             {
-                _db.AssessmentAttempts.Add(attempt);
-                await _db.SaveChangesAsync();
+                Db.AssessmentAttempts.Add(attempt);
+                await Db.SaveChangesAsync();
                 if (transaction != null) await transaction.CommitAsync();
             }
             catch
@@ -281,7 +302,8 @@ namespace HR.Services.Assessments
 
         public async Task<IReadOnlyList<AttemptSummary>> HistoryAsync(Guid employeeId, bool includeSelfAssessment = false)
         {
-            var query = _db.AssessmentAttempts
+            await using var operation = Enter();
+            var query = Db.AssessmentAttempts
                 .AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId && !item.Employee.IsDeleted);
             if (!includeSelfAssessment)
@@ -306,7 +328,8 @@ namespace HR.Services.Assessments
 
         public async Task<IReadOnlyDictionary<Guid, double>> ScoreAveragesAsync()
         {
-            var rows = await _db.AssessmentAttempts.AsNoTracking()
+            await using var operation = Enter();
+            var rows = await Db.AssessmentAttempts.AsNoTracking()
                 .Where(item => !item.Employee.IsDeleted
                     && item.SubmittedAt != null
                     && item.TotalScore != null
@@ -320,7 +343,8 @@ namespace HR.Services.Assessments
 
         public async Task<IReadOnlyList<AttemptSummary>> RecentAsync(int take)
         {
-            return await _db.AssessmentAttempts
+            await using var operation = Enter();
+            return await Db.AssessmentAttempts
                 .AsNoTracking()
                 .Where(item => !item.Employee.IsDeleted && item.Assessment.Code != SelfAssessmentCatalog.Code)
                 .OrderByDescending(item => item.SubmittedAt)
@@ -341,7 +365,7 @@ namespace HR.Services.Assessments
         }
 
         private IQueryable<Assessment> Query()
-            => _db.Assessments
+            => Db.Assessments
                 .Include(item => item.Dimensions)
                 .Include(item => item.Levels)
                 .Include(item => item.Questions).ThenInclude(question => question.Options);
@@ -500,7 +524,44 @@ namespace HR.Services.Assessments
 
         public void Dispose()
         {
-            if (_ownsContext) _db.Dispose();
+            if (_ownsContext) _owned?.Dispose();
+        }
+
+        private OperationScope Enter()
+        {
+            if (_operation.Value != null || _factory == null)
+                return OperationScope.None;
+
+            var db = _factory.CreateDbContext();
+            _operation.Value = db;
+            return new OperationScope(this, db);
+        }
+
+        private sealed class OperationScope : IAsyncDisposable
+        {
+            private readonly AssessmentService? _owner;
+            private readonly PersonnelDbContext? _db;
+
+            private OperationScope()
+            {
+            }
+
+            public OperationScope(AssessmentService owner, PersonnelDbContext db)
+            {
+                _owner = owner;
+                _db = db;
+            }
+
+            public static OperationScope None { get; } = new();
+
+            public async ValueTask DisposeAsync()
+            {
+                if (_owner == null || _db == null)
+                    return;
+
+                _owner._operation.Value = null;
+                await _db.DisposeAsync();
+            }
         }
     }
 }

@@ -106,7 +106,7 @@ namespace HR.Controls
         private void ViewBtn_Click(object sender, RoutedEventArgs e)
         {
             if (Employee == null) return;
-            NavigationRequested?.Invoke(new EmployeOverview(Employee));
+            NavigationRequested?.Invoke(new EmployeOverview(RequireFactory(), Employee));
         }
 
         private void LeaveBtn_Click(object sender, RoutedEventArgs e)

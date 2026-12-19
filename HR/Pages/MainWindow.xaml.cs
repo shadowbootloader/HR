@@ -181,7 +181,7 @@ namespace HR.Pages
 
             if (ReferenceEquals(target, AssessmentsBtn))
             {
-                Navigate(GetPage(() => new EmployeeAssessmentCenterPage(), "assessment"), "آزمون‌ها");
+                Navigate(GetPage(() => new EmployeeAssessmentCenterPage(_dbContextFactory), "assessment"), "آزمون‌ها");
                 return;
             }
 

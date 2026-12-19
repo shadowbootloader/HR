@@ -2,9 +2,11 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using HR.Data;
 using HR.Services.Assessments;
 using HR.Services.Data;
 using MaterialDesignThemes.Wpf;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
@@ -12,12 +14,17 @@ namespace HR.Pages
     {
         /// <summary>کارمندی که این صفحه نمایش می‌دهد (ممکن است null باشد).</summary>
         public EmployeeModel? Employee { get; }
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private string? _interviewAudio;
 
-        public EmployeOverview() : this(null) { }
-
-        public EmployeOverview(EmployeeModel? employee)
+        public EmployeOverview(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+            : this(dbContextFactory, null)
         {
+        }
+
+        public EmployeOverview(IDbContextFactory<PersonnelDbContext> dbContextFactory, EmployeeModel? employee)
+        {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             Employee = employee;
             Loaded += async (_, _) => await BindEmployeeAsync();
@@ -42,8 +49,8 @@ namespace HR.Pages
 
             try
             {
-                using var people = new EmployeeService();
-                using var assessments = new AssessmentService();
+                using var people = new EmployeeService(_dbContextFactory);
+                using var assessments = new AssessmentService(_dbContextFactory);
                 var entity = await people.GetByIdAsync(Employee.Id);
                 var history = await assessments.HistoryAsync(Employee.Id);
 
@@ -109,7 +116,7 @@ namespace HR.Pages
                 Insights.ShowFacts(OverviewFacts.Build(entity, history, DateTime.Today));
                 CompletenessCard.Show(entity == null ? null : ProfileCompleteness.Score(ProfileCompleteness.FromEmployee(entity)));
 
-                using (var interviews = new HR.Services.Files.InterviewService())
+                using (var interviews = new HR.Services.Files.InterviewService(_dbContextFactory))
                 {
                     var found = entity == null
                         ? Array.Empty<HR.Data.Entities.InterviewRecord>()
@@ -120,7 +127,7 @@ namespace HR.Pages
                         : string.Join("\n", found.Select(item => $"{item.HeldOn:yyyy/MM/dd} — {item.Interviewer}" + (string.IsNullOrWhiteSpace(item.Notes) ? "" : " — " + item.Notes) + (string.IsNullOrWhiteSpace(item.TranscriptPath) ? "" : " — متن دارد") + (string.IsNullOrWhiteSpace(item.AudioPath) ? "" : " — صدا دارد")));
                 }
                 IReadOnlyList<AttemptSummary> pending;
-                using (var assigned = new AssessmentService())
+                using (var assigned = new AssessmentService(_dbContextFactory))
                     pending = entity == null ? Array.Empty<AttemptSummary>() : await assigned.PendingAsync(entity.EmployeeId);
                 InterviewList.Text += pending.Count == 0
                     ? "\nآزمون در انتظاری نیست."

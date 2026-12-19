@@ -3,9 +3,11 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Models;
 using HR.Services;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Controls.AddEmployees
 {
@@ -16,6 +18,7 @@ namespace HR.Controls.AddEmployees
         private Guid? _pendingManager;
         private EmployeeProfile? _pendingProfile;
         private bool _applying;
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         private sealed class PersonPick
         {
@@ -25,8 +28,9 @@ namespace HR.Controls.AddEmployees
 
         public string SectionTitle => "اطلاعات تکمیلی";
 
-        public Supplementary()
+        public Supplementary(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
 
             OragPlaceCombo.ItemsSource = new[] { "—" }.Concat(Lookups.Positions).ToList();
@@ -76,7 +80,7 @@ namespace HR.Controls.AddEmployees
 
             try
             {
-                using var departments = new DepartmentService();
+                using var departments = new DepartmentService(_dbContextFactory);
                 var department = (await departments.GetAllAsync()).FirstOrDefault(item => item.Title == title);
                 if (department == null)
                 {
@@ -84,7 +88,7 @@ namespace HR.Controls.AddEmployees
                     return;
                 }
 
-                using var people = new EmployeeService();
+                using var people = new EmployeeService(_dbContextFactory);
                 var options = await people.ListDirectManagerOptionsAsync(department.DepartmentId, _selfId == Guid.Empty ? null : _selfId);
                 var selected = _pendingManager;
                 _pendingManager = null;

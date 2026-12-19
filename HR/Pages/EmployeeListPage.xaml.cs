@@ -123,7 +123,7 @@ namespace HR.Pages
                     _all.Add(MapToModel(e));
                 }
 
-                await ApplyRosterMetricsAsync(_all);
+                await ApplyRosterMetricsAsync(_all, _dbContextFactory);
 
                 ApplyFilter(resetPage: true);
             }
@@ -138,8 +138,11 @@ namespace HR.Pages
             }
         }
 
-        public static async Task ApplyRosterMetricsAsync(IList<EmployeeModel> rows)
+        public static async Task ApplyRosterMetricsAsync(
+            IList<EmployeeModel> rows,
+            IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            ArgumentNullException.ThrowIfNull(dbContextFactory);
             using (var completeness = new ProfileCompletenessReader())
             {
                 var reports = await completeness.ReadAllAsync();
@@ -151,7 +154,7 @@ namespace HR.Pages
                 }
             }
 
-            using var assessments = new AssessmentService();
+            using var assessments = new AssessmentService(dbContextFactory);
             var scores = await assessments.ScoreAveragesAsync();
             foreach (var row in rows)
             {
