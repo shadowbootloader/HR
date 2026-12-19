@@ -30,6 +30,12 @@ namespace HR.Services.Files
         public const long DefaultMaxImageBytes = 10 * 1024 * 1024;
         public const long DefaultMaxDocumentBytes = 20 * 1024 * 1024;
 
+        /// <summary>
+        /// Optional test hook invoked immediately before a stored file is deleted.
+        /// Production callers leave this unset.
+        /// </summary>
+        internal static Action<string>? TestBeforeDelete;
+
         private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
             ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp"
@@ -117,6 +123,54 @@ namespace HR.Services.Files
             return Describe(destination, relative);
         }
 
+        /// <summary>
+        /// Copies a staged or external file into the owner folder and leaves the
+        /// source bytes in place so a later SQL rollback can retry from staging.
+        /// </summary>
+        public StoredFile PromotePreservingSource(string storedOrAbsolute, string ownerFolder)
+        {
+            var full = ResolveExisting(storedOrAbsolute);
+            if (full.Length == 0 || !File.Exists(full))
+                throw new FileNotFoundException("فایل برای انتقال پیدا نشد.", storedOrAbsolute);
+
+            var owner = ownerFolder.Replace('\\', '/').Trim('/');
+            if (owner.Contains("..", StringComparison.Ordinal))
+                throw new InvalidOperationException("پوشه مالک نامعتبر است.");
+
+            var currentRelative = TryRelative(full);
+            var prefix = owner + "/";
+            if (currentRelative != null &&
+                currentRelative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return Describe(full, currentRelative);
+            }
+
+            var extension = Path.GetExtension(full);
+            var relative = $"{owner}/{Guid.NewGuid():N}{extension}";
+            var destination = CombineSafe(relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(full, destination, overwrite: false);
+            CopyMeta(full, destination);
+            return Describe(destination, relative);
+        }
+
+        public bool IsStagingPath(string? stored)
+        {
+            if (string.IsNullOrWhiteSpace(stored))
+                return false;
+
+            var relative = stored.Replace('\\', '/').TrimStart('/');
+            if (Path.IsPathRooted(stored))
+            {
+                var fromRoot = TryRelative(stored);
+                if (fromRoot == null)
+                    return false;
+                relative = fromRoot;
+            }
+
+            return relative.StartsWith("_staging/", StringComparison.OrdinalIgnoreCase);
+        }
+
         public string FullPath(string? stored)
         {
             if (string.IsNullOrWhiteSpace(stored)) return string.Empty;
@@ -141,6 +195,7 @@ namespace HR.Services.Files
             if (relative == null) return false;
 
             var full = CombineSafe(relative);
+            TestBeforeDelete?.Invoke(relative);
             var removed = false;
             if (File.Exists(full))
             {
@@ -332,6 +387,14 @@ namespace HR.Services.Files
             if (!File.Exists(sourceMeta)) return;
             if (File.Exists(destinationMeta)) File.Delete(destinationMeta);
             File.Move(sourceMeta, destinationMeta);
+        }
+
+        private static void CopyMeta(string sourceFull, string destinationFull)
+        {
+            var sourceMeta = MetaPath(sourceFull);
+            var destinationMeta = MetaPath(destinationFull);
+            if (!File.Exists(sourceMeta)) return;
+            File.Copy(sourceMeta, destinationMeta, overwrite: true);
         }
 
         private static string? ReadConfiguredRoot()

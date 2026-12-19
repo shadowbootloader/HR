@@ -24,23 +24,30 @@ namespace HR.Services.Data
         private readonly PersonnelDbContext? _owned;
         private readonly bool _ownsContext;
         private readonly IDbContextFactory<PersonnelDbContext>? _factory;
+        private readonly FileStorageService? _storage;
         private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
 
         private PersonnelDbContext Db => _operation.Value ?? _owned!;
 
-        public EmployeeService(PersonnelDbContext db, bool ownsContext = false)
+        private bool IsolateBorrowedTracker => _factory == null && !_ownsContext;
+
+        private DocumentLinkService Documents => new(_storage);
+
+        public EmployeeService(PersonnelDbContext db, bool ownsContext = false, FileStorageService? storage = null)
         {
             _owned = db;
             _ownsContext = ownsContext;
+            _storage = storage;
         }
 
         public EmployeeService() : this(new PersonnelDbContext(), ownsContext: true)
         {
         }
 
-        public EmployeeService(IDbContextFactory<PersonnelDbContext> factory)
+        public EmployeeService(IDbContextFactory<PersonnelDbContext> factory, FileStorageService? storage = null)
         {
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+            _storage = storage;
         }
 
         // ==================== خواندن ====================
@@ -235,27 +242,42 @@ namespace HR.Services.Data
             NormalizeForInsert(employee);
             await ValidateAsync(employee);
 
-            try
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
-                // Join an ambient transaction when a caller (employee+interview unit of work)
-                // already owns the boundary. Standalone calls still begin, commit, and dispose.
-                var ownsTransaction = Db.Database.CurrentTransaction == null;
-                await using var tx = ownsTransaction
-                    ? await Db.Database.BeginTransactionAsync()
-                    : null;
-                Db.Employees.Add(employee);
-                await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
-                await Db.SaveChangesAsync();
-                if (employee.SelfAssessment != null)
-                    await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
-                if (tx != null)
-                    await tx.CommitAsync();
-                return employee;
-            }
-            catch (DbUpdateException ex)
-            {
-                throw new InvalidOperationException(FormatDbError(ex), ex);
-            }
+                try
+                {
+                    // Join an ambient transaction when a caller (employee+interview unit of work)
+                    // already owns the boundary. Standalone calls still begin, commit, and dispose.
+                    var ownsTransaction = Db.Database.CurrentTransaction == null;
+                    using var files = FileConsistencyScope.Enter(completeOnSuccess: ownsTransaction);
+                    await using var tx = ownsTransaction
+                        ? await Db.Database.BeginTransactionAsync()
+                        : null;
+                    try
+                    {
+                        Db.Employees.Add(employee);
+                        await Documents.SyncEmployeeAsync(Db, employee);
+                        await Db.SaveChangesAsync();
+                        if (employee.SelfAssessment != null)
+                            await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                        if (tx != null)
+                            await tx.CommitAsync();
+                        files.Succeed();
+                        return employee;
+                    }
+                    catch
+                    {
+                        if (tx != null)
+                            await tx.RollbackAsync();
+                        files.Fail();
+                        throw;
+                    }
+                }
+                catch (DbUpdateException ex)
+                {
+                    throw new InvalidOperationException(FormatDbError(ex), ex);
+                }
+            });
         }
 
         public async Task<Employee> UpdateAsync(Employee employee)
@@ -268,6 +290,12 @@ namespace HR.Services.Data
             if (employee.EmployeeId == Guid.Empty)
                 throw new InvalidOperationException("شناسه کارمند برای ویرایش نامعتبر است.");
 
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
+                UpdateCoreAsync(employee));
+        }
+
+        private async Task<Employee> UpdateCoreAsync(Employee employee)
+        {
             var existing = await Db.Employees
                 .Include(e => e.Supplement)
                 .Include(e => e.Educations)
@@ -390,15 +418,27 @@ namespace HR.Services.Data
             try
             {
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
+                using var files = FileConsistencyScope.Enter(completeOnSuccess: ownsTransaction);
                 await using var tx = ownsTransaction
                     ? await Db.Database.BeginTransactionAsync()
                     : null;
-                await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
-                await Db.SaveChangesAsync();
-                if (existing.SelfAssessment != null)
-                    await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
-                if (tx != null)
-                    await tx.CommitAsync();
+                try
+                {
+                    await Documents.SyncEmployeeAsync(Db, employee);
+                    await Db.SaveChangesAsync();
+                    if (existing.SelfAssessment != null)
+                        await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                    if (tx != null)
+                        await tx.CommitAsync();
+                    files.Succeed();
+                }
+                catch
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw;
+                }
             }
             catch (DbUpdateException ex)
             {
@@ -514,7 +554,10 @@ namespace HR.Services.Data
             await using var operation = Enter();
             AccessGuard.RequirePeopleManagement();
 
+            using var files = FileConsistencyScope.Enter(completeOnSuccess: true);
             await using var tx = await Db.Database.BeginTransactionAsync();
+            try
+            {
             var employee = await Db.Employees
                 .Include(e => e.Supplement)
                 .Include(e => e.SelfAssessment)
@@ -546,6 +589,7 @@ namespace HR.Services.Data
             if (employee == null)
             {
                 await tx.CommitAsync();
+                files.Succeed();
                 return false;
             }
 
@@ -567,7 +611,7 @@ namespace HR.Services.Data
             foreach (var report in directReports)
                 report.DirectManagerEmployeeId = null;
 
-            await new DocumentLinkService().RemoveEmployeeAsync(Db, employeeId);
+            await Documents.RemoveEmployeeAsync(Db, employeeId);
 
             var attempts = await Db.AssessmentAttempts
                 .Where(attempt => attempt.EmployeeId == employeeId)
@@ -603,7 +647,15 @@ namespace HR.Services.Data
             Db.Employees.Remove(employee);
             await Db.SaveChangesAsync();
             await tx.CommitAsync();
+            files.Succeed();
             return true;
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                files.Fail();
+                throw;
+            }
         }
 
         public async Task<bool> RestoreAsync(Guid employeeId)

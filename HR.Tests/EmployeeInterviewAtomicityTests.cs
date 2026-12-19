@@ -180,6 +180,21 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         await new EmployeeInterviewAtomicService(CreateFactory(), _storage)
             .CreateAsync(Clone(employee), new[] { NewDraft("اصلی", "سند اصلی") });
 
+        await using (var liveRead = CreateReadDb())
+        {
+            var live = await liveRead.Db.PersonFiles.AsNoTracking()
+                .SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+            employee.PersonFiles.Clear();
+            employee.PersonFiles.Add(new PersonFile
+            {
+                PersonFileId = live.PersonFileId,
+                EmployeeId = employee.EmployeeId,
+                FileTypeId = live.FileTypeId,
+                FileAddress = live.FileAddress,
+                FileSize = live.FileSize
+            });
+        }
+
         employee.FirstName = "نباید";
         AttachResume(employee, "resume-2.pdf", new byte[] { 7, 7, 7, 7 });
         var interceptor = new FailOnTableInsertInterceptor("Document", "forced document-link insert failure");
@@ -451,7 +466,6 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         Assert.Equal(0, db.DisposeCalls);
         await AssertNoEmployeeOrInterviewAsync(employee.EmployeeId);
 
-        db.ChangeTracker.Clear();
         await writes.CreateAsync(Clone(employee), new[] { NewDraft("پاک", "بعد از شکست") });
 
         await using var fresh = CreateReadDb();

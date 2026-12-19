@@ -9,7 +9,9 @@ namespace HR.Services.Data
     /// Persists an employee create/update and the related interview rows as one
     /// SQL business transaction on a single <see cref="PersonnelDbContext"/>.
     /// Joins an ambient transaction when the borrowed context already has one;
-    /// otherwise owns begin/commit/rollback. Does not make filesystem promotion atomic.
+    /// otherwise owns begin/commit/rollback. Filesystem promotions are copied
+    /// before commit and compensated on SQL failure; durable deletes wait until
+    /// after commit.
     /// </summary>
     public sealed class EmployeeInterviewAtomicService : IDisposable
     {
@@ -21,6 +23,8 @@ namespace HR.Services.Data
 
         private PersonnelDbContext Db => _operation.Value ?? _owned
             ?? throw new InvalidOperationException("زمینه ذخیره کارمند در دسترس نیست.");
+
+        private bool IsolateBorrowedTracker => _factory == null && !_ownsContext;
 
         public EmployeeInterviewAtomicService(PersonnelDbContext db, bool ownsContext = false, FileStorageService? storage = null)
         {
@@ -39,7 +43,7 @@ namespace HR.Services.Data
         {
             await using var operation = Enter();
             return await ExecuteAsync(
-                () => new EmployeeService(Db).CreateAsync(employee),
+                () => new EmployeeService(Db, ownsContext: false, storage: _storage).CreateAsync(employee),
                 employeeDrafts: interviewDrafts,
                 employeeId: () => employee.EmployeeId);
         }
@@ -48,7 +52,7 @@ namespace HR.Services.Data
         {
             await using var operation = Enter();
             return await ExecuteAsync(
-                () => new EmployeeService(Db).UpdateAsync(employee),
+                () => new EmployeeService(Db, ownsContext: false, storage: _storage).UpdateAsync(employee),
                 employeeDrafts: interviewDrafts,
                 employeeId: () => employee.EmployeeId);
         }
@@ -58,24 +62,30 @@ namespace HR.Services.Data
             IReadOnlyList<InterviewDraft>? employeeDrafts,
             Func<Guid> employeeId)
         {
-            var ownsTransaction = Db.Database.CurrentTransaction == null;
-            await using var tx = ownsTransaction
-                ? await Db.Database.BeginTransactionAsync()
-                : null;
-            try
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
-                var saved = await persistEmployee();
-                await PersistInterviewsAsync(employeeId(), employeeDrafts);
-                if (tx != null)
-                    await tx.CommitAsync();
-                return saved;
-            }
-            catch
-            {
-                if (tx != null)
-                    await tx.RollbackAsync();
-                throw;
-            }
+                var ownsTransaction = Db.Database.CurrentTransaction == null;
+                using var files = FileConsistencyScope.Enter(completeOnSuccess: ownsTransaction);
+                await using var tx = ownsTransaction
+                    ? await Db.Database.BeginTransactionAsync()
+                    : null;
+                try
+                {
+                    var saved = await persistEmployee();
+                    await PersistInterviewsAsync(employeeId(), employeeDrafts);
+                    if (tx != null)
+                        await tx.CommitAsync();
+                    files.Succeed();
+                    return saved;
+                }
+                catch
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw;
+                }
+            });
         }
 
         private async Task PersistInterviewsAsync(Guid employeeId, IReadOnlyList<InterviewDraft>? drafts)
