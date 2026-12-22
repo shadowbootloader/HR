@@ -623,5 +623,6 @@ internal sealed class OfflineAuthDbContext : PersonnelDbContext
         modelBuilder.Entity<ForeignTravel>().Ignore(entity => entity.GeoOrigin);
         modelBuilder.Entity<ForeignTravel>().Ignore(entity => entity.GeoDestination);
         modelBuilder.Entity<ForeignRelative>().Ignore(entity => entity.GeoLocation);
+        SqliteJournalModel.Adapt(modelBuilder);
     }
 }

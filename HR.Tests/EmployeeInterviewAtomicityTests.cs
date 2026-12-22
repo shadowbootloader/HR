@@ -712,6 +712,7 @@ internal class SqlitePersonnelDbContext : PersonnelDbContext
 
         var geoLevel = modelBuilder.Model.FindEntityType(typeof(Geo))?.FindProperty(nameof(Geo.Level));
         geoLevel?.SetComputedColumnSql(null);
+        SqliteJournalModel.Adapt(modelBuilder);
     }
 }
 

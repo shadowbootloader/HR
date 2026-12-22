@@ -1177,6 +1177,7 @@ public class RecoveryR21ServiceTests
     private static async Task SeedAsync(PersonnelDbContext db, bool featureEnabled)
     {
         await db.Database.EnsureCreatedAsync();
+        await AssessmentCatalogBootstrap.RunAsync(db);
         db.Genders.Add(new Gender { GenderId = 2, Title = "زن" });
         db.MaritalStatuses.Add(new MaritalStatus { MaritalStatusId = 1, Title = "مجرد" });
         db.FileTypes.Add(new FileType { FileTypeId = 1, Title = "Resume" });
