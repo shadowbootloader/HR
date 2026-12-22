@@ -129,6 +129,8 @@ namespace HR.Data
         public DbSet<Project> Projects => Set<Project>();
         public DbSet<ProjectMember> ProjectMembers => Set<ProjectMember>();
         public DbSet<ProjectRoleRequirement> ProjectRoleRequirements => Set<ProjectRoleRequirement>();
+        public DbSet<EvaluationCycle> EvaluationCycles => Set<EvaluationCycle>();
+        public DbSet<AttemptDimensionScore> AttemptDimensionScores => Set<AttemptDimensionScore>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -640,7 +642,18 @@ namespace HR.Data
 
             modelBuilder.Entity<Assessment>(entity =>
             {
-                entity.ToTable("Assessment");
+                entity.ToTable("Assessment", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_Assessment_ValidityDays",
+                        "[ValidityDays] IS NULL OR [ValidityDays] >= 0");
+                    table.HasCheckConstraint(
+                        "CK_Assessment_MaxAttempts",
+                        "[MaxAttempts] IS NULL OR [MaxAttempts] >= 1");
+                    table.HasCheckConstraint(
+                        "CK_Assessment_RetakeCooldownDays",
+                        "[RetakeCooldownDays] IS NULL OR [RetakeCooldownDays] >= 0");
+                });
                 entity.HasKey(e => e.AssessmentId);
                 entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
                 entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
@@ -724,15 +737,32 @@ namespace HR.Data
 
             modelBuilder.Entity<AssessmentAttempt>(entity =>
             {
-                entity.ToTable("AssessmentAttempt");
+                entity.ToTable("AssessmentAttempt", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_AssessmentAttempt_EvaluationType",
+                        "[EvaluationType] IN (N'Self', N'Manager', N'Peer', N'ThreeSixty', N'TechnicalExam')");
+                    table.HasCheckConstraint(
+                        "CK_AssessmentAttempt_AttemptNumber",
+                        "[AttemptNumber] >= 1");
+                });
                 entity.HasKey(e => e.AttemptId);
                 entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
                 entity.Property(e => e.LevelLabel).HasMaxLength(50);
                 entity.Property(e => e.Summary).HasMaxLength(500);
                 entity.Property(e => e.AssessmentTitleSnapshot).HasMaxLength(200);
                 entity.Property(e => e.AssessmentCategorySnapshot).HasMaxLength(50);
+                entity.Property(e => e.EvaluationType).HasMaxLength(20).IsRequired().HasDefaultValue(EvaluationTypes.Self);
+                entity.Property(e => e.AttemptNumber).HasDefaultValue(1);
+                entity.Property(e => e.ValidUntil).HasColumnType("datetime2");
+                entity.HasIndex(e => e.ProjectId).HasDatabaseName("IX_AssessmentAttempt_ProjectId");
+                entity.HasIndex(e => e.EvaluationCycleId).HasDatabaseName("IX_AssessmentAttempt_EvaluationCycleId");
+                entity.HasIndex(e => e.EvaluatorEmployeeId).HasDatabaseName("IX_AssessmentAttempt_EvaluatorEmployeeId");
                 entity.HasOne(e => e.Assessment).WithMany(a => a.Attempts).HasForeignKey(e => e.AssessmentId).OnDelete(DeleteBehavior.NoAction);
                 entity.HasOne(e => e.Employee).WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(e => e.Project).WithMany().HasForeignKey(e => e.ProjectId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.EvaluatorEmployee).WithMany().HasForeignKey(e => e.EvaluatorEmployeeId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.EvaluationCycle).WithMany(c => c.Attempts).HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.Restrict);
             });
 
             modelBuilder.Entity<AssessmentAnswer>(entity =>
@@ -796,15 +826,35 @@ namespace HR.Data
 
             modelBuilder.Entity<AssessmentAssignment>(entity =>
             {
-                entity.ToTable("AssessmentAssignment");
+                entity.ToTable("AssessmentAssignment", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_AssessmentAssignment_EvaluationType",
+                        "[EvaluationType] IN (N'Self', N'Manager', N'Peer', N'ThreeSixty', N'TechnicalExam')");
+                    table.HasCheckConstraint(
+                        "CK_AssessmentAssignment_Status",
+                        "[Status] IN (N'Assigned', N'InProgress', N'Submitted', N'Expired', N'Cancelled')");
+                });
                 entity.HasKey(e => e.AssignmentId);
                 entity.Property(e => e.AssignedBy).HasMaxLength(100);
+                entity.Property(e => e.EvaluationType).HasMaxLength(20).IsRequired().HasDefaultValue(EvaluationTypes.Self);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired().HasDefaultValue(AssignmentStatuses.Assigned);
+                entity.Property(e => e.ExpiresAt).HasColumnType("datetime2");
                 entity.HasIndex(e => new { e.EmployeeId, e.AssessmentId }).IsUnique();
+                entity.HasIndex(e => e.ProjectId).HasDatabaseName("IX_AssessmentAssignment_ProjectId");
+                entity.HasIndex(e => e.EvaluationCycleId).HasDatabaseName("IX_AssessmentAssignment_EvaluationCycleId");
+                entity.HasIndex(e => e.EvaluatorEmployeeId).HasDatabaseName("IX_AssessmentAssignment_EvaluatorEmployeeId");
+                entity.HasIndex(e => e.CompletedAttemptId).HasDatabaseName("IX_AssessmentAssignment_CompletedAttemptId");
                 entity.HasOne(e => e.Employee).WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasOne(e => e.Assessment).WithMany().HasForeignKey(e => e.AssessmentId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(e => e.Project).WithMany().HasForeignKey(e => e.ProjectId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.EvaluatorEmployee).WithMany().HasForeignKey(e => e.EvaluatorEmployeeId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.EvaluationCycle).WithMany(c => c.Assignments).HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.CompletedAttempt).WithMany().HasForeignKey(e => e.CompletedAttemptId).OnDelete(DeleteBehavior.Restrict);
             });
 
             ConfigureProjects(modelBuilder);
+            ConfigureEvaluationExecution(modelBuilder);
             ConfigureRecoveryJournal(modelBuilder);
         }
 
@@ -899,6 +949,57 @@ namespace HR.Data
                 entity.HasOne(e => e.Project)
                     .WithMany(project => project.RoleRequirements)
                     .HasForeignKey(e => e.ProjectId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+        }
+
+        private static void ConfigureEvaluationExecution(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<EvaluationCycle>(entity =>
+            {
+                entity.ToTable("EvaluationCycle", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_EvaluationCycle_Status",
+                        "[Status] IN (N'Planned', N'Active', N'Closed')");
+                    table.HasCheckConstraint(
+                        "CK_EvaluationCycle_Dates",
+                        "[StartDate] <= [EndDate]");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.StartDate).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.EndDate).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired().HasDefaultValue(EvaluationCycleStatuses.Planned);
+                entity.Property(e => e.IsActive).HasDefaultValue(true).IsRequired();
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.CreatedBy).HasMaxLength(100);
+                entity.HasIndex(e => e.Code).IsUnique().HasDatabaseName("UX_EvaluationCycle_Code");
+                entity.HasIndex(e => e.Status).HasDatabaseName("IX_EvaluationCycle_Status");
+            });
+
+            modelBuilder.Entity<AttemptDimensionScore>(entity =>
+            {
+                entity.ToTable("AttemptDimensionScore", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_AttemptDimensionScore_NormalizedScore",
+                        "[NormalizedScore] >= 0 AND [NormalizedScore] <= 100");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.DimensionKey).HasMaxLength(50).IsRequired();
+                entity.HasIndex(e => new { e.AttemptId, e.DimensionKey })
+                    .IsUnique()
+                    .HasDatabaseName("UX_AttemptDimensionScore_AttemptDimension");
+                entity.HasIndex(e => e.CompetencyId).HasDatabaseName("IX_AttemptDimensionScore_CompetencyId");
+                entity.HasOne(e => e.Attempt)
+                    .WithMany(attempt => attempt.DimensionScores)
+                    .HasForeignKey(e => e.AttemptId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(e => e.Competency)
+                    .WithMany()
+                    .HasForeignKey(e => e.CompetencyId)
                     .OnDelete(DeleteBehavior.Restrict);
             });
         }

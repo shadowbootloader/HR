@@ -16,6 +16,16 @@ namespace HR.Services.Assessments
             public string LevelLabel { get; init; } = "—";
             public string Summary { get; init; } = string.Empty;
             public IReadOnlyList<ScoredAnswer> Answers { get; init; } = Array.Empty<ScoredAnswer>();
+            public IReadOnlyList<ScoredDimension> Dimensions { get; init; } = Array.Empty<ScoredDimension>();
+        }
+
+        public sealed class ScoredDimension
+        {
+            public string DimensionKey { get; init; } = string.Empty;
+            public Guid? CompetencyId { get; init; }
+            public double RawScore { get; init; }
+            public double MaxScore { get; init; }
+            public double NormalizedScore { get; init; }
         }
 
         public sealed class ScoredAnswer
@@ -70,6 +80,7 @@ namespace HR.Services.Assessments
             var questionScores = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             var unrounded = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             var dimensionRaw = new Dictionary<string, List<(double Value, double Weight)>>(StringComparer.OrdinalIgnoreCase);
+            var dimensionRawValues = new Dictionary<string, List<(double Raw, double Max, double Weight)>>(StringComparer.OrdinalIgnoreCase);
             var stored = new List<ScoredAnswer>();
 
             foreach (var question in questions)
@@ -100,6 +111,14 @@ namespace HR.Services.Assessments
                             }
 
                             list.Add((normalized, weight));
+
+                            if (!dimensionRawValues.TryGetValue(key, out var rawList))
+                            {
+                                rawList = new List<(double, double, double)>();
+                                dimensionRawValues[key] = rawList;
+                            }
+
+                            rawList.Add((raw.Value, QuestionMax(question, type), weight));
                         }
                     }
                 }
@@ -172,8 +191,75 @@ namespace HR.Services.Assessments
                 TotalScore = storedTotal,
                 LevelLabel = level ?? "—",
                 Summary = BuildSummary(assessment, storedTotal, level, dimensions),
-                Answers = stored
+                Answers = stored,
+                Dimensions = BuildDimensionScores(assessment, dimensions, dimensionRawValues, normalize)
             };
+        }
+
+        private static IReadOnlyList<ScoredDimension> BuildDimensionScores(
+            Assessment assessment,
+            Dictionary<string, double> normalizedAverages,
+            Dictionary<string, List<(double Raw, double Max, double Weight)>> rawValues,
+            bool normalize)
+        {
+            var keys = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var dimension in assessment.Dimensions)
+            {
+                if (dimension == null || string.IsNullOrWhiteSpace(dimension.Key))
+                    continue;
+                var key = dimension.Key.Trim();
+                if (seen.Add(key))
+                    keys.Add(key);
+            }
+
+            foreach (var key in rawValues.Keys)
+            {
+                if (seen.Add(key))
+                    keys.Add(key);
+            }
+
+            var rows = new List<ScoredDimension>(keys.Count);
+            foreach (var key in keys)
+            {
+                rawValues.TryGetValue(key, out var values);
+                values ??= new List<(double Raw, double Max, double Weight)>();
+                var weightSum = values.Sum(item => item.Weight);
+                var rawScore = weightSum > 0 ? values.Sum(item => item.Raw * item.Weight) / weightSum : 0;
+                var maxScore = weightSum > 0 ? values.Sum(item => item.Max * item.Weight) / weightSum : 0;
+                double normalizedScore;
+                if (normalize && normalizedAverages.TryGetValue(key, out var averaged))
+                    normalizedScore = averaged;
+                else if (maxScore > 0)
+                    normalizedScore = rawScore / maxScore * 100.0;
+                else
+                    normalizedScore = 0;
+
+                normalizedScore = Math.Clamp(Math.Round(normalizedScore, 1), 0, 100);
+                var competencyId = assessment.Dimensions
+                    .FirstOrDefault(item => item != null && string.Equals(item.Key?.Trim(), key, StringComparison.OrdinalIgnoreCase))
+                    ?.CompetencyId;
+
+                rows.Add(new ScoredDimension
+                {
+                    DimensionKey = key,
+                    CompetencyId = competencyId,
+                    RawScore = Math.Round(rawScore, 2),
+                    MaxScore = Math.Round(maxScore, 2),
+                    NormalizedScore = normalizedScore
+                });
+            }
+
+            return rows;
+        }
+
+        private static double QuestionMax(AssessmentQuestion question, string type)
+        {
+            if (IsChoice(type) && question.Options.Count > 0)
+                return question.Options.Max(item => item.Score);
+            if (question.MaxValue != null)
+                return question.MaxValue.Value;
+            return DefaultMax(type);
         }
 
         private static bool HasRequiredPayload(AssessmentQuestion question, AnswerSave answer)

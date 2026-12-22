@@ -56,6 +56,9 @@ namespace HR.Data.Entities
         public string? UpdatedBy { get; set; }
         public DateTime? PublishedAt { get; set; }
         public DateTime? RetiredAt { get; set; }
+        public int? ValidityDays { get; set; }
+        public int? MaxAttempts { get; set; }
+        public int? RetakeCooldownDays { get; set; }
 
         public Assessment? ParentAssessment { get; set; }
         public ICollection<AssessmentDimension> Dimensions { get; set; } = new List<AssessmentDimension>();
@@ -176,9 +179,19 @@ namespace HR.Data.Entities
         public int? AssessmentVersion { get; set; }
         public string? AssessmentTitleSnapshot { get; set; }
         public string? AssessmentCategorySnapshot { get; set; }
+        public int? ProjectId { get; set; }
+        public Guid? EvaluatorEmployeeId { get; set; }
+        public string EvaluationType { get; set; } = EvaluationTypes.Self;
+        public Guid? EvaluationCycleId { get; set; }
+        public int AttemptNumber { get; set; } = 1;
+        public DateTime? ValidUntil { get; set; }
         public Assessment Assessment { get; set; } = null!;
         public Employee Employee { get; set; } = null!;
+        public Project? Project { get; set; }
+        public Employee? EvaluatorEmployee { get; set; }
+        public EvaluationCycle? EvaluationCycle { get; set; }
         public ICollection<AssessmentAnswer> Answers { get; set; } = new List<AssessmentAnswer>();
+        public ICollection<AttemptDimensionScore> DimensionScores { get; set; } = new List<AttemptDimensionScore>();
     }
 
     public class AssessmentAnswer
