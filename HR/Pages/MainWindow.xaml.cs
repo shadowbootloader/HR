@@ -78,6 +78,7 @@ namespace HR.Pages
                 ProjectDetailPage => "جزئیات پروژه",
                 CompetenciesPage => "مدیریت شایستگی‌ها",
                 EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
+                ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 _ => PageName.Text
             };
@@ -239,6 +240,12 @@ namespace HR.Pages
             if (ReferenceEquals(target, ProjectsBtn))
             {
                 Navigate(GetPage(() => new ProjectsPage(_dbContextFactory), "projects"), "لیست پروژه‌ها");
+                return;
+            }
+
+            if (ReferenceEquals(target, ReportsBtn))
+            {
+                Navigate(GetPage(() => new ReportsAnalyticsPage(_dbContextFactory), "reports"), "گزارش‌ها و تحلیل‌های سرمایه انسانی");
                 return;
             }
 
