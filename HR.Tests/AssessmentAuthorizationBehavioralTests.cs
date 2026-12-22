@@ -232,6 +232,7 @@ public class AssessmentAuthorizationBehavioralTests
     {
         await using var store = await SqlitePersonnelStore.CreateAsync();
         var (employeeId, _) = await store.SeedEmployeeAndManagerEvalAsync();
+        await store.BootstrapCatalogAsync();
         SignIn(role);
         try
         {
@@ -271,6 +272,7 @@ public class AssessmentAuthorizationBehavioralTests
     {
         await using var store = await SqlitePersonnelStore.CreateAsync();
         await store.SeedEmployeeAndManagerEvalAsync();
+        await store.BootstrapCatalogAsync();
         var storage = Path.Combine(Path.GetTempPath(), "hr-assess-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(storage);
         Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, storage);
@@ -344,26 +346,25 @@ public class AssessmentAuthorizationBehavioralTests
     {
         await using var store = await SqlitePersonnelStore.CreateAsync();
         var (employeeId, _) = await store.SeedEmployeeAndManagerEvalAsync();
+        await store.BootstrapCatalogAsync();
         SignIn(AppRoles.Hr);
         try
         {
-            var fail = new FailOnSaveChangesInterceptor(2);
+            var fail = new FailOnceSaveChangesInterceptor();
             await using (var db = store.Open(fail))
             {
                 var service = new AssessmentService(db);
                 var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     service.RecordSelfAssessmentAsync(employeeId, SampleScores()));
                 Assert.Equal("forced-assessment-persistence-failure", error.Message);
-                Assert.True(fail.Calls >= 2);
                 Assert.DoesNotContain(db.ChangeTracker.Entries(), entry =>
                     entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted);
 
                 await using (var freshAfterFailure = store.Open())
                 {
-                    Assert.False(await freshAfterFailure.Assessments.AnyAsync(item => item.Code == SelfAssessmentCatalog.Code));
+                    Assert.True(await freshAfterFailure.Assessments.AnyAsync(item => item.Code == SelfAssessmentCatalog.Code));
                     Assert.Equal(0, await freshAfterFailure.AssessmentAttempts.CountAsync());
                     Assert.Equal(0, await freshAfterFailure.AssessmentAnswers.CountAsync());
-                    Assert.Equal(0, await freshAfterFailure.AssessmentQuestions.CountAsync(item => item.Code.StartsWith("s")));
                 }
 
                 await service.RecordSelfAssessmentAsync(employeeId, SampleScores());
@@ -482,6 +483,7 @@ public class AssessmentAuthorizationBehavioralTests
     {
         await using var store = await SqlitePersonnelStore.CreateAsync();
         var (employeeId, _) = await store.SeedEmployeeAndManagerEvalAsync();
+        await store.BootstrapCatalogAsync();
         SignIn(AppRoles.Hr);
         Guid attemptId;
         try
@@ -530,7 +532,17 @@ public class AssessmentAuthorizationBehavioralTests
         Assert.StartsWith("AccessGuard.RequirePeopleManagement();", FirstStatement(source, "SaveAttemptAsync"));
         Assert.StartsWith("AccessGuard.RequirePeopleManagement();", FirstStatement(source, "RecordSelfAssessmentAsync"));
         Assert.StartsWith("AccessGuard.RequirePeopleManagement();", FirstStatement(source, "AssignAsync"));
-        Assert.Contains("AccessGuard.RequirePeopleManagement();", MethodBody(source, "CreateAsync"));
+        Assert.StartsWith("AccessGuard.RequirePeopleManagement();", FirstStatement(source, "CreateAsync"));
+        Assert.StartsWith("AssessmentCatalogBootstrap.RequireSeedAuthorization();", FirstStatement(source, "SeedCatalogAsync"));
+        Assert.StartsWith("AccessGuard.RequireAuthenticated();", FirstStatement(source, "ListAsync"));
+        Assert.StartsWith("AccessGuard.RequireAuthenticated();", FirstStatement(source, "GetByCodeAsync"));
+        Assert.StartsWith("AccessGuard.RequireAuthenticated();", FirstStatement(source, "HistoryAsync"));
+        Assert.StartsWith("AccessGuard.RequireAuthenticated();", FirstStatement(source, "PendingAsync"));
+        Assert.StartsWith("AccessGuard.RequireAuthenticated();", FirstStatement(source, "ScoreAveragesAsync"));
+        Assert.StartsWith("AccessGuard.RequireAuthenticated();", FirstStatement(source, "RecentAsync"));
+        Assert.DoesNotContain("EnsureManagerSeedAsync", source);
+        Assert.DoesNotContain("EnsurePersonalityAsync", source);
+        Assert.DoesNotContain("EnsureSelfAssessmentAsync", source);
 
         var employee = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Data", "EmployeeService.cs"));
         Assert.Contains("AccessGuard.RequirePeopleManagement();", MethodBody(employee, "CreateAsync"));

@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using HR.Composition;
 using HR.Data;
 using HR.Pages;
+using HR.Services.Assessments;
 using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -67,6 +68,20 @@ namespace HR
             {
                 Shutdown();
                 return;
+            }
+
+            try
+            {
+                AssessmentCatalogBootstrap.RunAsync(factory).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex);
+                MessageBox.Show(
+                    ex.Message,
+                    "بذر کاتالوگ آزمون",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
             }
 
             var main = new MainWindow(factory);

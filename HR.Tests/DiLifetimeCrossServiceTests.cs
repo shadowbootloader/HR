@@ -83,6 +83,7 @@ public class DiLifetimeCrossServiceTests
     [Fact]
     public async Task AssessmentService_UsesTheCallerContext_AndDoesNotOpenItsOwn()
     {
+        DiLifetimeSupport.SignInHr();
         var db = new TrackingContext(DiLifetimeSupport.DummySql, useHierarchyId: false);
         try
         {
@@ -97,6 +98,7 @@ public class DiLifetimeCrossServiceTests
         finally
         {
             db.Dispose();
+            AuthSession.SignOut();
         }
     }
 

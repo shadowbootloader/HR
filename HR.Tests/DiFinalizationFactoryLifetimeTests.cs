@@ -59,31 +59,47 @@ public class DiFinalizationFactoryLifetimeTests
     [Fact]
     public async Task AssessmentReads_CreateOneContext_AndDisposeItWhenTheQueryThrows()
     {
-        var factory = new TrackingFactory();
-        var service = new AssessmentService(factory);
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            var factory = new TrackingFactory();
+            var service = new AssessmentService(factory);
 
-        await AssertOneUseAsync(factory, () => service.HistoryAsync(Guid.NewGuid()));
-        await AssertOneUseAsync(factory, () => service.PendingAsync(Guid.NewGuid()));
-        await AssertOneUseAsync(factory, () => service.ScoreAveragesAsync());
-        await AssertOneUseAsync(factory, () => service.RecentAsync(3));
-        await AssertOneUseAsync(factory, () => service.ListAsync());
+            await AssertOneUseAsync(factory, () => service.HistoryAsync(Guid.NewGuid()));
+            await AssertOneUseAsync(factory, () => service.PendingAsync(Guid.NewGuid()));
+            await AssertOneUseAsync(factory, () => service.ScoreAveragesAsync());
+            await AssertOneUseAsync(factory, () => service.RecentAsync(3));
+            await AssertOneUseAsync(factory, () => service.ListAsync());
 
-        Assert.Equal(5, factory.CreateCalls);
-        Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeAsyncCalls));
-        Assert.False(factory.Disposed);
+            Assert.Equal(5, factory.CreateCalls);
+            Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeAsyncCalls));
+            Assert.False(factory.Disposed);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
     public async Task AssessmentList_ReusesTheOperationContext_WhenItSeedsThenQueries()
     {
-        var factory = new TrackingFactory();
-        var service = new AssessmentService(factory);
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            var factory = new TrackingFactory();
+            var service = new AssessmentService(factory);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ListAsync());
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ListAsync());
 
-        Assert.Contains("HierarchyId", error.Message);
-        Assert.Equal(1, factory.CreateCalls);
-        Assert.Equal(1, factory.Created[0].DisposeAsyncCalls);
+            Assert.Contains("HierarchyId", error.Message);
+            Assert.Equal(1, factory.CreateCalls);
+            Assert.Equal(1, factory.Created[0].DisposeAsyncCalls);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
@@ -145,9 +161,17 @@ public class DiFinalizationFactoryLifetimeTests
     [Fact]
     public async Task AssessmentParameterlessConstructor_OwnsItsContext_AndUseAfterDisposeThrows()
     {
-        var service = new AssessmentService();
-        service.Dispose();
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => service.HistoryAsync(Guid.NewGuid()));
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            var service = new AssessmentService();
+            service.Dispose();
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.HistoryAsync(Guid.NewGuid()));
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
