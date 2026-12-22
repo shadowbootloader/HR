@@ -125,6 +125,9 @@ namespace HR.Data
         public DbSet<UserRole> UserRoles => Set<UserRole>();
         public DbSet<InterviewRecord> InterviewRecords => Set<InterviewRecord>();
         public DbSet<AssessmentAssignment> AssessmentAssignments => Set<AssessmentAssignment>();
+        public DbSet<Project> Projects => Set<Project>();
+        public DbSet<ProjectMember> ProjectMembers => Set<ProjectMember>();
+        public DbSet<ProjectRoleRequirement> ProjectRoleRequirements => Set<ProjectRoleRequirement>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -778,7 +781,103 @@ namespace HR.Data
                 entity.HasOne(e => e.Assessment).WithMany().HasForeignKey(e => e.AssessmentId).OnDelete(DeleteBehavior.Cascade);
             });
 
+            ConfigureProjects(modelBuilder);
             ConfigureRecoveryJournal(modelBuilder);
+        }
+
+        private static void ConfigureProjects(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Project>(entity =>
+            {
+                entity.ToTable("Project", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_Project_Status",
+                        "[Status] IN (N'Planned', N'Active', N'OnHold', N'Completed', N'Cancelled')");
+                    table.HasCheckConstraint(
+                        "CK_Project_ProgressPercent",
+                        "[ProgressPercent] >= 0 AND [ProgressPercent] <= 100");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.Description).HasMaxLength(1000);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired().HasDefaultValue(ProjectStatuses.Planned);
+                entity.Property(e => e.ProgressPercent).HasDefaultValue(0);
+                entity.Property(e => e.StartDate).HasColumnType("datetime2");
+                entity.Property(e => e.PlannedEndDate).HasColumnType("datetime2");
+                entity.Property(e => e.ActualEndDate).HasColumnType("datetime2");
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.CreatedBy).HasMaxLength(100);
+                entity.Property(e => e.UpdatedAt).HasColumnType("datetime2");
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.HasIndex(e => e.Code).IsUnique().HasDatabaseName("UX_Project_Code");
+                entity.HasIndex(e => e.DepartmentId).HasDatabaseName("IX_Project_DepartmentId");
+                entity.HasIndex(e => e.ManagerEmployeeId).HasDatabaseName("IX_Project_ManagerEmployeeId");
+                entity.HasIndex(e => e.Status).HasDatabaseName("IX_Project_Status");
+                entity.HasOne(e => e.Department)
+                    .WithMany()
+                    .HasForeignKey(e => e.DepartmentId)
+                    .OnDelete(DeleteBehavior.SetNull);
+                entity.HasOne(e => e.ManagerEmployee)
+                    .WithMany()
+                    .HasForeignKey(e => e.ManagerEmployeeId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            modelBuilder.Entity<ProjectMember>(entity =>
+            {
+                entity.ToTable("ProjectMember", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_ProjectMember_AllocationPercent",
+                        "[AllocationPercent] >= 1 AND [AllocationPercent] <= 100");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.RoleTitle).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.JoinedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.LeftAt).HasColumnType("datetime2");
+                entity.Property(e => e.IsActive).HasDefaultValue(true).IsRequired();
+                entity.Property(e => e.Notes).HasMaxLength(500);
+                entity.HasIndex(e => new { e.ProjectId, e.EmployeeId, e.RoleTitle })
+                    .IsUnique()
+                    .HasFilter("[IsActive] = 1")
+                    .HasDatabaseName("UX_ProjectMember_Active");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_ProjectMember_EmployeeId");
+                entity.HasOne(e => e.Project)
+                    .WithMany(project => project.Members)
+                    .HasForeignKey(e => e.ProjectId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.Employee)
+                    .WithMany()
+                    .HasForeignKey(e => e.EmployeeId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<ProjectRoleRequirement>(entity =>
+            {
+                entity.ToTable("ProjectRoleRequirement", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_ProjectRoleRequirement_MinimumScore",
+                        "[MinimumScore] >= 0 AND [MinimumScore] <= 100");
+                    table.HasCheckConstraint(
+                        "CK_ProjectRoleRequirement_Weight",
+                        "[Weight] > 0");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.RoleTitle).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.CompetencyCode).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Weight).HasColumnType("decimal(9,2)");
+                entity.Property(e => e.IsMandatory).HasDefaultValue(false).IsRequired();
+                entity.HasIndex(e => new { e.ProjectId, e.RoleTitle, e.CompetencyCode })
+                    .IsUnique()
+                    .HasDatabaseName("UX_ProjectRoleRequirement_RoleCompetency");
+                entity.HasOne(e => e.Project)
+                    .WithMany(project => project.RoleRequirements)
+                    .HasForeignKey(e => e.ProjectId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
         }
 
         /// <summary>

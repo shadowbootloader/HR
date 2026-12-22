@@ -39,6 +39,13 @@ internal class OfflinePersonnelDbContext : PersonnelDbContext
         modelBuilder.Entity<ForeignTravel>().Property(e => e.GeoDestination).HasConversion(OptionalHierarchy);
         modelBuilder.Entity<ForeignRelative>().Property(e => e.GeoLocation).HasConversion(OptionalHierarchy);
         SqliteJournalModel.Adapt(modelBuilder);
+        // SQLite supports partial unique indexes. Keep the active-membership lock so
+        // reassignment after RemoveMemberAsync can insert a new active row.
+        modelBuilder.Entity<ProjectMember>()
+            .HasIndex(e => new { e.ProjectId, e.EmployeeId, e.RoleTitle })
+            .IsUnique()
+            .HasFilter("[IsActive] = 1")
+            .HasDatabaseName("UX_ProjectMember_Active");
     }
 }
 
