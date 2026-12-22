@@ -26,7 +26,7 @@ namespace HR.Pages
             ModeBox.ItemsSource = CompensationCalculationModes.All.Select(CompensationUiLabels.CalculationMode).ToList();
             RuleTypeBox.SelectedIndex = 0;
             ModeBox.SelectedIndex = 0;
-            ApplyManageVisibility(AuthSession.Current?.CanManagePeople == true);
+            ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.CompensationWrite));
             Loaded += async (_, _) => await ReloadAsync();
         }
 

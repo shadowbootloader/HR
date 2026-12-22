@@ -29,12 +29,12 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentAssignment> AssignContextualAsync(ContextualAssignmentRequest request)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             ArgumentNullException.ThrowIfNull(request);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             var assignment = await AssignCoreAsync(db, request);
             await db.SaveChangesAsync();
@@ -43,14 +43,14 @@ namespace HR.Services.Assessments
 
         public async Task<IReadOnlyList<AssessmentAssignment>> AssignProjectEvaluationsAsync(ProjectEvaluationAssignRequest request)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             ArgumentNullException.ThrowIfNull(request);
             if (request.ProjectId <= 0)
                 throw new InvalidOperationException(AssessmentAttemptPersistence.ProjectMissingMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             await using var transaction = await db.Database.BeginTransactionAsync();
             try
@@ -95,7 +95,7 @@ namespace HR.Services.Assessments
 
         public async Task<Guid> SubmitAttemptWithContextAsync(ContextualAttemptSave save)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             ArgumentNullException.ThrowIfNull(save);
             ArgumentNullException.ThrowIfNull(save.Attempt);
             if (save.Attempt.EmployeeId == Guid.Empty)
@@ -105,7 +105,7 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             if (!await db.Employees.AnyAsync(employee => employee.EmployeeId == save.Attempt.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
@@ -137,12 +137,12 @@ namespace HR.Services.Assessments
 
         public async Task<int> ExpireOverdueAssignmentsAsync(DateTime? now = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var instant = now ?? DateTime.UtcNow;
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             var overdue = await db.AssessmentAssignments
                 .Where(item => item.ExpiresAt != null
@@ -159,13 +159,13 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentAssignment> CancelAssignmentAsync(Guid assignmentId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (assignmentId == Guid.Empty)
                 throw new InvalidOperationException(MissingAssignmentMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             var assignment = await db.AssessmentAssignments.FirstOrDefaultAsync(item => item.AssignmentId == assignmentId)
                 ?? throw new InvalidOperationException(MissingAssignmentMessage);

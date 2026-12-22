@@ -28,7 +28,7 @@ namespace HR.Services.Ai
             _roleFit = new RoleFitWorkspaceService(_factory, _orchestrator, localStore);
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.AiWorkspaceConfigure);
 
         public AiConnectionSettings LoadSettings()
         {
@@ -38,7 +38,7 @@ namespace HR.Services.Ai
 
         public void SaveSettings(AiConnectionSettings settings)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AiWorkspaceConfigure);
             _orchestrator.SaveSettings(settings);
         }
 

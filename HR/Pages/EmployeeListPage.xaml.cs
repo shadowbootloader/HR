@@ -77,7 +77,7 @@ namespace HR.Pages
 
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true)
                 BtnAddEmployee.Visibility = Visibility.Collapsed;
             Loaded += async (_, _) => await LoadEmployeesAsync();
         }

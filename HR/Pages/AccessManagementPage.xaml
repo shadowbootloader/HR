@@ -1,0 +1,129 @@
+<Page x:Class="HR.Pages.AccessManagementPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Background="#0B1120"
+      FlowDirection="RightToLeft"
+      FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+      Foreground="White">
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="BorderBrush" Value="#1E293B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Background" Value="#3B82F6"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#1E293B"/>
+        </Style>
+    </Page.Resources>
+
+    <DockPanel Margin="20">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <TextBlock Text="مدیریت کاربران و دسترسی‌ها" FontSize="24" FontWeight="Bold"/>
+            <TextBlock Text="ماتریس نقش، استثنای اختصاصی هر کاربر و تاریخچه تغییرات. مشاهده و ویرایش جداگانه کنترل می‌شود."
+                       Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            <TextBlock x:Name="StatusText" Foreground="#FCA5A5" Margin="0,8,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <TabControl Background="#0F172A" BorderBrush="#1E293B" Foreground="White">
+            <TabItem Header="ماتریس نقش‌ها">
+                <Border Style="{StaticResource Card}" Margin="0,10,0,0">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Margin="0,0,0,10" Foreground="#67E8F9"
+                                   Text="برای هر نقش، مشاهده و ویرایش هر حوزه را جداگانه روشن یا خاموش کنید. نقش مدیر همیشه مدیریت دسترسی را حفظ می‌کند."
+                                   TextWrapping="Wrap"/>
+                        <DataGrid x:Name="RoleMatrixGrid" AutoGenerateColumns="False" CanUserAddRows="False"
+                                  HeadersVisibility="Column" GridLinesVisibility="None" Background="#0B1120"
+                                  Foreground="White" BorderBrush="#1E293B" RowBackground="#0F172A"
+                                  AlternatingRowBackground="#111827" IsReadOnly="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="حوزه" Binding="{Binding ModuleTitle}" Width="140" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="مجوز" Binding="{Binding PersianTitle}" Width="220" IsReadOnly="True"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Border>
+            </TabItem>
+
+            <TabItem Header="دسترسی اختصاصی کاربران">
+                <Grid Margin="0,10,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock>
+                                <Run Text="انتخاب کاربر"/>
+                                <Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/>
+                            </TextBlock>
+                            <ComboBox x:Name="UserBox" Height="36" Margin="0,6,0,8" DisplayMemberPath="Label"
+                                      Background="#0B1120" Foreground="White" BorderBrush="#334155"
+                                      SelectionChanged="UserBox_SelectionChanged"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="بازنشانی به پیش‌فرض نقش" Style="{StaticResource GhostButton}"
+                                        Click="ResetOverrides_Click" Margin="0,0,8,0"/>
+                                <TextBlock x:Name="PreviewPanelText" VerticalAlignment="Center" Foreground="#67E8F9"/>
+                            </StackPanel>
+                            <TextBlock x:Name="PreviewSidebarText" Margin="0,8,0,0" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Row="1" Style="{StaticResource Card}">
+                        <DataGrid x:Name="UserOverrideGrid" AutoGenerateColumns="False" CanUserAddRows="False"
+                                  Background="#0B1120" Foreground="White" BorderBrush="#1E293B"
+                                  RowBackground="#0F172A" AlternatingRowBackground="#111827">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="حوزه" Binding="{Binding ModuleTitle}" Width="140" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="مجوز" Binding="{Binding PersianTitle}" Width="220" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="وضعیت مؤثر" Binding="{Binding EffectiveLabel}" Width="110" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="منبع" Binding="{Binding Source}" Width="130" IsReadOnly="True"/>
+                                <DataGridTemplateColumn Header="استثنا" Width="180">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <ComboBox SelectedValue="{Binding OverrideEffect, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      SelectedValuePath="Tag" DisplayMemberPath="Content"
+                                                      SelectionChanged="OverrideCombo_SelectionChanged"
+                                                      Background="#0B1120" Foreground="White">
+                                                <ComboBoxItem Content="ارث‌بری از نقش" Tag="Inherit"/>
+                                                <ComboBoxItem Content="مجاز" Tag="Allow"/>
+                                                <ComboBoxItem Content="غیرمجاز" Tag="Deny"/>
+                                            </ComboBox>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="تاریخچه تغییرات دسترسی">
+                <Border Style="{StaticResource Card}" Margin="0,10,0,0">
+                    <DataGrid x:Name="AuditGrid" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True"
+                              Background="#0B1120" Foreground="White" BorderBrush="#1E293B"
+                              RowBackground="#0F172A" AlternatingRowBackground="#111827">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="زمان" Binding="{Binding WhenLabel}" Width="140"/>
+                            <DataGridTextColumn Header="عامل" Binding="{Binding ActorName}" Width="140"/>
+                            <DataGridTextColumn Header="هدف" Binding="{Binding TargetLabel}" Width="220"/>
+                            <DataGridTextColumn Header="مجوز" Binding="{Binding PermissionTitle}" Width="200"/>
+                            <DataGridTextColumn Header="تغییر" Binding="{Binding ChangeLabel}" Width="180"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Border>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Page>

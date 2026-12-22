@@ -31,7 +31,7 @@ namespace HR.Pages
             ArgumentNullException.ThrowIfNull(dbContextFactory);
             _workspace = new CareerDevelopmentWorkspaceService(dbContextFactory);
             InitializeComponent();
-            ApplyManageVisibility(AuthSession.Current?.CanManagePeople == true);
+            ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite));
             ResetIdpForm();
 
             Loaded += async (_, _) => await ReloadAsync();

@@ -38,7 +38,7 @@ namespace HR.Services.Projects
             _cycles = new EvaluationCycleService(factory);
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.ProjectsWrite);
 
         public static string? ValidateProjectDraft(ProjectFormDraft draft)
         {
@@ -142,7 +142,7 @@ namespace HR.Services.Projects
 
         public async Task<Project> CreateProjectAsync(ProjectFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var error = ValidateProjectDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -152,7 +152,7 @@ namespace HR.Services.Projects
 
         public async Task<Project> UpdateProjectAsync(ProjectFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var error = ValidateProjectDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -164,19 +164,19 @@ namespace HR.Services.Projects
 
         public async Task<Project> ChangeStatusAsync(int projectId, string status)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             return await _projects.ChangeStatusAsync(projectId, status);
         }
 
         public async Task<Project> ArchiveProjectAsync(int projectId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             return await _projects.ChangeStatusAsync(projectId, ProjectStatuses.Cancelled);
         }
 
         public async Task<Project> UpdateProgressAsync(int projectId, int progressPercent)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             return await _projects.UpdateProgressAsync(projectId, progressPercent);
         }
 
@@ -256,7 +256,7 @@ namespace HR.Services.Projects
 
         public async Task<ProjectMember> AssignMemberAsync(int projectId, ProjectMemberDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var error = ValidateMemberDraft(draft, requireEmployee: true);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -271,7 +271,7 @@ namespace HR.Services.Projects
 
         public async Task<ProjectMember> UpdateMemberAsync(ProjectMemberDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var error = ValidateMemberDraft(draft, requireEmployee: false);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -283,13 +283,13 @@ namespace HR.Services.Projects
 
         public async Task RemoveMemberAsync(int memberId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             await _projects.RemoveMemberAsync(memberId);
         }
 
         public async Task SaveRoleRequirementsAsync(int projectId, string roleTitle, IReadOnlyList<ProjectRequirementDraft> requirements)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var error = ValidateRoleRequirements(roleTitle, requirements);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -308,7 +308,7 @@ namespace HR.Services.Projects
 
         public async Task ClearRoleRequirementsAsync(int projectId, string roleTitle)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             if (string.IsNullOrWhiteSpace(roleTitle))
                 throw new InvalidOperationException(ProjectService.MissingRoleTitleMessage);
 
@@ -317,7 +317,7 @@ namespace HR.Services.Projects
 
         public async Task SeedCompetencyCatalogAsync()
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             using var competencies = new CompetencyService(_factory);
             await competencies.SeedDefaultsAsync();
         }
@@ -330,7 +330,7 @@ namespace HR.Services.Projects
             Guid? evaluatorEmployeeId = null,
             Guid? evaluationCycleId = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             if (string.IsNullOrWhiteSpace(assessmentCode))
                 throw new InvalidOperationException(MissingAssessmentSelectionMessage);
 
@@ -353,7 +353,7 @@ namespace HR.Services.Projects
             string? evaluationType = null,
             Guid? evaluatorEmployeeId = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             if (employeeId == Guid.Empty)
                 throw new InvalidOperationException(MissingEmployeeSelectionMessage);
             if (string.IsNullOrWhiteSpace(assessmentCode))
@@ -372,7 +372,7 @@ namespace HR.Services.Projects
 
         public async Task CancelAssignmentAsync(Guid assignmentId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             await _execution.CancelAssignmentAsync(assignmentId);
         }
 

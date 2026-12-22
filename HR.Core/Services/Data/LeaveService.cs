@@ -132,21 +132,21 @@ namespace HR.Services.Data
 
         public async Task<LeaveRecord> RegisterAsync(Guid employeeId, string leaveType, DateTime start, DateTime end)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             ValidateTypeAndRange(leaveType, start, end);
             return await UseAsync(db => RegisterCoreAsync(db, employeeId, leaveType, start, end));
         }
 
         public async Task<LeaveRecord> UpdateAsync(Guid leaveId, string leaveType, DateTime start, DateTime end)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             ValidateTypeAndRange(leaveType, start, end);
             return await UseAsync(db => UpdateCoreAsync(db, leaveId, leaveType, start, end));
         }
 
         public Task EndAsync(Guid leaveId, DateTime? today = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             return UseAsync(db => EndCoreAsync(db, leaveId, today));
         }
 
@@ -183,7 +183,7 @@ namespace HR.Services.Data
                 if (open != null)
                     throw new InvalidOperationException(OpenLeaveMessage);
 
-                AccessGuard.RequirePeopleManagement();
+                AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
 
                 var leave = new LeaveRecord
                 {
@@ -220,7 +220,7 @@ namespace HR.Services.Data
                 var endDate = NormalizeDate(end);
                 await EnsureNoOverlapAsync(db, leave.EmployeeId, startDate, endDate, leave.LeaveId);
 
-                AccessGuard.RequirePeopleManagement();
+                AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
 
                 leave.LeaveType = leaveType;
                 leave.StartDate = startDate;
@@ -249,7 +249,7 @@ namespace HR.Services.Data
                 if (IsAlreadyClosed(leave, day))
                     return;
 
-                AccessGuard.RequirePeopleManagement();
+                AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
 
                 var closed = Close(leave.StartDate, leave.EndDate, day);
                 leave.EndDate = closed.EndDate;

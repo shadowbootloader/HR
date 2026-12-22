@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -28,16 +29,19 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public async Task<EvaluationCycleRecord> CreateCycleAsync(EvaluationCycleRecord draft)
+        public Task<EvaluationCycleRecord> CreateCycleAsync(EvaluationCycleRecord draft)
+            => EncryptedAudit.WatchAsync("Assessments.Cycle", "Create", "EvaluationCycle", () => CreateCycleCoreAsync(draft));
+
+        private async Task<EvaluationCycleRecord> CreateCycleCoreAsync(EvaluationCycleRecord draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             ArgumentNullException.ThrowIfNull(draft);
             var prepared = Normalize(draft);
             Validate(prepared);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
 
             if (await CodeTakenAsync(db, prepared.Code, excludeId: null))
                 throw new InvalidOperationException(DuplicateCodeMessage);
@@ -59,9 +63,12 @@ namespace HR.Services.Assessments
             return ToRecord(entity);
         }
 
-        public async Task<EvaluationCycleRecord> UpdateCycleAsync(EvaluationCycleRecord draft)
+        public Task<EvaluationCycleRecord> UpdateCycleAsync(EvaluationCycleRecord draft)
+            => EncryptedAudit.WatchAsync("Assessments.Cycle", "Update", "EvaluationCycle", () => UpdateCycleCoreAsync(draft), draft?.Id.ToString());
+
+        private async Task<EvaluationCycleRecord> UpdateCycleCoreAsync(EvaluationCycleRecord draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             ArgumentNullException.ThrowIfNull(draft);
             if (draft.Id == Guid.Empty)
                 throw new InvalidOperationException(MissingCycleMessage);
@@ -71,7 +78,7 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
 
             var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == prepared.Id)
                 ?? throw new InvalidOperationException(MissingCycleMessage);
@@ -90,15 +97,18 @@ namespace HR.Services.Assessments
             return ToRecord(entity);
         }
 
-        public async Task<EvaluationCycleRecord> CloseCycleAsync(Guid cycleId)
+        public Task<EvaluationCycleRecord> CloseCycleAsync(Guid cycleId)
+            => EncryptedAudit.WatchAsync("Assessments.Cycle", "Close", "EvaluationCycle", () => CloseCycleCoreAsync(cycleId), cycleId.ToString());
+
+        private async Task<EvaluationCycleRecord> CloseCycleCoreAsync(Guid cycleId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             if (cycleId == Guid.Empty)
                 throw new InvalidOperationException(MissingCycleMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
 
             var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == cycleId)
                 ?? throw new InvalidOperationException(MissingCycleMessage);

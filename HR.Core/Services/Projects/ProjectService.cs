@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Projects
@@ -48,9 +49,12 @@ namespace HR.Services.Projects
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public async Task<Project> CreateProjectAsync(Project project)
+        public Task<Project> CreateProjectAsync(Project project)
+            => EncryptedAudit.WatchAsync("Projects", "Create", "Project", () => CreateProjectCoreAsync(project));
+
+        private async Task<Project> CreateProjectCoreAsync(Project project)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             if (project == null) throw new ArgumentNullException(nameof(project));
 
             var prepared = NormalizeProject(project);
@@ -58,7 +62,7 @@ namespace HR.Services.Projects
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             await EnsureUniqueCodeAsync(db, prepared.Code, excludeId: null);
             await EnsureDepartmentAsync(db, prepared.DepartmentId);
             await EnsureManagerAsync(db, prepared.ManagerEmployeeId);
@@ -83,9 +87,12 @@ namespace HR.Services.Projects
             return prepared;
         }
 
-        public async Task<Project> UpdateProjectAsync(Project project)
+        public Task<Project> UpdateProjectAsync(Project project)
+            => EncryptedAudit.WatchAsync("Projects", "Update", "Project", () => UpdateProjectCoreAsync(project), project?.Id.ToString());
+
+        private async Task<Project> UpdateProjectCoreAsync(Project project)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             if (project == null) throw new ArgumentNullException(nameof(project));
 
             var prepared = NormalizeProject(project);
@@ -93,7 +100,7 @@ namespace HR.Services.Projects
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
 
             var existing = await db.Projects.FirstOrDefaultAsync(item => item.Id == prepared.Id)
                 ?? throw new InvalidOperationException(MissingProjectMessage);
@@ -185,16 +192,19 @@ namespace HR.Services.Projects
                 .ToListAsync();
         }
 
-        public async Task<Project> ChangeStatusAsync(int projectId, string status)
+        public Task<Project> ChangeStatusAsync(int projectId, string status)
+            => EncryptedAudit.WatchAsync("Projects", "ChangeStatus", "Project", () => ChangeStatusCoreAsync(projectId, status), projectId.ToString());
+
+        private async Task<Project> ChangeStatusCoreAsync(int projectId, string status)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var next = NormalizeRequired(status, InvalidStatusMessage);
             if (!ProjectStatuses.IsDefined(next))
                 throw new InvalidOperationException(InvalidStatusMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
 
             var project = await db.Projects.FirstOrDefaultAsync(item => item.Id == projectId)
                 ?? throw new InvalidOperationException(MissingProjectMessage);
@@ -211,15 +221,18 @@ namespace HR.Services.Projects
             return project;
         }
 
-        public async Task<Project> UpdateProgressAsync(int projectId, int progressPercent)
+        public Task<Project> UpdateProgressAsync(int projectId, int progressPercent)
+            => EncryptedAudit.WatchAsync("Projects", "UpdateProgress", "Project", () => UpdateProgressCoreAsync(projectId, progressPercent), projectId.ToString());
+
+        private async Task<Project> UpdateProgressCoreAsync(int projectId, int progressPercent)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             if (progressPercent < 0 || progressPercent > 100)
                 throw new InvalidOperationException(InvalidProgressMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
 
             var project = await db.Projects.FirstOrDefaultAsync(item => item.Id == projectId)
                 ?? throw new InvalidOperationException(MissingProjectMessage);
@@ -239,14 +252,14 @@ namespace HR.Services.Projects
             int allocationPercent,
             string? notes = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var role = NormalizeRequired(roleTitle, MissingRoleTitleMessage);
             if (allocationPercent < 1 || allocationPercent > 100)
                 throw new InvalidOperationException(InvalidAllocationMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
 
             var project = await db.Projects.FirstOrDefaultAsync(item => item.Id == projectId)
                 ?? throw new InvalidOperationException(MissingProjectMessage);
@@ -278,14 +291,14 @@ namespace HR.Services.Projects
             int allocationPercent,
             string? notes = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var role = NormalizeRequired(roleTitle, MissingRoleTitleMessage);
             if (allocationPercent < 1 || allocationPercent > 100)
                 throw new InvalidOperationException(InvalidAllocationMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
 
             var member = await db.ProjectMembers.FirstOrDefaultAsync(item => item.Id == memberId)
                 ?? throw new InvalidOperationException(MissingMemberMessage);
@@ -302,10 +315,10 @@ namespace HR.Services.Projects
 
         public async Task RemoveMemberAsync(int memberId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
 
             var member = await db.ProjectMembers.FirstOrDefaultAsync(item => item.Id == memberId)
                 ?? throw new InvalidOperationException(MissingMemberMessage);
@@ -361,7 +374,7 @@ namespace HR.Services.Projects
             string roleTitle,
             IReadOnlyList<ProjectRoleRequirement> requirements)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var role = NormalizeRequired(roleTitle, MissingRoleTitleMessage);
             if (requirements == null)
                 throw new ArgumentNullException(nameof(requirements), MissingRequirementsMessage);
@@ -393,7 +406,7 @@ namespace HR.Services.Projects
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
 
             if (!await db.Projects.AnyAsync(item => item.Id == projectId))
                 throw new InvalidOperationException(MissingProjectMessage);

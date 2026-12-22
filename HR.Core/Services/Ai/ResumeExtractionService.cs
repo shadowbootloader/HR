@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Ai
@@ -29,7 +30,19 @@ namespace HR.Services.Ai
             _orchestrator = orchestrator ?? new AiOrchestratorService(_store);
         }
 
-        public async Task<ResumeExtractionResult> ExtractFromFileAsync(
+        public Task<ResumeExtractionResult> ExtractFromFileAsync(
+            Guid employeeId,
+            string filePath,
+            CancellationToken cancellationToken = default)
+            => EncryptedAudit.WatchAsync(
+                "Ai.Resume",
+                "ExtractFromFile",
+                "Employee",
+                () => ExtractFromFileCoreAsync(employeeId, filePath, cancellationToken),
+                employeeId.ToString(),
+                new Dictionary<string, string> { ["hasFile"] = string.IsNullOrWhiteSpace(filePath) ? "false" : "true" });
+
+        private async Task<ResumeExtractionResult> ExtractFromFileCoreAsync(
             Guid employeeId,
             string filePath,
             CancellationToken cancellationToken = default)
@@ -61,7 +74,7 @@ namespace HR.Services.Ai
             IReadOnlyList<ResumeSkillItem> approved,
             CancellationToken cancellationToken = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AiWorkspaceUse);
             EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             ArgumentNullException.ThrowIfNull(approved);
 
@@ -74,7 +87,7 @@ namespace HR.Services.Ai
 
             await using var db = await _factory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db).ConfigureAwait(false);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AiWorkspaceUse);
 
             var employee = await db.Employees
                 .Include(item => item.Abilities)

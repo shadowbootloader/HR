@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using HR.Services.Logging;
+
 namespace HR.Services.Ai
 {
     /// <summary>
@@ -27,6 +30,18 @@ namespace HR.Services.Ai
             _lastStatus = settings.IsConfigured
                 ? AiConnectionStatus.Offline("تنظیمات ذخیره شد. برای اطمینان، اتصال را آزمایش کنید.")
                 : AiConnectionStatus.Offline();
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Category = "Ai.Orchestrator",
+                Operation = "SaveSettings",
+                Outcome = "success",
+                Context = new Dictionary<string, string>
+                {
+                    ["enabled"] = settings.Enabled ? "true" : "false",
+                    ["configured"] = settings.IsConfigured ? "true" : "false",
+                    ["model"] = settings.ModelName ?? string.Empty
+                }
+            });
         }
 
         public AiConnectionStatus LastStatus => _lastStatus;
@@ -90,24 +105,42 @@ namespace HR.Services.Ai
             AiChatRequest request,
             CancellationToken cancellationToken = default)
         {
+            var started = Stopwatch.GetTimestamp();
             try
             {
                 var settings = _store.LoadSettings();
                 if (!settings.IsConfigured)
+                {
+                    LogAi("TryComplete", "skipped", started, "unconfigured");
                     return AiChatResult.Fail("مدل پیکربندی نشده است.", AiConnectionStatus.Offline());
+                }
 
                 var result = await _provider.CompleteAsync(settings, request, cancellationToken).ConfigureAwait(false);
                 if (result.Succeeded)
                     _lastStatus = result.Status;
                 else
                     _lastStatus = AiConnectionStatus.Offline(result.Error);
+                LogAi("TryComplete", result.Succeeded ? "success" : "fallback", started, result.Succeeded ? "model" : "offline");
                 return result;
             }
             catch (Exception)
             {
                 _lastStatus = AiConnectionStatus.Offline();
+                LogAi("TryComplete", "fallback", started, "error");
                 return AiChatResult.Fail("ارتباط با مدل برقرار نشد. منطق داخلی فعال است.", _lastStatus);
             }
+        }
+
+        private static void LogAi(string operation, string outcome, long started, string mode)
+        {
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Category = "Ai.Orchestrator",
+                Operation = operation,
+                Outcome = outcome,
+                DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                Context = new Dictionary<string, string> { ["mode"] = mode }
+            });
         }
 
         public bool CanUseModel

@@ -1,7 +1,9 @@
 using HR.Data;
 using HR.Services.Data;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace HR.Composition
 {
@@ -19,6 +21,18 @@ namespace HR.Composition
             if (shared != null)
                 services.Remove(shared);
             services.AddTransient<DashboardWorkspaceService>();
+            var logStore = new EncryptedLogStore();
+            var auditLogger = new EncryptedAuditLoggerService(logStore);
+            services.AddSingleton(logStore);
+            services.AddSingleton(auditLogger);
+            services.AddSingleton<IEncryptedAuditLogger>(auditLogger);
+            services.AddSingleton(new EncryptedLoggingWorkspaceService(logStore, auditLogger));
+            services.AddLogging(builder =>
+            {
+                builder.ClearProviders();
+                builder.SetMinimumLevel(LogLevel.Information);
+            });
+            services.AddSingleton<ILoggerProvider>(new EncryptedLogProvider(auditLogger));
             return services.BuildServiceProvider();
         }
 

@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
 using HR.Services.Compensation;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -43,16 +44,19 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public async Task<JobProfileRecord> CreateJobProfileAsync(JobProfileRecord draft, CancellationToken ct = default)
+        public Task<JobProfileRecord> CreateJobProfileAsync(JobProfileRecord draft, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Assessments.JobProfile", "Create", "JobProfile", () => CreateJobProfileCoreAsync(draft, ct));
+
+        private async Task<JobProfileRecord> CreateJobProfileCoreAsync(JobProfileRecord draft, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             ArgumentNullException.ThrowIfNull(draft);
             var prepared = NormalizeProfile(draft);
             ValidateProfile(prepared);
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
 
             if (await CodeTakenAsync(db, prepared.Code, excludeId: null, ct))
                 throw new InvalidOperationException(DuplicateCodeMessage);
@@ -79,9 +83,12 @@ namespace HR.Services.Assessments
             return ToRecord(entity);
         }
 
-        public async Task<JobProfileRecord> UpdateJobProfileAsync(JobProfileRecord draft, CancellationToken ct = default)
+        public Task<JobProfileRecord> UpdateJobProfileAsync(JobProfileRecord draft, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Assessments.JobProfile", "Update", "JobProfile", () => UpdateJobProfileCoreAsync(draft, ct), draft?.Id.ToString());
+
+        private async Task<JobProfileRecord> UpdateJobProfileCoreAsync(JobProfileRecord draft, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             ArgumentNullException.ThrowIfNull(draft);
             if (draft.Id == Guid.Empty)
                 throw new InvalidOperationException(MissingProfileMessage);
@@ -91,7 +98,7 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
 
             var entity = await db.JobProfiles.FirstOrDefaultAsync(item => item.Id == prepared.Id, ct)
                 ?? throw new InvalidOperationException(MissingProfileMessage);
@@ -115,15 +122,18 @@ namespace HR.Services.Assessments
             return ToRecord(entity);
         }
 
-        public async Task<JobProfileRecord> SetActiveAsync(Guid id, bool isActive, CancellationToken ct = default)
+        public Task<JobProfileRecord> SetActiveAsync(Guid id, bool isActive, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Assessments.JobProfile", "SetActive", "JobProfile", () => SetActiveCoreAsync(id, isActive, ct), id.ToString());
+
+        private async Task<JobProfileRecord> SetActiveCoreAsync(Guid id, bool isActive, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             if (id == Guid.Empty)
                 throw new InvalidOperationException(MissingProfileMessage);
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
 
             var entity = await db.JobProfiles.FirstOrDefaultAsync(item => item.Id == id, ct)
                 ?? throw new InvalidOperationException(MissingProfileMessage);
@@ -176,7 +186,7 @@ namespace HR.Services.Assessments
             IReadOnlyList<JobProfileKpiRecord> kpis,
             CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             ArgumentNullException.ThrowIfNull(kpis);
             if (jobProfileId == Guid.Empty)
                 throw new InvalidOperationException(MissingProfileMessage);
@@ -186,7 +196,7 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
 
             if (!await db.JobProfiles.AnyAsync(item => item.Id == jobProfileId, ct))
                 throw new InvalidOperationException(MissingProfileMessage);
@@ -345,7 +355,7 @@ namespace HR.Services.Assessments
             IReadOnlyList<JobProfileCompetencyRecord> reqs,
             CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             ArgumentNullException.ThrowIfNull(reqs);
             if (jobProfileId == Guid.Empty)
                 throw new InvalidOperationException(MissingProfileMessage);
@@ -355,7 +365,7 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
 
             if (!await db.JobProfiles.AnyAsync(item => item.Id == jobProfileId, ct))
                 throw new InvalidOperationException(MissingProfileMessage);
@@ -417,7 +427,7 @@ namespace HR.Services.Assessments
             DateTime? effectiveTo = null,
             CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             if (employeeId == Guid.Empty)
                 throw new InvalidOperationException(MissingEmployeeMessage);
             if (jobProfileId == Guid.Empty)
@@ -427,7 +437,7 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
 
             var employeeExists = await db.Employees.AsNoTracking()
                 .AnyAsync(item => item.EmployeeId == employeeId && !item.IsDeleted, ct);

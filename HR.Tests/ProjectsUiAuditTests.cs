@@ -32,7 +32,7 @@ public class ProjectsUiAuditTests
         Assert.Contains("لیست پروژه‌ها", listXaml);
         Assert.Contains("پروژه جدید", listXaml);
         Assert.Contains("new ProjectsWorkspaceService(_dbContextFactory)", listCode);
-        Assert.Contains("AuthSession.Current?.CanManagePeople != true", listCode);
+        Assert.Contains("PermissionRuntime.Has(PermissionKeys.ProjectsWrite) != true", listCode);
         Assert.Contains("ArchiveProjectAsync", listCode);
 
         Assert.Contains("اطلاعات کلی", detailXaml);
@@ -47,7 +47,7 @@ public class ProjectsUiAuditTests
         Assert.Contains("AssignProjectAssessmentAsync", detailCode);
 
         Assert.Contains("AccessGuard.RequireAuthenticated()", workspace);
-        Assert.Contains("AccessGuard.RequirePeopleManagement()", workspace);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite)", workspace);
         Assert.Contains("GetProjectCompetencyCoverageAsync", workspace);
         Assert.Contains("MatchCandidatesForProjectRoleAsync", workspace);
         Assert.Contains("GetProjectAssessmentsAsync", workspace);

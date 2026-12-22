@@ -2,4 +2,5 @@
   <Project Path="HR.Core/HR.Core.csproj" />
   <Project Path="HR/HR.csproj" />
   <Project Path="HR.Tests/HR.Tests.csproj" />
+  <Project Path="tools/HR.LogDecryptor/HR.LogDecryptor.csproj" />
 </Solution>

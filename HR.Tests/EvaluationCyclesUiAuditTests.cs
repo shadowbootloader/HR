@@ -52,13 +52,13 @@ public class EvaluationCyclesUiAuditTests
         Assert.Contains("B Nazanin", xaml);
 
         Assert.Contains("new EvaluationCyclesWorkspaceService(", code);
-        Assert.Contains("AuthSession.Current?.CanManagePeople == true", code);
+        Assert.Contains("PermissionRuntime.Has(PermissionKeys.EvaluationCyclesWrite)", code);
         Assert.Contains("ActivateAsync", code);
         Assert.Contains("CloseAsync", code);
         Assert.Contains("ValidateDraft", code);
 
         Assert.Contains("AccessGuard.RequireAuthenticated()", workspace);
-        Assert.Contains("AccessGuard.RequirePeopleManagement()", workspace);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite)", workspace);
         Assert.Contains("new EvaluationCycleService(_factory)", workspace);
         Assert.DoesNotContain("new PersonnelDbContext(", workspace);
         Assert.DoesNotContain("new EvaluationCycleService()", workspace);

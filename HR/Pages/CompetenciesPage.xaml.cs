@@ -29,7 +29,7 @@ namespace HR.Pages
             _dbContextFactory = dbContextFactory;
             _workspace = new CompetenciesWorkspaceService(dbContextFactory);
             InitializeComponent();
-            ApplyManageVisibility(AuthSession.Current?.CanManagePeople == true);
+            ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.CompetenciesWrite));
 
             Loaded += async (_, _) => await ReloadAsync();
             IsVisibleChanged += async (_, _) =>

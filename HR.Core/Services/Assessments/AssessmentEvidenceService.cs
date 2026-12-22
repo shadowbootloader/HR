@@ -46,7 +46,7 @@ namespace HR.Services.Assessments
             string? referencePathOrUrl = null,
             DateTime? validUntil = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var type = NormalizeRequired(evidenceType, InvalidEvidenceTypeMessage);
             if (!EvidenceTypes.IsDefined(type))
                 throw new InvalidOperationException(InvalidEvidenceTypeMessage);
@@ -54,7 +54,7 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             await EnsureEmployeeAsync(db, employeeId);
             await EnsureAttemptForEmployeeAsync(db, attemptId, employeeId);
@@ -94,14 +94,14 @@ namespace HR.Services.Assessments
             string verificationStatus,
             string? reviewer = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var status = NormalizeRequired(verificationStatus, InvalidReviewStatusMessage);
             if (!EvidenceVerificationStatuses.IsReviewOutcome(status))
                 throw new InvalidOperationException(InvalidReviewStatusMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             var evidence = await db.AssessmentEvidences.FirstOrDefaultAsync(item => item.Id == evidenceId)
                 ?? throw new InvalidOperationException(MissingEvidenceMessage);
@@ -200,7 +200,7 @@ namespace HR.Services.Assessments
             Guid? attemptId = null,
             string? impactNote = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var normalizedCategory = NormalizeRequired(category, InvalidCategoryMessage);
             if (!BarrierFactorCategories.IsDefined(normalizedCategory))
                 throw new InvalidOperationException(InvalidCategoryMessage);
@@ -210,7 +210,7 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             await EnsureEmployeeAsync(db, employeeId);
             await EnsureCycleAsync(db, evaluationCycleId);
@@ -237,10 +237,10 @@ namespace HR.Services.Assessments
 
         public async Task<PerformanceBarrierFactor> ResolveBarrierFactorAsync(int factorId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             var factor = await db.PerformanceBarrierFactors.FirstOrDefaultAsync(item => item.Id == factorId)
                 ?? throw new InvalidOperationException(MissingBarrierMessage);

@@ -4,6 +4,7 @@ using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Compensation;
 using HR.Services.Files;
+using HR.Services.Logging;
 using HR.Data.Entities;
 using Microsoft.EntityFrameworkCore;
 using System;
@@ -287,9 +288,9 @@ namespace HR.Services.Data
         public async Task<Employee> CreateAsync(Employee employee)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             if (employee == null)
                 throw new ArgumentNullException(nameof(employee));
 
@@ -363,6 +364,7 @@ namespace HR.Services.Data
                 }
             });
             await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, created.EmployeeId, CompensationTriggerReasons.ConditionChanged);
+            EncryptedAudit.Info("Data.Employee", "Create", outcome: "success");
             return created;
         }
 
@@ -392,9 +394,9 @@ namespace HR.Services.Data
         public async Task<Employee> UpdateAsync(Employee employee)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             if (employee == null)
                 throw new ArgumentNullException(nameof(employee));
 
@@ -408,6 +410,7 @@ namespace HR.Services.Data
             var updated = await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
                 UpdateCoreAsync(payload));
             await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, updated.EmployeeId, CompensationTriggerReasons.ConditionChanged);
+            EncryptedAudit.Info("Data.Employee", "Update", outcome: "success");
             return updated;
         }
 
@@ -730,23 +733,24 @@ namespace HR.Services.Data
         public async Task<bool> SoftDeleteAsync(Guid employeeId)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             var employee = await Db.Employees.FindAsync(employeeId);
             if (employee == null) return false;
 
             employee.IsDeleted = true;
             await Db.SaveChangesAsync();
+            EncryptedAudit.Info("Data.Employee", "SoftDelete", outcome: "success");
             return true;
         }
 
         public async Task<bool> HardDeleteAsync(Guid employeeId, CancellationToken cancellationToken = default)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
 
             var db = Db;
             db.ChangeTracker.DetectChanges();
@@ -971,14 +975,15 @@ namespace HR.Services.Data
         public async Task<bool> RestoreAsync(Guid employeeId)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             var employee = await Db.Employees.FindAsync(employeeId);
             if (employee == null) return false;
 
             employee.IsDeleted = false;
             await Db.SaveChangesAsync();
+            EncryptedAudit.Info("Data.Employee", "Restore", outcome: "success");
             return true;
         }
 
@@ -986,10 +991,10 @@ namespace HR.Services.Data
 
         public async Task<bool> ExistsNationalCodeAsync(string nationalCode, Guid? excludeId = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             // Unique index IX_Employee_NationalCode includes soft-deleted rows.
             var query = Db.Employees.Where(e => e.NationalCode == nationalCode);
             if (excludeId.HasValue)

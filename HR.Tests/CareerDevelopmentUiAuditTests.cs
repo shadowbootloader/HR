@@ -46,7 +46,7 @@ public class CareerDevelopmentUiAuditTests
         Assert.Contains("B Nazanin", xaml);
 
         Assert.Contains("new CareerDevelopmentWorkspaceService(", code);
-        Assert.Contains("AuthSession.Current?.CanManagePeople == true", code);
+        Assert.Contains("PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite)", code);
         Assert.Contains("LoadNineBoxAsync", code);
         Assert.Contains("GetThreeViewsAsync", code);
         Assert.Contains("CreateIdpAsync", code);
@@ -56,7 +56,7 @@ public class CareerDevelopmentUiAuditTests
         Assert.Contains("RecordCalibrationAsync", code);
 
         Assert.Contains("AccessGuard.RequireAuthenticated()", workspace);
-        Assert.Contains("AccessGuard.RequirePeopleManagement()", workspace);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite)", workspace);
         Assert.Contains("new NineBoxTalentService(_factory)", workspace);
         Assert.Contains("new GovernanceAndIdpService(_factory)", workspace);
         Assert.DoesNotContain("new PersonnelDbContext(", workspace);
