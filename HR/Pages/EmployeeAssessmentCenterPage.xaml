@@ -172,11 +172,12 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
                     <!-- جستجو -->
-                    <Border Grid.Column="3" HorizontalAlignment="Right"
+                    <Border Grid.Column="4" HorizontalAlignment="Right"
     Height="40"
     CornerRadius="20" Width="350"
     Background="#0A1628"
@@ -211,7 +212,7 @@
                     </Border>
 
                     <!-- وضعیت -->
-                    <Border Grid.Column="2"
+                    <Border Grid.Column="3"
     Height="40"
     CornerRadius="20"
     Background="#0A1628"
@@ -307,7 +308,7 @@
                     </Border>
 
                     <!-- مرتب‌سازی -->
-                    <Border Grid.Column="1"
+                    <Border Grid.Column="2"
     Height="40"
     CornerRadius="20"
     Background="#0A1628"
@@ -344,8 +345,49 @@
                         </Grid>
                     </Border>
 
-                    <!-- دکمه آزمون جدید -->
                     <Button Grid.Column="0"
+    x:Name="BtnCompetencies"
+    Height="40"
+    MinWidth="120"
+    Cursor="Hand"
+    Click="BtnCompetencies_Click" Margin="0,0,8,0"
+    FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+    ToolTip="مدیریت شایستگی‌ها">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="CompetencyBd"
+          Background="#0A1628"
+          BorderBrush="#1A3A5C"
+          BorderThickness="1"
+          CornerRadius="20"
+          Padding="14,0">
+                                    <StackPanel Orientation="Horizontal"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+                                        <TextBlock Text="شایستگی‌ها"
+                 FontSize="13"
+                 FontWeight="SemiBold"
+                 Foreground="#E8F4FF"
+                 VerticalAlignment="Center"
+                 Margin="0,0,8,0"/>
+                                        <materialDesign:PackIcon Kind="StarCircleOutline"
+                               Width="18" Height="18"
+                               Foreground="#22D3EE"
+                               VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="CompetencyBd" Property="Background" Value="#152033"/>
+                                        <Setter TargetName="CompetencyBd" Property="BorderBrush" Value="#22D3EE"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+
+                    <!-- دکمه آزمون جدید -->
+                    <Button Grid.Column="1"
     x:Name="BtnNewTest"
     Height="40"
     MinWidth="120"
