@@ -50,6 +50,17 @@ namespace HR.Services.Assessments
         public DateTime? NextReviewDate { get; set; }
     }
 
+    public sealed class UpdateIdpRequest
+    {
+        public int PlanId { get; set; }
+        public Guid? EvaluationCycleId { get; set; }
+        public string TargetRoleTitle { get; set; } = string.Empty;
+        public string TargetCareerTrack { get; set; } = CareerTracks.Specialist;
+        public string ReadinessLevel { get; set; } = ReadinessLevels.NotYetAssessed;
+        public string? Status { get; set; }
+        public DateTime? NextReviewDate { get; set; }
+    }
+
     public sealed class IdpActionItemInput
     {
         public int Id { get; set; }

@@ -79,10 +79,41 @@ namespace HR.Pages
                 CompetenciesPage => "مدیریت شایستگی‌ها",
                 EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
                 RecommendationsPage => "پیشنهادها و تطبیق استعداد",
+                CareerDevelopmentPage => "توسعه شغلی",
+                ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
+                JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
+                AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
+                UsersPage => "کاربران",
                 _ => PageName.Text
             };
+            HighlightNavFor(page);
             Navigate(page, title);
+        }
+
+        private void HighlightNavFor(Page page)
+        {
+            Button? target = page switch
+            {
+                EmployeeListPage or AddEmployeePage or EmployeOverview => EmployeesBtn,
+                DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or JobProfilesPage => DepartmentsBtn,
+                ProjectsPage or ProjectDetailPage => ProjectsBtn,
+                EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage => AssessmentsBtn,
+                EvaluationCyclesPage => EvaluationCyclesBtn,
+                CareerDevelopmentPage => CareerBtn,
+                ReportsAnalyticsPage => ReportsBtn,
+                RecommendationsPage => RecommendedBtn,
+                CompetenciesPage => SettingsBtn,
+                UsersPage => UsersBtn,
+                _ => null
+            };
+            if (target == null)
+                return;
+
+            if (_activeSideMenu != null)
+                _activeSideMenu.Style = (Style)FindResource("NavButton");
+            target.Style = (Style)FindResource("NavButtonActive");
+            _activeSideMenu = target;
         }
 
         private void WireNavigation(Page page)
@@ -125,6 +156,10 @@ namespace HR.Pages
                     assessment.NavigationRequested -= OnChildNavigation;
                     assessment.NavigationRequested += OnChildNavigation;
                     break;
+                case JobProfilesPage jobProfiles:
+                    jobProfiles.NavigationRequested -= OnChildNavigation;
+                    jobProfiles.NavigationRequested += OnChildNavigation;
+                    break;
             }
         }
 
@@ -134,7 +169,7 @@ namespace HR.Pages
             DataPanel.Navigate(GetPage(() =>
             {
                 var page = new DashboardPage(_dbContextFactory);
-                page.NavigationRequested += pageToOpen => Navigate(pageToOpen, "جزئیات");
+                page.NavigationRequested += OnChildNavigation;
                 return page;
             }, "dashboard"));
         }
@@ -249,9 +284,21 @@ namespace HR.Pages
                 return;
             }
 
+            if (ReferenceEquals(target, ReportsBtn))
+            {
+                Navigate(GetPage(() => new ReportsAnalyticsPage(_dbContextFactory), "reports"), "گزارش‌ها و تحلیل‌های سرمایه انسانی");
+                return;
+            }
+
             if (ReferenceEquals(target, SettingsBtn))
             {
                 ShowCompetencies();
+                return;
+            }
+
+            if (ReferenceEquals(target, CareerBtn))
+            {
+                Navigate(GetPage(() => new CareerDevelopmentPage(_dbContextFactory), "career"), "توسعه شغلی");
                 return;
             }
 

@@ -457,6 +457,78 @@ namespace HR.Services.Assessments
             return MapPlan(plan, FormatEmployeeName(plan.Employee), plan.EvaluationCycle?.Title, actionDtos);
         }
 
+        public async Task<IndividualDevelopmentPlanDto> UpdateIdpAsync(
+            UpdateIdpRequest request,
+            CancellationToken ct = default)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            AccessGuard.RequirePeopleManagement();
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (request.PlanId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(request), "شناسه برنامه توسعه فردی نامعتبر است.");
+
+            var targetRoleTitle = NormalizeRequired(request.TargetRoleTitle, "عنوان نقش هدف", 150);
+            var careerTrack = NormalizeCareerTrack(request.TargetCareerTrack);
+            if (!CareerTracks.IsDefined(careerTrack))
+                throw new InvalidOperationException("مسیر شغلی هدف نامعتبر است.");
+
+            var readinessLevel = ReadinessLevels.Normalize(request.ReadinessLevel);
+            if (!ReadinessLevels.IsDefined(readinessLevel))
+                throw new InvalidOperationException("سطح آمادگی نامعتبر است.");
+
+            string? normalizedStatus = null;
+            if (!string.IsNullOrWhiteSpace(request.Status))
+            {
+                normalizedStatus = IdpStatuses.Normalize(request.Status);
+                if (!IdpStatuses.IsDefined(normalizedStatus))
+                    throw new InvalidOperationException("وضعیت برنامه توسعه فردی نامعتبر است.");
+            }
+
+            var plan = await db.IndividualDevelopmentPlans
+                .Include(p => p.Employee)
+                .Include(p => p.EvaluationCycle)
+                .Include(p => p.ActionItems)
+                    .ThenInclude(i => i.Competency)
+                .FirstOrDefaultAsync(p => p.Id == request.PlanId, ct)
+                ?? throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
+
+            string? cycleTitle = plan.EvaluationCycle?.Title;
+            if (request.EvaluationCycleId.HasValue)
+            {
+                var cycle = await db.EvaluationCycles
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == request.EvaluationCycleId.Value, ct)
+                    ?? throw new InvalidOperationException("دوره ارزیابی انتخاب‌شده یافت نشد.");
+                plan.EvaluationCycleId = cycle.Id;
+                cycleTitle = cycle.Title;
+            }
+            else
+            {
+                plan.EvaluationCycleId = null;
+                cycleTitle = null;
+            }
+
+            plan.TargetRoleTitle = targetRoleTitle;
+            plan.TargetCareerTrack = careerTrack;
+            plan.ReadinessLevel = readinessLevel;
+            if (normalizedStatus != null)
+                plan.Status = normalizedStatus;
+            plan.NextReviewDate = request.NextReviewDate;
+
+            await db.SaveChangesAsync(ct);
+
+            var actionDtos = plan.ActionItems
+                .OrderBy(i => i.Id)
+                .Select(i => MapActionItem(i, i.Competency?.Code, i.Competency?.Title))
+                .ToList();
+
+            return MapPlan(plan, FormatEmployeeName(plan.Employee), cycleTitle, actionDtos);
+        }
+
         public async Task<IdpActionItemDto> AddOrUpdateActionItemAsync(
             IdpActionItemInput input,
             CancellationToken ct = default)
@@ -592,6 +664,64 @@ namespace HR.Services.Assessments
                 .Include(p => p.ActionItems)
                     .ThenInclude(i => i.Competency)
                 .Where(p => p.EmployeeId == employeeId)
+                .OrderByDescending(p => p.CreatedAt)
+                .ThenByDescending(p => p.Id)
+                .ToListAsync(ct);
+
+            return plans
+                .Select(plan => MapPlan(
+                    plan,
+                    FormatEmployeeName(plan.Employee),
+                    plan.EvaluationCycle?.Title,
+                    plan.ActionItems
+                        .OrderBy(i => i.Id)
+                        .Select(i => MapActionItem(i, i.Competency?.Code, i.Competency?.Title))
+                        .ToList()))
+                .ToList();
+        }
+
+        public async Task<IReadOnlyList<IndividualDevelopmentPlanDto>> ListIdpsAsync(
+            Guid? employeeId = null,
+            string? status = null,
+            Guid? evaluationCycleId = null,
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequireAuthenticated();
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (EmployeeReadAccess.IsSelfScoped)
+            {
+                var selfEmployeeId = AuthSession.Current?.EmployeeId;
+                if (!selfEmployeeId.HasValue)
+                    return Array.Empty<IndividualDevelopmentPlanDto>();
+                if (employeeId.HasValue && employeeId.Value != selfEmployeeId.Value)
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                employeeId = selfEmployeeId.Value;
+            }
+
+            IQueryable<IndividualDevelopmentPlan> query = db.IndividualDevelopmentPlans
+                .AsNoTracking()
+                .Include(p => p.Employee)
+                .Include(p => p.EvaluationCycle)
+                .Include(p => p.ActionItems)
+                    .ThenInclude(i => i.Competency);
+
+            if (employeeId.HasValue)
+                query = query.Where(p => p.EmployeeId == employeeId.Value);
+
+            if (evaluationCycleId.HasValue)
+                query = query.Where(p => p.EvaluationCycleId == evaluationCycleId.Value);
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                var normalizedStatus = IdpStatuses.Normalize(status);
+                if (!IdpStatuses.IsDefined(normalizedStatus))
+                    throw new InvalidOperationException("وضعیت برنامه توسعه فردی نامعتبر است.");
+                query = query.Where(p => p.Status == normalizedStatus);
+            }
+
+            var plans = await query
                 .OrderByDescending(p => p.CreatedAt)
                 .ThenByDescending(p => p.Id)
                 .ToListAsync(ct);
