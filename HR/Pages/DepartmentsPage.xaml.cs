@@ -117,6 +117,9 @@ namespace HR.Pages
 
         private void OrgChart_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new OrgChartPage(_dbContextFactory));
+
+        private void JobProfiles_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new JobProfilesPage(_dbContextFactory));
     }
 
     public class DepartmentModel
