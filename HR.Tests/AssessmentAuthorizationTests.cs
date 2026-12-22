@@ -4,6 +4,12 @@ using HR.Services.Data;
 
 namespace HR.Tests;
 
+/// <summary>
+/// Helper / dummy-connection P0-3 checks. These tests call authorization seams
+/// and service guards, then stop at a tracking factory or a dummy SQL Server
+/// connection that fails on HierarchyId. They are not relational persistence proofs.
+/// Behavioral SQLite coverage lives in <see cref="AssessmentAuthorizationBehavioralTests"/>.
+/// </summary>
 [Collection("AuthSession")]
 public class AssessmentAuthorizationTests
 {

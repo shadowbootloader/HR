@@ -101,18 +101,30 @@ namespace HR.Services.Assessments
         {
             AccessGuard.RequirePeopleManagement();
             await using var operation = Enter();
-            await EnsureSelfAssessmentAsync();
-            var attempt = SelfAssessmentCatalog.ToAttempt(employeeId, scores, when ?? DateTime.UtcNow);
-            var latest = await Db.AssessmentAttempts
-                .Include(item => item.Answers).ThenInclude(answer => answer.Question)
-                .Where(item => item.EmployeeId == employeeId && item.Assessment.Code == SelfAssessmentCatalog.Code)
-                .OrderByDescending(item => item.SubmittedAt)
-                .FirstOrDefaultAsync();
 
-            if (latest != null && SameScores(latest, attempt))
-                return;
+            var ownsTransaction = Db.Database.CurrentTransaction == null;
+            await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
+            try
+            {
+                await EnsureSelfAssessmentAsync();
+                var attempt = SelfAssessmentCatalog.ToAttempt(employeeId, scores, when ?? DateTime.UtcNow);
+                var latest = await Db.AssessmentAttempts
+                    .Include(item => item.Answers).ThenInclude(answer => answer.Question)
+                    .Where(item => item.EmployeeId == employeeId && item.Assessment.Code == SelfAssessmentCatalog.Code)
+                    .OrderByDescending(item => item.SubmittedAt)
+                    .FirstOrDefaultAsync();
 
-            await SaveAttemptAsync(attempt);
+                if (latest == null || !SameScores(latest, attempt))
+                    await SaveAttemptAsync(attempt);
+
+                if (transaction != null) await transaction.CommitAsync();
+            }
+            catch
+            {
+                if (transaction != null) await transaction.RollbackAsync();
+                DiscardTrackedAssessmentState(includeCatalog: ownsTransaction);
+                throw;
+            }
         }
 
         private static bool SameScores(AssessmentAttempt latest, AttemptSave incoming)
@@ -296,10 +308,43 @@ namespace HR.Services.Assessments
             catch
             {
                 if (transaction != null) await transaction.RollbackAsync();
+                DiscardAttempt(attempt);
                 throw;
             }
 
             return attempt.AttemptId;
+        }
+
+        private void DiscardAttempt(AssessmentAttempt attempt)
+        {
+            foreach (var answer in attempt.Answers.ToList())
+            {
+                var answerEntry = Db.Entry(answer);
+                if (answerEntry.State != EntityState.Detached)
+                    answerEntry.State = EntityState.Detached;
+            }
+
+            var attemptEntry = Db.Entry(attempt);
+            if (attemptEntry.State != EntityState.Detached)
+                attemptEntry.State = EntityState.Detached;
+        }
+
+        private void DiscardTrackedAssessmentState(bool includeCatalog)
+        {
+            foreach (var entry in Db.ChangeTracker.Entries().ToList())
+            {
+                if (entry.Entity is AssessmentAttempt or AssessmentAnswer)
+                {
+                    entry.State = EntityState.Detached;
+                    continue;
+                }
+
+                if (includeCatalog && entry.Entity is Assessment or AssessmentDimension or AssessmentLevel
+                    or AssessmentQuestion or AssessmentOption)
+                {
+                    entry.State = EntityState.Detached;
+                }
+            }
         }
 
         public async Task<IReadOnlyList<AttemptSummary>> HistoryAsync(Guid employeeId, bool includeSelfAssessment = false)
