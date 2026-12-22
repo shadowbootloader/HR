@@ -118,8 +118,55 @@ namespace HR.Services.Data
                         continue;
                     }
 
+                    if (snapshot.State == EntityState.Added &&
+                        OperationPersistedClone(db, snapshot.Entity))
+                    {
+                        // The write inserted a detached payload clone of this added
+                        // row. Keep the saved clone instead of reattaching the
+                        // caller's parked instance as Added.
+                        continue;
+                    }
+
                     snapshot.Restore(db);
                 }
+            }
+
+            private static bool OperationPersistedClone(DbContext db, object parked)
+            {
+                var parkedEntry = db.Entry(parked);
+                if (parkedEntry.State != EntityState.Detached)
+                    return false;
+
+                var key = parkedEntry.Metadata.FindPrimaryKey();
+                if (key == null)
+                    return false;
+
+                foreach (var other in db.ChangeTracker.Entries())
+                {
+                    if (ReferenceEquals(other.Entity, parked) ||
+                        other.Metadata.ClrType != parkedEntry.Metadata.ClrType ||
+                        other.State == EntityState.Detached)
+                    {
+                        continue;
+                    }
+
+                    var sameKey = true;
+                    foreach (var property in key.Properties)
+                    {
+                        if (!Equals(
+                                parkedEntry.Property(property.Name).CurrentValue,
+                                other.Property(property.Name).CurrentValue))
+                        {
+                            sameKey = false;
+                            break;
+                        }
+                    }
+
+                    if (sameKey && other.State == EntityState.Unchanged)
+                        return true;
+                }
+
+                return false;
             }
 
             private static bool OperationMutated(DbContext db, TrackedEntrySnapshot snapshot)
@@ -206,6 +253,7 @@ namespace HR.Services.Data
 
             public void Restore(DbContext db)
             {
+                DetachConflictingKey(db, Entity);
                 var entry = db.Entry(Entity);
                 if (entry.State == EntityState.Detached)
                     db.Attach(Entity);
@@ -223,6 +271,38 @@ namespace HR.Services.Data
                 {
                     foreach (var property in entry.Properties)
                         property.IsModified = ModifiedProperties.Contains(property.Metadata.Name);
+                }
+            }
+
+            private static void DetachConflictingKey(DbContext db, object entity)
+            {
+                var incoming = db.Entry(entity);
+                var key = incoming.Metadata.FindPrimaryKey();
+                if (key == null)
+                    return;
+
+                foreach (var other in db.ChangeTracker.Entries().ToList())
+                {
+                    if (ReferenceEquals(other.Entity, entity) ||
+                        other.Metadata.ClrType != incoming.Metadata.ClrType)
+                    {
+                        continue;
+                    }
+
+                    var sameKey = true;
+                    foreach (var property in key.Properties)
+                    {
+                        if (!Equals(
+                                incoming.Property(property.Name).CurrentValue,
+                                other.Property(property.Name).CurrentValue))
+                        {
+                            sameKey = false;
+                            break;
+                        }
+                    }
+
+                    if (sameKey)
+                        other.State = EntityState.Detached;
                 }
             }
         }

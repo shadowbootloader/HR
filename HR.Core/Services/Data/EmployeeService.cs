@@ -396,8 +396,11 @@ namespace HR.Services.Data
             if (employee.EmployeeId == Guid.Empty)
                 throw new InvalidOperationException("شناسه کارمند برای ویرایش نامعتبر است.");
 
+            // Snapshot before borrowed-context isolation parks and reverts a tracked
+            // Employee. UpdateCoreAsync copies from this payload, not from the parked instance.
+            var payload = EmployeeUpdateGraph.Clone(employee);
             return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
-                UpdateCoreAsync(employee));
+                UpdateCoreAsync(payload));
         }
 
         private async Task<Employee> UpdateCoreAsync(Employee employee)
@@ -690,7 +693,10 @@ namespace HR.Services.Data
             foreach (var old in existing.ToList())
             {
                 existing.Remove(old);
-                Db.Remove(old);
+                // Parked Added children are detached and were never inserted.
+                // Marking them Deleted would cancel the payload clone insert of the same key.
+                if (Db.Entry(old).State != EntityState.Detached)
+                    Db.Remove(old);
             }
 
             if (incoming == null) return;

@@ -217,46 +217,50 @@ namespace HR.Services.Data
             if (department.ParentDepartmentId == department.DepartmentId)
                 throw new InvalidOperationException("دپارتمان نمی‌تواند والد خودش باشد.");
 
+            // Snapshot before borrowed-context isolation parks and reverts a tracked
+            // Department. UpdateAsync copies from this payload, not from the parked instance.
+            var payload = SnapshotUpdatePayload(department);
+
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
             return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
-                if (await ExistsTitleAsync(department.Title, department.ParentDepartmentId, department.DepartmentId))
+                if (await ExistsTitleAsync(payload.Title, payload.ParentDepartmentId, payload.DepartmentId))
                     throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
 
                 var existing = await Db.Departments
                     .Include(d => d.Offices)
-                    .FirstOrDefaultAsync(d => d.DepartmentId == department.DepartmentId);
+                    .FirstOrDefaultAsync(d => d.DepartmentId == payload.DepartmentId);
 
                 if (existing == null)
                     throw new InvalidOperationException("دپارتمان یافت نشد.");
 
                 // جلوگیری از حلقه در درخت
-                if (department.ParentDepartmentId.HasValue &&
-                    await IsDescendantAsync(department.DepartmentId, department.ParentDepartmentId.Value))
+                if (payload.ParentDepartmentId.HasValue &&
+                    await IsDescendantAsync(payload.DepartmentId, payload.ParentDepartmentId.Value))
                 {
                     throw new InvalidOperationException("نمی‌توان زیرمجموعه را به‌عنوان والد انتخاب کرد.");
                 }
 
-                existing.Title = department.Title;
-                existing.ParentDepartmentId = department.ParentDepartmentId;
-                existing.IsActive = department.IsActive;
-                existing.SecurityLevel = department.SecurityLevel;
-                existing.EstablishedDate = department.EstablishedDate;
-                existing.ApprovedCapacity = department.ApprovedCapacity;
-                existing.LogoPath = department.LogoPath;
-                existing.ManagerEmployeeId = department.ManagerEmployeeId;
-                existing.DeputyEmployeeId = department.DeputyEmployeeId;
-                existing.CashCustodianEmployeeId = department.CashCustodianEmployeeId;
-                existing.CostCenterCode = department.CostCenterCode;
-                existing.AnnualBudget = department.AnnualBudget;
-                existing.PettyCashLimit = department.PettyCashLimit;
-                existing.Description = department.Description;
+                existing.Title = payload.Title;
+                existing.ParentDepartmentId = payload.ParentDepartmentId;
+                existing.IsActive = payload.IsActive;
+                existing.SecurityLevel = payload.SecurityLevel;
+                existing.EstablishedDate = payload.EstablishedDate;
+                existing.ApprovedCapacity = payload.ApprovedCapacity;
+                existing.LogoPath = payload.LogoPath;
+                existing.ManagerEmployeeId = payload.ManagerEmployeeId;
+                existing.DeputyEmployeeId = payload.DeputyEmployeeId;
+                existing.CashCustodianEmployeeId = payload.CashCustodianEmployeeId;
+                existing.CostCenterCode = payload.CostCenterCode;
+                existing.AnnualBudget = payload.AnnualBudget;
+                existing.PettyCashLimit = payload.PettyCashLimit;
+                existing.Description = payload.Description;
 
                 // ادغام دفاتر: ردیف‌های موجود به‌روز می‌شوند، تازه‌ها اضافه و حذف‌شده‌ها پاک می‌شوند.
                 // (پاک‌کردن همه و افزودن دوباره با همان OfficeId، دو نمونه با یک کلید در ردیابی EF می‌سازد.)
-                var incomingOffices = department.Offices.ToList();
+                var incomingOffices = payload.Offices.ToList();
                 var incomingOfficeIds = incomingOffices
                     .Where(o => o.OfficeId != Guid.Empty)
                     .Select(o => o.OfficeId)
@@ -411,6 +415,33 @@ namespace HR.Services.Data
                 }
             });
         }
+
+        private static Department SnapshotUpdatePayload(Department department) => new()
+        {
+            DepartmentId = department.DepartmentId,
+            Title = department.Title,
+            ParentDepartmentId = department.ParentDepartmentId,
+            IsActive = department.IsActive,
+            SecurityLevel = department.SecurityLevel,
+            EstablishedDate = department.EstablishedDate,
+            ApprovedCapacity = department.ApprovedCapacity,
+            LogoPath = department.LogoPath,
+            ManagerEmployeeId = department.ManagerEmployeeId,
+            DeputyEmployeeId = department.DeputyEmployeeId,
+            CashCustodianEmployeeId = department.CashCustodianEmployeeId,
+            CostCenterCode = department.CostCenterCode,
+            AnnualBudget = department.AnnualBudget,
+            PettyCashLimit = department.PettyCashLimit,
+            Description = department.Description,
+            Offices = department.Offices.Select(office => new DepartmentOffice
+            {
+                OfficeId = office.OfficeId,
+                DepartmentId = department.DepartmentId,
+                Name = office.Name,
+                City = office.City,
+                Address = office.Address
+            }).ToList()
+        };
 
         /// <summary>حدود طول و مقادیر منفی را قبل از رسیدن به SQL بررسی می‌کند (پیام فارسی به‌جای خطای مبهم).</summary>
         private static void ValidateFields(Department department)

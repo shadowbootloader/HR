@@ -51,10 +51,14 @@ namespace HR.Services.Data
         public async Task<Employee> UpdateAsync(Employee employee, IReadOnlyList<InterviewDraft>? interviewDrafts = null)
         {
             await using var operation = Enter();
+            if (employee == null) throw new ArgumentNullException(nameof(employee));
+            // Snapshot before the outer borrowed tracker parks a tracked Employee.
+            // Nested EmployeeService.UpdateAsync would otherwise clone the reverted instance.
+            var payload = EmployeeUpdateGraph.Clone(employee);
             return await ExecuteAsync(
-                () => new EmployeeService(Db, ownsContext: false, storage: _storage).UpdateAsync(employee),
+                () => new EmployeeService(Db, ownsContext: false, storage: _storage).UpdateAsync(payload),
                 employeeDrafts: interviewDrafts,
-                employeeId: () => employee.EmployeeId);
+                employeeId: () => payload.EmployeeId);
         }
 
         private async Task<Employee> ExecuteAsync(
