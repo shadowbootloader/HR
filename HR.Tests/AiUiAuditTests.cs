@@ -39,7 +39,7 @@ public class AiUiAuditTests
         Assert.Contains("استنتاج شایستگی نقش", jobs);
 
         Assert.Contains("AccessGuard.RequireAuthenticated()", workspace);
-        Assert.Contains("AccessGuard.RequirePeopleManagement()", workspace);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.AiWorkspaceConfigure)", workspace);
         Assert.DoesNotContain("new PersonnelDbContext(", workspace);
     }
 

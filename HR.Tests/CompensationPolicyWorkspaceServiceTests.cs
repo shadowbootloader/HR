@@ -214,7 +214,7 @@ public class CompensationPolicyWorkspaceServiceTests : IAsyncLifetime
         Assert.Contains("اعمال مجدد قوانین شرکت", xaml);
         Assert.Contains("new CompensationPolicyWorkspaceService(", code);
         Assert.Contains("AccessGuard.RequireAuthenticated()", workspace);
-        Assert.Contains("AccessGuard.RequirePeopleManagement()", workspace);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.CompensationWrite)", workspace);
         Assert.DoesNotContain("new PersonnelDbContext(", workspace);
         Assert.Contains("CompensationBtn", mainXaml);
         Assert.Contains("new CompensationPoliciesPage(_dbContextFactory)", mainCode);

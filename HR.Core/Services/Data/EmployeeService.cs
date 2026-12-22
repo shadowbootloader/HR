@@ -287,9 +287,9 @@ namespace HR.Services.Data
         public async Task<Employee> CreateAsync(Employee employee)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             if (employee == null)
                 throw new ArgumentNullException(nameof(employee));
 
@@ -392,9 +392,9 @@ namespace HR.Services.Data
         public async Task<Employee> UpdateAsync(Employee employee)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             if (employee == null)
                 throw new ArgumentNullException(nameof(employee));
 
@@ -730,9 +730,9 @@ namespace HR.Services.Data
         public async Task<bool> SoftDeleteAsync(Guid employeeId)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             var employee = await Db.Employees.FindAsync(employeeId);
             if (employee == null) return false;
 
@@ -744,9 +744,9 @@ namespace HR.Services.Data
         public async Task<bool> HardDeleteAsync(Guid employeeId, CancellationToken cancellationToken = default)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
 
             var db = Db;
             db.ChangeTracker.DetectChanges();
@@ -971,9 +971,9 @@ namespace HR.Services.Data
         public async Task<bool> RestoreAsync(Guid employeeId)
         {
             await using var operation = Enter();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             var employee = await Db.Employees.FindAsync(employeeId);
             if (employee == null) return false;
 
@@ -986,10 +986,10 @@ namespace HR.Services.Data
 
         public async Task<bool> ExistsNationalCodeAsync(string nationalCode, Guid? excludeId = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             // Unique index IX_Employee_NationalCode includes soft-deleted rows.
             var query = Db.Employees.Where(e => e.NationalCode == nationalCode);
             if (excludeId.HasValue)

@@ -37,7 +37,7 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.JobProfilesWrite);
 
         public static string? ValidateDraft(JobProfileFormDraft? draft)
         {
@@ -242,7 +242,7 @@ namespace HR.Services.Assessments
 
         public async Task<JobProfileRecord> CreateAsync(JobProfileFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             var error = ValidateDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -253,7 +253,7 @@ namespace HR.Services.Assessments
 
         public async Task<JobProfileRecord> UpdateAsync(JobProfileFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             var error = ValidateDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -266,7 +266,7 @@ namespace HR.Services.Assessments
 
         public async Task<JobProfileRecord> SetActiveAsync(Guid id, bool isActive)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             if (id == Guid.Empty)
                 throw new InvalidOperationException(MissingIdMessage);
 
@@ -278,7 +278,7 @@ namespace HR.Services.Assessments
             Guid jobProfileId,
             IReadOnlyList<JobProfileKpiDraft> kpis)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             if (jobProfileId == Guid.Empty)
                 throw new InvalidOperationException(MissingIdMessage);
 
@@ -294,7 +294,7 @@ namespace HR.Services.Assessments
             Guid jobProfileId,
             IReadOnlyList<JobProfileCompetencyDraft> reqs)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
             if (jobProfileId == Guid.Empty)
                 throw new InvalidOperationException(MissingIdMessage);
 

@@ -61,7 +61,7 @@ namespace HR.Services.Ai
             IReadOnlyList<ResumeSkillItem> approved,
             CancellationToken cancellationToken = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AiWorkspaceUse);
             EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             ArgumentNullException.ThrowIfNull(approved);
 
@@ -74,7 +74,7 @@ namespace HR.Services.Ai
 
             await using var db = await _factory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db).ConfigureAwait(false);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AiWorkspaceUse);
 
             var employee = await db.Employees
                 .Include(item => item.Abilities)

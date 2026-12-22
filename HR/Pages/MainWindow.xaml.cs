@@ -30,7 +30,9 @@ namespace HR.Pages
             var current = AuthSession.Current;
             CurrentUserName.Text = current?.DisplayName ?? current?.Username ?? "";
             CurrentUserRole.Text = current?.RoleLabel ?? "";
-            UsersBtn.Visibility = current?.IsAdmin == true ? Visibility.Visible : Visibility.Collapsed;
+            CurrentPanelLabel.Text = current?.PanelLabel ?? "";
+            PanelBadgeText.Text = current?.PanelLabel ?? "پنل کاربری";
+            ApplySidebarPermissions();
 
             DataContext = this;
 
@@ -73,10 +75,57 @@ namespace HR.Pages
 
         private void Navigate(Page page, string title)
         {
+            if (!CanOpen(page))
+            {
+                page = new AccessDeniedPage();
+                title = "عدم دسترسی";
+            }
+
             WireNavigation(page);
             PageName.Text = title;
             DataPanel.Navigate(page);
         }
+
+        private void ApplySidebarPermissions()
+        {
+            var sidebar = PermissionCatalog.SidebarFor(PermissionRuntime.Has);
+            DashbordBynSide.Visibility = sidebar.Dashboard ? Visibility.Visible : Visibility.Collapsed;
+            AssessmentsBtn.Visibility = sidebar.Assessments ? Visibility.Visible : Visibility.Collapsed;
+            EvaluationCyclesBtn.Visibility = sidebar.EvaluationCycles ? Visibility.Visible : Visibility.Collapsed;
+            EmployeesBtn.Visibility = sidebar.Employees ? Visibility.Visible : Visibility.Collapsed;
+            UsersBtn.Visibility = sidebar.Users ? Visibility.Visible : Visibility.Collapsed;
+            AccessBtn.Visibility = sidebar.AccessManagement ? Visibility.Visible : Visibility.Collapsed;
+            OrgChartBtn.Visibility = sidebar.OrgChart ? Visibility.Visible : Visibility.Collapsed;
+            DepartmentsBtn.Visibility = sidebar.Departments ? Visibility.Visible : Visibility.Collapsed;
+            ProjectsBtn.Visibility = sidebar.Projects ? Visibility.Visible : Visibility.Collapsed;
+            RecommendedBtn.Visibility = sidebar.Recommendations ? Visibility.Visible : Visibility.Collapsed;
+            CareerBtn.Visibility = sidebar.Career ? Visibility.Visible : Visibility.Collapsed;
+            ReportsBtn.Visibility = sidebar.Reports ? Visibility.Visible : Visibility.Collapsed;
+            CompensationBtn.Visibility = sidebar.Compensation ? Visibility.Visible : Visibility.Collapsed;
+            SettingsBtn.Visibility = sidebar.Settings ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private static bool CanOpen(Page page) => page switch
+        {
+            DashboardPage or AccessDeniedPage => true,
+            EmployeeListPage or AddEmployeePage or EmployeOverview =>
+                PermissionRuntime.Has(PermissionKeys.EmployeesRead) || PermissionRuntime.Has(PermissionKeys.DashboardSelf),
+            DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage =>
+                PermissionRuntime.Has(PermissionKeys.DepartmentsRead),
+            JobProfilesPage => PermissionRuntime.Has(PermissionKeys.JobProfilesRead),
+            ProjectsPage or ProjectDetailPage => PermissionRuntime.Has(PermissionKeys.ProjectsRead),
+            EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or AssessmentEditorPage or AssessmentTestShellPage =>
+                PermissionRuntime.Has(PermissionKeys.AssessmentsRead),
+            EvaluationCyclesPage => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesRead),
+            CareerDevelopmentPage => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead),
+            ReportsAnalyticsPage => PermissionRuntime.Has(PermissionKeys.ReportsRead),
+            CompensationPoliciesPage => PermissionRuntime.Has(PermissionKeys.CompensationRead) || EmployeeReadAccess.IsSelfScoped,
+            RecommendationsPage => PermissionRuntime.Has(PermissionKeys.RecommendationsRead),
+            CompetenciesPage => PermissionRuntime.Has(PermissionKeys.CompetenciesRead),
+            AiWorkspacePage => PermissionRuntime.Has(PermissionKeys.AiWorkspaceUse) || PermissionRuntime.Has(PermissionKeys.AiWorkspaceConfigure),
+            UsersPage or AccessManagementPage => PermissionRuntime.Has(PermissionKeys.UsersAndAccessManage),
+            _ => true
+        };
 
         private void OnChildNavigation(Page page)
         {
@@ -102,6 +151,8 @@ namespace HR.Pages
                 AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 UsersPage => "کاربران",
+                AccessManagementPage => "مدیریت دسترسی‌ها",
+                AccessDeniedPage => "عدم دسترسی",
                 _ => PageName.Text
             };
             HighlightNavFor(page);
@@ -123,6 +174,7 @@ namespace HR.Pages
                 RecommendationsPage => RecommendedBtn,
                 CompetenciesPage or AiWorkspacePage => SettingsBtn,
                 UsersPage => UsersBtn,
+                AccessManagementPage => AccessBtn,
                 _ => null
             };
             if (target == null)
@@ -294,6 +346,12 @@ namespace HR.Pages
                 return;
             }
 
+            if (ReferenceEquals(target, AccessBtn))
+            {
+                Navigate(GetPage(() => new AccessManagementPage(_dbContextFactory), "access"), "مدیریت دسترسی‌ها");
+                return;
+            }
+
             if (ReferenceEquals(target, OrgChartBtn))
             {
                 Navigate(GetPage(() => new OrgChartPage(_dbContextFactory), "orgchart"), "چارت سازمانی");
@@ -351,7 +409,19 @@ namespace HR.Pages
                 _activeSideMenu.Style = (Style)FindResource("NavButton");
             SettingsBtn.Style = (Style)FindResource("NavButtonActive");
             _activeSideMenu = SettingsBtn;
-            ShowCompetencies();
+            if (PermissionRuntime.Has(PermissionKeys.UsersAndAccessManage))
+            {
+                Navigate(GetPage(() => new AccessManagementPage(_dbContextFactory), "access"), "مدیریت دسترسی‌ها");
+                return;
+            }
+
+            if (PermissionRuntime.Has(PermissionKeys.CompetenciesRead))
+            {
+                ShowCompetencies();
+                return;
+            }
+
+            Navigate(new AccessDeniedPage(), "عدم دسترسی");
         }
 
         private void LogoutMenu_Click(object sender, RoutedEventArgs e)

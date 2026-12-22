@@ -148,6 +148,9 @@ namespace HR.Data
         public DbSet<CompensationPolicyRule> CompensationPolicyRules => Set<CompensationPolicyRule>();
         public DbSet<EmployeeCompensationSnapshot> EmployeeCompensationSnapshots => Set<EmployeeCompensationSnapshot>();
         public DbSet<CompensationAdjustmentLog> CompensationAdjustmentLogs => Set<CompensationAdjustmentLog>();
+        public DbSet<RolePermissionRule> RolePermissionRules => Set<RolePermissionRule>();
+        public DbSet<UserPermissionOverride> UserPermissionOverrides => Set<UserPermissionOverride>();
+        public DbSet<PermissionAuditLog> PermissionAuditLogs => Set<PermissionAuditLog>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -835,6 +838,55 @@ namespace HR.Data
                 entity.HasKey(e => new { e.AppUserId, e.RoleId });
                 entity.HasOne(e => e.User).WithMany(u => u.Roles).HasForeignKey(e => e.AppUserId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasOne(e => e.Role).WithMany(r => r.Users).HasForeignKey(e => e.RoleId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<RolePermissionRule>(entity =>
+            {
+                entity.ToTable("RolePermissionRule");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.RoleName).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.PermissionKey).HasMaxLength(80).IsRequired();
+                entity.Property(e => e.UpdatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.HasIndex(e => new { e.RoleName, e.PermissionKey }).IsUnique()
+                    .HasDatabaseName("UX_RolePermissionRule_RoleKey");
+            });
+
+            modelBuilder.Entity<UserPermissionOverride>(entity =>
+            {
+                entity.ToTable("UserPermissionOverride", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_UserPermissionOverride_Effect",
+                        "[Effect] IN (N'Inherit', N'Allow', N'Deny')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.PermissionKey).HasMaxLength(80).IsRequired();
+                entity.Property(e => e.Effect).HasMaxLength(16).IsRequired();
+                entity.Property(e => e.UpdatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.HasIndex(e => new { e.AppUserId, e.PermissionKey }).IsUnique()
+                    .HasDatabaseName("UX_UserPermissionOverride_UserKey");
+                entity.HasOne(e => e.User).WithMany().HasForeignKey(e => e.AppUserId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<PermissionAuditLog>(entity =>
+            {
+                entity.ToTable("PermissionAuditLog", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_PermissionAuditLog_TargetKind",
+                        "[TargetKind] IN (N'Role', N'User')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.ActorName).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.TargetKind).HasMaxLength(16).IsRequired();
+                entity.Property(e => e.TargetKey).HasMaxLength(80).IsRequired();
+                entity.Property(e => e.PermissionKey).HasMaxLength(80).IsRequired();
+                entity.Property(e => e.OldValue).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.NewValue).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.OccurredAt).HasColumnType("datetime2").IsRequired();
+                entity.HasIndex(e => e.OccurredAt).HasDatabaseName("IX_PermissionAuditLog_OccurredAt");
             });
 
             modelBuilder.Entity<InterviewRecord>(entity =>

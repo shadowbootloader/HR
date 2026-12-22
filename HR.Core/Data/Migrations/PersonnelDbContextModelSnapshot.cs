@@ -3493,6 +3493,59 @@ namespace HR.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.PermissionAuditLog", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ActorName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid?>("ActorUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("NewValue")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime>("OccurredAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("OldValue")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("PermissionKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("TargetKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("TargetKind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OccurredAt")
+                        .HasDatabaseName("IX_PermissionAuditLog_OccurredAt");
+
+                    b.ToTable("PermissionAuditLog", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PermissionAuditLog_TargetKind", "[TargetKind] IN (N'Role', N'User')");
+                        });
+                });
+
             modelBuilder.Entity("HR.Data.Entities.PersonFile", b =>
                 {
                     b.Property<Guid>("PersonFileId")
@@ -3919,6 +3972,41 @@ namespace HR.Data.Migrations
                     b.ToTable("Role", (string)null);
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.RolePermissionRule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsGranted")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("PermissionKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("RoleName")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RoleName", "PermissionKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_RolePermissionRule_RoleKey");
+
+                    b.ToTable("RolePermissionRule", (string)null);
+                });
+
             modelBuilder.Entity("HR.Data.Entities.SacrificeRecord", b =>
                 {
                     b.Property<Guid>("SacrificeRecordId")
@@ -4116,6 +4204,44 @@ namespace HR.Data.Migrations
                     b.HasKey("TravelReasonId");
 
                     b.ToTable("TravelReason", (string)null);
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.UserPermissionOverride", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AppUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Effect")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("PermissionKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AppUserId", "PermissionKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_UserPermissionOverride_UserKey");
+
+                    b.ToTable("UserPermissionOverride", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserPermissionOverride_Effect", "[Effect] IN (N'Inherit', N'Allow', N'Deny')");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.UserRole", b =>
@@ -5446,6 +5572,17 @@ namespace HR.Data.Migrations
                     b.Navigation("Appeal");
 
                     b.Navigation("Attempt");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.UserPermissionOverride", b =>
+                {
+                    b.HasOne("HR.Data.Entities.AppUser", "User")
+                        .WithMany()
+                        .HasForeignKey("AppUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.UserRole", b =>

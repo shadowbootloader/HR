@@ -74,7 +74,7 @@ namespace HR.Services.Assessments
             Guid reviewerEmployeeId,
             CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
 
@@ -125,7 +125,7 @@ namespace HR.Services.Assessments
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
 
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
 
@@ -209,7 +209,7 @@ namespace HR.Services.Assessments
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
 
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
 
@@ -350,7 +350,7 @@ namespace HR.Services.Assessments
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
 
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
 
@@ -414,7 +414,7 @@ namespace HR.Services.Assessments
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
 
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
 
@@ -464,7 +464,7 @@ namespace HR.Services.Assessments
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
 
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
 
@@ -536,7 +536,7 @@ namespace HR.Services.Assessments
             if (input == null)
                 throw new ArgumentNullException(nameof(input));
 
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
 
@@ -624,7 +624,7 @@ namespace HR.Services.Assessments
             string? effectivenessNote = null,
             CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
 

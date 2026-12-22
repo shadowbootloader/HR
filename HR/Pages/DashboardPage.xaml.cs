@@ -2,6 +2,7 @@
 using System.Windows.Controls;
 using System.Windows.Media;
 using HR.Data;
+using HR.Services.Auth;
 using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,6 +19,7 @@ namespace HR.Pages
             _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             _workspace = new DashboardWorkspaceService(_dbContextFactory);
             InitializeComponent();
+            ApplyPanelChrome();
             Loaded += async (_, _) => await LoadAsync();
         }
 
@@ -45,9 +47,26 @@ namespace HR.Pages
             }
         }
 
+        private void ApplyPanelChrome()
+        {
+            var sidebar = PermissionCatalog.SidebarFor(PermissionRuntime.Has);
+            var selfOnly = PermissionRuntime.Has(PermissionKeys.DashboardSelf)
+                && !PermissionRuntime.Has(PermissionKeys.DashboardExecutive);
+            DashboardTitle.Text = selfOnly ? "داشبورد فردی کارمند" : "داشبورد منابع انسانی";
+            LaunchEmployees.Visibility = sidebar.Employees ? Visibility.Visible : Visibility.Collapsed;
+            LaunchDepartments.Visibility = sidebar.Departments ? Visibility.Visible : Visibility.Collapsed;
+            LaunchProjects.Visibility = sidebar.Projects ? Visibility.Visible : Visibility.Collapsed;
+            LaunchAssessments.Visibility = sidebar.Assessments ? Visibility.Visible : Visibility.Collapsed;
+            LaunchCycles.Visibility = sidebar.EvaluationCycles ? Visibility.Visible : Visibility.Collapsed;
+            LaunchCareer.Visibility = sidebar.Career ? Visibility.Visible : Visibility.Collapsed;
+            LaunchReports.Visibility = sidebar.Reports ? Visibility.Visible : Visibility.Collapsed;
+            LaunchRecommendations.Visibility = sidebar.Recommendations ? Visibility.Visible : Visibility.Collapsed;
+            LaunchCompetencies.Visibility = PermissionRuntime.Has(PermissionKeys.CompetenciesRead) ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         private void ApplySnapshot(DashboardWorkspaceSnapshot snapshot)
         {
-            RoleBadge.Text = snapshot.RoleLabel;
+            RoleBadge.Text = snapshot.RoleLabel + " · " + (AuthSession.Current?.PanelLabel ?? "");
             CycleBadge.Text = snapshot.CycleBadge;
             KpiEmployees.Text = DashboardUiLabels.ToPersianDigits(snapshot.ActiveEmployeeCount);
             KpiEmployeesSub.Text = "بدون حذف‌شده و پایان‌همکاری";
@@ -147,6 +166,12 @@ namespace HR.Pages
             if (sender is not Button button || button.Tag is not string key)
                 return;
 
+            if (!CanLaunch(key))
+            {
+                NavigationRequested?.Invoke(new AccessDeniedPage());
+                return;
+            }
+
             Page? page = key switch
             {
                 "employees" => new EmployeeListPage(_dbContextFactory),
@@ -163,6 +188,20 @@ namespace HR.Pages
             if (page != null)
                 NavigationRequested?.Invoke(page);
         }
+
+        private static bool CanLaunch(string key) => key switch
+        {
+            "employees" => PermissionRuntime.Has(PermissionKeys.EmployeesRead) || PermissionRuntime.Has(PermissionKeys.DashboardSelf),
+            "departments" => PermissionRuntime.Has(PermissionKeys.DepartmentsRead),
+            "projects" => PermissionRuntime.Has(PermissionKeys.ProjectsRead),
+            "assessments" => PermissionRuntime.Has(PermissionKeys.AssessmentsRead),
+            "cycles" => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesRead),
+            "career" => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead),
+            "reports" => PermissionRuntime.Has(PermissionKeys.ReportsRead),
+            "recommendations" => PermissionRuntime.Has(PermissionKeys.RecommendationsRead),
+            "competencies" => PermissionRuntime.Has(PermissionKeys.CompetenciesRead),
+            _ => false
+        };
 
         private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
         {

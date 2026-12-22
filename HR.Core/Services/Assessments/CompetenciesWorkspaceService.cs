@@ -24,7 +24,7 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.CompetenciesWrite);
 
         public static string? ValidateDraft(CompetencyFormDraft? draft)
         {
@@ -64,7 +64,7 @@ namespace HR.Services.Assessments
 
         public async Task<CompetencyRecord> CreateAsync(CompetencyFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompetenciesWrite);
             var error = ValidateDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -75,7 +75,7 @@ namespace HR.Services.Assessments
 
         public async Task<CompetencyRecord> UpdateAsync(CompetencyFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompetenciesWrite);
             var error = ValidateDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -88,7 +88,7 @@ namespace HR.Services.Assessments
 
         public async Task<CompetencyRecord> SetActiveAsync(Guid id, bool isActive)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompetenciesWrite);
             if (id == Guid.Empty)
                 throw new InvalidOperationException(MissingIdMessage);
 
@@ -98,7 +98,7 @@ namespace HR.Services.Assessments
 
         public async Task SeedDefaultsAsync()
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompetenciesWrite);
             using var competencies = new CompetencyService(_factory);
             await competencies.SeedDefaultsAsync();
         }

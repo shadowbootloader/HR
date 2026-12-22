@@ -160,7 +160,7 @@ namespace HR.Pages
 
         private async System.Threading.Tasks.Task BindDepartmentCoreAsync(bool resetTab)
         {
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.DepartmentsWrite) != true)
             {
                 EditDepartmentBtn.Visibility = Visibility.Collapsed;
                 DeleteDepartmentBtn.Visibility = Visibility.Collapsed;
@@ -514,7 +514,7 @@ namespace HR.Pages
         private async System.Threading.Tasks.Task BindPositionEditorAsync()
         {
             if (_department == null) return;
-            var canManage = AuthSession.Current?.CanManagePeople == true;
+            var canManage = PermissionRuntime.Has(PermissionKeys.DepartmentsWrite);
             AddPositionBtn.IsEnabled = canManage;
             PositionTitleTB.IsEnabled = canManage;
 

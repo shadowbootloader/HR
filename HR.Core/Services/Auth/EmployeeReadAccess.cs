@@ -19,20 +19,20 @@ namespace HR.Services.Auth
         public const string SelfScopeDeniedMessage = "فقط پرونده خودتان قابل مشاهده است.";
 
         public static bool CanReadFullEmployeeFile
-            => AppRoles.CanManagePeople(AuthSession.Current?.Roles);
+            => PermissionRuntime.Has(PermissionKeys.EmployeesSensitiveData);
 
         /// <summary>
         /// Viewer (and HR/Admin) may list other employees. Self-scoped accounts may not.
         /// </summary>
         public static bool CanReadDirectory
-            => CanReadFullEmployeeFile || AppRoles.IsViewer(AuthSession.Current?.Roles);
+            => PermissionRuntime.Has(PermissionKeys.EmployeesRead);
 
         public static bool IsSelfScoped
         {
             get
             {
                 var current = AuthSession.Current;
-                return current != null && !current.CanManagePeople && !current.IsViewer;
+                return current != null && !CanReadDirectory;
             }
         }
 
@@ -74,6 +74,14 @@ namespace HR.Services.Auth
 
             AuthSession.ReplaceCurrent(AuthService.ToCurrent(user));
             AuthSession.Touch();
+            try
+            {
+                await PermissionService.LoadCurrentFromContextAsync(db);
+            }
+            catch (Exception)
+            {
+                // جدول مجوز ممکن است هنوز ساخته نشده باشد؛ پیش‌فرض نقش اعمال می‌شود.
+            }
         }
 
         public static void RequireFullEmployeeFile()

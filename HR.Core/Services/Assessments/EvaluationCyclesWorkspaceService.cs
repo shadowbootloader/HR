@@ -31,7 +31,7 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesWrite);
 
         public static string? ValidateDraft(EvaluationCycleFormDraft? draft)
         {
@@ -80,7 +80,7 @@ namespace HR.Services.Assessments
 
         public async Task<EvaluationCycleRecord> CreateAsync(EvaluationCycleFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             var error = ValidateDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -91,7 +91,7 @@ namespace HR.Services.Assessments
 
         public async Task<EvaluationCycleRecord> UpdateAsync(EvaluationCycleFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             var error = ValidateDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -104,7 +104,7 @@ namespace HR.Services.Assessments
 
         public async Task<EvaluationCycleRecord> ActivateAsync(Guid id)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             if (id == Guid.Empty)
                 throw new InvalidOperationException(MissingIdMessage);
 
@@ -129,7 +129,7 @@ namespace HR.Services.Assessments
 
         public async Task<EvaluationCycleRecord> CloseAsync(Guid id)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             if (id == Guid.Empty)
                 throw new InvalidOperationException(MissingIdMessage);
 
@@ -139,7 +139,7 @@ namespace HR.Services.Assessments
 
         public async Task<EvaluationCycleRecord> TransitionAsync(Guid id, string nextStatus)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             if (id == Guid.Empty)
                 throw new InvalidOperationException(MissingIdMessage);
 

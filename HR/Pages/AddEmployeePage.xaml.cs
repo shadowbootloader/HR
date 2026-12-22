@@ -55,7 +55,7 @@ namespace HR.Pages
         private async void AddEmployeePage_Loaded(object sender, RoutedEventArgs e)
         {
             Loaded -= AddEmployeePage_Loaded;
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true)
                 SaveBtn.IsEnabled = false;
 
             await LoadRemainingSectionsAsync();

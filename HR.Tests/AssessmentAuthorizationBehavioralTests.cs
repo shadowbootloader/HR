@@ -530,10 +530,10 @@ public class AssessmentAuthorizationBehavioralTests
     public void AssessmentWriteEntryPoints_RequirePeopleManagementBeforePersistence()
     {
         var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Assessments", "AssessmentService.cs"));
-        Assert.StartsWith("AccessGuard.RequirePeopleManagement();", FirstStatement(source, "SaveAttemptAsync"));
-        Assert.StartsWith("AccessGuard.RequirePeopleManagement();", FirstStatement(source, "RecordSelfAssessmentAsync"));
-        Assert.StartsWith("AccessGuard.RequirePeopleManagement();", FirstStatement(source, "AssignAsync"));
-        Assert.StartsWith("AccessGuard.RequirePeopleManagement();", FirstStatement(source, "CreateAsync"));
+        Assert.StartsWith("AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);", FirstStatement(source, "SaveAttemptAsync"));
+        Assert.StartsWith("AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);", FirstStatement(source, "RecordSelfAssessmentAsync"));
+        Assert.StartsWith("AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);", FirstStatement(source, "AssignAsync"));
+        Assert.StartsWith("AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);", FirstStatement(source, "CreateAsync"));
         Assert.StartsWith("AssessmentCatalogBootstrap.RequireSeedAuthorization();", FirstStatement(source, "SeedCatalogAsync"));
         Assert.StartsWith("AccessGuard.RequireAuthenticated();", FirstStatement(source, "ListAsync"));
         Assert.StartsWith("AccessGuard.RequireAuthenticated();", FirstStatement(source, "GetByCodeAsync"));
@@ -546,8 +546,8 @@ public class AssessmentAuthorizationBehavioralTests
         Assert.DoesNotContain("EnsureSelfAssessmentAsync", source);
 
         var employee = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Data", "EmployeeService.cs"));
-        Assert.Contains("AccessGuard.RequirePeopleManagement();", MethodBody(employee, "CreateAsync"));
-        Assert.Contains("AccessGuard.RequirePeopleManagement();", MethodBody(employee, "UpdateAsync"));
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);", MethodBody(employee, "CreateAsync"));
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);", MethodBody(employee, "UpdateAsync"));
         Assert.Contains("RecordSelfAssessmentAsync", MethodBody(employee, "CreateAsync"));
         Assert.Contains("UpdateCoreAsync", MethodBody(employee, "UpdateAsync"));
         Assert.Contains("RecordSelfAssessmentAsync", MethodBody(employee, "UpdateCoreAsync"));

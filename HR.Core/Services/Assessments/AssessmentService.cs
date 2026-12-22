@@ -219,7 +219,7 @@ namespace HR.Services.Assessments
 
         public async Task RecordSelfAssessmentAsync(Guid employeeId, SelfAssessmentScores scores, DateTime? when = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             await using var operation = Enter();
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
@@ -290,7 +290,7 @@ namespace HR.Services.Assessments
 
         public async Task AssignAsync(Guid employeeId, string assessmentCode, DateTime dueDate)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             await using var operation = Enter();
             var assessment = await FindAssignableAsync(assessmentCode);
             if (!await Db.Employees.AnyAsync(item => item.EmployeeId == employeeId && !item.IsDeleted))
@@ -359,7 +359,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord> CreateAsync(AssessmentRecord draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             LevelComparisonBasisRules.RequireDefined(draft.LevelComparisonBasis);
             if (string.IsNullOrWhiteSpace(draft.Title))
                 throw new InvalidOperationException("عنوان آزمون الزامی است.");
@@ -393,7 +393,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord> CreateDraftAsync(AssessmentRecord draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             ArgumentNullException.ThrowIfNull(draft);
             LevelComparisonBasisRules.RequireDefined(draft.LevelComparisonBasis);
             if (string.IsNullOrWhiteSpace(draft.Title))
@@ -426,7 +426,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord> UpdateDraftAsync(Guid assessmentId, AssessmentRecord draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             ArgumentNullException.ThrowIfNull(draft);
             LevelComparisonBasisRules.RequireDefined(draft.LevelComparisonBasis);
             if (assessmentId == Guid.Empty)
@@ -456,7 +456,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord> PublishAsync(Guid assessmentId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (assessmentId == Guid.Empty)
                 throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
 
@@ -495,7 +495,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord> CreateNewVersionAsync(Guid assessmentId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (assessmentId == Guid.Empty)
                 throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
 
@@ -532,7 +532,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord> RetireAsync(Guid assessmentId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (assessmentId == Guid.Empty)
                 throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
 
@@ -559,7 +559,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord> ReactivateAsync(Guid assessmentId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (assessmentId == Guid.Empty)
                 throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
 
@@ -594,7 +594,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentRecord> CloneAsync(Guid assessmentId, string newCode)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (assessmentId == Guid.Empty)
                 throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
             if (string.IsNullOrWhiteSpace(newCode))
@@ -627,7 +627,7 @@ namespace HR.Services.Assessments
 
         public async Task<Guid> SaveAttemptAsync(AttemptSave save)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (save.EmployeeId == Guid.Empty)
                 throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
 

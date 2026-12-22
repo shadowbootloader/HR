@@ -13,7 +13,7 @@ namespace HR.Services.Assessments
         public const string EditDeniedMessage = "ساخت آزمون فقط برای مدیر و منابع انسانی است.";
 
         public static bool CanManageAssessments
-            => AuthSession.Current?.CanManagePeople == true;
+            => PermissionRuntime.Has(PermissionKeys.AssessmentsWrite);
 
         public static bool CanStartAttempt => CanManageAssessments;
 

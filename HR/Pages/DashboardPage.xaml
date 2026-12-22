@@ -128,7 +128,7 @@
                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="داشبورد منابع انسانی" FontSize="24" FontWeight="Bold"/>
+                        <TextBlock x:Name="DashboardTitle" Text="داشبورد منابع انسانی" FontSize="24" FontWeight="Bold"/>
                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                             <Border Background="#152033" BorderBrush="#22D3EE" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="0,0,8,0">
                                 <TextBlock x:Name="RoleBadge" Text="نقش" Foreground="#67E8F9" FontSize="12"/>
@@ -189,7 +189,7 @@
                     <TextBlock Text="دسترسی سریع" FontSize="18" FontWeight="Bold" Margin="0,0,0,4"/>
                     <TextBlock Text="ورود یک‌کلیکی به ماژول‌های اصلی سامانه" Foreground="#94A3B8" FontSize="13" Margin="0,0,0,12"/>
                     <UniformGrid x:Name="LaunchGrid" Columns="3">
-                        <Button Style="{StaticResource LaunchCard}" Tag="employees" Click="Launch_Click">
+                        <Button x:Name="LaunchEmployees" Style="{StaticResource LaunchCard}" Tag="employees" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="AccountGroup" Width="22" Height="22" Foreground="#3B82F6" Margin="10,0,0,0"/>
                                 <StackPanel>
@@ -198,7 +198,7 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
-                        <Button Style="{StaticResource LaunchCard}" Tag="departments" Click="Launch_Click">
+                        <Button x:Name="LaunchDepartments" Style="{StaticResource LaunchCard}" Tag="departments" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="Domain" Width="22" Height="22" Foreground="#00E5D4" Margin="10,0,0,0"/>
                                 <StackPanel>
@@ -207,7 +207,7 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
-                        <Button Style="{StaticResource LaunchCard}" Tag="projects" Click="Launch_Click">
+                        <Button x:Name="LaunchProjects" Style="{StaticResource LaunchCard}" Tag="projects" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="ProjectorScreenOutline" Width="22" Height="22" Foreground="#22D3EE" Margin="10,0,0,0"/>
                                 <StackPanel>
@@ -216,7 +216,7 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
-                        <Button Style="{StaticResource LaunchCard}" Tag="assessments" Click="Launch_Click">
+                        <Button x:Name="LaunchAssessments" Style="{StaticResource LaunchCard}" Tag="assessments" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="ClipboardText" Width="22" Height="22" Foreground="#3B82F6" Margin="10,0,0,0"/>
                                 <StackPanel>
@@ -225,7 +225,7 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
-                        <Button Style="{StaticResource LaunchCard}" Tag="cycles" Click="Launch_Click">
+                        <Button x:Name="LaunchCycles" Style="{StaticResource LaunchCard}" Tag="cycles" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="CalendarClock" Width="22" Height="22" Foreground="#FBBF24" Margin="10,0,0,0"/>
                                 <StackPanel>
@@ -234,7 +234,7 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
-                        <Button Style="{StaticResource LaunchCard}" Tag="career" Click="Launch_Click">
+                        <Button x:Name="LaunchCareer" Style="{StaticResource LaunchCard}" Tag="career" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="RocketLaunchOutline" Width="22" Height="22" Foreground="#00E5D4" Margin="10,0,0,0"/>
                                 <StackPanel>
@@ -243,7 +243,7 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
-                        <Button Style="{StaticResource LaunchCard}" Tag="reports" Click="Launch_Click">
+                        <Button x:Name="LaunchReports" Style="{StaticResource LaunchCard}" Tag="reports" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="ChartBoxOutline" Width="22" Height="22" Foreground="#22D3EE" Margin="10,0,0,0"/>
                                 <StackPanel>
@@ -252,7 +252,7 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
-                        <Button Style="{StaticResource LaunchCard}" Tag="recommendations" Click="Launch_Click">
+                        <Button x:Name="LaunchRecommendations" Style="{StaticResource LaunchCard}" Tag="recommendations" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="StarCircleOutline" Width="22" Height="22" Foreground="#3B82F6" Margin="10,0,0,0"/>
                                 <StackPanel>
@@ -261,7 +261,7 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
-                        <Button Style="{StaticResource LaunchCard}" Tag="competencies" Click="Launch_Click">
+                        <Button x:Name="LaunchCompetencies" Style="{StaticResource LaunchCard}" Tag="competencies" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="PuzzleOutline" Width="22" Height="22" Foreground="#00E5D4" Margin="10,0,0,0"/>
                                 <StackPanel>

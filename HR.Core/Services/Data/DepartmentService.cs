@@ -136,7 +136,7 @@ namespace HR.Services.Data
 
         public async Task<Department> CreateAsync(Department department)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             if (department == null) throw new ArgumentNullException(nameof(department));
             if (string.IsNullOrWhiteSpace(department.Title))
                 throw new InvalidOperationException("نام دپارتمان الزامی است.");
@@ -146,7 +146,7 @@ namespace HR.Services.Data
 
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             if (await ExistsTitleAsync(department.Title, department.ParentDepartmentId))
                 throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
 
@@ -207,7 +207,7 @@ namespace HR.Services.Data
 
         public async Task<Department> UpdateAsync(Department department)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             if (department == null) throw new ArgumentNullException(nameof(department));
             if (department.DepartmentId <= 0)
                 throw new InvalidOperationException("شناسه دپارتمان نامعتبر است.");
@@ -226,7 +226,7 @@ namespace HR.Services.Data
 
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
                 if (await ExistsTitleAsync(payload.Title, payload.ParentDepartmentId, payload.DepartmentId))
@@ -375,7 +375,7 @@ namespace HR.Services.Data
 
         public async Task<Department> ReparentAsync(short id, short? newParentId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             if (id <= 0)
                 throw new InvalidOperationException("شناسه دپارتمان نامعتبر است.");
             if (newParentId == id)
@@ -383,7 +383,7 @@ namespace HR.Services.Data
 
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
                 var existing = await Db.Departments.FirstOrDefaultAsync(item => item.DepartmentId == id)
@@ -408,10 +408,10 @@ namespace HR.Services.Data
 
         public async Task<bool> DeleteAsync(short id)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
             var dept = await Db.Departments

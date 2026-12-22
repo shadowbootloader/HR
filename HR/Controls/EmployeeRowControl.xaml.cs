@@ -80,7 +80,7 @@ namespace HR.Controls
             ChooseHint.Visibility = Visibility.Collapsed;
             ActionsPanel.Visibility = Visibility.Visible;
             RowSurface.Cursor = System.Windows.Input.Cursors.Arrow;
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true)
             {
                 EditBtn.Visibility = Visibility.Collapsed;
                 DeleteBtn.Visibility = Visibility.Collapsed;
@@ -113,7 +113,7 @@ namespace HR.Controls
         private void LeaveBtn_Click(object sender, RoutedEventArgs e)
         {
             if (_leaveDialogOpen) return;
-            if (AuthSession.Current?.CanManagePeople != true) return;
+            if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true) return;
             if (Employee == null || Employee.Id == Guid.Empty || Employee.IsDeleted) return;
             _leaveDialogOpen = true;
             try

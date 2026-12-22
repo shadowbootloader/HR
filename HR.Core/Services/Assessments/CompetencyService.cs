@@ -94,7 +94,7 @@ namespace HR.Services.Assessments
 
         public async Task<CompetencyRecord> CreateAsync(CompetencyRecord draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompetenciesWrite);
             ArgumentNullException.ThrowIfNull(draft);
             var code = RequireNormalizedCode(draft.Code);
             var title = RequireTitle(draft.Title);
@@ -127,7 +127,7 @@ namespace HR.Services.Assessments
 
         public async Task<CompetencyRecord> UpdateAsync(CompetencyRecord draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompetenciesWrite);
             ArgumentNullException.ThrowIfNull(draft);
             if (draft.Id == Guid.Empty)
                 throw new InvalidOperationException("شناسه شایستگی مشخص نیست.");
@@ -159,7 +159,7 @@ namespace HR.Services.Assessments
 
         public async Task<CompetencyRecord> SetActiveAsync(Guid id, bool isActive)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompetenciesWrite);
             if (id == Guid.Empty)
                 throw new InvalidOperationException("شناسه شایستگی مشخص نیست.");
 
@@ -183,7 +183,7 @@ namespace HR.Services.Assessments
         /// </summary>
         public async Task SeedDefaultsAsync()
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompetenciesWrite);
             await using var operation = Enter();
             await ExecuteWriteAsync(async () =>
             {

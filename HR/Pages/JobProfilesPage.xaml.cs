@@ -37,7 +37,7 @@ namespace HR.Pages
             InitializeComponent();
             KpiItems.ItemsSource = _kpis;
             CompetencyItems.ItemsSource = _competencies;
-            ApplyManageVisibility(AuthSession.Current?.CanManagePeople == true);
+            ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.JobProfilesWrite));
             ResetForm();
 
             Loaded += async (_, _) => await ReloadAsync();
