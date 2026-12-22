@@ -564,7 +564,7 @@ public class LeaveLifecycleServiceTests
 
             var register = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
                 leaves.RegisterAsync(employeeId, "استعلاجی", DateTime.Today.AddDays(20), DateTime.Today.AddDays(21)));
-            Assert.Equal(AccessDenied, register.Message);
+            Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, register.Message);
 
             SignInHr();
             factory.OnCreate = () => SignIn(AppRoles.Viewer);
@@ -576,7 +576,7 @@ public class LeaveLifecycleServiceTests
             factory.OnCreate = () => AuthSession.SignOut();
             var end = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
                 leaves.EndAsync(leaveId, DateTime.Today));
-            Assert.Equal(AccessDenied, end.Message);
+            Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, end.Message);
 
             await using var verify = CreateDb(database);
             Assert.Equal(1, await verify.LeaveRecords.CountAsync());

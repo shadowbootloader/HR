@@ -446,28 +446,6 @@ public class LeaveOverlapServiceTests
     }
 }
 
-internal sealed class OfflinePersonnelDbContext : PersonnelDbContext
-{
-    public OfflinePersonnelDbContext(DbContextOptions<PersonnelDbContext> options)
-        : base(options)
-    {
-    }
-
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
-    {
-        base.OnModelCreating(modelBuilder);
-        foreach (var entity in modelBuilder.Model.GetEntityTypes().ToList())
-        {
-            foreach (var property in entity.ClrType.GetProperties())
-            {
-                var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
-                if (type.Name == "HierarchyId")
-                    modelBuilder.Entity(entity.ClrType).Ignore(property.Name);
-            }
-        }
-    }
-}
-
 internal sealed class OfflineLeaveFactory : IDbContextFactory<PersonnelDbContext>
 {
     private readonly string _database;

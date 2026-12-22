@@ -273,9 +273,9 @@ public class LeaveUiAuthorizationAndRefreshTests
         var update = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             leaves.UpdateAsync(Guid.NewGuid(), "استحقاقی", today, today));
 
-        Assert.Equal(AccessDenied, register.Message);
-        Assert.Equal(AccessDenied, end.Message);
-        Assert.Equal(AccessDenied, update.Message);
+        Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, register.Message);
+        Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, end.Message);
+        Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, update.Message);
         Assert.Equal(0, await db.LeaveRecords.CountAsync());
     }
 
