@@ -50,19 +50,33 @@ public class EmployeeWriteOrderSourceTests
     [Fact]
     public void HardDeleteAsync_BeginsTransaction_BeforeReads_AndCommitsAfterSaveChanges()
     {
-        var body = MethodBody("HardDeleteAsync");
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Data", "EmployeeService.cs"));
+        var start = source.IndexOf("private static async Task<bool> HardDeleteOnceAsync", StringComparison.Ordinal);
+        Assert.True(start >= 0, "HardDeleteOnceAsync was not found.");
+        var next = source.IndexOf("private static bool SameIdSet", start, StringComparison.Ordinal);
+        Assert.True(next > start, "Could not bound HardDeleteOnceAsync.");
+        var body = source[start..next];
 
+        var conflict = IndexOf(body, "ThrowIfHardDeleteConflict");
+        var parkUsers = IndexOf(body, "ParkUsers");
         var begin = IndexOf(body, "BeginTransactionAsync");
-        var load = IndexOf(body, "Db.Employees");
+        var employeeLock = IndexOf(body, "AcquireEmployeeAsync");
+        var discover = IndexOf(body, "DiscoverLinkedUserIdsAsync");
+        var userLocks = IndexOf(body, "AcquireAppUsersAscendingAsync");
+        var load = IndexOf(body, "db.Employees");
         var removeDocuments = IndexOf(body, "RemoveEmployeeAsync");
         var save = IndexOf(body, "SaveChangesAsync");
         var commit = LastIndexOf(body, "CommitAsync");
 
-        Assert.True(begin < load, "HardDeleteAsync must begin the transaction before loading the employee graph.");
+        Assert.True(conflict < begin, "HardDeleteAsync must conflict-check candidate AppUsers before the transaction.");
+        Assert.True(begin < employeeLock, "HardDeleteAsync must acquire the employee lock inside the transaction.");
+        Assert.True(employeeLock < discover, "HardDeleteAsync must discover linked users after the employee lock.");
+        Assert.True(discover < userLocks, "HardDeleteAsync must lock linked AppUsers after discovery.");
+        Assert.True(userLocks < parkUsers, "HardDeleteAsync must not park AppUser rows before locks and re-verify.");
+        Assert.True(parkUsers < load, "HardDeleteAsync must begin the transaction before loading the employee graph.");
         Assert.True(load < removeDocuments, "HardDeleteAsync must load the employee before removing document rows.");
         Assert.True(removeDocuments < save, "HardDeleteAsync must stage document removal before SaveChanges.");
         Assert.True(save < commit, "HardDeleteAsync must commit only after SaveChanges succeeds.");
-        Assert.Contains("await using var tx", body);
         Assert.Contains("if (employee == null)", body);
     }
 
@@ -95,7 +109,7 @@ public class EmployeeWriteOrderSourceTests
         {
             "CreateAsync" => "public async Task<Employee> CreateAsync(Employee employee)",
             "UpdateAsync" => "public async Task<Employee> UpdateAsync(Employee employee)",
-            "HardDeleteAsync" => "public async Task<bool> HardDeleteAsync(Guid employeeId)",
+            "HardDeleteAsync" => "public async Task<bool> HardDeleteAsync(Guid employeeId, CancellationToken cancellationToken = default)",
             _ => throw new ArgumentOutOfRangeException(nameof(methodName))
         };
 

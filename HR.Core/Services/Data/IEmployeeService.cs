@@ -18,7 +18,7 @@ namespace HR.Services.Data
         Task<Employee> CreateAsync(Employee employee);
         Task<Employee> UpdateAsync(Employee employee);
         Task<bool> SoftDeleteAsync(Guid employeeId);
-        Task<bool> HardDeleteAsync(Guid employeeId);
+        Task<bool> HardDeleteAsync(Guid employeeId, CancellationToken cancellationToken = default);
         Task<bool> RestoreAsync(Guid employeeId);
 
         // عملیات کمکی

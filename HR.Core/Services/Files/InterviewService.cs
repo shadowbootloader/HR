@@ -77,7 +77,7 @@ namespace HR.Services.Files
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
-            await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
+            await HR.Services.Data.BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
                 using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
@@ -117,7 +117,7 @@ namespace HR.Services.Files
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
-            await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
+            await HR.Services.Data.BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
                 ReplaceCoreAsync(employeeId, drafts));
         }
 

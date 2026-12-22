@@ -25,6 +25,18 @@ namespace HR.Data
             }
         }
 
+        public override void Dispose()
+        {
+            DbContextLifetime.NotifyDisposed(this);
+            base.Dispose();
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            DbContextLifetime.NotifyDisposed(this);
+            await base.DisposeAsync();
+        }
+
         // ==================== DbSets ====================
 
         // Core
