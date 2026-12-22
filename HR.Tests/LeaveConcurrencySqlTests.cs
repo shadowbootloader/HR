@@ -118,12 +118,17 @@ public class LeaveConcurrencySqlTests
 
     private static async Task<Guid> SeedEmployeeAsync(PersonnelDbContext db, string nationalCode)
     {
-        if (!await db.Genders.AnyAsync())
-        {
+        // CK_Employee_Military: male rows require MilitaryStatusId, and a non-exempt
+        // status (MilitaryStatusId <> 1) must leave ExemptionTypeId/ExemptionReasonId null.
+        // DbScript.sql already seeds Gender 1/2, MaritalStatus 1, and MilitaryStatus 2.
+        if (!await db.Genders.AnyAsync(item => item.GenderId == 1))
             db.Genders.Add(new Gender { GenderId = 1, Title = "مرد" });
+        if (!await db.MaritalStatuses.AnyAsync(item => item.MaritalStatusId == 1))
             db.MaritalStatuses.Add(new MaritalStatus { MaritalStatusId = 1, Title = "مجرد" });
+        if (!await db.MilitaryStatuses.AnyAsync(item => item.MilitaryStatusId == 2))
+            db.MilitaryStatuses.Add(new MilitaryStatus { MilitaryStatusId = 2, Title = "پایان خدمت" });
+        if (db.ChangeTracker.HasChanges())
             await db.SaveChangesAsync();
-        }
 
         var employeeId = Guid.NewGuid();
         db.Employees.Add(new Employee
@@ -138,8 +143,13 @@ public class LeaveConcurrencySqlTests
             IssueDate = new DateTime(1990, 1, 2),
             Email = nationalCode + "@example.com",
             InsuranceNumber = "1234567890",
+            ChildrenCount = 0,
+            IsDeleted = false,
             GenderId = 1,
-            MaritalStatusId = 1
+            MaritalStatusId = 1,
+            MilitaryStatusId = 2,
+            ExemptionTypeId = null,
+            ExemptionReasonId = null
         });
         await db.SaveChangesAsync();
         return employeeId;

@@ -249,5 +249,5 @@ END");
     }
 }
 
-[CollectionDefinition("LeaveConcurrencySql")]
+[CollectionDefinition("LeaveConcurrencySql", DisableParallelization = true)]
 public sealed class LeaveConcurrencySqlCollection : ICollectionFixture<IsolatedLeaveSqlDatabase>;
