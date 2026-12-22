@@ -59,6 +59,7 @@ namespace HR.Data.Entities
         public int? ValidityDays { get; set; }
         public int? MaxAttempts { get; set; }
         public int? RetakeCooldownDays { get; set; }
+        public string EvaluationAxis { get; set; } = EvaluationAxes.General;
 
         public Assessment? ParentAssessment { get; set; }
         public ICollection<AssessmentDimension> Dimensions { get; set; } = new List<AssessmentDimension>();
@@ -90,6 +91,58 @@ namespace HR.Data.Entities
             if (stored is Draft or Published or Retired) return;
             throw new InvalidOperationException("وضعیت چرخه عمر آزمون نامعتبر است.");
         }
+    }
+
+    public static class EvaluationAxes
+    {
+        public const string General = "General";
+        public const string Performance = "Performance";
+        public const string Potential = "Potential";
+        public const string Criticality = "Criticality";
+
+        public static readonly string[] All = { General, Performance, Potential, Criticality };
+
+        public static string Normalize(string? stored)
+        {
+            if (string.IsNullOrWhiteSpace(stored))
+                return General;
+            var trimmed = stored.Trim();
+            foreach (var item in All)
+            {
+                if (string.Equals(item, trimmed, StringComparison.OrdinalIgnoreCase))
+                    return item;
+            }
+
+            return General;
+        }
+
+        public static bool IsDefined(string? stored)
+            => stored is General or Performance or Potential or Criticality;
+
+        public static void RequireDefined(string? stored)
+        {
+            if (string.IsNullOrWhiteSpace(stored))
+                return;
+            if (IsDefined(stored.Trim()))
+                return;
+            throw new InvalidOperationException("محور ارزیابی آزمون نامعتبر است.");
+        }
+    }
+
+    public class EmployeeCriticalityAssessment
+    {
+        public Guid Id { get; set; }
+        public Guid EmployeeId { get; set; }
+        public int RoleCriticalityLevel { get; set; }
+        public int KnowledgeScarcityLevel { get; set; }
+        public int ReplacementRiskLevel { get; set; }
+        public decimal SummaryScore { get; set; }
+        public string? Notes { get; set; }
+        public DateTime AssessedAt { get; set; }
+        public string? AssessedBy { get; set; }
+        public DateTime? ValidUntil { get; set; }
+
+        public Employee Employee { get; set; } = null!;
     }
 
     public class Competency
