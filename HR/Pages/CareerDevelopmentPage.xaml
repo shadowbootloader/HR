@@ -583,13 +583,13 @@
                             <TextBlock x:Name="IdpFormTitle" Text="برنامه توسعه فردی جدید" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,6"/>
                             <TextBlock Text="نقش هدف، مسیر شغلی و وضعیت را مشخص کنید. جایگاه ۹ خانه‌ای ارتقای خودکار نیست."
                                        Foreground="#64748B" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                            <TextBlock Text="کارمند" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="IdpEmployeeCombo" Height="38" Margin="0,0,0,10" DisplayMemberPath="DisplayLabel"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
                             <TextBlock Text="چرخه ارزیابی" Style="{StaticResource FormLabel}"/>
                             <ComboBox x:Name="IdpCycleCombo" Height="38" Margin="0,0,0,10" DisplayMemberPath="DisplayLabel"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                            <TextBlock Text="نقش هدف" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="نقش هدف"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <TextBox x:Name="IdpRoleBox" Height="38" Margin="0,0,0,10"
                                      Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                             <TextBlock Text="مسیر شغلی" Style="{StaticResource FormLabel}"/>
@@ -712,14 +712,14 @@
                         </ScrollViewer.Resources>
                         <StackPanel>
                             <TextBlock Text="ثبت اعتراض" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
-                            <TextBlock Text="کارمند" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="AppealEmployeeCombo" Height="38" Margin="0,0,0,10" DisplayMemberPath="DisplayLabel"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
                                       SelectionChanged="AppealEmployee_Changed"/>
-                            <TextBlock Text="نتیجه آزمون" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="نتیجه آزمون"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="AppealAttemptCombo" Height="38" Margin="0,0,0,10" DisplayMemberPath="DisplayLabel"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                            <TextBlock Text="دلیل اعتراض" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="دلیل اعتراض"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <TextBox x:Name="AppealReasonBox" Height="72" Margin="0,0,0,10" TextWrapping="Wrap" AcceptsReturn="True"
                                      Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                             <TextBlock Text="خلاصه شواهد" Style="{StaticResource FormLabel}"/>
@@ -729,7 +729,7 @@
 
                             <TextBlock Text="بررسی و تصمیم" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,8,0,8"/>
                             <TextBlock x:Name="SelectedAppealText" Text="یک اعتراض را از فهرست انتخاب کنید." Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                            <TextBlock Text="بازبین مستقل" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="بازبین مستقل"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="ReviewerCombo" Height="38" Margin="0,0,0,10" DisplayMemberPath="DisplayLabel"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
                             <Button x:Name="AssignReviewerButton" Content="ارجاع به بازبین" Style="{StaticResource GhostButton}" Margin="0,0,0,8" Click="AssignReviewer_Click"/>
@@ -746,16 +746,16 @@
                             <Button x:Name="ResolveAppealButton" Content="ثبت تصمیم اعتراض" Style="{StaticResource PrimaryButton}" Margin="0,0,0,12" Click="ResolveAppeal_Click"/>
 
                             <TextBlock Text="کالیبراسیون نمره" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,8,0,8"/>
-                            <TextBlock Text="نتیجه آزمون" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="نتیجه آزمون"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="CalibrationAttemptCombo" Height="38" Margin="0,0,0,10" DisplayMemberPath="DisplayLabel"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                            <TextBlock Text="نمره جدید" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="نمره جدید"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <TextBox x:Name="CalibrationScoreBox" Height="38" Margin="0,0,0,10" FlowDirection="LeftToRight"
                                      Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                            <TextBlock Text="دلیل کالیبراسیون" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="دلیل کالیبراسیون"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <TextBox x:Name="CalibrationReasonBox" Height="56" Margin="0,0,0,10" TextWrapping="Wrap" AcceptsReturn="True"
                                      Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                            <TextBlock Text="تأییدکننده" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="تأییدکننده"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <TextBox x:Name="CalibrationApproverBox" Height="38" Margin="0,0,0,10"
                                      Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                             <TextBlock x:Name="AppealFormErrorText" Foreground="#F87171" TextWrapping="Wrap" Margin="0,0,0,10"/>

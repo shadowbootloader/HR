@@ -1,6 +1,7 @@
 ﻿<UserControl x:Class="HR.Controls.AddEmployees.Criminal"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:HR.Controls"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:local="clr-namespace:HR.Controls.AddEmployees" xmlns:materialDesign="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
@@ -67,6 +68,7 @@
   Width="180"
   materialDesign:HintAssist.Hint="نوع سابقه"
   IsEditable="True"/>
+                <controls:RequiredLabel Text="عنوان سابقه" Margin="10,8,4,0"/>
                 <TextBox x:Name="Criminal_CriminalTitleTB"
  Style="{StaticResource DarkOutlinedTextBox}"
  Width="220"

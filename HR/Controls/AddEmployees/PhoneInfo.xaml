@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:local="clr-namespace:HR.Controls.AddEmployees"
+             xmlns:controls="clr-namespace:HR.Controls"
              xmlns:materialDesign="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
              mc:Ignorable="d"
              d:DesignHeight="450" d:DesignWidth="800">
@@ -13,9 +14,19 @@
                                      Style="{StaticResource NeonIcon}" VerticalAlignment="Center"/>
             <StackPanel Margin="10,0,0,0">
                 <TextBlock Text="اطلاعات تماس" FontSize="18" FontWeight="SemiBold" Foreground="#F8FAFC"/>
-                <TextBlock Text="لیست تمام شماره‌های تماس فرد." FontSize="14" Foreground="#64748B"/>
+                <TextBlock Text="ایمیل و فهرست شماره‌های تماس فرد." FontSize="14" Foreground="#64748B"/>
+                <controls:RequiredLegend Margin="0,4,0,0"/>
             </StackPanel>
         </StackPanel>
+
+        <WrapPanel FlowDirection="RightToLeft" Margin="0,0,0,12">
+            <controls:RequiredLabel Text="ایمیل" Margin="10,8,4,0"/>
+            <TextBox x:Name="ContactEmailTb"
+                     Style="{StaticResource DarkOutlinedTextBox}"
+                     Width="260"
+                     MaxLength="254"
+                     materialDesign:HintAssist.Hint="ایمیل"/>
+        </WrapPanel>
 
         <DockPanel>
             <ListView x:Name="PersonalPhoneList" DockPanel.Dock="Top" FlowDirection="RightToLeft"
@@ -45,6 +56,7 @@
                     IsEnabled="{Binding ElementName=PersonalPhoneList, Path=SelectedItems.Count}"/>
 
             <WrapPanel DockPanel.Dock="Top" FlowDirection="RightToLeft">
+                <controls:RequiredLabel Text="شماره" Margin="10,8,4,0"/>
                 <TextBox x:Name="FieldPhoneNumberTB" Style="{StaticResource DarkOutlinedTextBox}"
                          Width="160" materialDesign:HintAssist.Hint="شماره"/>
                 <TextBox x:Name="OwnerPhoneTB" Style="{StaticResource DarkOutlinedTextBox}"

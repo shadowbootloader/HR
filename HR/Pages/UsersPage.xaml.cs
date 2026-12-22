@@ -66,7 +66,21 @@ namespace HR.Pages
             UsernameBox.Text = row?.Username ?? string.Empty;
             DisplayNameBox.Text = row?.DisplayName ?? string.Empty;
             PasswordBox.Clear();
-            PasswordLabel.Text = editing ? "رمز جدید (فقط برای بازنشانی)" : "رمز عبور";
+            PasswordLabel.Inlines.Clear();
+            if (editing)
+            {
+                PasswordLabel.Text = "رمز جدید (فقط برای بازنشانی)";
+            }
+            else
+            {
+                PasswordLabel.Inlines.Add(new System.Windows.Documents.Run("رمز عبور"));
+                PasswordLabel.Inlines.Add(new System.Windows.Documents.Run(" *")
+                {
+                    Foreground = new System.Windows.Media.SolidColorBrush(
+                        (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#EF4444")!),
+                    FontWeight = FontWeights.Bold
+                });
+            }
             ActiveButton.Content = row?.IsActive == false ? "فعال‌سازی" : "غیرفعال‌سازی";
 
             CreateButton.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;

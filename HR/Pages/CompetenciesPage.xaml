@@ -394,13 +394,13 @@
                         <TextBlock x:Name="FormTitle" Text="شایستگی جدید" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,6"/>
                         <TextBlock x:Name="FormHint" Text="شناسه لاتین یکتا، عنوان فارسی و دسته را وارد کنید."
                                    Foreground="#64748B" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                        <TextBlock Text="شناسه (کد)" Style="{StaticResource FormLabel}"/>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="شناسه (کد)"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                         <TextBox x:Name="CodeBox" Height="38" Margin="0,0,0,10" FlowDirection="LeftToRight"
                                  Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                        <TextBlock Text="عنوان فارسی" Style="{StaticResource FormLabel}"/>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان فارسی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                         <TextBox x:Name="TitleBox" Height="38" Margin="0,0,0,10"
                                  Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                        <TextBlock Text="دسته‌بندی" Style="{StaticResource FormLabel}"/>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="دسته‌بندی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                         <ComboBox x:Name="CategoryBox" Height="38" Margin="0,0,0,10" IsEditable="True"
                                   Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
                         <TextBlock Text="شرح و شاخص‌های رفتاری" Style="{StaticResource FormLabel}"/>

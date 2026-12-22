@@ -294,19 +294,19 @@
             <StackPanel>
                 <TextBlock x:Name="FormTitle" Text="کاربر جدید" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,14"/>
 
-                <TextBlock Text="نام کاربری" Style="{StaticResource FormLabel}"/>
+                <TextBlock Style="{StaticResource FormLabel}"><Run Text="نام کاربری"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                 <TextBox x:Name="UsernameBox" Height="36" Margin="0,0,0,10" Padding="8,0" VerticalContentAlignment="Center"
                          Background="#0B1428" Foreground="White" CaretBrush="#00E5D4" BorderBrush="#334155" FlowDirection="LeftToRight"/>
 
-                <TextBlock Text="نام نمایشی" Style="{StaticResource FormLabel}"/>
+                <TextBlock Style="{StaticResource FormLabel}"><Run Text="نام نمایشی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                 <TextBox x:Name="DisplayNameBox" Height="36" Margin="0,0,0,10" Padding="8,0" VerticalContentAlignment="Center"
                          Background="#0B1428" Foreground="White" CaretBrush="#00E5D4" BorderBrush="#334155"/>
 
-                <TextBlock x:Name="PasswordLabel" Text="رمز عبور" Style="{StaticResource FormLabel}"/>
+                <TextBlock x:Name="PasswordLabel" Style="{StaticResource FormLabel}"><Run Text="رمز عبور"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                 <PasswordBox x:Name="PasswordBox" Height="36" Margin="0,0,0,10" Padding="8,0" VerticalContentAlignment="Center"
                              Background="#0B1428" Foreground="White" CaretBrush="#00E5D4" BorderBrush="#334155" FlowDirection="LeftToRight"/>
 
-                <TextBlock Text="نقش" Style="{StaticResource FormLabel}"/>
+                <TextBlock Style="{StaticResource FormLabel}"><Run Text="نقش"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                 <ComboBox x:Name="RoleBox" Height="36" Margin="0,0,0,16" SelectedIndex="2" FlowDirection="RightToLeft"
                           Background="#0B1428" Foreground="White" BorderBrush="#334155">
                     <ComboBoxItem Content="مدیر" Tag="Admin"/>

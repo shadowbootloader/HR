@@ -447,21 +447,21 @@
                                     <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
                                 </ScrollViewer.Resources>
                                 <StackPanel>
-                                    <TextBlock Text="شناسه (کد)" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="شناسه (کد)"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <TextBox x:Name="CodeBox" Height="38" Margin="0,0,0,10" FlowDirection="LeftToRight"
                                              Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                                    <TextBlock Text="عنوان شغل" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان شغل"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <TextBox x:Name="TitleBox" Height="38" Margin="0,0,0,10"
                                              Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                                    <TextBlock Text="خانواده شغلی" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="خانواده شغلی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <ComboBox x:Name="FamilyBox" Height="38" Margin="0,0,0,10"
                                               DisplayMemberPath="Label" SelectedValuePath="Value"
                                               Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                                    <TextBlock Text="مسیر پیشرفت" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="مسیر پیشرفت"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <ComboBox x:Name="TrackBox" Height="38" Margin="0,0,0,10"
                                               DisplayMemberPath="Label" SelectedValuePath="Value"
                                               Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                                    <TextBlock Text="سطح شغل (۱ تا ۱۰)" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="سطح شغل (۱ تا ۱۰)"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <ComboBox x:Name="LevelBox" Height="38" Margin="0,0,0,10"
                                               DisplayMemberPath="Label" SelectedValuePath="Value"
                                               Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
@@ -523,21 +523,21 @@
                                                                     Content="حذف" Tag="{Binding}" Click="RemoveKpi_Click"/>
                                                             <TextBlock Text="شاخص بهره‌وری" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                                         </DockPanel>
-                                                        <TextBlock Text="شناسه شاخص" Style="{StaticResource FormLabel}"/>
+                                                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="شناسه شاخص"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                                         <TextBox Height="34" Margin="0,0,0,8" FlowDirection="LeftToRight"
                                                                  Text="{Binding Code, UpdateSourceTrigger=PropertyChanged}"
                                                                  Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                                                        <TextBlock Text="عنوان شاخص" Style="{StaticResource FormLabel}"/>
+                                                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان شاخص"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                                         <TextBox Height="34" Margin="0,0,0,8"
                                                                  Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}"
                                                                  Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                                                        <TextBlock Text="بعد" Style="{StaticResource FormLabel}"/>
+                                                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="بعد"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                                         <ComboBox Height="34" Margin="0,0,0,8"
                                                                   ItemsSource="{Binding DimensionChoices}"
                                                                   DisplayMemberPath="Label" SelectedValuePath="Value"
                                                                   SelectedValue="{Binding Dimension}"
                                                                   Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                                                        <TextBlock Text="وزن (درصد)" Style="{StaticResource FormLabel}"/>
+                                                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="وزن (درصد)"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                                         <TextBox Height="34" Margin="0,0,0,8" FlowDirection="LeftToRight"
                                                                  Text="{Binding WeightText, UpdateSourceTrigger=PropertyChanged}"
                                                                  TextChanged="KpiWeight_Changed"
@@ -609,13 +609,13 @@
                                                             </Border>
                                                             <TextBlock Text="الزام شایستگی" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                                         </DockPanel>
-                                                        <TextBlock Text="شایستگی" Style="{StaticResource FormLabel}"/>
+                                                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="شایستگی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                                         <ComboBox Height="34" Margin="0,0,0,8"
                                                                   ItemsSource="{Binding CompetencyChoices}"
                                                                   DisplayMemberPath="DisplayLabel" SelectedValuePath="Id"
                                                                   SelectedValue="{Binding CompetencyId}"
                                                                   Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                                                        <TextBlock Text="سطح موردنیاز (۱ تا ۵)" Style="{StaticResource FormLabel}"/>
+                                                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="سطح موردنیاز (۱ تا ۵)"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                                         <ComboBox Height="34" Margin="0,0,0,8"
                                                                   ItemsSource="{Binding LevelChoices}"
                                                                   DisplayMemberPath="Label" SelectedValuePath="Value"

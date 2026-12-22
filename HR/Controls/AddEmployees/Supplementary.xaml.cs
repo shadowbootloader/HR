@@ -37,6 +37,12 @@ namespace HR.Controls.AddEmployees
             OragPlaceCombo.SelectedIndex = 0;
 
             Loaded += Supplementary_Loaded;
+            CVPreview.ReplaceRequested += (_, _) => CVImageBtn_Click(CVImageBtn, new RoutedEventArgs());
+            CVPreview.RemoveRequested += (_, _) =>
+            {
+                _resumePath = string.Empty;
+                ImagePicker.Preview(CVPreview, null);
+            };
         }
 
         private async void Supplementary_Loaded(object sender, RoutedEventArgs e)
@@ -127,7 +133,7 @@ namespace HR.Controls.AddEmployees
             if (picked == null) return;
 
             _resumePath = picked;
-            ImagePicker.Preview(CVImage, _resumePath);
+            ImagePicker.Preview(CVPreview, _resumePath);
         }
 
         public void LoadFrom(EmployeeProfile profile)
@@ -149,7 +155,7 @@ namespace HR.Controls.AddEmployees
             SalaryTB.Text = info.Salary?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
 
             _resumePath = info.ResumePath;
-            ImagePicker.Preview(CVImage, _resumePath);
+            ImagePicker.Preview(CVPreview, _resumePath);
         }
 
         public void SaveTo(EmployeeProfile profile)
