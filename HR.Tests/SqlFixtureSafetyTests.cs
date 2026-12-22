@@ -127,6 +127,36 @@ public class SqlFixtureSafetyTests
         Assert.Contains("Personnel", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData("USE [HRSmoke]")]
+    [InlineData("CREATE DATABASE [HRSmoke]")]
+    [InlineData("SELECT * FROM HRSmoke.dbo.Employee")]
+    [InlineData("SELECT * FROM [HRSmoke].[dbo].[LeaveRecord]")]
+    public void QuotedAndUnquotedHrSmokeReferences_AreRejected(string sql)
+    {
+        var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, owned, SqlFixtureSafety.LegacyDatabasePrefix));
+        Assert.Contains("HRSmoke", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void LoadExecutableSchemaBatches_OmitsPersonnelDatabaseSetup()
+    {
+        var script = SqlFixtureSafety.ReadDbScript(SqlFixtureSafety.FindDbScript());
+        var batches = SqlFixtureSafety.LoadExecutableSchemaBatches();
+        Assert.Equal(batches, SqlFixtureSafety.PrepareExecutableSchemaBatches(script));
+        Assert.True(batches.Count > 100);
+
+        var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
+        foreach (var batch in batches)
+        {
+            SqlFixtureSafety.AssertSchemaBatchIsSafe(batch, owned, SqlFixtureSafety.LegacyDatabasePrefix);
+            Assert.DoesNotContain("USE [Personnel]", batch, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("CREATE DATABASE [Personnel]", batch, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     [Fact]
     public void PersonnelCodeColumn_IsNotTreatedAsCatalogReference()
     {
