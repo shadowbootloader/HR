@@ -80,6 +80,7 @@ namespace HR.Pages
                 EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
                 RecommendationsPage => "پیشنهادها و تطبیق استعداد",
                 CareerDevelopmentPage => "توسعه شغلی",
+                ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
                 JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
                 AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
@@ -253,6 +254,12 @@ namespace HR.Pages
             if (ReferenceEquals(target, RecommendedBtn))
             {
                 Navigate(GetPage(() => new RecommendationsPage(_dbContextFactory), "recommendations"), "پیشنهادها و تطبیق استعداد");
+                return;
+            }
+
+            if (ReferenceEquals(target, ReportsBtn))
+            {
+                Navigate(GetPage(() => new ReportsAnalyticsPage(_dbContextFactory), "reports"), "گزارش‌ها و تحلیل‌های سرمایه انسانی");
                 return;
             }
 
