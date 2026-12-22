@@ -15,6 +15,8 @@ namespace HR.Services.Assessments
         public int QuestionsPerPage { get; set; } = 2;
         public LevelComparisonBasis LevelComparisonBasis { get; set; } = LevelComparisonBasis.RoundedScore;
         public int Version { get; set; } = 1;
+        public string Status { get; set; } = AssessmentStatuses.Published;
+        public Guid? ParentAssessmentId { get; set; }
         public List<DimensionRecord> Dimensions { get; set; } = new();
         public List<LevelRecord> Levels { get; set; } = new();
         public List<QuestionRecord> Questions { get; set; } = new();
@@ -25,6 +27,7 @@ namespace HR.Services.Assessments
         public string Key { get; set; } = string.Empty;
         public string Title { get; set; } = string.Empty;
         public double Weight { get; set; }
+        public Guid? CompetencyId { get; set; }
     }
 
     public sealed class LevelRecord

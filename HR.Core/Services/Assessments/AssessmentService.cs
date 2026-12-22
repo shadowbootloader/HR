@@ -73,7 +73,10 @@ namespace HR.Services.Assessments
 
             var self = await Db.Assessments
                 .Include(item => item.Levels)
-                .FirstOrDefaultAsync(item => item.Code == SelfAssessmentCatalog.Code);
+                .Where(item => item.Code == SelfAssessmentCatalog.Code)
+                .OrderByDescending(item => item.IsActive)
+                .ThenByDescending(item => item.Version)
+                .FirstOrDefaultAsync();
             if (self == null && Db.Assessments.Local.All(item => item.Code != SelfAssessmentCatalog.Code))
                 Db.Assessments.Add(ToEntity(SelfAssessmentCatalog.Create(), actor));
             else if (self != null)
@@ -118,7 +121,11 @@ namespace HR.Services.Assessments
             await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
             try
             {
-                if (!await Db.Assessments.AnyAsync(item => item.Code == SelfAssessmentCatalog.Code && item.IsActive))
+                if (!await Db.Assessments.AnyAsync(item =>
+                        item.Code == SelfAssessmentCatalog.Code
+                        && item.IsActive
+                        && item.Status != AssessmentStatuses.Draft
+                        && item.Status != AssessmentStatuses.Retired))
                     throw new InvalidOperationException("آزمون پیدا نشد.");
 
                 var attempt = SelfAssessmentCatalog.ToAttempt(employeeId, scores, when ?? DateTime.UtcNow);
@@ -158,7 +165,10 @@ namespace HR.Services.Assessments
             AccessGuard.RequireAuthenticated();
             await using var operation = Enter();
             var rows = await Query()
-                .Where(item => item.IsActive && item.Code != SelfAssessmentCatalog.Code)
+                .Where(item => item.IsActive
+                    && item.Status != AssessmentStatuses.Draft
+                    && item.Status != AssessmentStatuses.Retired
+                    && item.Code != SelfAssessmentCatalog.Code)
                 .OrderBy(item => item.Title)
                 .ToListAsync();
             return rows.Select(ToRecord).ToList();
@@ -168,7 +178,8 @@ namespace HR.Services.Assessments
         {
             AccessGuard.RequireAuthenticated();
             await using var operation = Enter();
-            var row = await Query().FirstOrDefaultAsync(item => item.Code == code);
+            var rows = await Query().Where(item => item.Code == code).ToListAsync();
+            var row = SelectCurrentDefinition(rows);
             return row == null ? null : ToRecord(row);
         }
 
@@ -176,8 +187,7 @@ namespace HR.Services.Assessments
         {
             AccessGuard.RequirePeopleManagement();
             await using var operation = Enter();
-            var assessment = await Db.Assessments.FirstOrDefaultAsync(item => item.Code == assessmentCode && item.IsActive)
-                ?? throw new InvalidOperationException("آزمون پیدا نشد.");
+            var assessment = await FindAssignableAsync(assessmentCode);
             if (!await Db.Employees.AnyAsync(item => item.EmployeeId == employeeId && !item.IsDeleted))
                 throw new InvalidOperationException("کارمند یافت نشد.");
 
@@ -270,6 +280,240 @@ namespace HR.Services.Assessments
             return created!;
         }
 
+        public async Task<AssessmentRecord> CreateDraftAsync(AssessmentRecord draft)
+        {
+            AccessGuard.RequirePeopleManagement();
+            ArgumentNullException.ThrowIfNull(draft);
+            LevelComparisonBasisRules.RequireDefined(draft.LevelComparisonBasis);
+            if (string.IsNullOrWhiteSpace(draft.Title))
+                throw new InvalidOperationException("عنوان آزمون الزامی است.");
+            if (draft.Questions.Any(question => string.IsNullOrWhiteSpace(question.Text)))
+                throw new InvalidOperationException("متن همه سؤال‌ها الزامی است.");
+
+            await using var operation = Enter();
+            draft.Code = string.IsNullOrWhiteSpace(draft.Code) ? "a-" + Guid.NewGuid().ToString("N") : draft.Code.Trim();
+            if (await Db.Assessments.AnyAsync(item => item.Code == draft.Code))
+                throw new InvalidOperationException("این شناسه آزمون قبلاً ثبت شده است.");
+
+            AssessmentRecord? created = null;
+            await ExecuteWriteAsync(includeCatalog: true, includeAssignments: false, async () =>
+            {
+                var entity = ToEntity(draft, AuthSession.ActorName);
+                PreserveDraftWeights(entity, draft);
+                entity.Status = AssessmentStatuses.Draft;
+                entity.IsActive = false;
+                entity.PublishedAt = null;
+                entity.RetiredAt = null;
+                entity.Version = 1;
+                entity.ParentAssessmentId = null;
+                Db.Assessments.Add(entity);
+                await Db.SaveChangesAsync();
+                created = ToRecord(entity);
+            });
+            return created!;
+        }
+
+        public async Task<AssessmentRecord> UpdateDraftAsync(Guid assessmentId, AssessmentRecord draft)
+        {
+            AccessGuard.RequirePeopleManagement();
+            ArgumentNullException.ThrowIfNull(draft);
+            LevelComparisonBasisRules.RequireDefined(draft.LevelComparisonBasis);
+            if (assessmentId == Guid.Empty)
+                throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
+            if (string.IsNullOrWhiteSpace(draft.Title))
+                throw new InvalidOperationException("عنوان آزمون الزامی است.");
+            if (draft.Questions.Any(question => string.IsNullOrWhiteSpace(question.Text)))
+                throw new InvalidOperationException("متن همه سؤال‌ها الزامی است.");
+
+            await using var operation = Enter();
+            AssessmentRecord? updated = null;
+            await ExecuteWriteAsync(includeCatalog: true, includeAssignments: false, async () =>
+            {
+                var entity = await LoadTrackedGraphAsync(assessmentId)
+                    ?? throw new InvalidOperationException("آزمون پیدا نشد.");
+                if (!AssessmentStatuses.IsDraft(entity.Status))
+                    throw new InvalidOperationException("فقط پیش‌نویس آزمون قابل ویرایش است.");
+
+                ApplyMetadata(entity, draft);
+                await ReplaceGraphAsync(entity, draft);
+                StampUpdated(entity);
+                await Db.SaveChangesAsync();
+                updated = ToRecord(entity);
+            });
+            return updated!;
+        }
+
+        public async Task<AssessmentRecord> PublishAsync(Guid assessmentId)
+        {
+            AccessGuard.RequirePeopleManagement();
+            if (assessmentId == Guid.Empty)
+                throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
+
+            await using var operation = Enter();
+            AssessmentRecord? published = null;
+            await ExecuteWriteAsync(includeCatalog: true, includeAssignments: false, async () =>
+            {
+                var entity = await LoadTrackedGraphAsync(assessmentId)
+                    ?? throw new InvalidOperationException("آزمون پیدا نشد.");
+                if (!AssessmentStatuses.IsDraft(entity.Status))
+                    throw new InvalidOperationException("فقط پیش‌نویس آزمون قابل انتشار است.");
+
+                ValidateForPublish(entity);
+
+                var siblings = await Db.Assessments
+                    .Where(item => item.Code == entity.Code && item.AssessmentId != entity.AssessmentId)
+                    .ToListAsync();
+                foreach (var sibling in siblings.Where(item => AssessmentStatuses.IsPublished(item.Status) && item.IsActive))
+                {
+                    sibling.Status = AssessmentStatuses.Retired;
+                    sibling.IsActive = false;
+                    sibling.RetiredAt = DateTime.UtcNow;
+                    StampUpdated(sibling);
+                }
+
+                entity.Status = AssessmentStatuses.Published;
+                entity.IsActive = true;
+                entity.PublishedAt = DateTime.UtcNow;
+                entity.RetiredAt = null;
+                StampUpdated(entity);
+                await Db.SaveChangesAsync();
+                published = ToRecord(entity);
+            });
+            return published!;
+        }
+
+        public async Task<AssessmentRecord> CreateNewVersionAsync(Guid assessmentId)
+        {
+            AccessGuard.RequirePeopleManagement();
+            if (assessmentId == Guid.Empty)
+                throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
+
+            await using var operation = Enter();
+            AssessmentRecord? created = null;
+            await ExecuteWriteAsync(includeCatalog: true, includeAssignments: false, async () =>
+            {
+                var source = await LoadTrackedGraphAsync(assessmentId)
+                    ?? throw new InvalidOperationException("آزمون پیدا نشد.");
+                if (!AssessmentStatuses.IsPublished(source.Status))
+                    throw new InvalidOperationException("نسخه جدید فقط از آزمون منتشرشده ساخته می‌شود.");
+
+                if (await Db.Assessments.AnyAsync(item => item.Code == source.Code && item.Status == AssessmentStatuses.Draft))
+                    throw new InvalidOperationException("برای این آزمون پیش‌نویس نسخه جدید از قبل وجود دارد.");
+
+                var nextVersion = source.Version < 1 ? 2 : source.Version + 1;
+                if (await Db.Assessments.AnyAsync(item => item.Code == source.Code && item.Version == nextVersion))
+                    throw new InvalidOperationException("این نسخه آزمون قبلاً ثبت شده است.");
+
+                var clone = CloneGraph(source, AuthSession.ActorName);
+                clone.Code = source.Code;
+                clone.Version = nextVersion;
+                clone.ParentAssessmentId = source.AssessmentId;
+                clone.Status = AssessmentStatuses.Draft;
+                clone.IsActive = false;
+                clone.PublishedAt = null;
+                clone.RetiredAt = null;
+                Db.Assessments.Add(clone);
+                await Db.SaveChangesAsync();
+                created = ToRecord(clone);
+            });
+            return created!;
+        }
+
+        public async Task<AssessmentRecord> RetireAsync(Guid assessmentId)
+        {
+            AccessGuard.RequirePeopleManagement();
+            if (assessmentId == Guid.Empty)
+                throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
+
+            await using var operation = Enter();
+            AssessmentRecord? retired = null;
+            await ExecuteWriteAsync(includeCatalog: true, includeAssignments: false, async () =>
+            {
+                var entity = await LoadTrackedGraphAsync(assessmentId)
+                    ?? throw new InvalidOperationException("آزمون پیدا نشد.");
+                if (AssessmentStatuses.IsRetired(entity.Status))
+                    throw new InvalidOperationException("این آزمون همین حالا بازنشسته است.");
+                if (AssessmentStatuses.IsDraft(entity.Status))
+                    throw new InvalidOperationException("پیش‌نویس آزمون بازنشسته نمی‌شود.");
+
+                entity.Status = AssessmentStatuses.Retired;
+                entity.IsActive = false;
+                entity.RetiredAt = DateTime.UtcNow;
+                StampUpdated(entity);
+                await Db.SaveChangesAsync();
+                retired = ToRecord(entity);
+            });
+            return retired!;
+        }
+
+        public async Task<AssessmentRecord> ReactivateAsync(Guid assessmentId)
+        {
+            AccessGuard.RequirePeopleManagement();
+            if (assessmentId == Guid.Empty)
+                throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
+
+            await using var operation = Enter();
+            AssessmentRecord? reactivated = null;
+            await ExecuteWriteAsync(includeCatalog: true, includeAssignments: false, async () =>
+            {
+                var entity = await LoadTrackedGraphAsync(assessmentId)
+                    ?? throw new InvalidOperationException("آزمون پیدا نشد.");
+                if (!AssessmentStatuses.IsRetired(entity.Status))
+                    throw new InvalidOperationException("فقط آزمون بازنشسته قابل فعال‌سازی دوباره است.");
+
+                var otherLive = await Db.Assessments.AnyAsync(item =>
+                    item.Code == entity.Code
+                    && item.AssessmentId != entity.AssessmentId
+                    && item.IsActive
+                    && item.Status != AssessmentStatuses.Draft
+                    && item.Status != AssessmentStatuses.Retired);
+                if (otherLive)
+                    throw new InvalidOperationException("نسخه منتشرشده دیگری از این آزمون فعال است.");
+
+                entity.Status = AssessmentStatuses.Published;
+                entity.IsActive = true;
+                entity.RetiredAt = null;
+                entity.PublishedAt ??= DateTime.UtcNow;
+                StampUpdated(entity);
+                await Db.SaveChangesAsync();
+                reactivated = ToRecord(entity);
+            });
+            return reactivated!;
+        }
+
+        public async Task<AssessmentRecord> CloneAsync(Guid assessmentId, string newCode)
+        {
+            AccessGuard.RequirePeopleManagement();
+            if (assessmentId == Guid.Empty)
+                throw new InvalidOperationException("شناسه آزمون مشخص نیست.");
+            if (string.IsNullOrWhiteSpace(newCode))
+                throw new InvalidOperationException("شناسه آزمون جدید الزامی است.");
+
+            var code = newCode.Trim();
+            await using var operation = Enter();
+            AssessmentRecord? cloned = null;
+            await ExecuteWriteAsync(includeCatalog: true, includeAssignments: false, async () =>
+            {
+                var source = await LoadTrackedGraphAsync(assessmentId)
+                    ?? throw new InvalidOperationException("آزمون پیدا نشد.");
+                if (await Db.Assessments.AnyAsync(item => item.Code == code))
+                    throw new InvalidOperationException("این شناسه آزمون قبلاً ثبت شده است.");
+
+                var clone = CloneGraph(source, AuthSession.ActorName);
+                clone.Code = code;
+                clone.Version = 1;
+                clone.ParentAssessmentId = null;
+                clone.Status = AssessmentStatuses.Draft;
+                clone.IsActive = false;
+                clone.PublishedAt = null;
+                clone.RetiredAt = null;
+                Db.Assessments.Add(clone);
+                await Db.SaveChangesAsync();
+                cloned = ToRecord(clone);
+            });
+            return cloned!;
+        }
+
         public async Task<Guid> SaveAttemptAsync(AttemptSave save)
         {
             AccessGuard.RequirePeopleManagement();
@@ -285,9 +529,7 @@ namespace HR.Services.Assessments
             if (LoadsStoredLevels(save.AssessmentCode))
                 assessed = assessed.Include(item => item.Levels);
 
-            var assessment = await assessed
-                .FirstOrDefaultAsync(item => item.Code == save.AssessmentCode && item.IsActive)
-                ?? throw new InvalidOperationException("آزمون پیدا نشد.");
+            var assessment = await FindAssignableAsync(save.AssessmentCode, assessed);
 
             var scored = AssessmentAttemptScorer.Score(assessment, save.Answers);
             var attempt = new AssessmentAttempt
@@ -477,6 +719,177 @@ namespace HR.Services.Assessments
                 .Include(item => item.Levels)
                 .Include(item => item.Questions).ThenInclude(question => question.Options);
 
+        private async Task<Assessment> FindAssignableAsync(string assessmentCode, IQueryable<Assessment>? source = null)
+        {
+            var query = source ?? Db.Assessments;
+            var rows = await query.Where(item => item.Code == assessmentCode).ToListAsync();
+            if (rows.Count == 0)
+                throw new InvalidOperationException("آزمون پیدا نشد.");
+
+            var live = rows
+                .Where(item => item.IsActive
+                    && !AssessmentStatuses.IsDraft(item.Status)
+                    && !AssessmentStatuses.IsRetired(item.Status))
+                .OrderByDescending(item => item.Version)
+                .FirstOrDefault();
+            if (live != null)
+                return live;
+
+            if (rows.Any(item => AssessmentStatuses.IsDraft(item.Status)))
+                throw new InvalidOperationException("آزمون پیش‌نویس قابل اختصاص یا اجرا نیست.");
+            if (rows.Any(item => AssessmentStatuses.IsRetired(item.Status)))
+                throw new InvalidOperationException("آزمون بازنشسته قابل اختصاص یا اجرا نیست.");
+            throw new InvalidOperationException("آزمون پیدا نشد.");
+        }
+
+        private static Assessment? SelectCurrentDefinition(IReadOnlyList<Assessment> rows)
+        {
+            if (rows.Count == 0) return null;
+            return rows
+                .OrderByDescending(item => item.IsActive
+                    && !AssessmentStatuses.IsDraft(item.Status)
+                    && !AssessmentStatuses.IsRetired(item.Status))
+                .ThenByDescending(item => AssessmentStatuses.IsDraft(item.Status))
+                .ThenByDescending(item => item.Version)
+                .First();
+        }
+
+        private Task<Assessment?> LoadTrackedGraphAsync(Guid assessmentId)
+            => Db.Assessments
+                .Include(item => item.Dimensions)
+                .Include(item => item.Levels)
+                .Include(item => item.Questions).ThenInclude(question => question.Options)
+                .FirstOrDefaultAsync(item => item.AssessmentId == assessmentId);
+
+        private static void ApplyMetadata(Assessment entity, AssessmentRecord draft)
+        {
+            entity.Title = draft.Title.Trim();
+            entity.Description = draft.Description;
+            entity.Category = string.IsNullOrWhiteSpace(draft.Category) ? "عمومی" : draft.Category.Trim();
+            entity.ScoringMode = string.IsNullOrWhiteSpace(draft.ScoringMode) ? "weightedSum" : draft.ScoringMode;
+            entity.NormalizeTo100 = draft.NormalizeTo100;
+            entity.EstimatedMinutes = draft.EstimatedMinutes;
+            entity.QuestionsPerPage = draft.QuestionsPerPage <= 0 ? 2 : draft.QuestionsPerPage;
+            entity.LevelComparisonBasis = draft.LevelComparisonBasis;
+        }
+
+        private async Task ReplaceGraphAsync(Assessment entity, AssessmentRecord draft)
+        {
+            foreach (var question in entity.Questions.ToList())
+            {
+                foreach (var option in question.Options.ToList())
+                    Db.AssessmentOptions.Remove(option);
+                Db.AssessmentQuestions.Remove(question);
+            }
+
+            foreach (var dimension in entity.Dimensions.ToList())
+                Db.AssessmentDimensions.Remove(dimension);
+            foreach (var level in entity.Levels.ToList())
+                Db.AssessmentLevels.Remove(level);
+
+            await Db.SaveChangesAsync();
+
+            foreach (var question in entity.Questions.ToList())
+            {
+                foreach (var option in question.Options.ToList())
+                    Db.Entry(option).State = EntityState.Detached;
+                Db.Entry(question).State = EntityState.Detached;
+            }
+
+            foreach (var dimension in entity.Dimensions.ToList())
+                Db.Entry(dimension).State = EntityState.Detached;
+            foreach (var level in entity.Levels.ToList())
+                Db.Entry(level).State = EntityState.Detached;
+
+            entity.Questions.Clear();
+            entity.Dimensions.Clear();
+            entity.Levels.Clear();
+
+            var built = ToEntity(draft, entity.CreatedBy);
+            PreserveDraftWeights(built, draft);
+            foreach (var dimension in built.Dimensions)
+            {
+                dimension.AssessmentId = entity.AssessmentId;
+                entity.Dimensions.Add(dimension);
+            }
+
+            foreach (var level in built.Levels)
+            {
+                level.AssessmentId = entity.AssessmentId;
+                entity.Levels.Add(level);
+            }
+
+            foreach (var question in built.Questions)
+            {
+                question.AssessmentId = entity.AssessmentId;
+                entity.Questions.Add(question);
+            }
+
+            foreach (var dimension in entity.Dimensions)
+                Db.Entry(dimension).State = EntityState.Added;
+            foreach (var level in entity.Levels)
+                Db.Entry(level).State = EntityState.Added;
+            foreach (var question in entity.Questions)
+            {
+                Db.Entry(question).State = EntityState.Added;
+                foreach (var option in question.Options)
+                    Db.Entry(option).State = EntityState.Added;
+            }
+        }
+
+        private static void PreserveDraftWeights(Assessment entity, AssessmentRecord draft)
+        {
+            var incoming = draft.Questions.OrderBy(item => item.SortOrder).ToList();
+            var stored = entity.Questions.OrderBy(item => item.SortOrder).ToList();
+            var count = Math.Min(incoming.Count, stored.Count);
+            for (var i = 0; i < count; i++)
+                stored[i].Weight = incoming[i].Weight;
+        }
+
+        private static Assessment CloneGraph(Assessment source, string? createdBy)
+        {
+            var clone = ToEntity(ToRecord(source), createdBy);
+            clone.AssessmentId = Guid.NewGuid();
+            return clone;
+        }
+
+        private static void ValidateForPublish(Assessment entity)
+        {
+            if (string.IsNullOrWhiteSpace(entity.Title))
+                throw new InvalidOperationException("عنوان آزمون الزامی است.");
+            if (entity.Questions.Count == 0)
+                throw new InvalidOperationException("حداقل یک سؤال لازم است. متن سؤال از پیش ساخته نمی‌شود.");
+            if (entity.Questions.Any(question => string.IsNullOrWhiteSpace(question.Text)))
+                throw new InvalidOperationException("متن همه سؤال‌ها الزامی است.");
+            if (entity.Questions.Any(question => question.CountsTowardTotal && question.Weight <= 0))
+                throw new InvalidOperationException("وزن سؤال‌های نمره‌دار باید بزرگ‌تر از صفر باشد.");
+            if (entity.Dimensions.Any(dimension => string.IsNullOrWhiteSpace(dimension.Key) || dimension.Weight < 0))
+                throw new InvalidOperationException("ابعاد آزمون وزن یا شناسه نامعتبر دارند.");
+            if (entity.Levels.Count == 0)
+                throw new InvalidOperationException("حداقل یک سطح نمره لازم است.");
+            if (entity.Levels.Any(level => string.IsNullOrWhiteSpace(level.Label) || level.MinScore > level.MaxScore))
+                throw new InvalidOperationException("سطح‌های نمره آزمون نامعتبر هستند.");
+
+            foreach (var question in entity.Questions)
+            {
+                var type = question.QuestionType ?? string.Empty;
+                var needsOptions = type.Contains("Choice", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(type, "SingleChoice", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(type, "MultiChoice", StringComparison.OrdinalIgnoreCase);
+                if (!needsOptions) continue;
+                if (question.Options.Count == 0)
+                    throw new InvalidOperationException($"سؤال «{question.Code}» باید حداقل یک گزینه داشته باشد.");
+                if (question.Options.Any(option => string.IsNullOrWhiteSpace(option.Text)))
+                    throw new InvalidOperationException($"متن گزینه‌های سؤال «{question.Code}» الزامی است.");
+            }
+        }
+
+        private static void StampUpdated(Assessment entity)
+        {
+            entity.UpdatedAt = DateTime.UtcNow;
+            entity.UpdatedBy = AuthSession.ActorName;
+        }
+
         public static Assessment ToEntity(AssessmentRecord record, string? createdBy)
         {
             LevelComparisonBasisRules.RequireDefined(record.LevelComparisonBasis);
@@ -495,7 +908,10 @@ namespace HR.Services.Assessments
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = createdBy,
                 LevelComparisonBasis = record.LevelComparisonBasis,
-                Version = record.Version < 1 ? 1 : record.Version
+                Version = record.Version < 1 ? 1 : record.Version,
+                Status = AssessmentStatuses.Published,
+                ParentAssessmentId = record.ParentAssessmentId,
+                PublishedAt = DateTime.UtcNow
             };
 
             foreach (var dimension in record.Dimensions)
@@ -505,7 +921,8 @@ namespace HR.Services.Assessments
                     DimensionId = Guid.NewGuid(),
                     Key = dimension.Key,
                     Title = dimension.Title,
-                    Weight = dimension.Weight
+                    Weight = dimension.Weight,
+                    CompetencyId = dimension.CompetencyId
                 });
             }
 
@@ -590,11 +1007,14 @@ namespace HR.Services.Assessments
                 QuestionsPerPage = entity.QuestionsPerPage,
                 LevelComparisonBasis = entity.LevelComparisonBasis,
                 Version = entity.Version < 1 ? 1 : entity.Version,
+                Status = AssessmentStatuses.Normalize(entity.Status),
+                ParentAssessmentId = entity.ParentAssessmentId,
                 Dimensions = entity.Dimensions.Select(item => new DimensionRecord
                 {
                     Key = item.Key,
                     Title = item.Title,
-                    Weight = item.Weight
+                    Weight = item.Weight,
+                    CompetencyId = item.CompetencyId
                 }).ToList(),
                 Levels = OrderLevels(entity).Select(item => new LevelRecord
                 {
