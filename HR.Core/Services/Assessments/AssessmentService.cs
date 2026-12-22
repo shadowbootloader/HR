@@ -203,7 +203,9 @@ namespace HR.Services.Assessments
                         AssessmentId = assessment.AssessmentId,
                         DueDate = dueDate.Date,
                         AssignedAt = DateTime.UtcNow,
-                        AssignedBy = AuthSession.ActorName
+                        AssignedBy = AuthSession.ActorName,
+                        EvaluationType = EvaluationTypes.Self,
+                        Status = AssignmentStatuses.Assigned
                     });
                 }
                 else
@@ -213,6 +215,10 @@ namespace HR.Services.Assessments
                     if (!submitted)
                         throw new InvalidOperationException("این آزمون همین حالا برای این کارمند در انتظار است و دوباره اختصاص داده نمی‌شود.");
                     existing.DueDate = dueDate.Date;
+                    existing.Status = AssignmentStatuses.Assigned;
+                    existing.CompletedAttemptId = null;
+                    existing.AssignedAt = DateTime.UtcNow;
+                    existing.AssignedBy = AuthSession.ActorName;
                 }
 
                 await Db.SaveChangesAsync();
@@ -524,48 +530,17 @@ namespace HR.Services.Assessments
             if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
-            IQueryable<Assessment> assessed = Db.Assessments
-                .Include(item => item.Questions).ThenInclude(question => question.Options);
-            if (LoadsStoredLevels(save.AssessmentCode))
-                assessed = assessed.Include(item => item.Levels);
-
-            var assessment = await FindAssignableAsync(save.AssessmentCode, assessed);
-
-            var scored = AssessmentAttemptScorer.Score(assessment, save.Answers);
-            var attempt = new AssessmentAttempt
-            {
-                AttemptId = Guid.NewGuid(),
-                AssessmentId = assessment.AssessmentId,
-                EmployeeId = save.EmployeeId,
-                Status = "Completed",
-                StartedAt = save.StartedAt == default ? DateTime.UtcNow : save.StartedAt,
-                SubmittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt,
-                TotalScore = scored.TotalScore,
-                LevelLabel = scored.LevelLabel,
-                Summary = scored.Summary,
-                AssessmentVersion = assessment.Version < 1 ? 1 : assessment.Version,
-                AssessmentTitleSnapshot = assessment.Title,
-                AssessmentCategorySnapshot = assessment.Category
-            };
-
-            foreach (var answer in scored.Answers)
-            {
-                attempt.Answers.Add(new AssessmentAnswer
-                {
-                    AnswerId = Guid.NewGuid(),
-                    QuestionId = answer.Question.QuestionId,
-                    OptionId = answer.Option?.OptionId,
-                    NumericValue = answer.NumericValue,
-                    TextValue = answer.TextValue,
-                    Score = answer.Score
-                });
-            }
+            var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, save.AssessmentCode);
+            var submittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt;
+            var attempt = await AssessmentAttemptPersistence.BuildAttemptAsync(
+                Db, assessment, save, AttemptExecutionContext.Default, submittedAt);
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
             await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
             try
             {
                 Db.AssessmentAttempts.Add(attempt);
+                await AssessmentAttemptPersistence.CompleteMatchingAssignmentAsync(Db, attempt);
                 await Db.SaveChangesAsync();
                 if (transaction != null) await transaction.CommitAsync();
             }
@@ -573,6 +548,7 @@ namespace HR.Services.Assessments
             {
                 if (transaction != null) await transaction.RollbackAsync();
                 DiscardAttempt(attempt);
+                DiscardTrackedAssessmentState(includeCatalog: false, includeAssignments: true);
                 throw;
             }
 
@@ -580,24 +556,13 @@ namespace HR.Services.Assessments
         }
 
         private void DiscardAttempt(AssessmentAttempt attempt)
-        {
-            foreach (var answer in attempt.Answers.ToList())
-            {
-                var answerEntry = Db.Entry(answer);
-                if (answerEntry.State != EntityState.Detached)
-                    answerEntry.State = EntityState.Detached;
-            }
-
-            var attemptEntry = Db.Entry(attempt);
-            if (attemptEntry.State != EntityState.Detached)
-                attemptEntry.State = EntityState.Detached;
-        }
+            => AssessmentAttemptPersistence.DiscardAttemptGraph(Db, attempt);
 
         private void DiscardTrackedAssessmentState(bool includeCatalog, bool includeAssignments)
         {
             foreach (var entry in Db.ChangeTracker.Entries().ToList())
             {
-                if (entry.Entity is AssessmentAttempt or AssessmentAnswer)
+                if (entry.Entity is AssessmentAttempt or AssessmentAnswer or AttemptDimensionScore)
                 {
                     entry.State = EntityState.Detached;
                     continue;

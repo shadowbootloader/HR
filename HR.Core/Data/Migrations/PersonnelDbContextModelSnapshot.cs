@@ -218,6 +218,9 @@ namespace HR.Data.Migrations
                         .HasColumnType("nvarchar(32)")
                         .HasDefaultValue("RoundedScore");
 
+                    b.Property<int?>("MaxAttempts")
+                        .HasColumnType("int");
+
                     b.Property<bool>("NormalizeTo100")
                         .HasColumnType("bit");
 
@@ -228,6 +231,9 @@ namespace HR.Data.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<int>("QuestionsPerPage")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("RetakeCooldownDays")
                         .HasColumnType("int");
 
                     b.Property<DateTime?>("RetiredAt")
@@ -257,6 +263,9 @@ namespace HR.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<int?>("ValidityDays")
+                        .HasColumnType("int");
+
                     b.Property<int>("Version")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
@@ -271,7 +280,14 @@ namespace HR.Data.Migrations
                     b.HasIndex("Code", "Version")
                         .IsUnique();
 
-                    b.ToTable("Assessment", (string)null);
+                    b.ToTable("Assessment", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Assessment_MaxAttempts", "[MaxAttempts] IS NULL OR [MaxAttempts] >= 1");
+
+                            t.HasCheckConstraint("CK_Assessment_RetakeCooldownDays", "[RetakeCooldownDays] IS NULL OR [RetakeCooldownDays] >= 0");
+
+                            t.HasCheckConstraint("CK_Assessment_ValidityDays", "[ValidityDays] IS NULL OR [ValidityDays] >= 0");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.AssessmentAnswer", b =>
@@ -326,20 +342,66 @@ namespace HR.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<Guid?>("CompletedAttemptId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("DueDate")
                         .HasColumnType("datetime2");
 
                     b.Property<Guid>("EmployeeId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("EvaluationCycleId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EvaluationType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Self");
+
+                    b.Property<Guid?>("EvaluatorEmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ProjectId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Assigned");
+
                     b.HasKey("AssignmentId");
 
                     b.HasIndex("AssessmentId");
 
+                    b.HasIndex("CompletedAttemptId")
+                        .HasDatabaseName("IX_AssessmentAssignment_CompletedAttemptId");
+
+                    b.HasIndex("EvaluationCycleId")
+                        .HasDatabaseName("IX_AssessmentAssignment_EvaluationCycleId");
+
+                    b.HasIndex("EvaluatorEmployeeId")
+                        .HasDatabaseName("IX_AssessmentAssignment_EvaluatorEmployeeId");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("IX_AssessmentAssignment_ProjectId");
+
                     b.HasIndex("EmployeeId", "AssessmentId")
                         .IsUnique();
 
-                    b.ToTable("AssessmentAssignment", (string)null);
+                    b.ToTable("AssessmentAssignment", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AssessmentAssignment_EvaluationType", "[EvaluationType] IN (N'Self', N'Manager', N'Peer', N'ThreeSixty', N'TechnicalExam')");
+
+                            t.HasCheckConstraint("CK_AssessmentAssignment_Status", "[Status] IN (N'Assigned', N'InProgress', N'Submitted', N'Expired', N'Cancelled')");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.AssessmentAttempt", b =>
@@ -362,12 +424,33 @@ namespace HR.Data.Migrations
                     b.Property<int?>("AssessmentVersion")
                         .HasColumnType("int");
 
+                    b.Property<int>("AttemptNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("EvaluationCycleId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EvaluationType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Self");
+
+                    b.Property<Guid?>("EvaluatorEmployeeId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("LevelLabel")
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
+
+                    b.Property<int?>("ProjectId")
+                        .HasColumnType("int");
 
                     b.Property<DateTime>("StartedAt")
                         .HasColumnType("datetime2");
@@ -387,13 +470,30 @@ namespace HR.Data.Migrations
                     b.Property<double?>("TotalScore")
                         .HasColumnType("float");
 
+                    b.Property<DateTime?>("ValidUntil")
+                        .HasColumnType("datetime2");
+
                     b.HasKey("AttemptId");
 
                     b.HasIndex("AssessmentId");
 
                     b.HasIndex("EmployeeId");
 
-                    b.ToTable("AssessmentAttempt", (string)null);
+                    b.HasIndex("EvaluationCycleId")
+                        .HasDatabaseName("IX_AssessmentAttempt_EvaluationCycleId");
+
+                    b.HasIndex("EvaluatorEmployeeId")
+                        .HasDatabaseName("IX_AssessmentAttempt_EvaluatorEmployeeId");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("IX_AssessmentAttempt_ProjectId");
+
+                    b.ToTable("AssessmentAttempt", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AssessmentAttempt_AttemptNumber", "[AttemptNumber] >= 1");
+
+                            t.HasCheckConstraint("CK_AssessmentAttempt_EvaluationType", "[EvaluationType] IN (N'Self', N'Manager', N'Peer', N'ThreeSixty', N'TechnicalExam')");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.AssessmentDimension", b =>
@@ -567,6 +667,47 @@ namespace HR.Data.Migrations
                     b.HasIndex("AssessmentId");
 
                     b.ToTable("AssessmentQuestion", (string)null);
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.AttemptDimensionScore", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("CompetencyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("DimensionKey")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<double>("MaxScore")
+                        .HasColumnType("float");
+
+                    b.Property<double>("NormalizedScore")
+                        .HasColumnType("float");
+
+                    b.Property<double>("RawScore")
+                        .HasColumnType("float");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompetencyId")
+                        .HasDatabaseName("IX_AttemptDimensionScore_CompetencyId");
+
+                    b.HasIndex("AttemptId", "DimensionKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AttemptDimensionScore_AttemptDimension");
+
+                    b.ToTable("AttemptDimensionScore", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AttemptDimensionScore_NormalizedScore", "[NormalizedScore] >= 0 AND [NormalizedScore] <= 100");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.BackgroundRecord", b =>
@@ -1841,6 +1982,64 @@ namespace HR.Data.Migrations
                     b.ToTable("EmploymentHistory", (string)null);
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.EvaluationCycle", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("EndDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<DateTime>("StartDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Planned");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasDatabaseName("UX_EvaluationCycle_Code");
+
+                    b.HasIndex("Status")
+                        .HasDatabaseName("IX_EvaluationCycle_Status");
+
+                    b.ToTable("EvaluationCycle", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EvaluationCycle_Dates", "[StartDate] <= [EndDate]");
+
+                            t.HasCheckConstraint("CK_EvaluationCycle_Status", "[Status] IN (N'Planned', N'Active', N'Closed')");
+                        });
+                });
+
             modelBuilder.Entity("HR.Data.Entities.ExemptionReason", b =>
                 {
                     b.Property<byte>("ExemptionReasonId")
@@ -2994,15 +3193,43 @@ namespace HR.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("HR.Data.Entities.AssessmentAttempt", "CompletedAttempt")
+                        .WithMany()
+                        .HasForeignKey("CompletedAttemptId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("HR.Data.Entities.Employee", "Employee")
                         .WithMany()
                         .HasForeignKey("EmployeeId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("HR.Data.Entities.EvaluationCycle", "EvaluationCycle")
+                        .WithMany("Assignments")
+                        .HasForeignKey("EvaluationCycleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HR.Data.Entities.Employee", "EvaluatorEmployee")
+                        .WithMany()
+                        .HasForeignKey("EvaluatorEmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HR.Data.Entities.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Assessment");
 
+                    b.Navigation("CompletedAttempt");
+
                     b.Navigation("Employee");
+
+                    b.Navigation("EvaluationCycle");
+
+                    b.Navigation("EvaluatorEmployee");
+
+                    b.Navigation("Project");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.AssessmentAttempt", b =>
@@ -3019,9 +3246,30 @@ namespace HR.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("HR.Data.Entities.EvaluationCycle", "EvaluationCycle")
+                        .WithMany("Attempts")
+                        .HasForeignKey("EvaluationCycleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HR.Data.Entities.Employee", "EvaluatorEmployee")
+                        .WithMany()
+                        .HasForeignKey("EvaluatorEmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HR.Data.Entities.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Assessment");
 
                     b.Navigation("Employee");
+
+                    b.Navigation("EvaluationCycle");
+
+                    b.Navigation("EvaluatorEmployee");
+
+                    b.Navigation("Project");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.AssessmentDimension", b =>
@@ -3073,6 +3321,24 @@ namespace HR.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Assessment");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.AttemptDimensionScore", b =>
+                {
+                    b.HasOne("HR.Data.Entities.AssessmentAttempt", "Attempt")
+                        .WithMany("DimensionScores")
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("HR.Data.Entities.Competency", "Competency")
+                        .WithMany()
+                        .HasForeignKey("CompetencyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Attempt");
+
+                    b.Navigation("Competency");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.BackgroundRecord", b =>
@@ -3931,6 +4197,8 @@ namespace HR.Data.Migrations
             modelBuilder.Entity("HR.Data.Entities.AssessmentAttempt", b =>
                 {
                     b.Navigation("Answers");
+
+                    b.Navigation("DimensionScores");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.AssessmentQuestion", b =>
@@ -4006,6 +4274,13 @@ namespace HR.Data.Migrations
                     b.Navigation("Supplement");
 
                     b.Navigation("WorkInterests");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.EvaluationCycle", b =>
+                {
+                    b.Navigation("Assignments");
+
+                    b.Navigation("Attempts");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.Project", b =>
