@@ -281,7 +281,7 @@
                                                   DisplayMemberPath="DisplayLabel" SelectionChanged="ExecFilter_Changed"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
-                                        <TextBlock Text="کارمند" Style="{StaticResource FormLabel}"/>
+                                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                         <ComboBox x:Name="ExecEmployeeFilterBox" Height="38" Style="{StaticResource DarkOutlinedComboBox}"
                                                   DisplayMemberPath="DisplayLabel" SelectionChanged="ExecFilter_Changed"/>
                                     </StackPanel>
@@ -363,11 +363,11 @@
                                 <TextBlock x:Name="ExecFormHint" Text="اختصاص ارزیابی جدید در چرخه فعال با اعتبارسنجی شفاف."
                                            Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
-                                <TextBlock Text="کارمند *" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <ComboBox x:Name="AssignEmployeeBox" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedComboBox}"
                                           DisplayMemberPath="DisplayLabel"/>
 
-                                <TextBlock Text="آزمون / ابزار ارزیابی *" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="آزمون / ابزار ارزیابی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <ComboBox x:Name="AssignAssessmentBox" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedComboBox}"
                                           DisplayMemberPath="DisplayLabel"/>
 
@@ -379,7 +379,7 @@
                                 <ComboBox x:Name="AssignProjectBox" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedComboBox}"
                                           DisplayMemberPath="DisplayLabel"/>
 
-                                <TextBlock Text="نوع ارزیابی *" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="نوع ارزیابی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <ComboBox x:Name="AssignEvalTypeBox" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedComboBox}">
                                     <ComboBoxItem Content="خودارزیابی" Tag="Self" IsSelected="True"/>
                                     <ComboBoxItem Content="ارزیابی مدیر" Tag="Manager"/>
@@ -388,7 +388,7 @@
                                     <ComboBoxItem Content="آزمون تخصصی" Tag="TechnicalExam"/>
                                 </ComboBox>
 
-                                <TextBlock Text="تاریخ سررسید *" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="تاریخ سررسید"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <DatePicker x:Name="AssignDueDatePicker" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedDatePicker}"/>
 
                                 <TextBlock Text="تاریخ انقضا (اختیاری)" Style="{StaticResource FormLabel}"/>
@@ -544,11 +544,11 @@
                                 <StackPanel>
                                     <TextBlock Text="ثبت شاهد رفتاری / عملکردی" FontSize="16" FontWeight="Bold" Foreground="#22D3EE" Margin="0,0,0,10"/>
 
-                                    <TextBlock Text="کارمند *" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <ComboBox x:Name="EvidenceEmployeeBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedComboBox}"
                                               DisplayMemberPath="DisplayLabel"/>
 
-                                    <TextBlock Text="نوع شاهد *" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="نوع شاهد"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <ComboBox x:Name="EvidenceTypeBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedComboBox}">
                                         <ComboBoxItem Content="شاهد رفتاری" Tag="BehavioralExample" IsSelected="True"/>
                                         <ComboBoxItem Content="نمونه کار" Tag="WorkSample"/>
@@ -558,7 +558,7 @@
                                         <ComboBoxItem Content="تأییدیه رسمی" Tag="Approval"/>
                                     </ComboBox>
 
-                                    <TextBlock Text="عنوان شاهد *" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان شاهد"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <TextBox x:Name="EvidenceTitleBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
 
                                     <TextBlock Text="شایستگی مرتبط (اختیاری)" Style="{StaticResource FormLabel}"/>
@@ -581,11 +581,11 @@
                                 <StackPanel>
                                     <TextBlock Text="ثبت مانع یا عامل بیرونی عملکرد" FontSize="16" FontWeight="Bold" Foreground="#F87171" Margin="0,0,0,10"/>
 
-                                    <TextBlock Text="کارمند *" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <ComboBox x:Name="BarrierEmployeeBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedComboBox}"
                                               DisplayMemberPath="DisplayLabel"/>
 
-                                    <TextBlock Text="دسته عامل *" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="دسته عامل"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <ComboBox x:Name="BarrierCategoryBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedComboBox}">
                                         <ComboBoxItem Content="محیطی / بیرونی" Tag="External" IsSelected="True"/>
                                         <ComboBoxItem Content="منابع و ابزار" Tag="Resource"/>
@@ -594,7 +594,7 @@
                                         <ComboBoxItem Content="فردی" Tag="Individual"/>
                                     </ComboBox>
 
-                                    <TextBlock Text="شدت تأثیر (۱ تا ۵) *" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="شدت تأثیر (۱ تا ۵)"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <ComboBox x:Name="BarrierSeverityBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedComboBox}">
                                         <ComboBoxItem Content="۱ — ناچیز" Tag="1"/>
                                         <ComboBoxItem Content="۲ — کم" Tag="2"/>
@@ -603,7 +603,7 @@
                                         <ComboBoxItem Content="۵ — بحرانی" Tag="5"/>
                                     </ComboBox>
 
-                                    <TextBlock Text="شرح مانع *" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="شرح مانع"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                     <TextBox x:Name="BarrierDescBox" Height="64" Margin="0,0,0,8" TextWrapping="Wrap" AcceptsReturn="True"
                                              Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
 
@@ -685,14 +685,14 @@
                                 <TextBlock Text="نشانی اینترنتی معتبر (http/https) یا مسیر فایل بدون کاراکتر غیرمجاز وارد کنید."
                                            Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
-                                <TextBlock Text="کارمند *" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <ComboBox x:Name="DocEmployeeBox" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedComboBox}"
                                           DisplayMemberPath="DisplayLabel"/>
 
-                                <TextBlock Text="عنوان مستند *" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان مستند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <TextBox x:Name="DocTitleBox" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
 
-                                <TextBlock Text="نشانی اینترنتی یا مسیر فایل *" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="نشانی اینترنتی یا مسیر فایل"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <TextBox x:Name="DocRefBox" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
 
                                 <TextBlock Text="توضیحات (اختیاری)" Style="{StaticResource FormLabel}"/>

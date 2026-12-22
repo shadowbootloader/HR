@@ -18,7 +18,7 @@
             <StackPanel x:Name="EditorForm">
                 <TextBlock Text="آزمون جدید" FontSize="26" FontWeight="Bold" Margin="0,0,0,8"/>
                 <TextBlock Text="سؤالی از پیش نوشته نشده است. عنوان و سؤال‌ها را خودتان وارد کنید." Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,14"/>
-                <TextBlock Text="عنوان"/>
+                <TextBlock><Run Text="عنوان"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                 <TextBox x:Name="TitleBox" Height="36" Margin="0,4,0,10" Background="#1E293B" Foreground="White"/>
                 <TextBlock Text="دسته"/>
                 <TextBox x:Name="CategoryBox" Height="36" Margin="0,4,0,10" Background="#1E293B" Foreground="White"/>
@@ -26,7 +26,7 @@
                 <TextBox x:Name="DescriptionBox" Height="64" Margin="0,4,0,10" Background="#1E293B" Foreground="White" TextWrapping="Wrap" AcceptsReturn="True"/>
                 <TextBlock Text="سؤال‌ها" FontSize="18" FontWeight="Bold" Margin="0,8,0,6"/>
                 <ListBox x:Name="QuestionList" MinHeight="80" Background="#111827" Foreground="White" BorderBrush="#334155"/>
-                <TextBlock Text="متن سؤال" Margin="0,12,0,4"/>
+                <TextBlock Margin="0,12,0,4"><Run Text="متن سؤال"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                 <TextBox x:Name="QuestionBox" Height="36" Background="#1E293B" Foreground="White"/>
                 <TextBlock Text="نوع" Margin="0,8,0,4"/>
                 <ComboBox x:Name="TypeBox" Height="36" SelectedIndex="0">

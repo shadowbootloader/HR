@@ -12,11 +12,11 @@
     <StackPanel Margin="20">
         <TextBlock x:Name="NameText" FontSize="20" FontWeight="Bold" Margin="0,0,0,8"/>
         <TextBlock x:Name="CurrentText" TextWrapping="Wrap" Foreground="#93C5FD" Margin="0,0,0,12"/>
-        <TextBlock Text="نوع"/>
+        <TextBlock><Run Text="نوع"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
         <ComboBox x:Name="TypeBox" Height="34" Margin="0,4,0,8"/>
-        <TextBlock Text="شروع"/>
+        <TextBlock><Run Text="شروع"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
         <DatePicker x:Name="StartPicker" Height="34" Margin="0,4,0,8"/>
-        <TextBlock Text="پایان"/>
+        <TextBlock><Run Text="پایان"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
         <DatePicker x:Name="EndPicker" Height="34" Margin="0,4,0,8"/>
         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
             <Button x:Name="RegisterButton" Content="ثبت مرخصی" Height="36" Padding="14,0" Margin="0,0,8,0" Click="Register_Click" Background="#3B82F6" Foreground="White" BorderThickness="0"/>

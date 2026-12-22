@@ -20,6 +20,12 @@ namespace HR.Controls.AddEmployees
 
             PersonalCourseList.ItemsSource = _items;
             _items.CollectionChanged += (_, __) => RowNumbering.Renumber(_items);
+            CourseCertificatePreview.ReplaceRequested += (_, _) => CourseCertificateImageBtn_Click(CourseCertificateImageBtn, new RoutedEventArgs());
+            CourseCertificatePreview.RemoveRequested += (_, _) =>
+            {
+                _certificateImage = string.Empty;
+                ImagePicker.Preview(CourseCertificatePreview, null);
+            };
         }
 
         private void AddCourseDataBtn_Click(object sender, RoutedEventArgs e)
@@ -66,7 +72,7 @@ namespace HR.Controls.AddEmployees
             if (picked == null) return;
 
             _certificateImage = picked;
-            ImagePicker.Preview(CourseCertificateImage, _certificateImage);
+            ImagePicker.Preview(CourseCertificatePreview, _certificateImage);
         }
 
         private void PersonalCourseList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -77,7 +83,7 @@ namespace HR.Controls.AddEmployees
             EducationalInstitutionTimeTB.Text = item.DurationText ?? string.Empty;
             EducationalInstitutionNoteTB.Text = item.Note ?? string.Empty;
             _certificateImage = item.CertificateImagePath;
-            ImagePicker.Preview(CourseCertificateImage, _certificateImage);
+            ImagePicker.Preview(CourseCertificatePreview, _certificateImage);
         }
         private void PersonalCourseList_SizeChanged(object sender, SizeChangedEventArgs e) { }
 
@@ -91,7 +97,7 @@ namespace HR.Controls.AddEmployees
 
             RowNumbering.Renumber(_items);
             _certificateImage = string.Empty;
-            ImagePicker.Preview(CourseCertificateImage, null);
+            ImagePicker.Preview(CourseCertificatePreview, null);
         }
 
         public void SaveTo(EmployeeProfile profile)
@@ -114,7 +120,7 @@ namespace HR.Controls.AddEmployees
             EducationalInstitutionTimeTB.Clear();
             EducationalInstitutionNoteTB.Clear();
             _certificateImage = string.Empty;
-            ImagePicker.Preview(CourseCertificateImage, null);
+            ImagePicker.Preview(CourseCertificatePreview, null);
             EducationalInstitutionTitleTB.Focus();
         }
 

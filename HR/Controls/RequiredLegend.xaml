@@ -1,0 +1,10 @@
+<UserControl x:Class="HR.Controls.RequiredLegend"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+             FlowDirection="RightToLeft">
+    <TextBlock FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center">
+        <Run Text="*" Foreground="#EF4444" FontWeight="Bold"/>
+        <Run Text=" فیلد الزامی"/>
+    </TextBlock>
+</UserControl>

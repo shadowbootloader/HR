@@ -44,6 +44,12 @@ namespace HR.Controls.AddEmployees
             EducationStateNameTB.SelectionChanged += EducationStateNameTB_SelectionChanged;
 
             Loaded += EducationInfo_Loaded;
+            EducationalCertificatePreview.ReplaceRequested += (_, _) => EducationalCertificateImageBtn_Click(EducationalCertificateImageBtn, new RoutedEventArgs());
+            EducationalCertificatePreview.RemoveRequested += (_, _) =>
+            {
+                _certificateImage = string.Empty;
+                ImagePicker.Preview(EducationalCertificatePreview, null);
+            };
         }
 
         private async void EducationInfo_Loaded(object sender, RoutedEventArgs e)
@@ -201,7 +207,7 @@ namespace HR.Controls.AddEmployees
             if (picked == null) return;
 
             _certificateImage = picked;
-            ImagePicker.Preview(EducationalCertificateImage, _certificateImage);
+            ImagePicker.Preview(EducationalCertificatePreview, _certificateImage);
         }
 
         private async void PersonalEducationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -226,7 +232,7 @@ namespace HR.Controls.AddEmployees
             EducationEndDateDP.SelectedDate = item.EndDate;
             ResaleTB.Text = item.ThesisTitle ?? string.Empty;
             _certificateImage = item.CertificateImagePath;
-            ImagePicker.Preview(EducationalCertificateImage, _certificateImage);
+            ImagePicker.Preview(EducationalCertificatePreview, _certificateImage);
         }
         private void PersonalEducationsList_SizeChanged(object sender, SizeChangedEventArgs e) { }
 
@@ -240,7 +246,7 @@ namespace HR.Controls.AddEmployees
 
             RowNumbering.Renumber(_items);
             _certificateImage = string.Empty;
-            ImagePicker.Preview(EducationalCertificateImage, null);
+            ImagePicker.Preview(EducationalCertificatePreview, null);
         }
 
         public void SaveTo(EmployeeProfile profile)
@@ -278,7 +284,7 @@ namespace HR.Controls.AddEmployees
             EducationalStatusCombo.SelectedIndex = 0;
             GradeCombo.SelectedIndex = 0;
             _certificateImage = string.Empty;
-            ImagePicker.Preview(EducationalCertificateImage, null);
+            ImagePicker.Preview(EducationalCertificatePreview, null);
             FieldNameTB.Focus();
         }
 

@@ -197,9 +197,9 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <TextBlock x:Name="FormTitle" Text="پروژه جدید" FontSize="18" FontWeight="Bold" Margin="0,0,0,12"/>
-                        <TextBlock Text="کد پروژه" Style="{StaticResource FormLabel}"/>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="کد پروژه"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                         <TextBox x:Name="CodeBox" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                        <TextBlock Text="عنوان" Style="{StaticResource FormLabel}"/>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                         <TextBox x:Name="TitleBox" Height="38" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                         <TextBlock Text="شرح" Style="{StaticResource FormLabel}"/>
                         <TextBox x:Name="DescriptionBox" Height="72" Margin="0,0,0,10" TextWrapping="Wrap" AcceptsReturn="True"

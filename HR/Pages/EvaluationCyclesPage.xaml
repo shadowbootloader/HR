@@ -413,16 +413,16 @@
                         <TextBlock x:Name="FormTitle" Text="چرخه جدید" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,6"/>
                         <TextBlock x:Name="FormHint" Text="شناسه یکتا، عنوان فارسی و بازه زمانی را وارد کنید."
                                    Foreground="#64748B" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                        <TextBlock Text="شناسه (کد)" Style="{StaticResource FormLabel}"/>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="شناسه (کد)"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                         <TextBox x:Name="CodeBox" Height="38" Margin="0,0,0,10" FlowDirection="LeftToRight"
                                  Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                        <TextBlock Text="عنوان چرخه" Style="{StaticResource FormLabel}"/>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان چرخه"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                         <TextBox x:Name="TitleBox" Height="38" Margin="0,0,0,10"
                                  Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                        <TextBlock Text="تاریخ شروع" Style="{StaticResource FormLabel}"/>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="تاریخ شروع"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                         <DatePicker x:Name="StartDatePicker" Height="38" Margin="0,0,0,10"
                                     Style="{StaticResource DarkOutlinedDatePicker}"/>
-                        <TextBlock Text="تاریخ پایان" Style="{StaticResource FormLabel}"/>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="تاریخ پایان"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                         <DatePicker x:Name="EndDatePicker" Height="38" Margin="0,0,0,10"
                                     Style="{StaticResource DarkOutlinedDatePicker}"/>
                         <TextBlock Text="وضعیت" Style="{StaticResource FormLabel}"/>

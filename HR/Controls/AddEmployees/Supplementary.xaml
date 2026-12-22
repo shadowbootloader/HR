@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
-             xmlns:local="clr-namespace:HR.Controls.AddEmployees" xmlns:materialDesign="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
+             xmlns:local="clr-namespace:HR.Controls.AddEmployees" xmlns:controls="clr-namespace:HR.Controls" xmlns:materialDesign="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
              mc:Ignorable="d" 
              d:DesignHeight="450" d:DesignWidth="800">
     <StackPanel>
@@ -16,12 +16,14 @@
             <StackPanel Margin="10,0,0,0">
                 <TextBlock Text="اطلاعات تکمیلی" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
                 <TextBlock Text="سمت، بیمه، نوع همکاری و رزومه" FontSize="14" Foreground="#64748B"/>
+                <controls:RequiredLegend Margin="0,4,0,0"/>
             </StackPanel>
         </StackPanel>
 
         <!-- فرم -->
         <WrapPanel FlowDirection="RightToLeft">
 
+            <controls:RequiredLabel Text="کد پرسنلی" Margin="10,8,4,0"/>
             <TextBox x:Name="PersonnelCodeTB"
          Style="{StaticResource DarkOutlinedTextBox}"
          Width="140"
@@ -36,6 +38,7 @@
                 Style="{StaticResource DarkOutlinedComboBox}"
                 Width="220"
                 materialDesign:HintAssist.Hint="مدیر مستقیم (اختیاری)"/>
+            <controls:RequiredLabel Text="سمت" Margin="10,8,4,0"/>
             <TextBox x:Name="SelectedPostTB"
          Style="{StaticResource DarkOutlinedTextBox}"
          Width="180"
@@ -63,6 +66,7 @@
 
             </ComboBox>
 
+            <controls:RequiredLabel Text="تاریخ شروع" Margin="10,8,4,0"/>
             <DatePicker x:Name="CooprationStartDateDP"
             Style="{StaticResource DarkOutlinedDatePicker}"
             Width="150"
@@ -82,17 +86,14 @@
 
         <!-- رزومه -->
         <StackPanel Orientation="Horizontal" Margin="10,12,10,0" FlowDirection="RightToLeft">
-            <TextBlock Text="فایل رزومه :" Foreground="White" FontSize="18" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            <TextBlock Text="فایل رزومه (تصویر یا PDF) :" Foreground="White" FontSize="18" VerticalAlignment="Center" Margin="0,0,12,0"/>
             <Button x:Name="CVImageBtn"
         Content="انتخاب فایل"
         Height="36" Padding="14,0"
         Background="#3B82F6" Foreground="White" BorderThickness="0"
         materialDesign:ButtonAssist.CornerRadius="8"
         Click="CVImageBtn_Click"/>
-            <Image x:Name="CVImage"
-       Width="80" Height="100"
-       Margin="16,0,0,0"
-       Stretch="UniformToFill"/>
+            <controls:DocumentPreviewControl x:Name="CVPreview" Margin="16,0,0,0"/>
         </StackPanel>
 
 

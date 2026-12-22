@@ -141,9 +141,9 @@
                         <Border Grid.Column="2" Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="ویرایش پروژه" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
-                                <TextBlock Text="کد پروژه" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="کد پروژه"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <TextBox x:Name="CodeBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                                <TextBlock Text="عنوان" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <TextBox x:Name="TitleBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                                 <TextBlock Text="شرح" Style="{StaticResource FormLabel}"/>
                                 <TextBox x:Name="DescriptionBox" Height="64" Margin="0,0,0,8" TextWrapping="Wrap" AcceptsReturn="True"
@@ -220,13 +220,13 @@
                     <Border Grid.Column="2" Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock x:Name="MemberFormTitle" Text="افزودن عضو" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
-                            <TextBlock Text="کارمند" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="MemberEmployeeBox" Height="36" Margin="0,0,0,8" DisplayMemberPath="DisplayLabel"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                            <TextBlock Text="نقش در پروژه" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="نقش در پروژه"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="MemberRoleBox" Height="36" Margin="0,0,0,8" IsEditable="True"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                            <TextBlock Text="درصد تخصیص" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="درصد تخصیص"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <TextBox x:Name="MemberAllocationBox" Height="36" Margin="0,0,0,8" Text="100"
                                      Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                             <TextBlock Text="یادداشت" Style="{StaticResource FormLabel}"/>
@@ -297,9 +297,9 @@
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel>
                                 <TextBlock Text="تعریف نقش" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
-                                <TextBlock Text="عنوان نقش" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان نقش"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <TextBox x:Name="RoleTitleBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
-                                <TextBlock Text="شایستگی" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="شایستگی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                                 <ComboBox x:Name="RequirementCompetencyBox" Height="36" Margin="0,0,0,8" DisplayMemberPath="DisplayLabel"
                                           Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
                                 <TextBlock Text="حداقل نمره" Style="{StaticResource FormLabel}"/>
@@ -506,10 +506,10 @@
                     <Border Grid.Column="2" Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock Text="اختصاص ارزیابی پروژه" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
-                            <TextBlock Text="آزمون" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="آزمون"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="AssessmentBox" Height="36" Margin="0,0,0,8" DisplayMemberPath="DisplayLabel"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
-                            <TextBlock Text="نوع ارزیابی" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="نوع ارزیابی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="EvaluationTypeBox" Height="36" Margin="0,0,0,8"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
                             <TextBlock Text="عضو (اختیاری؛ خالی یعنی همه اعضا)" Style="{StaticResource FormLabel}"/>
