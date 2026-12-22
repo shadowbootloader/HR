@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Compensation;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Org
@@ -149,6 +150,8 @@ namespace HR.Services.Org
             entity.IsActive = prepared.IsActive;
             entity.Description = prepared.Description;
             await db.SaveChangesAsync(ct);
+            if (entity.OccupantEmployeeId is Guid occupantAfterUpdate)
+                await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, occupantAfterUpdate, CompensationTriggerReasons.PositionUpdated, ct);
             return await LoadRecordAsync(db, entity.Id, ct);
         }
 
@@ -196,8 +199,11 @@ namespace HR.Services.Org
 
             var entity = await db.OrgPositions.FirstOrDefaultAsync(item => item.Id == positionId, ct)
                 ?? throw new InvalidOperationException(MissingPositionMessage);
+            var previousOccupant = entity.OccupantEmployeeId;
             entity.OccupantEmployeeId = null;
             await db.SaveChangesAsync(ct);
+            if (previousOccupant is Guid clearedId)
+                await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, clearedId, CompensationTriggerReasons.PositionCleared, ct);
             return await LoadRecordAsync(db, entity.Id, ct);
         }
 
@@ -225,8 +231,12 @@ namespace HR.Services.Org
             foreach (var occupied in previous)
                 occupied.OccupantEmployeeId = null;
 
+            var displacedId = entity.OccupantEmployeeId;
             entity.OccupantEmployeeId = employeeId;
             await db.SaveChangesAsync(ct);
+            await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, employeeId, CompensationTriggerReasons.NewPositionAssignment, ct);
+            if (displacedId is Guid displaced && displaced != employeeId)
+                await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, displaced, CompensationTriggerReasons.PositionCleared, ct);
             return await LoadRecordAsync(db, entity.Id, ct);
         }
 

@@ -1042,6 +1042,206 @@ namespace HR.Data.Migrations
                     b.ToTable("CitizenshipReason", (string)null);
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.CompensationAdjustmentLog", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal>("Delta")
+                        .HasColumnType("decimal(18,0)");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Explanation")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.Property<string>("NewBreakdownJson")
+                        .IsRequired()
+                        .HasMaxLength(8000)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal>("NewSalary")
+                        .HasColumnType("decimal(18,0)");
+
+                    b.Property<decimal>("NewTotal")
+                        .HasColumnType("decimal(18,0)");
+
+                    b.Property<DateTime>("OccurredAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PreviousBreakdownJson")
+                        .IsRequired()
+                        .HasMaxLength(8000)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal>("PreviousSalary")
+                        .HasColumnType("decimal(18,0)");
+
+                    b.Property<decimal>("PreviousTotal")
+                        .HasColumnType("decimal(18,0)");
+
+                    b.Property<string>("TriggerReason")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId")
+                        .HasDatabaseName("IX_CompensationAdjustmentLog_EmployeeId");
+
+                    b.HasIndex("OccurredAt")
+                        .HasDatabaseName("IX_CompensationAdjustmentLog_OccurredAt");
+
+                    b.ToTable("CompensationAdjustmentLog", (string)null);
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.CompensationPolicyRule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,0)");
+
+                    b.Property<string>("CalculationMode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime>("EffectiveFrom")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("EffectiveTo")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ElementCode")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("ElementTitle")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<byte?>("FilterCooperationTypeId")
+                        .HasColumnType("tinyint");
+
+                    b.Property<short?>("FilterDepartmentId")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("FilterEmploymentStatus")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("FilterJobFamily")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<Guid?>("FilterJobProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("FilterMaxGrade")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("FilterMinGrade")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FilterPositionTitleContains")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Formula")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<decimal>("Multiplier")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("decimal(9,4)")
+                        .HasDefaultValue(1m);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("Percentage")
+                        .HasColumnType("decimal(9,4)");
+
+                    b.Property<int>("Priority")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RuleType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("TiersJson")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FilterDepartmentId");
+
+                    b.HasIndex("FilterJobProfileId");
+
+                    b.HasIndex("IsActive")
+                        .HasDatabaseName("IX_CompensationPolicyRule_IsActive");
+
+                    b.HasIndex("Priority")
+                        .HasDatabaseName("IX_CompensationPolicyRule_Priority");
+
+                    b.HasIndex("RuleType")
+                        .HasDatabaseName("IX_CompensationPolicyRule_RuleType");
+
+                    b.ToTable("CompensationPolicyRule", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CompensationPolicyRule_CalculationMode", "[CalculationMode] IN (N'FixedAmount', N'PercentageOfBase', N'Multiplier', N'Tiered')");
+
+                            t.HasCheckConstraint("CK_CompensationPolicyRule_Dates", "[EffectiveTo] IS NULL OR [EffectiveTo] >= [EffectiveFrom]");
+
+                            t.HasCheckConstraint("CK_CompensationPolicyRule_Grade", "([FilterMinGrade] IS NULL OR [FilterMinGrade] >= 1) AND ([FilterMaxGrade] IS NULL OR [FilterMaxGrade] <= 10) AND ([FilterMinGrade] IS NULL OR [FilterMaxGrade] IS NULL OR [FilterMinGrade] <= [FilterMaxGrade])");
+
+                            t.HasCheckConstraint("CK_CompensationPolicyRule_Priority", "[Priority] >= 0");
+
+                            t.HasCheckConstraint("CK_CompensationPolicyRule_RuleType", "[RuleType] IN (N'BaseSalaryByPosition', N'ResponsibilityAllowance', N'TenureBonus', N'PerformanceMultiplier', N'EducationAllowance', N'HousingOrTransportAllowance', N'CustomFormula')");
+                        });
+                });
+
             modelBuilder.Entity("HR.Data.Entities.Competency", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1845,6 +2045,47 @@ namespace HR.Data.Migrations
                     b.HasIndex("SkillLevelId");
 
                     b.ToTable("EmployeeAbility", (string)null);
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.EmployeeCompensationSnapshot", b =>
+                {
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("BaseSalary")
+                        .HasColumnType("decimal(18,0)");
+
+                    b.Property<string>("BreakdownJson")
+                        .IsRequired()
+                        .HasMaxLength(8000)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CalculatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CalculatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LastTriggerReason")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<decimal>("PreviousTotal")
+                        .HasColumnType("decimal(18,0)");
+
+                    b.Property<string>("StateFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<decimal>("TotalPackage")
+                        .HasColumnType("decimal(18,0)");
+
+                    b.HasKey("EmployeeId");
+
+                    b.ToTable("EmployeeCompensationSnapshot", (string)null);
                 });
 
             modelBuilder.Entity("HR.Data.Entities.EmployeeCriticalityAssessment", b =>
@@ -4246,6 +4487,34 @@ namespace HR.Data.Migrations
                     b.Navigation("RelatedPerson");
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.CompensationAdjustmentLog", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Employee");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.CompensationPolicyRule", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Department", "FilterDepartment")
+                        .WithMany()
+                        .HasForeignKey("FilterDepartmentId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("HR.Data.Entities.JobProfile", "FilterJobProfile")
+                        .WithMany()
+                        .HasForeignKey("FilterJobProfileId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("FilterDepartment");
+
+                    b.Navigation("FilterJobProfile");
+                });
+
             modelBuilder.Entity("HR.Data.Entities.Course", b =>
                 {
                     b.HasOne("HR.Data.Entities.PersonFile", "CertificateFile")
@@ -4488,6 +4757,17 @@ namespace HR.Data.Migrations
                     b.Navigation("Employee");
 
                     b.Navigation("SkillLevel");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.EmployeeCompensationSnapshot", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Employee");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.EmployeeCriticalityAssessment", b =>

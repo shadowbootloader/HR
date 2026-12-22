@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Services;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Compensation;
 using HR.Services.Files;
 using HR.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -300,7 +301,7 @@ namespace HR.Services.Data
             NormalizeForInsert(employee);
             await ValidateAsync(employee);
 
-            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
+            var created = await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
                 // FeatureEnabled stays false by default. Legacy keeps the P0-7
                 // transaction, FileConsistencyScope, and document-link order.
@@ -361,6 +362,8 @@ namespace HR.Services.Data
                     throw new InvalidOperationException(FormatDbError(ex), ex);
                 }
             });
+            await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, created.EmployeeId, CompensationTriggerReasons.ConditionChanged);
+            return created;
         }
 
         private async Task CommitCreateAsync(Employee employee, EmployeeJournalPlan plan)
@@ -402,8 +405,10 @@ namespace HR.Services.Data
             // Employee. UpdateCoreAsync copies from this payload, not from the parked instance.
             var payload = EmployeeUpdateGraph.Clone(employee);
             EmployeeChildGraph.StabilizeRemovedRequiredChildren(Db, payload.EmployeeId);
-            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
+            var updated = await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
                 UpdateCoreAsync(payload));
+            await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, updated.EmployeeId, CompensationTriggerReasons.ConditionChanged);
+            return updated;
         }
 
         private async Task<Employee> UpdateCoreAsync(Employee employee)

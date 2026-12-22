@@ -190,6 +190,13 @@
                             </StackPanel>
                         </Button>
 
+                        <Button x:Name="CompensationBtn" Style="{StaticResource NavButton}" Margin="0,2" Click="SideMenu_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="💼" FontSize="15" Width="28"/>
+                                <TextBlock Text="حقوق و مزایا" VerticalAlignment="Center" FontFamily="pack://application:,,,/Fonts/#B Nazanin" FontSize="18"/>
+                            </StackPanel>
+                        </Button>
+
                         <Button x:Name="SettingsBtn" Style="{StaticResource NavButton}" Margin="0,2" Click="SideMenu_Click">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="⚙️" FontSize="15" Width="28"/>
