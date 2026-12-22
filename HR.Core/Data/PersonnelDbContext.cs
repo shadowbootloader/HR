@@ -134,6 +134,10 @@ namespace HR.Data
         public DbSet<EmployeeCriticalityAssessment> EmployeeCriticalityAssessments => Set<EmployeeCriticalityAssessment>();
         public DbSet<AssessmentEvidence> AssessmentEvidences => Set<AssessmentEvidence>();
         public DbSet<PerformanceBarrierFactor> PerformanceBarrierFactors => Set<PerformanceBarrierFactor>();
+        public DbSet<JobProfile> JobProfiles => Set<JobProfile>();
+        public DbSet<JobProfileKpi> JobProfileKpis => Set<JobProfileKpi>();
+        public DbSet<JobProfileCompetency> JobProfileCompetencies => Set<JobProfileCompetency>();
+        public DbSet<EmployeeJobAssignment> EmployeeJobAssignments => Set<EmployeeJobAssignment>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -864,6 +868,7 @@ namespace HR.Data
             ConfigureEvaluationExecution(modelBuilder);
             ConfigureTalentCriticality(modelBuilder);
             ConfigureEvidenceAndBarriers(modelBuilder);
+            ConfigureJobProfiles(modelBuilder);
             ConfigureRecoveryJournal(modelBuilder);
         }
 
@@ -1131,6 +1136,128 @@ namespace HR.Data
                     .WithMany()
                     .HasForeignKey(e => e.EmployeeId)
                     .OnDelete(DeleteBehavior.Restrict);
+            });
+        }
+
+
+        private static void ConfigureJobProfiles(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<JobProfile>(entity =>
+            {
+                entity.ToTable("JobProfile", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_JobProfile_JobFamily",
+                        "[JobFamily] IN (N'Administrative', N'Technical', N'Operational', N'Service', N'Management')");
+                    table.HasCheckConstraint(
+                        "CK_JobProfile_CareerTrack",
+                        "[CareerTrack] IN (N'Specialist', N'Management', N'Project')");
+                    table.HasCheckConstraint(
+                        "CK_JobProfile_Level",
+                        "[Level] >= 1 AND [Level] <= 10");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.JobFamily).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.CareerTrack).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.Purpose).HasMaxLength(2000);
+                entity.Property(e => e.Responsibilities).HasMaxLength(4000);
+                entity.Property(e => e.AuthorityLimits).HasMaxLength(2000);
+                entity.Property(e => e.IsActive).HasDefaultValue(true).IsRequired();
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.CreatedBy).HasMaxLength(100);
+                entity.Property(e => e.UpdatedAt).HasColumnType("datetime2");
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.HasIndex(e => e.Code).IsUnique().HasDatabaseName("UX_JobProfile_Code");
+                entity.HasIndex(e => e.DepartmentId).HasDatabaseName("IX_JobProfile_DepartmentId");
+                entity.HasOne(e => e.Department)
+                    .WithMany()
+                    .HasForeignKey(e => e.DepartmentId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<JobProfileKpi>(entity =>
+            {
+                entity.ToTable("JobProfileKpi", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_JobProfileKpi_Dimension",
+                        "[Dimension] IN (N'Quantity', N'Quality', N'Timeliness', N'OrganizationalImpact')");
+                    table.HasCheckConstraint(
+                        "CK_JobProfileKpi_WeightPercent",
+                        "[WeightPercent] >= 0 AND [WeightPercent] <= 100");
+                    table.HasCheckConstraint(
+                        "CK_JobProfileKpi_MissingDataPolicy",
+                        "[MissingDataPolicy] IN (N'Zero', N'Skip', N'Fail')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.Dimension).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.WeightPercent).HasColumnType("decimal(9,4)");
+                entity.Property(e => e.TargetValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.MinAcceptableValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.MaxScoreValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.DataSource).HasMaxLength(200);
+                entity.Property(e => e.MissingDataPolicy).HasMaxLength(32).IsRequired()
+                    .HasDefaultValue(JobProfileMissingDataPolicies.Zero);
+                entity.Property(e => e.IsReverseScored).HasDefaultValue(false).IsRequired();
+                entity.HasIndex(e => new { e.JobProfileId, e.Code })
+                    .IsUnique()
+                    .HasDatabaseName("UX_JobProfileKpi_ProfileCode");
+                entity.HasOne(e => e.JobProfile)
+                    .WithMany(profile => profile.Kpis)
+                    .HasForeignKey(e => e.JobProfileId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<JobProfileCompetency>(entity =>
+            {
+                entity.ToTable("JobProfileCompetency", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_JobProfileCompetency_RequiredLevel",
+                        "[RequiredLevel] >= 1 AND [RequiredLevel] <= 5");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.IsCritical).HasDefaultValue(false).IsRequired();
+                entity.HasIndex(e => new { e.JobProfileId, e.CompetencyId })
+                    .IsUnique()
+                    .HasDatabaseName("UX_JobProfileCompetency_ProfileCompetency");
+                entity.HasIndex(e => e.CompetencyId).HasDatabaseName("IX_JobProfileCompetency_CompetencyId");
+                entity.HasOne(e => e.JobProfile)
+                    .WithMany(profile => profile.CompetencyRequirements)
+                    .HasForeignKey(e => e.JobProfileId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Competency)
+                    .WithMany()
+                    .HasForeignKey(e => e.CompetencyId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<EmployeeJobAssignment>(entity =>
+            {
+                entity.ToTable("EmployeeJobAssignment", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_EmployeeJobAssignment_Dates",
+                        "[EffectiveTo] IS NULL OR [EffectiveTo] >= [EffectiveFrom]");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.EffectiveFrom).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.EffectiveTo).HasColumnType("datetime2");
+                entity.Property(e => e.IsPrimary).HasDefaultValue(false).IsRequired();
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_EmployeeJobAssignment_EmployeeId");
+                entity.HasIndex(e => e.JobProfileId).HasDatabaseName("IX_EmployeeJobAssignment_JobProfileId");
+                entity.HasOne(e => e.Employee)
+                    .WithMany()
+                    .HasForeignKey(e => e.EmployeeId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.JobProfile)
+                    .WithMany(profile => profile.Assignments)
+                    .HasForeignKey(e => e.JobProfileId)
+                    .OnDelete(DeleteBehavior.NoAction);
             });
         }
 
