@@ -600,6 +600,9 @@ namespace HR.Pages
         private void BtnEvidenceExecution_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new AssessmentEvidenceExecutionPage(_dbContextFactory));
 
+        private void BtnSkillsVerification_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new SkillsVerificationPage(_dbContextFactory));
+
         private void BtnNewTest_Click(object sender, RoutedEventArgs e)
         {
             if (!AssessmentAccess.CanOpenEditor)

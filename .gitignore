@@ -266,6 +266,12 @@ ServiceFabricBackup/
 *.ldf
 *.ndf
 
+# Encrypted audit logs and owner private keys must never be committed
+*.elog
+owner-private.pem
+**/owner-private.pem
+hr-log-private.pem
+
 # Business Intelligence projects
 *.rdl.data
 *.bim.layout

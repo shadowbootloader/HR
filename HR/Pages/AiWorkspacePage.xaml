@@ -127,6 +127,7 @@
             <Button x:Name="SettingsTabButton" Style="{StaticResource FilterPillActive}" Tag="settings" Click="Tab_Click" Content="تنظیمات اتصال"/>
             <Button x:Name="ResumeTabButton" Style="{StaticResource FilterPill}" Tag="resume" Click="Tab_Click" Content="استخراج مهارت رزومه"/>
             <Button x:Name="RoleFitTabButton" Style="{StaticResource FilterPill}" Tag="rolefit" Click="Tab_Click" Content="تطبیق نقش و نامزد"/>
+            <Button x:Name="SkillsVerifyTabButton" Style="{StaticResource FilterPill}" Tag="skills" Click="OpenSkillsVerification_Click" Content="راستی‌آزمایی مهارت با شاهد"/>
         </StackPanel>
 
         <Grid Grid.Row="2">
@@ -188,8 +189,11 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <Button x:Name="ApplyResumeButton" Content="تایید و ثبت در پرونده" Style="{StaticResource PrimaryButton}"
-                                    Margin="0,8,0,0" Click="ApplyResume_Click"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <Button x:Name="ApplyResumeButton" Content="تایید و ثبت در پرونده" Style="{StaticResource PrimaryButton}"
+                                        Margin="0,0,8,0" Click="ApplyResume_Click"/>
+                                <Button Content="بازبینی با شاهد" Style="{StaticResource GhostButton}" Click="OpenSkillsVerification_Click"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 

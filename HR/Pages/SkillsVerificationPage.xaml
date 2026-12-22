@@ -1,0 +1,268 @@
+<Page x:Class="HR.Pages.SkillsVerificationPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+      Background="#0B1120"
+      FlowDirection="RightToLeft"
+      FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+      Foreground="White">
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="BorderBrush" Value="#1E293B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+        <Style x:Key="FormLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Background" Value="#3B82F6"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2563EB"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Background" Value="#475569"/>
+                                <Setter Property="Foreground" Value="#94A3B8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="#334155" BorderThickness="1"
+                                CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#7F1D1D"/>
+        </Style>
+        <Style x:Key="ResultRow" TargetType="Border">
+            <Setter Property="Background" Value="#111827"/>
+            <Setter Property="BorderBrush" Value="#1E293B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="12"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+    </Page.Resources>
+
+    <Grid Margin="20,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="0,0,0,12">
+            <Border DockPanel.Dock="Left" Background="#0C2A33" BorderBrush="#22D3EE" BorderThickness="1"
+                    CornerRadius="16" Padding="12,6" VerticalAlignment="Center">
+                <TextBlock x:Name="SourceBadgeText" Text="ورود دستی" Foreground="#67E8F9" FontSize="13"/>
+            </Border>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="42" Height="42" CornerRadius="12" Background="#0C2A33" BorderBrush="#00E5D4" BorderThickness="1" Margin="0,0,12,0">
+                    <materialDesign:PackIcon Kind="ClipboardCheckOutline" Width="24" Height="24"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#00E5D4"/>
+                </Border>
+                <StackPanel>
+                    <TextBlock Text="بازبینی و راستی‌آزمایی مهارت با شاهد" FontSize="24" FontWeight="Bold"/>
+                    <TextBlock x:Name="HeaderContextText" Text="کارمند انتخاب نشده · تکمیل پرونده"
+                               Foreground="#94A3B8" FontSize="13" Margin="0,2,0,0"/>
+                </StackPanel>
+            </StackPanel>
+        </DockPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                    <ComboBox x:Name="EmployeeCombo" Height="36" Style="{StaticResource DarkOutlinedComboBox}" DisplayMemberPath="Label" SelectionChanged="EmployeeCombo_SelectionChanged"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="زمینه بازبینی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                    <ComboBox x:Name="ContextCombo" Height="36" Style="{StaticResource DarkOutlinedComboBox}" SelectionChanged="ContextCombo_SelectionChanged"/>
+                </StackPanel>
+                <StackPanel Grid.Column="4">
+                    <TextBlock Text="منبع پیش‌نویس" Style="{StaticResource FormLabel}"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="استخراج از رزومه" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Click="ExtractResume_Click"/>
+                        <Button Content="ورود دستی" Style="{StaticResource GhostButton}" Click="ManualDraft_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock x:Name="StatusText" Foreground="#FCA5A5" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                <TextBlock x:Name="InfoText" Foreground="#94A3B8" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                <TextBlock x:Name="WarningText" Foreground="#FBBF24" Margin="0,0,0,8" TextWrapping="Wrap"/>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="افزودن دستی مهارت خوداظهاری" FontSize="16" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
+                        <TextBlock Text="گواهی اجباری نیست. مهارت خودآموخته ابتدا خوداظهاری ثبت می‌شود و بعد با نمونه کار، خروجی پروژه یا تأیید سرپرست ارتقا می‌یابد."
+                                   Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="80"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="نام مهارت"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                <TextBox x:Name="ManualNameBox" Height="36" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="دسته"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                <ComboBox x:Name="ManualCategoryCombo" Height="36" Style="{StaticResource DarkOutlinedComboBox}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="4">
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="سطح"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                <ComboBox x:Name="ManualLevelCombo" Height="36" Style="{StaticResource DarkOutlinedComboBox}"/>
+                            </StackPanel>
+                            <Button Grid.Column="6" Content="افزودن دستی" Style="{StaticResource PrimaryButton}" VerticalAlignment="Bottom" Click="AddManual_Click"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <ItemsControl x:Name="SkillItems">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource ResultRow}">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <CheckBox IsChecked="{Binding Selected}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBlock DockPanel.Dock="Left" Text="{Binding VerificationLabel}" Foreground="#67E8F9" FontWeight="Bold"/>
+                                        <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="16"/>
+                                    </DockPanel>
+                                    <WrapPanel Margin="0,6,0,6">
+                                        <Border Background="#152033" CornerRadius="10" Padding="8,3" Margin="0,0,6,6">
+                                            <TextBlock Text="{Binding Category}" Foreground="#93C5FD" FontSize="12"/>
+                                        </Border>
+                                        <Border Background="#152033" CornerRadius="10" Padding="8,3" Margin="0,0,6,6">
+                                            <TextBlock Foreground="#93C5FD" FontSize="12">
+                                                <Run Text="سطح"/>
+                                                <Run Text="{Binding ProficiencyLevel, Mode=OneWay}"/>
+                                            </TextBlock>
+                                        </Border>
+                                        <Border Background="#152033" CornerRadius="10" Padding="8,3" Margin="0,0,6,6">
+                                            <TextBlock Text="{Binding SourceLabel}" Foreground="#67E8F9" FontSize="12"/>
+                                        </Border>
+                                        <Border Background="#152033" CornerRadius="10" Padding="8,3" Margin="0,0,6,6">
+                                            <TextBlock Foreground="#FDE68A" FontSize="12">
+                                                <Run Text="اطمینان: "/>
+                                                <Run Text="{Binding ConfidenceLabel, Mode=OneWay}"/>
+                                            </TextBlock>
+                                        </Border>
+                                        <Border Background="#152033" CornerRadius="10" Padding="8,3" Margin="0,0,6,6">
+                                            <TextBlock Text="{Binding GroundingLabel}" FontSize="12">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#34D399"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding QuoteVerified}" Value="False">
+                                                                <Setter Property="Foreground" Value="#FBBF24"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                    </WrapPanel>
+                                    <TextBlock Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,0,0,6">
+                                        <Run Text="نقل‌قول: " Foreground="#94A3B8"/>
+                                        <Run Text="{Binding EvidenceQuote, Mode=OneWay}"/>
+                                    </TextBlock>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="نوع شاهد"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                            <ComboBox Height="34" Style="{StaticResource DarkOutlinedComboBox}" SelectedValuePath="Tag" SelectedValue="{Binding EvidenceType}" Tag="{Binding}">
+                                                <ComboBoxItem Content="نمونه کار" Tag="WorkSample"/>
+                                                <ComboBoxItem Content="خروجی پروژه" Tag="ProjectDeliverable"/>
+                                                <ComboBoxItem Content="تأیید سرپرست" Tag="Approval"/>
+                                                <ComboBoxItem Content="نمونه رفتاری / مصاحبه" Tag="BehavioralExample"/>
+                                                <ComboBoxItem Content="صورتجلسه" Tag="MeetingMinutes"/>
+                                                <ComboBoxItem Content="مدرک / گواهی (اختیاری)" Tag="Document"/>
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="نقل‌قول یا توضیح شاهد" Style="{StaticResource FormLabel}"/>
+                                            <TextBox Height="34" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White" Text="{Binding EvidenceQuote, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Text="نشانی یا مسیر مرجع" Style="{StaticResource FormLabel}"/>
+                                            <TextBox Height="34" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White" Text="{Binding ReferencePathOrUrl, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="یادداشت بازبینی انسانی" Style="{StaticResource FormLabel}"/>
+                                    <TextBox Height="34" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"
+                                             Text="{Binding ReviewNote, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="تأیید با شاهد" Style="{StaticResource PrimaryButton}" Height="34" Margin="0,0,8,0"
+                                                Tag="{Binding}" Click="VerifyRow_Click"/>
+                                        <Button Content="رد با دلیل" Style="{StaticResource DangerButton}" Height="34"
+                                                Tag="{Binding}" Click="RejectRow_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Border Style="{StaticResource Card}" Margin="0,8,0,12">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource FormLabel}"><Run Text="دلیل رد ردیف انتخاب‌شده"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                        <TextBox x:Name="RejectReasonBox" Height="36" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                    </StackPanel>
+                </Border>
+
+                <Button x:Name="ApplyButton" Content="تایید و ثبت در پرونده" Style="{StaticResource PrimaryButton}" Click="Apply_Click"/>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

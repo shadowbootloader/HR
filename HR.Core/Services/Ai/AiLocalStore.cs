@@ -127,6 +127,8 @@ namespace HR.Services.Ai
                         Category = skill.Category,
                         ProficiencyLevel = skill.ProficiencyLevel,
                         CompetencyCode = skill.CompetencyCode,
+                        VerificationStatus = skill.VerificationStatus,
+                        EvidenceType = skill.EvidenceType,
                         ApprovedAtUtc = skill.ApprovedAtUtc == default ? DateTime.UtcNow : skill.ApprovedAtUtc
                     });
                 }
@@ -259,6 +261,8 @@ namespace HR.Services.Ai
         public string Category { get; set; } = string.Empty;
         public int ProficiencyLevel { get; set; } = 3;
         public string? CompetencyCode { get; set; }
+        public string VerificationStatus { get; set; } = SkillVerificationStatuses.Claimed;
+        public string? EvidenceType { get; set; }
         public DateTime ApprovedAtUtc { get; set; }
     }
 }

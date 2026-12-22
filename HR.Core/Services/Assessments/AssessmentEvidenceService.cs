@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -86,6 +87,12 @@ namespace HR.Services.Assessments
 
             db.AssessmentEvidences.Add(evidence);
             await db.SaveChangesAsync();
+            AppLog.Info("evidence.record", "شاهد ارزیابی ثبت شد.", new Dictionary<string, string?>
+            {
+                ["employeeId"] = employeeId.ToString("D"),
+                ["evidenceType"] = type,
+                ["evidenceId"] = evidence.Id.ToString()
+            });
             return evidence;
         }
 
@@ -110,6 +117,11 @@ namespace HR.Services.Assessments
             evidence.VerifiedBy = string.IsNullOrWhiteSpace(reviewer) ? AuthSession.ActorName : reviewer.Trim();
             evidence.VerifiedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
+            AppLog.Info("evidence.verify", "وضعیت شاهد ارزیابی به‌روز شد.", new Dictionary<string, string?>
+            {
+                ["evidenceId"] = evidence.Id.ToString(),
+                ["status"] = status
+            });
             return evidence;
         }
 

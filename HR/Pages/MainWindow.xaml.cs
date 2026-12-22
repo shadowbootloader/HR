@@ -100,6 +100,7 @@ namespace HR.Pages
                 AiWorkspacePage => "هوش مصنوعی منابع انسانی",
                 CompensationPoliciesPage => "سیاست‌ها و قوانین محاسبه حقوق و مزایا",
                 AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
+                SkillsVerificationPage => "بازبینی و راستی‌آزمایی مهارت با شاهد",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 UsersPage => "کاربران",
                 _ => PageName.Text
@@ -115,7 +116,7 @@ namespace HR.Pages
                 EmployeeListPage or AddEmployeePage or EmployeOverview => EmployeesBtn,
                 DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or JobProfilesPage => DepartmentsBtn,
                 ProjectsPage or ProjectDetailPage => ProjectsBtn,
-                EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage => AssessmentsBtn,
+                EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or SkillsVerificationPage => AssessmentsBtn,
                 EvaluationCyclesPage => EvaluationCyclesBtn,
                 CareerDevelopmentPage => CareerBtn,
                 ReportsAnalyticsPage => ReportsBtn,
@@ -181,6 +182,10 @@ namespace HR.Pages
                 case CompetenciesPage competencies:
                     competencies.NavigationRequested -= OnChildNavigation;
                     competencies.NavigationRequested += OnChildNavigation;
+                    break;
+                case AiWorkspacePage aiWorkspace:
+                    aiWorkspace.NavigationRequested -= OnChildNavigation;
+                    aiWorkspace.NavigationRequested += OnChildNavigation;
                     break;
                 case RecommendationsPage recommendations:
                     recommendations.NavigationRequested -= OnChildNavigation;
