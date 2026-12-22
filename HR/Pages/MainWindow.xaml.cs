@@ -98,6 +98,7 @@ namespace HR.Pages
                 ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
                 JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
                 AiWorkspacePage => "هوش مصنوعی منابع انسانی",
+                CompensationPoliciesPage => "سیاست‌ها و قوانین محاسبه حقوق و مزایا",
                 AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 UsersPage => "کاربران",
@@ -118,6 +119,7 @@ namespace HR.Pages
                 EvaluationCyclesPage => EvaluationCyclesBtn,
                 CareerDevelopmentPage => CareerBtn,
                 ReportsAnalyticsPage => ReportsBtn,
+                CompensationPoliciesPage => CompensationBtn,
                 RecommendationsPage => RecommendedBtn,
                 CompetenciesPage or AiWorkspacePage => SettingsBtn,
                 UsersPage => UsersBtn,
@@ -313,6 +315,12 @@ namespace HR.Pages
             if (ReferenceEquals(target, ReportsBtn))
             {
                 Navigate(GetPage(() => new ReportsAnalyticsPage(_dbContextFactory), "reports"), "گزارش‌ها و تحلیل‌های سرمایه انسانی");
+                return;
+            }
+
+            if (ReferenceEquals(target, CompensationBtn))
+            {
+                Navigate(GetPage(() => new CompensationPoliciesPage(_dbContextFactory), "compensation"), "سیاست‌ها و قوانین محاسبه حقوق و مزایا");
                 return;
             }
 

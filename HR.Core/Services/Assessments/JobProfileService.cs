@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Compensation;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -110,6 +111,7 @@ namespace HR.Services.Assessments
             entity.IsActive = prepared.IsActive;
             StampUpdated(entity);
             await db.SaveChangesAsync(ct);
+            await CompensationAutoRecalc.AfterJobProfileChangeAsync(_factory, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
             return ToRecord(entity);
         }
 
@@ -128,6 +130,7 @@ namespace HR.Services.Assessments
             entity.IsActive = isActive;
             StampUpdated(entity);
             await db.SaveChangesAsync(ct);
+            await CompensationAutoRecalc.AfterJobProfileChangeAsync(_factory, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
             return ToRecord(entity);
         }
 
@@ -474,6 +477,7 @@ namespace HR.Services.Assessments
                 throw;
             }
 
+            await CompensationAutoRecalc.AfterEmployeeChangeAsync(_factory, employeeId, CompensationTriggerReasons.JobProfileAssigned, ct);
             return ToAssignmentRecord(created);
         }
 

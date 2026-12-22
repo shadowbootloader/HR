@@ -161,7 +161,7 @@
                             <TextBlock Text="استخراج مهارت و توانایی از رزومه" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
                             <TextBlock Text="فایل pdf، docx یا txt را انتخاب کنید. نتیجه قبل از ثبت در پرونده قابل بازبینی و ویرایش است."
                                        Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                            <TextBlock Text="کارمند" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="EmployeeCombo" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedComboBox}" DisplayMemberPath="Label"/>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                 <Button Content="انتخاب فایل رزومه" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Click="PickResume_Click"/>
@@ -198,7 +198,7 @@
                             <TextBlock Text="استنتاج شایستگی نقش و شایسته‌ترین افراد" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
                             <TextBlock Text="منطق داخلی همیشه فعال است. پیشنهاد هوش مصنوعی جدا برچسب می‌خورد و فقط با تأیید شما به شناسنامه شغل اضافه می‌شود."
                                        Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                            <TextBlock Text="شناسنامه شغل" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="شناسنامه شغل"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="JobProfileCombo" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedComboBox}" DisplayMemberPath="Label"/>
                             <TextBlock Text="جایگاه سازمانی (اختیاری)" Style="{StaticResource FormLabel}"/>
                             <ComboBox x:Name="OrgPositionCombo" Height="36" Margin="0,0,0,12" Style="{StaticResource DarkOutlinedComboBox}" DisplayMemberPath="Label"/>
