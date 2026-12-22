@@ -50,21 +50,71 @@ namespace HR.Data.Entities
         public string? CreatedBy { get; set; }
         public LevelComparisonBasis LevelComparisonBasis { get; set; } = LevelComparisonBasis.RoundedScore;
         public int Version { get; set; } = 1;
+        public string Status { get; set; } = AssessmentStatuses.Published;
+        public Guid? ParentAssessmentId { get; set; }
+        public DateTime? UpdatedAt { get; set; }
+        public string? UpdatedBy { get; set; }
+        public DateTime? PublishedAt { get; set; }
+        public DateTime? RetiredAt { get; set; }
 
+        public Assessment? ParentAssessment { get; set; }
         public ICollection<AssessmentDimension> Dimensions { get; set; } = new List<AssessmentDimension>();
         public ICollection<AssessmentLevel> Levels { get; set; } = new List<AssessmentLevel>();
         public ICollection<AssessmentQuestion> Questions { get; set; } = new List<AssessmentQuestion>();
         public ICollection<AssessmentAttempt> Attempts { get; set; } = new List<AssessmentAttempt>();
     }
 
+    public static class AssessmentStatuses
+    {
+        public const string Draft = "Draft";
+        public const string Published = "Published";
+        public const string Retired = "Retired";
+
+        public static string Normalize(string? stored)
+        {
+            if (string.Equals(stored, Draft, StringComparison.OrdinalIgnoreCase)) return Draft;
+            if (string.Equals(stored, Retired, StringComparison.OrdinalIgnoreCase)) return Retired;
+            return Published;
+        }
+
+        public static bool IsDraft(string? stored) => Normalize(stored) == Draft;
+        public static bool IsPublished(string? stored) => Normalize(stored) == Published;
+        public static bool IsRetired(string? stored) => Normalize(stored) == Retired;
+
+        public static void RequireDefined(string? stored)
+        {
+            if (string.IsNullOrWhiteSpace(stored)) return;
+            if (stored is Draft or Published or Retired) return;
+            throw new InvalidOperationException("وضعیت چرخه عمر آزمون نامعتبر است.");
+        }
+    }
+
+    public class Competency
+    {
+        public Guid Id { get; set; }
+        public string Code { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public string Category { get; set; } = string.Empty;
+        public string? Description { get; set; }
+        public bool IsActive { get; set; } = true;
+        public DateTime CreatedAt { get; set; }
+        public string? CreatedBy { get; set; }
+        public DateTime? UpdatedAt { get; set; }
+        public string? UpdatedBy { get; set; }
+
+        public ICollection<AssessmentDimension> Dimensions { get; set; } = new List<AssessmentDimension>();
+    }
+
     public class AssessmentDimension
     {
         public Guid DimensionId { get; set; }
         public Guid AssessmentId { get; set; }
+        public Guid? CompetencyId { get; set; }
         public string Key { get; set; } = string.Empty;
         public string Title { get; set; } = string.Empty;
         public double Weight { get; set; }
         public Assessment Assessment { get; set; } = null!;
+        public Competency? Competency { get; set; }
     }
 
     public class AssessmentLevel

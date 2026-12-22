@@ -125,6 +125,7 @@ namespace HR.Data
         public DbSet<UserRole> UserRoles => Set<UserRole>();
         public DbSet<InterviewRecord> InterviewRecords => Set<InterviewRecord>();
         public DbSet<AssessmentAssignment> AssessmentAssignments => Set<AssessmentAssignment>();
+        public DbSet<Competency> Competencies => Set<Competency>();
         public DbSet<Project> Projects => Set<Project>();
         public DbSet<ProjectMember> ProjectMembers => Set<ProjectMember>();
         public DbSet<ProjectRoleRequirement> ProjectRoleRequirements => Set<ProjectRoleRequirement>();
@@ -653,6 +654,27 @@ namespace HR.Data
                     .HasConversion<string>()
                     .HasDefaultValue(LevelComparisonBasis.RoundedScore);
                 entity.Property(e => e.Version).HasDefaultValue(1);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired().HasDefaultValue(AssessmentStatuses.Published);
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.HasIndex(e => new { e.Code, e.Version }).IsUnique();
+                entity.HasIndex(e => e.Code);
+                entity.HasOne(e => e.ParentAssessment)
+                    .WithMany()
+                    .HasForeignKey(e => e.ParentAssessmentId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<Competency>(entity =>
+            {
+                entity.ToTable("Competency");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.Category).HasMaxLength(50).IsRequired();
+                entity.Property(e => e.Description).HasMaxLength(1000);
+                entity.Property(e => e.CreatedBy).HasMaxLength(100);
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.Property(e => e.IsActive).HasDefaultValue(true);
                 entity.HasIndex(e => e.Code).IsUnique();
             });
 
@@ -663,6 +685,7 @@ namespace HR.Data
                 entity.Property(e => e.Key).HasMaxLength(50).IsRequired();
                 entity.Property(e => e.Title).HasMaxLength(100).IsRequired();
                 entity.HasOne(e => e.Assessment).WithMany(a => a.Dimensions).HasForeignKey(e => e.AssessmentId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(e => e.Competency).WithMany(c => c.Dimensions).HasForeignKey(e => e.CompetencyId).OnDelete(DeleteBehavior.SetNull);
             });
 
             modelBuilder.Entity<AssessmentLevel>(entity =>
