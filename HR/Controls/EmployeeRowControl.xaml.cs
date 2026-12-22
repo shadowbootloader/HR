@@ -13,6 +13,7 @@ namespace HR.Controls
     public partial class EmployeeRowControl : UserControl
     {
         public EmployeeModel? Employee => DataContext as EmployeeModel;
+        private bool _leaveDialogOpen;
 
         public static readonly DependencyProperty DbContextFactoryProperty =
             DependencyProperty.Register(nameof(DbContextFactory), typeof(IDbContextFactory<PersonnelDbContext>), typeof(EmployeeRowControl));
@@ -85,12 +86,12 @@ namespace HR.Controls
                 DeleteBtn.Visibility = Visibility.Collapsed;
                 RestoreBtn.Visibility = Visibility.Collapsed;
                 HardDeleteBtn.Visibility = Visibility.Collapsed;
-                //LeaveBtn.Visibility = Visibility.Collapsed;
+                LeaveBtn.Visibility = Visibility.Collapsed;
                 return;
             }
 
             var deleted = Employee?.IsDeleted == true;
-            //LeaveBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;
+            LeaveBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;
             DeleteBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;
             RestoreBtn.Visibility = deleted ? Visibility.Visible : Visibility.Collapsed;
             HardDeleteBtn.Visibility = deleted ? Visibility.Visible : Visibility.Collapsed;
@@ -111,10 +112,20 @@ namespace HR.Controls
 
         private void LeaveBtn_Click(object sender, RoutedEventArgs e)
         {
-            if (Employee == null || Employee.Id == Guid.Empty) return;
-            var window = new LeaveWindow(Employee.Id, Employee.FullName, RequireFactory()) { Owner = Window.GetWindow(this) };
-            if (window.ShowDialog() == true)
-                ListRefreshRequested?.Invoke();
+            if (_leaveDialogOpen) return;
+            if (AuthSession.Current?.CanManagePeople != true) return;
+            if (Employee == null || Employee.Id == Guid.Empty || Employee.IsDeleted) return;
+            _leaveDialogOpen = true;
+            try
+            {
+                var window = new LeaveWindow(Employee.Id, Employee.FullName, RequireFactory()) { Owner = Window.GetWindow(this) };
+                if (window.ShowDialog() == true)
+                    ListRefreshRequested?.Invoke();
+            }
+            finally
+            {
+                _leaveDialogOpen = false;
+            }
         }
 
         private IDbContextFactory<PersonnelDbContext> RequireFactory()

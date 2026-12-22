@@ -19,7 +19,7 @@
         <TextBlock Text="پایان"/>
         <DatePicker x:Name="EndPicker" Height="34" Margin="0,4,0,8"/>
         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-            <Button Content="ثبت مرخصی" Height="36" Padding="14,0" Margin="0,0,8,0" Click="Register_Click" Background="#3B82F6" Foreground="White" BorderThickness="0"/>
+            <Button x:Name="RegisterButton" Content="ثبت مرخصی" Height="36" Padding="14,0" Margin="0,0,8,0" Click="Register_Click" Background="#3B82F6" Foreground="White" BorderThickness="0"/>
             <Button x:Name="EndButton" Content="پایان مرخصی" Height="36" Padding="14,0" Click="End_Click" Background="#7F1D1D" Foreground="White" BorderThickness="0" Visibility="Collapsed"/>
         </StackPanel>
         <TextBlock x:Name="ErrorText" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="#FB7185"/>
