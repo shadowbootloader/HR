@@ -154,6 +154,19 @@ namespace HR.Services.Files
             return Describe(destination, relative);
         }
 
+        public string? TryOriginalFileName(string? stored)
+        {
+            if (string.IsNullOrWhiteSpace(stored))
+                return null;
+
+            var full = ResolveExisting(stored);
+            if (full.Length == 0)
+                return null;
+
+            var meta = ReadMeta(full);
+            return string.IsNullOrWhiteSpace(meta?.OriginalFileName) ? null : meta!.OriginalFileName;
+        }
+
         public bool IsStagingPath(string? stored)
         {
             if (string.IsNullOrWhiteSpace(stored))

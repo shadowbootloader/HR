@@ -55,6 +55,7 @@ namespace HR.Services.Data
             // Snapshot before the outer borrowed tracker parks a tracked Employee.
             // Nested EmployeeService.UpdateAsync would otherwise clone the reverted instance.
             var payload = EmployeeUpdateGraph.Clone(employee);
+            EmployeeChildGraph.StabilizeRemovedRequiredChildren(Db, payload.EmployeeId);
             return await ExecuteAsync(
                 () => new EmployeeService(Db, ownsContext: false, storage: _storage).UpdateAsync(payload),
                 employeeDrafts: interviewDrafts,
