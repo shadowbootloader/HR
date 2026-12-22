@@ -2457,6 +2457,191 @@ namespace HR.Data.Migrations
                     b.ToTable("PhoneType", (string)null);
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.Project", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ActualEndDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<short?>("DepartmentId")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<Guid?>("ManagerEmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("PlannedEndDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ProgressPercent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime?>("StartDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Planned");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Project_Code");
+
+                    b.HasIndex("DepartmentId")
+                        .HasDatabaseName("IX_Project_DepartmentId");
+
+                    b.HasIndex("ManagerEmployeeId")
+                        .HasDatabaseName("IX_Project_ManagerEmployeeId");
+
+                    b.HasIndex("Status")
+                        .HasDatabaseName("IX_Project_Status");
+
+                    b.ToTable("Project", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Project_ProgressPercent", "[ProgressPercent] >= 0 AND [ProgressPercent] <= 100");
+
+                            t.HasCheckConstraint("CK_Project_Status", "[Status] IN (N'Planned', N'Active', N'OnHold', N'Completed', N'Cancelled')");
+                        });
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.ProjectMember", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AllocationPercent")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<DateTime>("JoinedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LeftAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RoleTitle")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId")
+                        .HasDatabaseName("IX_ProjectMember_EmployeeId");
+
+                    b.HasIndex("ProjectId", "EmployeeId", "RoleTitle")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ProjectMember_Active")
+                        .HasFilter("[IsActive] = 1");
+
+                    b.ToTable("ProjectMember", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ProjectMember_AllocationPercent", "[AllocationPercent] >= 1 AND [AllocationPercent] <= 100");
+                        });
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.ProjectRoleRequirement", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("CompetencyCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("IsMandatory")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("MinimumScore")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RoleTitle")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal>("Weight")
+                        .HasColumnType("decimal(9,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "RoleTitle", "CompetencyCode")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ProjectRoleRequirement_RoleCompetency");
+
+                    b.ToTable("ProjectRoleRequirement", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ProjectRoleRequirement_MinimumScore", "[MinimumScore] >= 0 AND [MinimumScore] <= 100");
+
+                            t.HasCheckConstraint("CK_ProjectRoleRequirement_Weight", "[Weight] > 0");
+                        });
+                });
+
             modelBuilder.Entity("HR.Data.Entities.RecordType", b =>
                 {
                     b.Property<byte>("RecordTypeId")
@@ -3615,6 +3800,53 @@ namespace HR.Data.Migrations
                     b.Navigation("Type");
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.Project", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Department", "Department")
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("HR.Data.Entities.Employee", "ManagerEmployee")
+                        .WithMany()
+                        .HasForeignKey("ManagerEmployeeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Department");
+
+                    b.Navigation("ManagerEmployee");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.ProjectMember", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("HR.Data.Entities.Project", "Project")
+                        .WithMany("Members")
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Employee");
+
+                    b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.ProjectRoleRequirement", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Project", "Project")
+                        .WithMany("RoleRequirements")
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Project");
+                });
+
             modelBuilder.Entity("HR.Data.Entities.RelatedPerson", b =>
                 {
                     b.HasOne("HR.Data.Entities.Employee", "Employee")
@@ -3774,6 +4006,13 @@ namespace HR.Data.Migrations
                     b.Navigation("Supplement");
 
                     b.Navigation("WorkInterests");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.Project", b =>
+                {
+                    b.Navigation("Members");
+
+                    b.Navigation("RoleRequirements");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.RelatedPerson", b =>
