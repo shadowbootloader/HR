@@ -345,7 +345,8 @@
                         </Grid>
                     </Border>
 
-                    <Button Grid.Column="0"
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                    <Button
     x:Name="BtnCompetencies"
     Height="40"
     MinWidth="120"
@@ -385,6 +386,47 @@
                             </ControlTemplate>
                         </Button.Template>
                     </Button>
+                    <Button
+    x:Name="BtnEvaluationCycles"
+    Height="40"
+    MinWidth="140"
+    Cursor="Hand"
+    Click="BtnEvaluationCycles_Click" Margin="0,0,8,0"
+    FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+    ToolTip="مدیریت چرخه‌های ارزیابی">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="CycleBd"
+          Background="#0A1628"
+          BorderBrush="#1A3A5C"
+          BorderThickness="1"
+          CornerRadius="20"
+          Padding="14,0">
+                                    <StackPanel Orientation="Horizontal"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+                                        <TextBlock Text="چرخه‌های ارزیابی"
+                 FontSize="13"
+                 FontWeight="SemiBold"
+                 Foreground="#E8F4FF"
+                 VerticalAlignment="Center"
+                 Margin="0,0,8,0"/>
+                                        <materialDesign:PackIcon Kind="CalendarClock"
+                               Width="18" Height="18"
+                               Foreground="#22D3EE"
+                               VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="CycleBd" Property="Background" Value="#152033"/>
+                                        <Setter TargetName="CycleBd" Property="BorderBrush" Value="#22D3EE"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                    </StackPanel>
 
                     <!-- دکمه آزمون جدید -->
                     <Button Grid.Column="1"
