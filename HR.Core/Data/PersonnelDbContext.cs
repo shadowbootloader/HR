@@ -139,6 +139,11 @@ namespace HR.Data
         public DbSet<JobProfileCompetency> JobProfileCompetencies => Set<JobProfileCompetency>();
         public DbSet<EmployeeJobAssignment> EmployeeJobAssignments => Set<EmployeeJobAssignment>();
 
+        public DbSet<AssessmentAppeal> AssessmentAppeals => Set<AssessmentAppeal>();
+        public DbSet<ScoreAdjustmentAudit> ScoreAdjustmentAudits => Set<ScoreAdjustmentAudit>();
+        public DbSet<IndividualDevelopmentPlan> IndividualDevelopmentPlans => Set<IndividualDevelopmentPlan>();
+        public DbSet<IdpActionItem> IdpActionItems => Set<IdpActionItem>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
 
@@ -869,6 +874,7 @@ namespace HR.Data
             ConfigureTalentCriticality(modelBuilder);
             ConfigureEvidenceAndBarriers(modelBuilder);
             ConfigureJobProfiles(modelBuilder);
+            ConfigureGovernanceAndIdp(modelBuilder);
             ConfigureRecoveryJournal(modelBuilder);
         }
 
@@ -1266,6 +1272,141 @@ namespace HR.Data
         /// The filtered unique index locks one open group per owner. It is not a global open-group lock.
         /// The filtered unique index on Document.StoredRelativePath is phase 4 and is not created here.
         /// </summary>
+        private static void ConfigureGovernanceAndIdp(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<AssessmentAppeal>(entity =>
+            {
+                entity.ToTable("AssessmentAppeal", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_AssessmentAppeal_Status",
+                        "[Status] IN (N'Submitted', N'UnderReview', N'Upheld', N'Adjusted', N'Rejected')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Reason).HasMaxLength(1000).IsRequired();
+                entity.Property(e => e.EvidenceSummary).HasMaxLength(1000);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired().HasDefaultValue(AppealStatuses.Submitted);
+                entity.Property(e => e.SubmittedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.ReviewNotes).HasMaxLength(1000);
+                entity.Property(e => e.ResolvedAt).HasColumnType("datetime2");
+                entity.Property(e => e.ResolutionDecision).HasMaxLength(500);
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_AssessmentAppeal_EmployeeId");
+                entity.HasIndex(e => e.AttemptId).HasDatabaseName("IX_AssessmentAppeal_AttemptId");
+                entity.HasIndex(e => e.ReviewerEmployeeId).HasDatabaseName("IX_AssessmentAppeal_ReviewerEmployeeId");
+                entity.HasIndex(e => e.Status).HasDatabaseName("IX_AssessmentAppeal_Status");
+                entity.HasOne(e => e.Employee)
+                    .WithMany()
+                    .HasForeignKey(e => e.EmployeeId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Attempt)
+                    .WithMany()
+                    .HasForeignKey(e => e.AttemptId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.ReviewerEmployee)
+                    .WithMany()
+                    .HasForeignKey(e => e.ReviewerEmployeeId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<ScoreAdjustmentAudit>(entity =>
+            {
+                entity.ToTable("ScoreAdjustmentAudit");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.OldScore).HasColumnType("decimal(12,2)").IsRequired();
+                entity.Property(e => e.NewScore).HasColumnType("decimal(12,2)").IsRequired();
+                entity.Property(e => e.Reason).HasMaxLength(1000).IsRequired();
+                entity.Property(e => e.ChangedBy).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.ChangedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.ApprovedBy).HasMaxLength(100);
+                entity.Property(e => e.IsCalibrationAdjustment).HasDefaultValue(false).IsRequired();
+                entity.HasIndex(e => e.AttemptId).HasDatabaseName("IX_ScoreAdjustmentAudit_AttemptId");
+                entity.HasIndex(e => e.AppealId).HasDatabaseName("IX_ScoreAdjustmentAudit_AppealId");
+                entity.HasIndex(e => e.ChangedAt).HasDatabaseName("IX_ScoreAdjustmentAudit_ChangedAt");
+                entity.HasOne(e => e.Attempt)
+                    .WithMany()
+                    .HasForeignKey(e => e.AttemptId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Appeal)
+                    .WithMany(appeal => appeal.ScoreAdjustments)
+                    .HasForeignKey(e => e.AppealId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<IndividualDevelopmentPlan>(entity =>
+            {
+                entity.ToTable("IndividualDevelopmentPlan", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_IndividualDevelopmentPlan_TargetCareerTrack",
+                        "[TargetCareerTrack] IN (N'Specialist', N'Management', N'Project')");
+                    table.HasCheckConstraint(
+                        "CK_IndividualDevelopmentPlan_ReadinessLevel",
+                        "[ReadinessLevel] IN (N'ReadyNow', N'ReadySoon', N'Developing', N'NotYetAssessed')");
+                    table.HasCheckConstraint(
+                        "CK_IndividualDevelopmentPlan_Status",
+                        "[Status] IN (N'Draft', N'Active', N'Completed', N'Reviewed')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.TargetRoleTitle).HasMaxLength(150).IsRequired();
+                entity.Property(e => e.TargetCareerTrack).HasMaxLength(20).IsRequired().HasDefaultValue(CareerTracks.Specialist);
+                entity.Property(e => e.ReadinessLevel).HasMaxLength(20).IsRequired().HasDefaultValue(ReadinessLevels.NotYetAssessed);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired().HasDefaultValue(IdpStatuses.Draft);
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.CreatedBy).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.NextReviewDate).HasColumnType("datetime2");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_IndividualDevelopmentPlan_EmployeeId");
+                entity.HasIndex(e => e.EvaluationCycleId).HasDatabaseName("IX_IndividualDevelopmentPlan_EvaluationCycleId");
+                entity.HasIndex(e => e.ReadinessLevel).HasDatabaseName("IX_IndividualDevelopmentPlan_ReadinessLevel");
+                entity.HasOne(e => e.Employee)
+                    .WithMany()
+                    .HasForeignKey(e => e.EmployeeId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.EvaluationCycle)
+                    .WithMany()
+                    .HasForeignKey(e => e.EvaluationCycleId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<IdpActionItem>(entity =>
+            {
+                entity.ToTable("IdpActionItem", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_IdpActionItem_CurrentLevel",
+                        "[CurrentLevel] >= 1 AND [CurrentLevel] <= 5");
+                    table.HasCheckConstraint(
+                        "CK_IdpActionItem_TargetLevel",
+                        "[TargetLevel] >= 1 AND [TargetLevel] <= 5");
+                    table.HasCheckConstraint(
+                        "CK_IdpActionItem_ActionType",
+                        "[ActionType] IN (N'Training', N'Project', N'Coaching', N'Mentoring', N'JobRotation')");
+                    table.HasCheckConstraint(
+                        "CK_IdpActionItem_Status",
+                        "[Status] IN (N'Planned', N'InProgress', N'Completed', N'Cancelled')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.CurrentLevel).IsRequired();
+                entity.Property(e => e.TargetLevel).IsRequired();
+                entity.Property(e => e.ActionType).HasMaxLength(20).IsRequired().HasDefaultValue(IdpActionTypes.Training);
+                entity.Property(e => e.Description).HasMaxLength(1000).IsRequired();
+                entity.Property(e => e.OwnerName).HasMaxLength(100);
+                entity.Property(e => e.DueDate).HasColumnType("datetime2");
+                entity.Property(e => e.SuccessCriteria).HasMaxLength(500);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired().HasDefaultValue(IdpActionStatuses.Planned);
+                entity.Property(e => e.EffectivenessNote).HasMaxLength(1000);
+                entity.HasIndex(e => e.PlanId).HasDatabaseName("IX_IdpActionItem_PlanId");
+                entity.HasIndex(e => e.CompetencyId).HasDatabaseName("IX_IdpActionItem_CompetencyId");
+                entity.HasOne(e => e.Plan)
+                    .WithMany(plan => plan.ActionItems)
+                    .HasForeignKey(e => e.PlanId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Competency)
+                    .WithMany()
+                    .HasForeignKey(e => e.CompetencyId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+        }
+
         private static void ConfigureRecoveryJournal(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<DocumentStorageControl>(entity =>
