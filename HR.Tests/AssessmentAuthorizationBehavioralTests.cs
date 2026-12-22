@@ -18,6 +18,7 @@ namespace HR.Tests;
 public class AssessmentAuthorizationBehavioralTests
 {
     private const string AccessDenied = "برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.";
+    private const string SignInRequired = "برای مشاهده اطلاعات کارکنان باید وارد سامانه شوید.";
 
     [Fact]
     public async Task SignedOut_SaveAttemptAsync_DoesNotWriteAttemptOrAnswerRows()
@@ -31,12 +32,12 @@ public class AssessmentAuthorizationBehavioralTests
         {
             var error = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
                 new AssessmentService(db).SaveAttemptAsync(ManagerAttempt(employeeId)));
-            Assert.Equal(AccessDenied, error.Message);
+            Assert.Equal(SignInRequired, error.Message);
         }
 
         var factoryError = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             new AssessmentService(store.Factory()).SaveAttemptAsync(ManagerAttempt(employeeId)));
-        Assert.Equal(AccessDenied, factoryError.Message);
+        Assert.Equal(SignInRequired, factoryError.Message);
 
         await AssertUnchangedAsync(store, before);
     }
@@ -110,7 +111,7 @@ public class AssessmentAuthorizationBehavioralTests
 
         var error = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             new AssessmentService(store.Factory()).RecordSelfAssessmentAsync(employeeId, SampleScores()));
-        Assert.Equal(AccessDenied, error.Message);
+        Assert.Equal(SignInRequired, error.Message);
 
         await AssertUnchangedAsync(store, before);
     }

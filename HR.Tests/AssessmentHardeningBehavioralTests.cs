@@ -84,7 +84,7 @@ public class AssessmentHardeningBehavioralTests
             await using var db = store.Open();
             var error = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
                 new AssessmentService(db).SeedCatalogAsync());
-            Assert.Equal(AdminDenied, error.Message);
+            Assert.Equal(role == null ? SignInRequired : AdminDenied, error.Message);
         }
         finally
         {
@@ -362,7 +362,7 @@ public class AssessmentHardeningBehavioralTests
                     Questions = { new QuestionRecord { Code = "q1", Text = "سؤال", SortOrder = 1 } }
                 }));
                 var seed = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.SeedCatalogAsync());
-                Assert.Equal(AdminDenied, seed.Message);
+                Assert.Equal(role == null ? SignInRequired : AdminDenied, seed.Message);
             }
             finally
             {
