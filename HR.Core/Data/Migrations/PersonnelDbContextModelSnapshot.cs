@@ -1835,6 +1835,43 @@ namespace HR.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.EmployeeJobAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("EffectiveFrom")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("EffectiveTo")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsPrimary")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid>("JobProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId")
+                        .HasDatabaseName("IX_EmployeeJobAssignment_EmployeeId");
+
+                    b.HasIndex("JobProfileId")
+                        .HasDatabaseName("IX_EmployeeJobAssignment_JobProfileId");
+
+                    b.ToTable("EmployeeJobAssignment", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EmployeeJobAssignment_Dates", "[EffectiveTo] IS NULL OR [EffectiveTo] >= [EffectiveFrom]");
+                        });
+                });
+
             modelBuilder.Entity("HR.Data.Entities.EmployeeLanguage", b =>
                 {
                     b.Property<Guid>("EmployeeLanguageId")
@@ -2545,6 +2582,191 @@ namespace HR.Data.Migrations
                     b.HasIndex("EmployeeId");
 
                     b.ToTable("InterviewRecord", (string)null);
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.JobProfile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AuthorityLimits")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("CareerTrack")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<short?>("DepartmentId")
+                        .HasColumnType("smallint");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("JobFamily")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("Level")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Purpose")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("Responsibilities")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasDatabaseName("UX_JobProfile_Code");
+
+                    b.HasIndex("DepartmentId")
+                        .HasDatabaseName("IX_JobProfile_DepartmentId");
+
+                    b.ToTable("JobProfile", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_JobProfile_CareerTrack", "[CareerTrack] IN (N'Specialist', N'Management', N'Project')");
+
+                            t.HasCheckConstraint("CK_JobProfile_JobFamily", "[JobFamily] IN (N'Administrative', N'Technical', N'Operational', N'Service', N'Management')");
+
+                            t.HasCheckConstraint("CK_JobProfile_Level", "[Level] >= 1 AND [Level] <= 10");
+                        });
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.JobProfileCompetency", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompetencyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsCritical")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid>("JobProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("RequiredLevel")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompetencyId")
+                        .HasDatabaseName("IX_JobProfileCompetency_CompetencyId");
+
+                    b.HasIndex("JobProfileId", "CompetencyId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_JobProfileCompetency_ProfileCompetency");
+
+                    b.ToTable("JobProfileCompetency", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_JobProfileCompetency_RequiredLevel", "[RequiredLevel] >= 1 AND [RequiredLevel] <= 5");
+                        });
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.JobProfileKpi", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("DataSource")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Dimension")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<bool>("IsReverseScored")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid>("JobProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("MaxScoreValue")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("MinAcceptableValue")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("MissingDataPolicy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .HasDefaultValue("Zero");
+
+                    b.Property<decimal>("TargetValue")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("WeightPercent")
+                        .HasColumnType("decimal(9,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobProfileId", "Code")
+                        .IsUnique()
+                        .HasDatabaseName("UX_JobProfileKpi_ProfileCode");
+
+                    b.ToTable("JobProfileKpi", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_JobProfileKpi_Dimension", "[Dimension] IN (N'Quantity', N'Quality', N'Timeliness', N'OrganizationalImpact')");
+
+                            t.HasCheckConstraint("CK_JobProfileKpi_MissingDataPolicy", "[MissingDataPolicy] IN (N'Zero', N'Skip', N'Fail')");
+
+                            t.HasCheckConstraint("CK_JobProfileKpi_WeightPercent", "[WeightPercent] >= 0 AND [WeightPercent] <= 100");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.Language", b =>
@@ -3925,6 +4147,25 @@ namespace HR.Data.Migrations
                     b.Navigation("Employee");
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.EmployeeJobAssignment", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("HR.Data.Entities.JobProfile", "JobProfile")
+                        .WithMany("Assignments")
+                        .HasForeignKey("JobProfileId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Employee");
+
+                    b.Navigation("JobProfile");
+                });
+
             modelBuilder.Entity("HR.Data.Entities.EmployeeLanguage", b =>
                 {
                     b.HasOne("HR.Data.Entities.PersonFile", "CertificateFile")
@@ -4232,6 +4473,46 @@ namespace HR.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Employee");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.JobProfile", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Department", "Department")
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("Department");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.JobProfileCompetency", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Competency", "Competency")
+                        .WithMany()
+                        .HasForeignKey("CompetencyId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("HR.Data.Entities.JobProfile", "JobProfile")
+                        .WithMany("CompetencyRequirements")
+                        .HasForeignKey("JobProfileId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Competency");
+
+                    b.Navigation("JobProfile");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.JobProfileKpi", b =>
+                {
+                    b.HasOne("HR.Data.Entities.JobProfile", "JobProfile")
+                        .WithMany("Kpis")
+                        .HasForeignKey("JobProfileId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("JobProfile");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.LeaveRecord", b =>
@@ -4569,6 +4850,15 @@ namespace HR.Data.Migrations
                     b.Navigation("Assignments");
 
                     b.Navigation("Attempts");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.JobProfile", b =>
+                {
+                    b.Navigation("Assignments");
+
+                    b.Navigation("CompetencyRequirements");
+
+                    b.Navigation("Kpis");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.Project", b =>
