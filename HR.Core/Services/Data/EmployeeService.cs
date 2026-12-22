@@ -675,7 +675,7 @@ namespace HR.Services.Data
                 await BorrowedContextTracker.RefreshTrackedEmployeeLinksAsync(db, employeeId, cancellationToken);
                 if (tx != null)
                     await tx.CommitAsync(cancellationToken);
-                parked.Restore(db);
+                parked.RebaseHardDeleteRestore(db, verified);
                 if (began)
                     AuthConcurrency.ReleaseOwnedProcessGates(db);
                 return true;

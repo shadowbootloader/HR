@@ -337,6 +337,40 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task HardDelete_RebasesLinkedUserEmployeeId_AndPreservesUnrelatedPendingDisplayName()
+    {
+        var admin = await SeedAdminAsync("hd-rebase-admin");
+        SignInPeopleManager(admin);
+        var employeeId = await SeedEmployeeAsync();
+        var user = await SeedUserAsync("hd-rebase-user", AppRoles.Viewer);
+        await LinkUserAsync(user.UserId, employeeId);
+
+        await using var db = Open();
+        var tracked = await db.AppUsers.SingleAsync(item => item.AppUserId == user.UserId);
+        tracked.DisplayName = "caller-pending-hard-delete";
+        Assert.Equal(employeeId, tracked.EmployeeId);
+        Assert.False(db.Entry(tracked).Property(item => item.EmployeeId).IsModified);
+
+        SignInPeopleManager(admin);
+        Assert.True(await new EmployeeService(db).HardDeleteAsync(employeeId));
+
+        Assert.Null(await GetEmployeeIdAsync(user.UserId));
+        Assert.Null(tracked.EmployeeId);
+        Assert.False(db.Entry(tracked).Property(item => item.EmployeeId).IsModified);
+        Assert.Null(db.Entry(tracked).Property(item => item.EmployeeId).OriginalValue);
+        Assert.Equal(EntityState.Modified, db.Entry(tracked).State);
+        Assert.Equal("caller-pending-hard-delete", tracked.DisplayName);
+        Assert.True(db.Entry(tracked).Property(item => item.DisplayName).IsModified);
+        Assert.Equal("hd-rebase-user", await GetDisplayNameAsync(user.UserId));
+
+        await db.SaveChangesAsync();
+
+        Assert.Null(await GetEmployeeIdAsync(user.UserId));
+        Assert.Equal("caller-pending-hard-delete", await GetDisplayNameAsync(user.UserId));
+        Assert.False(await EmployeeExistsAsync(employeeId));
+    }
+
+    [Fact]
     public async Task HardDelete_ConflictBeforePark_WhenTrackedEmployeeIdChangedAway()
     {
         var admin = await SeedAdminAsync("hd-conflict-admin");

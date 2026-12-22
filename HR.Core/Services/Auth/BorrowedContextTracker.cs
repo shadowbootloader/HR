@@ -225,6 +225,7 @@ namespace HR.Services.Auth
                 nameof(AppUser.LastLoginAt),
                 nameof(AppUser.PasswordHash)
             },
+            AuthMutationKind.HardDelete => new[] { nameof(AppUser.EmployeeId) },
             _ => Array.Empty<string>()
         };
 
@@ -336,6 +337,29 @@ namespace HR.Services.Auth
             {
                 foreach (var snapshot in _entries)
                     snapshot.Restore(db);
+            }
+
+            /// <summary>
+            /// After hard delete clears linked <see cref="AppUser.EmployeeId"/> values,
+            /// rebase those parked users so EmployeeId stays at the post-delete database
+            /// value while unrelated caller edits remain Modified.
+            /// </summary>
+            public void RebaseHardDeleteRestore(DbContext db, IReadOnlyCollection<Guid> linkedUserIds)
+            {
+                var linked = linkedUserIds as HashSet<Guid> ?? linkedUserIds.ToHashSet();
+                var writeSet = WriteSet(AuthMutationKind.HardDelete);
+                foreach (var snapshot in _entries)
+                {
+                    if (snapshot.Entity is AppUser user &&
+                        linked.Contains(user.AppUserId) &&
+                        snapshot.State == EntityState.Modified)
+                    {
+                        snapshot.RebaseSameTarget(db, writeSet);
+                        continue;
+                    }
+
+                    snapshot.Restore(db);
+                }
             }
 
             public void RebaseRestore(DbContext db, Guid? targetUserId, AuthMutationKind mutation)
@@ -475,11 +499,19 @@ namespace HR.Services.Auth
                         continue;
 
                     entry.Property(propertyName).CurrentValue = CurrentValues[propertyName];
-                    entry.Property(propertyName).IsModified = true;
                     restoredAny = true;
                 }
 
                 entry.State = restoredAny ? EntityState.Modified : EntityState.Unchanged;
+                if (!restoredAny)
+                    return;
+
+                foreach (var property in entry.Properties)
+                {
+                    var name = property.Metadata.Name;
+                    property.IsModified = ModifiedProperties.Contains(name) &&
+                                          !mutationWriteSet.Contains(name, StringComparer.Ordinal);
+                }
             }
         }
     }
