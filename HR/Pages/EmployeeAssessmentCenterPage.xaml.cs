@@ -597,6 +597,9 @@ namespace HR.Pages
         private void BtnEvaluationCycles_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new EvaluationCyclesPage(_dbContextFactory));
 
+        private void BtnEvidenceExecution_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new AssessmentEvidenceExecutionPage(_dbContextFactory));
+
         private void BtnNewTest_Click(object sender, RoutedEventArgs e)
         {
             if (!AssessmentAccess.CanOpenEditor)
