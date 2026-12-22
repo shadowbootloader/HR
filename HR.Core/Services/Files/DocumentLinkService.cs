@@ -25,7 +25,19 @@ namespace HR.Services.Files
             _storage = storage ?? FileStorageService.Load();
         }
 
-        public async Task SyncEmployeeAsync(PersonnelDbContext db, Employee employee)
+        public Task SyncEmployeeAsync(PersonnelDbContext db, Employee employee)
+            => SyncEmployeeAsync(db, employee, decision: null);
+
+        internal async Task SyncEmployeeAsync(PersonnelDbContext db, Employee employee, EmployeeJournalDecision? decision)
+        {
+            decision ??= await EmployeeJournalGate.DecideAsync(db, employee.EmployeeId);
+            if (decision.Value.Kind != EmployeeJournalKind.Legacy)
+                return;
+
+            await SyncEmployeeLegacyAsync(db, employee);
+        }
+
+        private async Task SyncEmployeeLegacyAsync(PersonnelDbContext db, Employee employee)
         {
             var documents = await db.Documents
                 .Where(d => d.EmployeeId == employee.EmployeeId)

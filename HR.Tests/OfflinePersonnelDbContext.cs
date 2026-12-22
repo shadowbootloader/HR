@@ -38,6 +38,7 @@ internal class OfflinePersonnelDbContext : PersonnelDbContext
         modelBuilder.Entity<ForeignTravel>().Property(e => e.GeoOrigin).HasConversion(OptionalHierarchy);
         modelBuilder.Entity<ForeignTravel>().Property(e => e.GeoDestination).HasConversion(OptionalHierarchy);
         modelBuilder.Entity<ForeignRelative>().Property(e => e.GeoLocation).HasConversion(OptionalHierarchy);
+        SqliteJournalModel.Adapt(modelBuilder);
     }
 }
 
