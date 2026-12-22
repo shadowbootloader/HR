@@ -7,6 +7,7 @@ using HR.Controls.Department;
 using HR.Data;
 using HR.Models;
 using HR.Services;
+using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Data;
 using HR.Services.Org;
@@ -32,6 +33,7 @@ namespace HR.Pages
         private bool _departmentBindPending;
         private bool _departmentBindResetTab;
         private bool _chartLoaded;
+        private bool _chartReloading;
 
         public DepartmentDetailPage(IDbContextFactory<PersonnelDbContext> dbContextFactory, DepartmentModel? department = null)
         {
@@ -383,7 +385,11 @@ namespace HR.Pages
                 if (_staffReloading) RenderStaff();
                 else await LoadStaffAsync();
             }
-            if (index == 2) await LoadChartAsync();
+            if (index == 2)
+            {
+                _chartLoaded = false;
+                await LoadChartAsync();
+            }
         }
 
         private void ShowTab(int index)
@@ -461,12 +467,212 @@ namespace HR.Pages
 
         private async System.Threading.Tasks.Task LoadChartAsync()
         {
-            if (_department == null || _chartLoaded) return;
-            using var orgChart = new OrgChartService(_dbContextFactory);
-            var snapshot = await orgChart.LoadAsync();
-            var tree = OrgChartLayout.Build(snapshot.Departments, snapshot.People, _department.Id);
-            DeptChart.Show(tree);
-            _chartLoaded = true;
+            if (_department == null || _chartLoaded || _chartReloading) return;
+            _chartReloading = true;
+            try
+            {
+                using var orgChart = new OrgChartService(_dbContextFactory);
+                var snapshot = await orgChart.LoadDepartmentAsync(_department.Id);
+                var tree = OrgChartLayout.Build(
+                    snapshot.Departments,
+                    snapshot.People,
+                    _department.Id,
+                    snapshot.Positions,
+                    CurrentChartViewMode());
+                DeptChart.Show(tree);
+                await BindPositionEditorAsync();
+                _chartLoaded = true;
+            }
+            catch (Exception ex)
+            {
+                DeptChart.Show(new OrgBox { Title = "چارت", Subtitle = ex.Message, Kind = "empty" });
+            }
+            finally
+            {
+                _chartReloading = false;
+            }
+        }
+
+        private async void ChartViewMode_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded || ChartPanel?.Visibility != Visibility.Visible) return;
+            _chartLoaded = false;
+            await LoadChartAsync();
+        }
+
+        private OrgChartViewMode CurrentChartViewMode()
+        {
+            var tag = (ChartViewMode?.SelectedItem as ComboBoxItem)?.Tag as string;
+            return tag switch
+            {
+                "Positions" => OrgChartViewMode.Positions,
+                "People" => OrgChartViewMode.People,
+                _ => OrgChartViewMode.Both
+            };
+        }
+
+        private async System.Threading.Tasks.Task BindPositionEditorAsync()
+        {
+            if (_department == null) return;
+            var canManage = AuthSession.Current?.CanManagePeople == true;
+            AddPositionBtn.IsEnabled = canManage;
+            PositionTitleTB.IsEnabled = canManage;
+
+            var positions = new OrgPositionService(_dbContextFactory);
+            var rows = await positions.ListAsync(_department.Id);
+            PositionList.ItemsSource = rows.Select(item => new PositionRow(item)).ToList();
+            PositionEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            var pick = rows.Select(item => new PositionPick(item.Id, item.Title + (item.IsVacant ? " — خالی" : " — " + item.OccupantName))).ToList();
+            pick.Insert(0, new PositionPick(Guid.Empty, "— جایگاه —"));
+            PositionPickCB.ItemsSource = pick;
+            PositionPickCB.DisplayMemberPath = nameof(PositionPick.Title);
+            PositionPickCB.SelectedValuePath = nameof(PositionPick.Id);
+            PositionPickCB.SelectedIndex = 0;
+
+            var reports = rows.Select(item => new PositionPick(item.Id, item.Title)).ToList();
+            reports.Insert(0, new PositionPick(Guid.Empty, "— بدون بالادستی —"));
+            PositionReportsToCB.ItemsSource = reports;
+            PositionReportsToCB.DisplayMemberPath = nameof(PositionPick.Title);
+            PositionReportsToCB.SelectedValuePath = nameof(PositionPick.Id);
+            PositionReportsToCB.SelectedIndex = 0;
+
+            var profiles = await new JobProfileService(_dbContextFactory).ListAsync();
+            var profileItems = profiles
+                .Where(item => item.DepartmentId == null || item.DepartmentId == _department.Id)
+                .Select(item => new PositionPick(item.Id, item.Title))
+                .ToList();
+            profileItems.Insert(0, new PositionPick(Guid.Empty, "— بدون شناسنامه شغل —"));
+            PositionJobProfileCB.ItemsSource = profileItems;
+            PositionJobProfileCB.DisplayMemberPath = nameof(PositionPick.Title);
+            PositionJobProfileCB.SelectedValuePath = nameof(PositionPick.Id);
+            PositionJobProfileCB.SelectedIndex = 0;
+
+            using var employees = new EmployeeService(_dbContextFactory);
+            var members = (await employees.GetAllAsync())
+                .Where(item => item.Supplement?.DepartmentId == _department.Id && !item.IsDeleted)
+                .Select(item => new OccupantPick(item.EmployeeId, (item.FirstName + " " + item.LastName).Trim()))
+                .OrderBy(item => item.Name)
+                .ToList();
+            members.Insert(0, new OccupantPick(Guid.Empty, "— فرد —"));
+            PositionOccupantCB.ItemsSource = members;
+            PositionOccupantCB.DisplayMemberPath = nameof(OccupantPick.Name);
+            PositionOccupantCB.SelectedValuePath = nameof(OccupantPick.Id);
+            PositionOccupantCB.SelectedIndex = 0;
+        }
+
+        private async void AddPosition_Click(object sender, RoutedEventArgs e)
+        {
+            if (_department == null) return;
+            try
+            {
+                var title = PositionTitleTB.Text?.Trim();
+                var jobProfileId = PositionJobProfileCB.SelectedValue as Guid?;
+                var reportsTo = PositionReportsToCB.SelectedValue as Guid?;
+                await new OrgPositionService(_dbContextFactory).CreateAsync(new OrgPositionRecord
+                {
+                    DepartmentId = _department.Id,
+                    Title = title ?? string.Empty,
+                    JobProfileId = jobProfileId == Guid.Empty ? null : jobProfileId,
+                    ReportsToPositionId = reportsTo == Guid.Empty ? null : reportsTo,
+                    IsActive = true
+                });
+                PositionTitleTB.Text = string.Empty;
+                _chartLoaded = false;
+                await LoadChartAsync();
+            }
+            catch (Exception ex)
+            {
+                NotificationService.Warning("جایگاه", ex.Message);
+            }
+        }
+
+        private async void AssignPosition_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (PositionPickCB.SelectedValue is not Guid positionId || positionId == Guid.Empty)
+                    throw new InvalidOperationException("جایگاه را انتخاب کنید.");
+                if (PositionOccupantCB.SelectedValue is not Guid employeeId || employeeId == Guid.Empty)
+                    throw new InvalidOperationException("فرد را انتخاب کنید.");
+                await new OrgPositionService(_dbContextFactory).AssignAsync(positionId, employeeId);
+                _chartLoaded = false;
+                await LoadChartAsync();
+            }
+            catch (Exception ex)
+            {
+                NotificationService.Warning("انتصاب", ex.Message);
+            }
+        }
+
+        private async void UnassignPosition_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (PositionPickCB.SelectedValue is not Guid positionId || positionId == Guid.Empty)
+                    throw new InvalidOperationException("جایگاه را انتخاب کنید.");
+                await new OrgPositionService(_dbContextFactory).UnassignAsync(positionId);
+                _chartLoaded = false;
+                await LoadChartAsync();
+            }
+            catch (Exception ex)
+            {
+                NotificationService.Warning("خروج از جایگاه", ex.Message);
+            }
+        }
+
+        private async void DeletePosition_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (PositionPickCB.SelectedValue is not Guid positionId || positionId == Guid.Empty)
+                    throw new InvalidOperationException("جایگاه را انتخاب کنید.");
+                await new OrgPositionService(_dbContextFactory).DeleteAsync(positionId);
+                _chartLoaded = false;
+                await LoadChartAsync();
+            }
+            catch (Exception ex)
+            {
+                NotificationService.Warning("حذف جایگاه", ex.Message);
+            }
+        }
+
+        private sealed class PositionRow
+        {
+            public PositionRow(OrgPositionRecord record)
+            {
+                Title = record.Title;
+                OccupantLabel = record.IsVacant ? "جایگاه خالی" : record.OccupantName ?? "متصدی";
+                JobProfileTitle = record.JobProfileTitle ?? "—";
+            }
+
+            public string Title { get; }
+            public string OccupantLabel { get; }
+            public string JobProfileTitle { get; }
+        }
+
+        private sealed class PositionPick
+        {
+            public PositionPick(Guid id, string title)
+            {
+                Id = id;
+                Title = title;
+            }
+
+            public Guid Id { get; }
+            public string Title { get; }
+        }
+
+        private sealed class OccupantPick
+        {
+            public OccupantPick(Guid id, string name)
+            {
+                Id = id;
+                Name = name;
+            }
+
+            public Guid Id { get; }
+            public string Name { get; }
         }
     }
 }

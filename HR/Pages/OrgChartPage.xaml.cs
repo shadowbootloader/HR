@@ -28,7 +28,12 @@ namespace HR.Pages
             {
                 using var orgChart = new OrgChartService(_dbContextFactory);
                 var snapshot = await orgChart.LoadAsync(ensureHeadquarters: true);
-                var tree = OrgChartLayout.Build(snapshot.Departments, snapshot.People);
+                var tree = OrgChartLayout.Build(
+                    snapshot.Departments,
+                    snapshot.People,
+                    focusDepartmentId: null,
+                    snapshot.Positions,
+                    CurrentViewMode());
                 Board.Show(tree);
             }
             catch (Exception ex)
@@ -44,6 +49,23 @@ namespace HR.Pages
         private void Zoom_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (Board != null) Board.SetZoom(e.NewValue);
+        }
+
+        private async void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            await ReloadAsync();
+        }
+
+        private OrgChartViewMode CurrentViewMode()
+        {
+            var tag = (ViewMode?.SelectedItem as ComboBoxItem)?.Tag as string;
+            return tag switch
+            {
+                "Positions" => OrgChartViewMode.Positions,
+                "People" => OrgChartViewMode.People,
+                _ => OrgChartViewMode.Both
+            };
         }
 
         private void Back_Click(object sender, RoutedEventArgs e)

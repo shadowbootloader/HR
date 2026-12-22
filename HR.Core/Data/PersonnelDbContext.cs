@@ -44,6 +44,7 @@ namespace HR.Data
         public DbSet<EmployeeSupplement> EmployeeSupplements => Set<EmployeeSupplement>();
         public DbSet<Department> Departments => Set<Department>();
         public DbSet<DepartmentOffice> DepartmentOffices => Set<DepartmentOffice>();
+        public DbSet<OrgPosition> OrgPositions => Set<OrgPosition>();
         public DbSet<Geo> Geos => Set<Geo>();
 
         // Child tables
@@ -333,6 +334,8 @@ namespace HR.Data
                       .HasForeignKey(e => e.DepartmentId)
                       .OnDelete(DeleteBehavior.Cascade);
             });
+
+            ConfigureOrgPositions(modelBuilder);
 
             // ==================== Geo ====================
             modelBuilder.Entity<Geo>(entity =>
@@ -1263,6 +1266,47 @@ namespace HR.Data
                 entity.HasOne(e => e.JobProfile)
                     .WithMany(profile => profile.Assignments)
                     .HasForeignKey(e => e.JobProfileId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+        }
+
+        private static void ConfigureOrgPositions(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<OrgPosition>(entity =>
+            {
+                entity.ToTable("OrgPosition", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_OrgPosition_NotSelfReport",
+                        "[ReportsToPositionId] IS NULL OR [ReportsToPositionId] <> [Id]");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Title).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.Description).HasMaxLength(500);
+                entity.Property(e => e.IsActive).HasDefaultValue(true).IsRequired();
+                entity.Property(e => e.SortOrder).HasDefaultValue(0).IsRequired();
+                entity.HasIndex(e => e.DepartmentId).HasDatabaseName("IX_OrgPosition_DepartmentId");
+                entity.HasIndex(e => e.JobProfileId).HasDatabaseName("IX_OrgPosition_JobProfileId");
+                entity.HasIndex(e => e.ReportsToPositionId).HasDatabaseName("IX_OrgPosition_ReportsToPositionId");
+                entity.HasIndex(e => e.OccupantEmployeeId)
+                    .IsUnique()
+                    .HasFilter("[OccupantEmployeeId] IS NOT NULL")
+                    .HasDatabaseName("UX_OrgPosition_OccupantEmployeeId");
+                entity.HasOne(e => e.Department)
+                    .WithMany(department => department.Positions)
+                    .HasForeignKey(e => e.DepartmentId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.JobProfile)
+                    .WithMany()
+                    .HasForeignKey(e => e.JobProfileId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.ReportsTo)
+                    .WithMany(position => position.DirectReports)
+                    .HasForeignKey(e => e.ReportsToPositionId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Occupant)
+                    .WithMany()
+                    .HasForeignKey(e => e.OccupantEmployeeId)
                     .OnDelete(DeleteBehavior.NoAction);
             });
         }
