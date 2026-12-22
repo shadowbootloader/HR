@@ -132,8 +132,8 @@ public class EmployeeReadAuthorizationTests
             Assert.Equal(string.Empty, byPersonnel!.NationalCode);
             Assert.Equal(0, byPersonnel.Supplement?.Salary ?? 0);
             Assert.DoesNotContain(nationalSearch, item => item.FirstName == "آوا");
-            Assert.Contains(listed, item => item.PersonFiles.Any(file => file.FileType.Title.Contains("عکس")));
-            Assert.All(listed, item => Assert.DoesNotContain(item.PersonFiles, file => file.FileType.Title.Contains("رزومه")));
+            Assert.All(listed, item => Assert.Empty(item.PersonFiles));
+            Assert.All(listed, item => Assert.Equal(string.Empty, item.Email));
         }
         finally
         {
@@ -309,14 +309,19 @@ public class EmployeeReadAuthorizationTests
         Assert.Contains("EmployeeReadAccess.CanReadFullEmployeeFile ? e.NationalCode", list);
         Assert.Contains("EmployeeReadAccess.CanReadFullEmployeeFile && x.NationalCode.Contains", list);
         Assert.Contains("ReadCompletenessAsync", overview);
-        Assert.Contains("people.GetByIdAsync(Employee.Id)", overview);
+        Assert.Contains("people.GetByIdAsync(", overview);
+        Assert.Contains("includeDeleted: Employee.IsDeleted && EmployeeReadAccess.CanReadFullEmployeeFile", overview);
     }
 
     private static void AssertDirectoryFieldsRemain(Employee employee)
     {
         Assert.Equal("آوا", employee.FirstName);
         Assert.Equal("تست", employee.LastName);
-        Assert.Equal("ava@example.com", employee.Email);
+        Assert.Equal(string.Empty, employee.Email);
+        Assert.Equal(default, employee.BirthDate);
+        Assert.Empty(employee.PhoneNumbers);
+        Assert.Empty(employee.Addresses);
+        Assert.Empty(employee.PersonFiles);
         Assert.Equal(PersonnelCode, employee.Supplement?.PersonnelCode);
         Assert.Equal("کارشناس", employee.Supplement?.PositionTitle);
     }
@@ -326,6 +331,10 @@ public class EmployeeReadAuthorizationTests
         Assert.Equal(string.Empty, employee.NationalCode);
         Assert.Equal(string.Empty, employee.BirthCertificateNumber);
         Assert.Equal(string.Empty, employee.InsuranceNumber);
+        Assert.Equal(string.Empty, employee.Email);
+        Assert.Empty(employee.PhoneNumbers);
+        Assert.Empty(employee.Addresses);
+        Assert.Empty(employee.PersonFiles);
         Assert.Empty(employee.BankAccounts);
         Assert.Empty(employee.BackgroundRecords);
         Assert.Empty(employee.RelatedPersons);

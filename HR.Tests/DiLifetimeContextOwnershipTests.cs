@@ -55,7 +55,7 @@ public class DiLifetimeContextOwnershipTests
 
         var unauthorized = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             service.CreateAsync(DiLifetimeSupport.ValidEmployee("1234567891", "LT-1", "own-unauth")));
-        Assert.Contains("نقش منابع انسانی", unauthorized.Message);
+        Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, unauthorized.Message);
         Assert.Equal(1, factory.Created[0].DisposeCalls);
 
         DiLifetimeSupport.SignInHr();

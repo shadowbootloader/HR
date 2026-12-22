@@ -42,7 +42,7 @@ public class OrgChartAuthorizationTests
         try
         {
             var snapshot = await new OrgChartService(store.Db).LoadAsync();
-            AssertPermittedChartFields(snapshot, store);
+            AssertPermittedChartFields(snapshot, store, portraitsVisible: false);
 
             var payload = JsonSerializer.Serialize(snapshot);
             Assert.DoesNotContain(NationalCode, payload);
@@ -71,7 +71,7 @@ public class OrgChartAuthorizationTests
         try
         {
             var snapshot = await new OrgChartService(store.Db).LoadAsync();
-            AssertPermittedChartFields(snapshot, store);
+            AssertPermittedChartFields(snapshot, store, portraitsVisible: true);
 
             var graphs = await new OrgChartService(store.Db).LoadRedactedGraphsAsync();
             var employee = Assert.Single(graphs.People, item => item.Employee.FirstName == "آوا").Employee;
@@ -112,7 +112,7 @@ public class OrgChartAuthorizationTests
             Assert.Equal(0, factory.CreateCalls);
 
             var snapshot = await service.LoadAsync();
-            AssertPermittedChartFields(snapshot, store);
+            AssertPermittedChartFields(snapshot, store, portraitsVisible: false);
             Assert.Equal(1, factory.CreateCalls);
             Assert.Equal(1, factory.DisposeCalls);
         }
@@ -180,7 +180,7 @@ public class OrgChartAuthorizationTests
         Assert.Throws<ArgumentNullException>(() => new OrgChartService((IDbContextFactory<PersonnelDbContext>)null!));
     }
 
-    private static void AssertPermittedChartFields(OrgChartSnapshot snapshot, SeedStore store)
+    private static void AssertPermittedChartFields(OrgChartSnapshot snapshot, SeedStore store, bool portraitsVisible)
     {
         var department = Assert.Single(snapshot.Departments, item => item.Id == store.DepartmentId);
         Assert.Equal("منابع انسانی", department.Title);
@@ -192,19 +192,22 @@ public class OrgChartAuthorizationTests
         Assert.Equal("آوا تست", employee.Name);
         Assert.Equal("کارشناس", employee.Position);
         Assert.Equal(store.DepartmentId, employee.DepartmentId);
-        Assert.Equal(PortraitPath, employee.PhotoPath);
+        Assert.Equal(portraitsVisible ? PortraitPath : null, employee.PhotoPath);
         Assert.False(employee.IsDeleted);
 
         var manager = Assert.Single(snapshot.People, item => item.EmployeeId == store.ManagerId);
         Assert.Equal("رضا مدیری", manager.Name);
         Assert.Equal("مدیر", manager.Position);
-        Assert.Equal(ManagerPortraitPath, manager.PhotoPath);
+        Assert.Equal(portraitsVisible ? ManagerPortraitPath : null, manager.PhotoPath);
 
         var deleted = Assert.Single(snapshot.People, item => item.EmployeeId == store.DeletedEmployeeId);
         Assert.True(deleted.IsDeleted);
 
         var tree = OrgChartLayout.Build(snapshot.Departments, snapshot.People);
-        Assert.Contains(Flatten(tree), box => box.EmployeeId == store.EmployeeId && box.LogoPath == PortraitPath);
+        if (portraitsVisible)
+            Assert.Contains(Flatten(tree), box => box.EmployeeId == store.EmployeeId && box.LogoPath == PortraitPath);
+        else
+            Assert.Contains(Flatten(tree), box => box.EmployeeId == store.EmployeeId && string.IsNullOrEmpty(box.LogoPath));
         Assert.Contains(Flatten(tree), box => box.EmployeeId == store.ManagerId && box.Subtitle == "مدیر");
         Assert.DoesNotContain(Flatten(tree), box => box.EmployeeId == store.DeletedEmployeeId);
         Assert.Contains(Flatten(tree), box => box.DepartmentId == store.DepartmentId && box.Title == "منابع انسانی");
@@ -225,7 +228,11 @@ public class OrgChartAuthorizationTests
         Assert.Equal(0, employee.Supplement!.Salary);
         Assert.Null(employee.Supplement.ResumeFileId);
         Assert.DoesNotContain(employee.PersonFiles, file => file.FileAddress == ResumePath);
-        Assert.Contains(employee.PersonFiles, file => file.FileAddress == PortraitPath);
+        Assert.DoesNotContain(employee.PersonFiles, file => file.FileAddress == PortraitPath);
+        Assert.Empty(employee.PersonFiles);
+        Assert.Equal(string.Empty, employee.Email);
+        Assert.Empty(employee.PhoneNumbers);
+        Assert.Empty(employee.Addresses);
 
         Assert.NotNull(employee.Supplement.DirectManager);
         Assert.Equal("رضا", employee.Supplement.DirectManager!.FirstName);

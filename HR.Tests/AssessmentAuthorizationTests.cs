@@ -69,7 +69,7 @@ public class AssessmentAuthorizationTests
         var error = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             service.SaveAttemptAsync(SampleAttempt()));
 
-        Assert.Equal(AccessDenied, error.Message);
+        Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, error.Message);
         Assert.Equal(0, factory.CreateCalls);
     }
 

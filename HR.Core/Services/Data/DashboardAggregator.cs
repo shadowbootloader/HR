@@ -6,11 +6,11 @@ namespace HR.Services.Data
     {
         public Guid EmployeeId { get; init; }
         public string FullName { get; init; } = string.Empty;
-        public string? PhotoPath { get; init; }
+        public string? PhotoPath { get; set; }
         public bool IsDeleted { get; init; }
         public string? Gender { get; init; }
         public string? Department { get; init; }
-        public DateTime? BirthDate { get; init; }
+        public DateTime? BirthDate { get; set; }
         public DateTime? StartDate { get; init; }
         public DateTime? EndDate { get; init; }
         public bool OnLeave { get; init; }

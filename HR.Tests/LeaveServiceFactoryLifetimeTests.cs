@@ -8,7 +8,6 @@ namespace HR.Tests;
 [Collection("AuthSession")]
 public class LeaveServiceFactoryLifetimeTests
 {
-    private const string AccessDenied = "برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.";
     private const string BadType = "نوع مرخصی معتبر نیست.";
     private const string BadDate = "تاریخ پایان نمی‌تواند قبل از شروع باشد.";
     private const string FactoryStop = "ساخت زمینه در آزمون به پایگاه وصل نمی‌شود.";
@@ -38,8 +37,8 @@ public class LeaveServiceFactoryLifetimeTests
             service.RegisterAsync(Guid.NewGuid(), "استحقاقی", DateTime.Today, DateTime.Today));
         var end = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.EndAsync(Guid.NewGuid()));
 
-        Assert.Equal(AccessDenied, register.Message);
-        Assert.Equal(AccessDenied, end.Message);
+        Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, register.Message);
+        Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, end.Message);
         Assert.Equal(0, factory.CreateCalls);
     }
 

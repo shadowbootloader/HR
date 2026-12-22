@@ -45,6 +45,7 @@ namespace HR.Services.Org
         {
             EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             if (ensureHeadquarters)
                 await new DepartmentService(Db).EnsureHeadquartersAsync();
 
@@ -57,6 +58,7 @@ namespace HR.Services.Org
         {
             EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             var graphs = await LoadGraphsAsync();
             ApplyReadPolicy(graphs);
             return graphs;

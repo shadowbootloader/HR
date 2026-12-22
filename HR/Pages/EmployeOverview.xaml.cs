@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using HR.Data;
 using HR.Services.Assessments;
+using HR.Services.Auth;
 using HR.Services.Data;
 using MaterialDesignThemes.Wpf;
 using Microsoft.EntityFrameworkCore;
@@ -51,7 +52,9 @@ namespace HR.Pages
             {
                 using var people = new EmployeeService(_dbContextFactory);
                 using var assessments = new AssessmentService(_dbContextFactory);
-                var entity = await people.GetByIdAsync(Employee.Id);
+                var entity = await people.GetByIdAsync(
+                    Employee.Id,
+                    includeDeleted: Employee.IsDeleted && EmployeeReadAccess.CanReadFullEmployeeFile);
                 var history = await assessments.HistoryAsync(Employee.Id);
 
                 // ---------- اطلاعات هویتی از پایگاه داده ----------
