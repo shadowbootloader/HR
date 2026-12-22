@@ -83,6 +83,11 @@
 
                 <!-- سمت راست هدر -->
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Border x:Name="AiStatusPill" Background="#0C2A33" BorderBrush="#22D3EE" BorderThickness="1"
+                            CornerRadius="14" Padding="10,4" Margin="0,0,12,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="AiStatusPillText" Text="هوش مصنوعی: حالت آفلاین / بدون مدل (منطق داخلی فعال)"
+                                   Foreground="#67E8F9" FontSize="12" FontFamily="pack://application:,,,/Fonts/#B Nazanin"/>
+                    </Border>
                     <!-- سرچ -->
                     <Border Visibility="Collapsed" Background="#1E293B" CornerRadius="10" Width="280" Height="38" Margin="0,0,12,0">
                         <TextBlock Text="🔍  Search learning, courses, certificates..." 
