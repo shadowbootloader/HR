@@ -27,15 +27,9 @@ namespace HR.Pages
 
         private async System.Threading.Tasks.Task ReloadAsync()
         {
-            _all.Clear();
-            _rows.Clear();
             try
             {
-                using var auth = new AuthService(_dbContextFactory);
-                foreach (var user in await auth.ListUsersAsync())
-                    _all.Add(UserRow.From(user));
-                ApplyFilter();
-                SetFormMode(null);
+                await ReloadCoreAsync();
             }
             catch (Exception ex)
             {
@@ -120,7 +114,7 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                StatusText.Text = ex.Message;
+                await ShowMutationErrorAsync(ex, row.Id);
             }
         }
 
@@ -158,14 +152,13 @@ namespace HR.Pages
             try
             {
                 using var auth = new AuthService(_dbContextFactory);
-                await auth.UpdateDisplayNameAsync(_selectedId.Value, DisplayNameBox.Text);
-                await auth.AssignRolesAsync(_selectedId.Value, new[] { SelectedRole() });
+                await auth.UpdateRolesAndDisplayNameAsync(_selectedId.Value, new[] { SelectedRole() }, DisplayNameBox.Text);
                 await ReloadAsync();
                 StatusText.Text = "تغییرات ذخیره شد.";
             }
             catch (Exception ex)
             {
-                StatusText.Text = ex.Message;
+                await ShowMutationErrorAsync(ex, _selectedId);
             }
         }
 
@@ -207,8 +200,48 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                StatusText.Text = ex.Message;
+                await ShowMutationErrorAsync(ex, _selectedId);
             }
+        }
+
+        /// <summary>
+        /// Reloads persisted users after a rejected mutation so the grid and form
+        /// cannot keep the unsaved role or active state, then shows the domain error.
+        /// </summary>
+        private async Task ShowMutationErrorAsync(Exception error, Guid? restoreId)
+        {
+            try
+            {
+                await ReloadCoreAsync();
+                if (restoreId is Guid id)
+                {
+                    var row = _all.FirstOrDefault(item => item.Id == id);
+                    if (row != null)
+                    {
+                        if (_rows.Contains(row))
+                            UserGrid.SelectedItem = row;
+                        SetFormMode(row);
+                    }
+                }
+            }
+            catch (Exception reloadError)
+            {
+                StatusText.Text = error.Message + " " + reloadError.Message;
+                return;
+            }
+
+            StatusText.Text = error.Message;
+        }
+
+        private async Task ReloadCoreAsync()
+        {
+            _all.Clear();
+            _rows.Clear();
+            using var auth = new AuthService(_dbContextFactory);
+            foreach (var user in await auth.ListUsersAsync())
+                _all.Add(UserRow.From(user));
+            ApplyFilter();
+            SetFormMode(null);
         }
 
         private string SelectedRole()

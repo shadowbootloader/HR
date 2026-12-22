@@ -539,103 +539,219 @@ namespace HR.Services.Data
             return true;
         }
 
-        public async Task<bool> HardDeleteAsync(Guid employeeId)
+        public async Task<bool> HardDeleteAsync(Guid employeeId, CancellationToken cancellationToken = default)
         {
             await using var operation = Enter();
             AccessGuard.RequirePeopleManagement();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
 
-            await using var tx = await Db.Database.BeginTransactionAsync();
-            var employee = await Db.Employees
-                .Include(e => e.Supplement)
-                .Include(e => e.SelfAssessment)
-                .Include(e => e.Educations)
-                .Include(e => e.Courses)
-                .Include(e => e.BankAccounts)
-                .Include(e => e.PhoneNumbers)
-                .Include(e => e.Languages)
-                .Include(e => e.Softwares)
-                .Include(e => e.EmploymentHistories)
-                .Include(e => e.Citizenships)
-                .Include(e => e.ForeignTravels)
-                .Include(e => e.ForeignRelatives)
-                .Include(e => e.ForeignCooperations)
-                .Include(e => e.Leaves)
-                .Include(e => e.RelatedPersons).ThenInclude(r => r.ForeignCooperations)
-                .Include(e => e.OrganizationCooperations)
-                .Include(e => e.OtherActivities)
-                .Include(e => e.SacrificeRecords)
-                .Include(e => e.HiringRecords)
-                .Include(e => e.BackgroundRecords)
-                .Include(e => e.PersonFiles)
-                .Include(e => e.Addresses)
-                .Include(e => e.Abilities)
-                .Include(e => e.WorkInterests)
-                .Include(e => e.RelatedPersons)
-                .FirstOrDefaultAsync(e => e.EmployeeId == employeeId);
+            var db = Db;
+            db.ChangeTracker.DetectChanges();
+            var candidates = BorrowedContextTracker.CollectHardDeleteCandidates(db, employeeId);
+            BorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, candidates);
 
-            if (employee == null)
+            var ownsAtStart = db.Database.CurrentTransaction == null;
+            var attempt = 0;
+            while (true)
             {
-                await tx.CommitAsync();
+                cancellationToken.ThrowIfCancellationRequested();
+                attempt++;
+                try
+                {
+                    return await HardDeleteOnceAsync(db, employeeId, cancellationToken);
+                }
+                catch (HardDeleteLinkedSetChangedException) when (ownsAtStart && attempt < AuthLockCatalog.HardDeleteRetryLimit)
+                {
+                    AuthConcurrency.ReleaseOwnedProcessGates(db);
+                }
+                catch (Exception ex) when (ownsAtStart && attempt < AuthLockCatalog.OwnedRetryLimit &&
+                                           AuthConcurrency.IsRetryableOwnedFailure(ex))
+                {
+                    AuthConcurrency.ReleaseOwnedProcessGates(db);
+                }
+            }
+        }
+
+        private static async Task<bool> HardDeleteOnceAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            CancellationToken cancellationToken)
+        {
+            db.ChangeTracker.DetectChanges();
+            var candidates = BorrowedContextTracker.CollectHardDeleteCandidates(db, employeeId);
+            BorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, candidates);
+
+            var snapshot = BorrowedContextTracker.Capture(db);
+            var parked = BorrowedContextTracker.ParkExceptUsers(db);
+            Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? tx = null;
+            var began = false;
+            try
+            {
+                var joined = db.Database.CurrentTransaction != null;
+                if (joined && AuthConcurrency.LedgerHoldsAnyAppUserLock(db))
+                    throw new InvalidOperationException(AuthConcurrency.LockOrderViolationMessage);
+
+                if (!joined)
+                {
+                    tx = await db.Database.BeginTransactionAsync(cancellationToken);
+                    began = true;
+                }
+
+                await AuthConcurrency.AcquireEmployeeAsync(db, employeeId, cancellationToken);
+
+                var linkedIds = await AuthConcurrency.DiscoverLinkedUserIdsAsync(db, employeeId, cancellationToken);
+                var discovered = candidates.Concat(linkedIds).Distinct().ToList();
+                BorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, discovered);
+
+                await AuthConcurrency.AcquireAppUsersAscendingAsync(
+                    db, linkedIds, AuthLockCatalog.DefaultTimeoutMs, cancellationToken);
+
+                var verified = await AuthConcurrency.DiscoverLinkedUserIdsAsync(db, employeeId, cancellationToken);
+                if (!SameIdSet(linkedIds, verified))
+                {
+                    snapshot.Restore(db);
+                    if (tx != null)
+                        await tx.RollbackAsync(cancellationToken);
+                    if (began)
+                        AuthConcurrency.ReleaseOwnedProcessGates(db);
+                    if (!began)
+                        throw new InvalidOperationException(AuthConcurrency.HardDeleteSetChangedMessage);
+                    throw new HardDeleteLinkedSetChangedException();
+                }
+
+                BorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, verified);
+                parked.ParkUsers(db);
+
+                var employee = await db.Employees
+                    .Include(e => e.Supplement)
+                    .Include(e => e.SelfAssessment)
+                    .Include(e => e.Educations)
+                    .Include(e => e.Courses)
+                    .Include(e => e.BankAccounts)
+                    .Include(e => e.PhoneNumbers)
+                    .Include(e => e.Languages)
+                    .Include(e => e.Softwares)
+                    .Include(e => e.EmploymentHistories)
+                    .Include(e => e.Citizenships)
+                    .Include(e => e.ForeignTravels)
+                    .Include(e => e.ForeignRelatives)
+                    .Include(e => e.ForeignCooperations)
+                    .Include(e => e.Leaves)
+                    .Include(e => e.RelatedPersons).ThenInclude(r => r.ForeignCooperations)
+                    .Include(e => e.OrganizationCooperations)
+                    .Include(e => e.OtherActivities)
+                    .Include(e => e.SacrificeRecords)
+                    .Include(e => e.HiringRecords)
+                    .Include(e => e.BackgroundRecords)
+                    .Include(e => e.PersonFiles)
+                    .Include(e => e.Addresses)
+                    .Include(e => e.Abilities)
+                    .Include(e => e.WorkInterests)
+                    .Include(e => e.RelatedPersons)
+                    .FirstOrDefaultAsync(e => e.EmployeeId == employeeId, cancellationToken);
+
+                if (employee == null)
+                {
+                    if (tx != null)
+                        await tx.CommitAsync(cancellationToken);
+                    parked.Restore(db);
+                    if (began)
+                        AuthConcurrency.ReleaseOwnedProcessGates(db);
+                    return false;
+                }
+
+                var managedDepartments = await db.Departments
+                    .Where(d => d.ManagerEmployeeId == employeeId
+                             || d.DeputyEmployeeId == employeeId
+                             || d.CashCustodianEmployeeId == employeeId)
+                    .ToListAsync(cancellationToken);
+                foreach (var department in managedDepartments)
+                {
+                    if (department.ManagerEmployeeId == employeeId) department.ManagerEmployeeId = null;
+                    if (department.DeputyEmployeeId == employeeId) department.DeputyEmployeeId = null;
+                    if (department.CashCustodianEmployeeId == employeeId) department.CashCustodianEmployeeId = null;
+                }
+
+                var directReports = await db.EmployeeSupplements
+                    .Where(item => item.DirectManagerEmployeeId == employeeId)
+                    .ToListAsync(cancellationToken);
+                foreach (var report in directReports)
+                    report.DirectManagerEmployeeId = null;
+
+                await new DocumentLinkService().RemoveEmployeeAsync(db, employeeId);
+
+                var attempts = await db.AssessmentAttempts
+                    .Where(attempt => attempt.EmployeeId == employeeId)
+                    .Include(attempt => attempt.Answers)
+                    .ToListAsync(cancellationToken);
+                db.RemoveRange(attempts.SelectMany(attempt => attempt.Answers));
+                db.RemoveRange(attempts);
+                db.RemoveRange(employee.Leaves);
+                db.RemoveRange(employee.ForeignCooperations);
+                db.RemoveRange(employee.RelatedPersons.SelectMany(p => p.ForeignCooperations));
+                db.RemoveRange(employee.Citizenships);
+                db.RemoveRange(employee.BackgroundRecords);
+                db.RemoveRange(employee.Addresses);
+                db.RemoveRange(employee.PhoneNumbers);
+                db.RemoveRange(employee.PersonFiles);
+                db.RemoveRange(employee.Educations);
+                db.RemoveRange(employee.Courses);
+                db.RemoveRange(employee.BankAccounts);
+                db.RemoveRange(employee.Languages);
+                db.RemoveRange(employee.Softwares);
+                db.RemoveRange(employee.EmploymentHistories);
+                db.RemoveRange(employee.ForeignTravels);
+                db.RemoveRange(employee.ForeignRelatives);
+                db.RemoveRange(employee.OrganizationCooperations);
+                db.RemoveRange(employee.OtherActivities);
+                db.RemoveRange(employee.SacrificeRecords);
+                db.RemoveRange(employee.HiringRecords);
+                db.RemoveRange(employee.Abilities);
+                db.RemoveRange(employee.WorkInterests);
+                db.RemoveRange(employee.RelatedPersons);
+                if (employee.Supplement != null) db.Remove(employee.Supplement);
+                if (employee.SelfAssessment != null) db.Remove(employee.SelfAssessment);
+                db.Employees.Remove(employee);
+                await db.SaveChangesAsync(cancellationToken);
+                await BorrowedContextTracker.RefreshTrackedEmployeeLinksAsync(db, employeeId, cancellationToken);
+                if (tx != null)
+                    await tx.CommitAsync(cancellationToken);
+                parked.RebaseHardDeleteRestore(db, verified);
+                if (began)
+                    AuthConcurrency.ReleaseOwnedProcessGates(db);
+                return true;
+            }
+            catch (HardDeleteLinkedSetChangedException)
+            {
+                throw;
+            }
+            catch
+            {
+                snapshot.Restore(db);
+                if (tx != null)
+                {
+                    try { await tx.RollbackAsync(cancellationToken); }
+                    catch (Exception) { }
+                }
+
+                if (began)
+                    AuthConcurrency.ReleaseOwnedProcessGates(db);
+                throw;
+            }
+            finally
+            {
+                if (tx != null)
+                    await tx.DisposeAsync();
+            }
+        }
+
+        private static bool SameIdSet(IReadOnlyCollection<Guid> left, IReadOnlyCollection<Guid> right)
+        {
+            if (left.Count != right.Count)
                 return false;
-            }
-
-            var managedDepartments = await Db.Departments
-                .Where(d => d.ManagerEmployeeId == employeeId
-                         || d.DeputyEmployeeId == employeeId
-                         || d.CashCustodianEmployeeId == employeeId)
-                .ToListAsync();
-            foreach (var department in managedDepartments)
-            {
-                if (department.ManagerEmployeeId == employeeId) department.ManagerEmployeeId = null;
-                if (department.DeputyEmployeeId == employeeId) department.DeputyEmployeeId = null;
-                if (department.CashCustodianEmployeeId == employeeId) department.CashCustodianEmployeeId = null;
-            }
-
-            var directReports = await Db.EmployeeSupplements
-                .Where(item => item.DirectManagerEmployeeId == employeeId)
-                .ToListAsync();
-            foreach (var report in directReports)
-                report.DirectManagerEmployeeId = null;
-
-            await new DocumentLinkService().RemoveEmployeeAsync(Db, employeeId);
-
-            var attempts = await Db.AssessmentAttempts
-                .Where(attempt => attempt.EmployeeId == employeeId)
-                .Include(attempt => attempt.Answers)
-                .ToListAsync();
-            Db.RemoveRange(attempts.SelectMany(attempt => attempt.Answers));
-            Db.RemoveRange(attempts);
-            Db.RemoveRange(employee.Leaves);
-            Db.RemoveRange(employee.ForeignCooperations);
-            Db.RemoveRange(employee.RelatedPersons.SelectMany(p => p.ForeignCooperations));
-            Db.RemoveRange(employee.Citizenships);
-            Db.RemoveRange(employee.BackgroundRecords);
-            Db.RemoveRange(employee.Addresses);
-            Db.RemoveRange(employee.PhoneNumbers);
-            Db.RemoveRange(employee.PersonFiles);
-            Db.RemoveRange(employee.Educations);
-            Db.RemoveRange(employee.Courses);
-            Db.RemoveRange(employee.BankAccounts);
-            Db.RemoveRange(employee.Languages);
-            Db.RemoveRange(employee.Softwares);
-            Db.RemoveRange(employee.EmploymentHistories);
-            Db.RemoveRange(employee.ForeignTravels);
-            Db.RemoveRange(employee.ForeignRelatives);
-            Db.RemoveRange(employee.OrganizationCooperations);
-            Db.RemoveRange(employee.OtherActivities);
-            Db.RemoveRange(employee.SacrificeRecords);
-            Db.RemoveRange(employee.HiringRecords);
-            Db.RemoveRange(employee.Abilities);
-            Db.RemoveRange(employee.WorkInterests);
-            Db.RemoveRange(employee.RelatedPersons);
-            if (employee.Supplement != null) Db.Remove(employee.Supplement);
-            if (employee.SelfAssessment != null) Db.Remove(employee.SelfAssessment);
-            Db.Employees.Remove(employee);
-            await Db.SaveChangesAsync();
-            await tx.CommitAsync();
-            return true;
+            var set = left.ToHashSet();
+            return right.All(set.Contains);
         }
 
         public async Task<bool> RestoreAsync(Guid employeeId)
