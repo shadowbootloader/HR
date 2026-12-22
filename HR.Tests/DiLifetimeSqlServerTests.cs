@@ -57,17 +57,25 @@ public class DiLifetimeSqlServerTests
     public async Task NestedSearch_ReusesContext_AndDoesNotStartATransaction()
     {
         await DiLifetimeSql.RequireConnectionAsync();
-        var recorder = new RecordingInterceptor();
-        var factory = DiLifetimeSql.CreateFactory(recorder);
-        var service = new EmployeeService(factory);
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            var recorder = new RecordingInterceptor();
+            var factory = DiLifetimeSql.CreateFactory(recorder);
+            var service = new EmployeeService(factory);
 
-        var rows = await service.SearchAsync(" ");
+            var rows = await service.SearchAsync(" ");
 
-        Assert.NotNull(rows);
-        Assert.Equal(1, factory.CreateCalls);
-        Assert.Equal(0, recorder.TransactionStarts);
-        Assert.All(recorder.CommandContexts, context => Assert.Same(factory.Created[0], context));
-        Assert.Equal(1, factory.Created[0].DisposeCalls);
+            Assert.NotNull(rows);
+            Assert.Equal(1, factory.CreateCalls);
+            Assert.Equal(0, recorder.TransactionStarts);
+            Assert.All(recorder.CommandContexts, context => Assert.Same(factory.Created[0], context));
+            Assert.Equal(1, factory.Created[0].DisposeCalls);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [SkippableFact]
