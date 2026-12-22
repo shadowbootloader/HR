@@ -1,7 +1,5 @@
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
-using Microsoft.EntityFrameworkCore;
-using HR.Data;
 
 namespace HR.Tests;
 
@@ -9,6 +7,7 @@ namespace HR.Tests;
 /// Opt-in SQL Server helper for leave concurrency tests. Creates a unique
 /// database and never opens, creates, or drops <c>Personnel</c> or <c>HRSmoke</c>.
 /// The LocalDB instance name may be <c>(localdb)\HRSmoke</c>; only the catalog is restricted.
+/// Schema is applied from <c>DbScript.sql</c> against the throwaway catalog.
 /// Initialization is a no-op unless <c>HR_TEST_SQL</c> is set.
 /// </summary>
 public sealed class IsolatedLeaveSqlDatabase : IAsyncLifetime
@@ -99,6 +98,26 @@ public sealed class IsolatedLeaveSqlDatabase : IAsyncLifetime
         }
     }
 
+    public static IReadOnlyList<string> PrepareExecutableSchemaBatches()
+        => SqlFixtureSafety.LoadExecutableSchemaBatches();
+
+    public static void AssertSchemaBatchIsSafe(string sql, string databaseName)
+    {
+        EnsureSafeDatabaseName(databaseName);
+        SqlFixtureSafety.AssertSchemaSqlIsSafe(sql);
+    }
+
+    public static void AssertOpenThrowawayCatalog(string? openCatalog, string expectedDatabaseName)
+    {
+        EnsureSafeDatabaseName(expectedDatabaseName);
+        EnsureSafeCatalog(openCatalog);
+        if (!string.Equals(UnwrapCatalog(openCatalog), expectedDatabaseName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Open SQL catalog does not match the isolated leave throwaway database.");
+        }
+    }
+
     public async Task InitializeAsync()
     {
         var configured = Environment.GetEnvironmentVariable("HR_TEST_SQL");
@@ -132,12 +151,7 @@ public sealed class IsolatedLeaveSqlDatabase : IAsyncLifetime
             };
             EnsureSafeDatabaseName(databaseBuilder.InitialCatalog);
             EnsureSafeConnectionString(databaseBuilder.ConnectionString);
-
-            var options = new DbContextOptionsBuilder<PersonnelDbContext>()
-                .UseSqlServer(databaseBuilder.ConnectionString, sql => sql.UseHierarchyId())
-                .Options;
-            await using (var db = new PersonnelDbContext(options))
-                await db.Database.EnsureCreatedAsync();
+            await ApplySchemaAsync(databaseBuilder.ConnectionString, databaseName);
 
             DatabaseName = databaseName;
             ConnectionString = databaseBuilder.ConnectionString;
@@ -184,12 +198,35 @@ END");
         }
     }
 
+    private static async Task ApplySchemaAsync(string connectionString, string databaseName)
+    {
+        EnsureSafeDatabaseName(databaseName);
+        EnsureSafeConnectionString(connectionString);
+
+        var batches = PrepareExecutableSchemaBatches();
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        AssertOpenThrowawayCatalog(connection.Database, databaseName);
+
+        foreach (var sql in batches)
+        {
+            AssertSchemaBatchIsSafe(sql, databaseName);
+            await ExecuteOnThrowawayAsync(connection, databaseName, sql);
+        }
+    }
+
     private static async Task ExecuteAsync(SqlConnection connection, string sql)
     {
         await using var command = connection.CreateCommand();
         command.CommandTimeout = 120;
         command.CommandText = sql;
         await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task ExecuteOnThrowawayAsync(SqlConnection connection, string databaseName, string sql)
+    {
+        AssertOpenThrowawayCatalog(connection.Database, databaseName);
+        await ExecuteAsync(connection, sql);
     }
 
     private static bool IsForbiddenCatalog(string catalog)

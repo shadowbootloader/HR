@@ -224,18 +224,13 @@ internal sealed class DisposableSqlCatalog
             throw new InvalidOperationException("Test catalog connection is not ready for schema apply.");
         }
 
-        var script = SqlFixtureSafety.ReadDbScript(SqlFixtureSafety.FindDbScript());
-        var batches = SqlFixtureSafety.SplitSqlBatches(script);
+        var batches = SqlFixtureSafety.LoadExecutableSchemaBatches();
         await using var connection = new SqlConnection(_testConnection);
         await connection.OpenAsync();
         SqlFixtureSafety.AssertOpenCatalog(connection, _databaseName, _prefix);
 
-        foreach (var batch in batches)
+        foreach (var sql in batches)
         {
-            var sql = batch.Trim();
-            if (sql.Length == 0 || SqlFixtureSafety.ShouldSkipSchemaBatch(sql))
-                continue;
-
             SqlFixtureSafety.AssertSchemaBatchIsSafe(sql, _databaseName, _prefix);
             await ExecuteAsync(connection, sql);
         }

@@ -456,9 +456,36 @@ internal static class SqlFixtureSafety
         return false;
     }
 
+    /// <summary>
+    /// Loads <c>DbScript.sql</c> and returns only the batches that fixtures may execute
+    /// against a throwaway catalog. Database-setup batches such as <c>USE [Personnel]</c>
+    /// and <c>CREATE DATABASE [Personnel]</c> are omitted.
+    /// </summary>
+    public static IReadOnlyList<string> LoadExecutableSchemaBatches()
+        => PrepareExecutableSchemaBatches(ReadDbScript(FindDbScript()));
+
+    public static IReadOnlyList<string> PrepareExecutableSchemaBatches(string script)
+    {
+        var batches = new List<string>();
+        foreach (var batch in SplitSqlBatches(script))
+        {
+            var sql = batch.Trim();
+            if (sql.Length == 0 || ShouldSkipSchemaBatch(sql))
+                continue;
+            batches.Add(sql);
+        }
+
+        return batches;
+    }
+
     public static void AssertSchemaBatchIsSafe(string sql, string databaseName, string prefix)
     {
         ValidateDatabaseName(databaseName, prefix);
+        AssertSchemaSqlIsSafe(sql);
+    }
+
+    public static void AssertSchemaSqlIsSafe(string sql)
+    {
         var withoutComments = StripComments(sql);
         var stripped = StripCommentsAndStrings(sql);
 
@@ -468,7 +495,7 @@ internal static class SqlFixtureSafety
             ContainsProductionCatalogReference(stripped))
         {
             throw new InvalidOperationException(
-                "Schema batch still targets Personnel, switches catalog, mutates a database, or uses unsafe dynamic SQL.");
+                "Schema batch still targets Personnel or HRSmoke, switches catalog, mutates a database, or uses unsafe dynamic SQL.");
         }
     }
 
@@ -909,11 +936,15 @@ internal static class SqlFixtureSafety
     }
 
     private static bool ContainsProductionCatalogReference(string stripped)
+        => ContainsNamedCatalogReference(stripped, ProductionDatabaseName) ||
+           ContainsNamedCatalogReference(stripped, "HRSmoke");
+
+    private static bool ContainsNamedCatalogReference(string stripped, string catalogName)
     {
         var tokens = TokenizeIdentifiers(stripped);
         for (var i = 0; i < tokens.Count; i++)
         {
-            if (!IsProductionDatabaseName(tokens[i].Value))
+            if (!string.Equals(UnwrapIdentifier(tokens[i].Value), catalogName, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             var next = NextSignificant(stripped, tokens[i].End);
