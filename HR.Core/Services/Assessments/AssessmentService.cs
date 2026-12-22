@@ -11,8 +11,8 @@ namespace HR.Services.Assessments
     /// اگر این سرویس تراکنش را شروع کرده باشد، شکست همان تراکنش را برمی‌گرداند و موجودیت‌های آزمونی ردیابی‌شده را جدا می‌کند تا <c>SaveChanges</c> بعدی درج مسموم را تکرار نکند.
     /// اگر فراخوان از قبل تراکنش داشته باشد، سرویس به آن می‌پیوندد و آن را commit یا rollback نمی‌کند. در شکست، موجودیت‌هایی را که خودش افزوده جدا می‌کند؛ rollback با فراخوان است.
     /// پس از ذخیرهٔ موفق داخل تراکنش فراخوان، موجودیت‌ها تا commit، پاک‌سازی پس از rollback، یا Dispose زمینه ردیابی می‌مانند.
-    /// تعریف آزمون (<see cref="Assessment"/>) کاتالوگ نسخه‌پذیر در همین ردیف است. تلاش (<see cref="AssessmentAttempt"/>) تصویر نمره، سطح و پاسخ را نگه می‌دارد.
-    /// عنوان و دسته در تاریخچه از تعریف زنده خوانده می‌شوند؛ طرح فعلی ستون نسخه یا عنوان منجمد روی تلاش ندارد.
+    /// تعریف آزمون (<see cref="Assessment"/>) کاتالوگ نسخه‌پذیر در همین ردیف است. تلاش (<see cref="AssessmentAttempt"/>) تصویر نمره، سطح، پاسخ، نسخه، عنوان و دسته را نگه می‌دارد.
+    /// تاریخچه عنوان، دسته و نسخه را از تصویر منجمد تلاش می‌خواند و فقط برای ردیف‌های قدیمیِ خالی به تعریف زنده برمی‌گردد.
     /// </summary>
     public sealed class AssessmentService : IDisposable
     {
@@ -85,7 +85,13 @@ namespace HR.Services.Assessments
             {
                 if (CategoryByCode.TryGetValue(row.Code, out var category) && row.Category != category)
                     row.Category = category;
+                if (row.Version < 1)
+                    row.Version = 1;
             }
+
+            var unversioned = await Db.Assessments.Where(item => item.Version < 1).ToListAsync();
+            foreach (var row in unversioned)
+                row.Version = 1;
 
             if (Db.ChangeTracker.HasChanges())
                 await Db.SaveChangesAsync();
@@ -294,7 +300,10 @@ namespace HR.Services.Assessments
                 SubmittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt,
                 TotalScore = scored.TotalScore,
                 LevelLabel = scored.LevelLabel,
-                Summary = scored.Summary
+                Summary = scored.Summary,
+                AssessmentVersion = assessment.Version < 1 ? 1 : assessment.Version,
+                AssessmentTitleSnapshot = assessment.Title,
+                AssessmentCategorySnapshot = assessment.Category
             };
 
             foreach (var answer in scored.Answers)
@@ -394,21 +403,26 @@ namespace HR.Services.Assessments
             if (!includeSelfAssessment)
                 query = query.Where(item => item.Assessment.Code != SelfAssessmentCatalog.Code);
 
-            return await query
+            var rows = await query
                 .OrderByDescending(item => item.SubmittedAt)
-                .Select(item => new AttemptSummary
+                .Select(item => new AttemptHistoryRow
                 {
                     AttemptId = item.AttemptId,
                     EmployeeId = item.EmployeeId,
                     AssessmentCode = item.Assessment.Code,
-                    Title = item.Assessment.Title,
-                    Category = item.Assessment.Category,
+                    TitleSnapshot = item.AssessmentTitleSnapshot,
+                    LiveTitle = item.Assessment.Title,
+                    CategorySnapshot = item.AssessmentCategorySnapshot,
+                    LiveCategory = item.Assessment.Category,
+                    VersionSnapshot = item.AssessmentVersion,
+                    LiveVersion = item.Assessment.Version,
                     TotalScore = item.TotalScore,
                     LevelLabel = item.LevelLabel,
                     Status = item.Status,
                     SubmittedAt = item.SubmittedAt
                 })
                 .ToListAsync();
+            return rows.Select(ToAttemptSummary).ToList();
         }
 
         public async Task<IReadOnlyDictionary<Guid, double>> ScoreAveragesAsync()
@@ -431,24 +445,29 @@ namespace HR.Services.Assessments
         {
             AccessGuard.RequireAuthenticated();
             await using var operation = Enter();
-            return await Db.AssessmentAttempts
+            var rows = await Db.AssessmentAttempts
                 .AsNoTracking()
                 .Where(item => !item.Employee.IsDeleted && item.Assessment.Code != SelfAssessmentCatalog.Code)
                 .OrderByDescending(item => item.SubmittedAt)
                 .Take(take)
-                .Select(item => new AttemptSummary
+                .Select(item => new AttemptHistoryRow
                 {
                     AttemptId = item.AttemptId,
                     EmployeeId = item.EmployeeId,
                     AssessmentCode = item.Assessment.Code,
-                    Title = item.Assessment.Title,
-                    Category = item.Assessment.Category,
+                    TitleSnapshot = item.AssessmentTitleSnapshot,
+                    LiveTitle = item.Assessment.Title,
+                    CategorySnapshot = item.AssessmentCategorySnapshot,
+                    LiveCategory = item.Assessment.Category,
+                    VersionSnapshot = item.AssessmentVersion,
+                    LiveVersion = item.Assessment.Version,
                     TotalScore = item.TotalScore,
                     LevelLabel = item.LevelLabel,
                     Status = item.Status,
                     SubmittedAt = item.SubmittedAt
                 })
                 .ToListAsync();
+            return rows.Select(ToAttemptSummary).ToList();
         }
 
         private IQueryable<Assessment> Query()
@@ -475,7 +494,8 @@ namespace HR.Services.Assessments
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = createdBy,
-                LevelComparisonBasis = record.LevelComparisonBasis
+                LevelComparisonBasis = record.LevelComparisonBasis,
+                Version = record.Version < 1 ? 1 : record.Version
             };
 
             foreach (var dimension in record.Dimensions)
@@ -569,6 +589,7 @@ namespace HR.Services.Assessments
                 EstimatedMinutes = entity.EstimatedMinutes,
                 QuestionsPerPage = entity.QuestionsPerPage,
                 LevelComparisonBasis = entity.LevelComparisonBasis,
+                Version = entity.Version < 1 ? 1 : entity.Version,
                 Dimensions = entity.Dimensions.Select(item => new DimensionRecord
                 {
                     Key = item.Key,
@@ -610,9 +631,41 @@ namespace HR.Services.Assessments
             };
         }
 
+        private static AttemptSummary ToAttemptSummary(AttemptHistoryRow row)
+            => new()
+            {
+                AttemptId = row.AttemptId,
+                EmployeeId = row.EmployeeId,
+                AssessmentCode = row.AssessmentCode,
+                Title = string.IsNullOrWhiteSpace(row.TitleSnapshot) ? row.LiveTitle : row.TitleSnapshot,
+                Category = string.IsNullOrWhiteSpace(row.CategorySnapshot) ? row.LiveCategory : row.CategorySnapshot,
+                Version = row.VersionSnapshot is > 0 ? row.VersionSnapshot.Value : (row.LiveVersion < 1 ? 1 : row.LiveVersion),
+                TotalScore = row.TotalScore,
+                LevelLabel = row.LevelLabel,
+                Status = row.Status,
+                SubmittedAt = row.SubmittedAt
+            };
+
         public void Dispose()
         {
             if (_ownsContext) _owned?.Dispose();
+        }
+
+        private sealed class AttemptHistoryRow
+        {
+            public Guid AttemptId { get; set; }
+            public Guid EmployeeId { get; set; }
+            public string AssessmentCode { get; set; } = string.Empty;
+            public string? TitleSnapshot { get; set; }
+            public string LiveTitle { get; set; } = string.Empty;
+            public string? CategorySnapshot { get; set; }
+            public string LiveCategory { get; set; } = string.Empty;
+            public int? VersionSnapshot { get; set; }
+            public int LiveVersion { get; set; }
+            public double? TotalScore { get; set; }
+            public string? LevelLabel { get; set; }
+            public string? Status { get; set; }
+            public DateTime? SubmittedAt { get; set; }
         }
 
         private OperationScope Enter()
