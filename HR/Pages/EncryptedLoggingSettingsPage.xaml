@@ -1,0 +1,129 @@
+<Page x:Class="HR.Pages.EncryptedLoggingSettingsPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+      Background="#0B1120"
+      FlowDirection="RightToLeft"
+      FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+      Foreground="White">
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="BorderBrush" Value="#1E293B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+        <Style x:Key="FormLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Background" Value="#3B82F6"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2563EB"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Background" Value="#475569"/>
+                                <Setter Property="Foreground" Value="#94A3B8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="#334155" BorderThickness="1"
+                                CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20,8">
+            <DockPanel Margin="0,0,0,12">
+                <Border DockPanel.Dock="Left" Background="#0C2A33" BorderBrush="#22D3EE" BorderThickness="1"
+                        CornerRadius="16" Padding="12,6" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusPillText" Text="لاگ رمزنگاری‌شده: کلید عمومی تنظیم نشده — غیرفعال"
+                               Foreground="#67E8F9" FontSize="13"/>
+                </Border>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="42" Height="42" CornerRadius="12" Background="#0C2A33" BorderBrush="#00E5D4" BorderThickness="1" Margin="0,0,12,0">
+                        <materialDesign:PackIcon Kind="ShieldLockOutline" Width="24" Height="24"
+                                                 HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#00E5D4"/>
+                    </Border>
+                    <StackPanel>
+                        <TextBlock Text="تنظیمات لاگ رمزنگاری‌شده" FontSize="24" FontWeight="Bold"/>
+                        <TextBlock Text="کلید خصوصی فقط نزد مالک می‌ماند. برنامه فقط کلید عمومی را نگه می‌دارد."
+                                   Foreground="#94A3B8" FontSize="13" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+
+            <TextBlock x:Name="ErrorText" Foreground="#EF4444" Margin="0,0,0,8" TextWrapping="Wrap"/>
+            <TextBlock x:Name="InfoText" Foreground="#94A3B8" Margin="0,0,0,8" TextWrapping="Wrap"/>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="وضعیت" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="KeyIdText" Foreground="#E2E8F0" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="FolderText" Foreground="#E2E8F0" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="FilesText" Foreground="#E2E8F0" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="QueueText" Foreground="#E2E8F0" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <CheckBox x:Name="EnabledCheck" Content="فعال‌سازی لاگ رمزنگاری‌شده" Foreground="White" Margin="0,0,0,10"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="SaveEnabledButton" Content="ذخیره وضعیت" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Click="SaveEnabled_Click"/>
+                        <Button x:Name="HealthButton" Content="آزمون نوشتن رکورد سلامت" Style="{StaticResource PrimaryButton}" Click="Health_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="ورود کلید عمومی" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
+                    <TextBlock Text="فقط public.pem را بچسبانید. اگر متن شامل PRIVATE KEY باشد رد می‌شود."
+                               Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                    <TextBlock Text="کلید عمومی (PEM)" Style="{StaticResource FormLabel}"/>
+                    <TextBox x:Name="PublicKeyBox" Height="160" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" Margin="0,0,0,12"
+                             Foreground="White" Background="#111827" BorderBrush="#1E293B"/>
+                    <Button x:Name="ImportButton" Content="ورود کلید عمومی" Style="{StaticResource PrimaryButton}"
+                            HorizontalAlignment="Right" Click="Import_Click"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="سایر تنظیمات" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="مدیریت شایستگی‌ها" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Click="OpenCompetencies_Click"/>
+                        <Button Content="هوش مصنوعی منابع انسانی" Style="{StaticResource GhostButton}" Click="OpenAi_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

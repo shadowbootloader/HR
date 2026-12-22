@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Ai
@@ -29,7 +30,19 @@ namespace HR.Services.Ai
             _orchestrator = orchestrator ?? new AiOrchestratorService(_store);
         }
 
-        public async Task<ResumeExtractionResult> ExtractFromFileAsync(
+        public Task<ResumeExtractionResult> ExtractFromFileAsync(
+            Guid employeeId,
+            string filePath,
+            CancellationToken cancellationToken = default)
+            => EncryptedAudit.WatchAsync(
+                "Ai.Resume",
+                "ExtractFromFile",
+                "Employee",
+                () => ExtractFromFileCoreAsync(employeeId, filePath, cancellationToken),
+                employeeId.ToString(),
+                new Dictionary<string, string> { ["hasFile"] = string.IsNullOrWhiteSpace(filePath) ? "false" : "true" });
+
+        private async Task<ResumeExtractionResult> ExtractFromFileCoreAsync(
             Guid employeeId,
             string filePath,
             CancellationToken cancellationToken = default)

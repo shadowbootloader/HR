@@ -128,14 +128,22 @@ namespace HR.Services.Auth
         {
             EmployeeReadAccess.RequireAuthenticated();
             if (!AppRoles.CanManagePeople(AuthSession.Current?.Roles))
-                throw new UnauthorizedAccessException("برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.");
+            {
+                var denied = new UnauthorizedAccessException("برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.");
+                HR.Services.Logging.EncryptedAudit.AccessDenied("AccessGuard.RequirePeopleManagement", denied);
+                throw denied;
+            }
         }
 
         public static void RequireAdmin()
         {
             EmployeeReadAccess.RequireAuthenticated();
             if (!AppRoles.CanManageUsers(AuthSession.Current?.Roles))
-                throw new UnauthorizedAccessException("فقط مدیر سامانه به این بخش دسترسی دارد.");
+            {
+                var denied = new UnauthorizedAccessException("فقط مدیر سامانه به این بخش دسترسی دارد.");
+                HR.Services.Logging.EncryptedAudit.AccessDenied("AccessGuard.RequireAdmin", denied);
+                throw denied;
+            }
         }
     }
 }

@@ -86,6 +86,8 @@ _Last updated: 2026-12-22_
 
 `Server=.` همان instance پیش‌فرض محلی (`MSSQLSERVER`) است، نه `SQLEXPRESS` و نه LocalDB. نام پایگاه `Personnel` است. سرویس SQL Server باید در حال اجرا باشد و پایگاه با `HR/DB/LastPersonnel.sql` ساخته شده باشد. فایل `HR/appsettings.json` با ساخت پروژه در خروجی کپی می‌شود. اگر `PERSONNEL_CONNECTION` تنظیم شده باشد، بر appsettings و این پیش‌فرض اولویت دارد.
 
+**لاگ رمزنگاری‌شده:** راهنمای معماری، ساخت کلید مالک و فرمان‌های بازیابی در [`docs/encrypted-logging.md`](docs/encrypted-logging.md) است. برنامه فقط کلید عمومی را نگه می‌دارد.
+
 **مسیر ذخیره فایل‌ها** (عکس پرسنلی، مدارک، لوگوی دپارتمان) به ترتیب اولویت:
 
 1. متغیر محیطی `HR_FILE_STORAGE`

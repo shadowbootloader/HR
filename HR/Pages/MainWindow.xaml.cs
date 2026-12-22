@@ -11,6 +11,7 @@ using HR.Data;
 using HR.Services;
 using HR.Services.Ai;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 namespace HR.Pages
 {
@@ -102,6 +103,7 @@ namespace HR.Pages
                 AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 UsersPage => "کاربران",
+                EncryptedLoggingSettingsPage => "تنظیمات لاگ رمزنگاری‌شده",
                 _ => PageName.Text
             };
             HighlightNavFor(page);
@@ -121,7 +123,7 @@ namespace HR.Pages
                 ReportsAnalyticsPage => ReportsBtn,
                 CompensationPoliciesPage => CompensationBtn,
                 RecommendationsPage => RecommendedBtn,
-                CompetenciesPage or AiWorkspacePage => SettingsBtn,
+                CompetenciesPage or AiWorkspacePage or EncryptedLoggingSettingsPage => SettingsBtn,
                 UsersPage => UsersBtn,
                 _ => null
             };
@@ -181,6 +183,10 @@ namespace HR.Pages
                 case CompetenciesPage competencies:
                     competencies.NavigationRequested -= OnChildNavigation;
                     competencies.NavigationRequested += OnChildNavigation;
+                    break;
+                case EncryptedLoggingSettingsPage logging:
+                    logging.NavigationRequested -= OnChildNavigation;
+                    logging.NavigationRequested += OnChildNavigation;
                     break;
                 case RecommendationsPage recommendations:
                     recommendations.NavigationRequested -= OnChildNavigation;
@@ -326,7 +332,7 @@ namespace HR.Pages
 
             if (ReferenceEquals(target, SettingsBtn))
             {
-                ShowCompetencies();
+                ShowLoggingSettings();
                 return;
             }
 
@@ -342,6 +348,17 @@ namespace HR.Pages
         private void ShowCompetencies()
             => Navigate(GetPage(() => new CompetenciesPage(_dbContextFactory), "competencies"), "مدیریت شایستگی‌ها");
 
+        private void ShowLoggingSettings()
+        {
+            var logger = EncryptedAudit.Current ?? new EncryptedAuditLoggerService();
+            var workspace = new EncryptedLoggingWorkspaceService(
+                logger is EncryptedAuditLoggerService concrete ? concrete.Store : new EncryptedLogStore(),
+                logger);
+            Navigate(
+                GetPage(() => new EncryptedLoggingSettingsPage(workspace, _dbContextFactory), "encrypted-logging"),
+                "تنظیمات لاگ رمزنگاری‌شده");
+        }
+
         private void ProfileMenu_Click(object sender, RoutedEventArgs e)
             => NotificationService.Info("پروفایل", $"{CurrentUserName.Text} — {CurrentUserRole.Text}");
 
@@ -351,11 +368,12 @@ namespace HR.Pages
                 _activeSideMenu.Style = (Style)FindResource("NavButton");
             SettingsBtn.Style = (Style)FindResource("NavButtonActive");
             _activeSideMenu = SettingsBtn;
-            ShowCompetencies();
+            ShowLoggingSettings();
         }
 
         private void LogoutMenu_Click(object sender, RoutedEventArgs e)
         {
+            EncryptedAudit.Info("Auth.Session", "Logout", outcome: "success");
             AuthSession.SignOut();
             LogoutRequested = true;
             Close();

@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
 using HR.Services.Compensation;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -43,7 +44,10 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public async Task<JobProfileRecord> CreateJobProfileAsync(JobProfileRecord draft, CancellationToken ct = default)
+        public Task<JobProfileRecord> CreateJobProfileAsync(JobProfileRecord draft, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Assessments.JobProfile", "Create", "JobProfile", () => CreateJobProfileCoreAsync(draft, ct));
+
+        private async Task<JobProfileRecord> CreateJobProfileCoreAsync(JobProfileRecord draft, CancellationToken ct = default)
         {
             AccessGuard.RequirePeopleManagement();
             ArgumentNullException.ThrowIfNull(draft);
@@ -79,7 +83,10 @@ namespace HR.Services.Assessments
             return ToRecord(entity);
         }
 
-        public async Task<JobProfileRecord> UpdateJobProfileAsync(JobProfileRecord draft, CancellationToken ct = default)
+        public Task<JobProfileRecord> UpdateJobProfileAsync(JobProfileRecord draft, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Assessments.JobProfile", "Update", "JobProfile", () => UpdateJobProfileCoreAsync(draft, ct), draft?.Id.ToString());
+
+        private async Task<JobProfileRecord> UpdateJobProfileCoreAsync(JobProfileRecord draft, CancellationToken ct = default)
         {
             AccessGuard.RequirePeopleManagement();
             ArgumentNullException.ThrowIfNull(draft);
@@ -115,7 +122,10 @@ namespace HR.Services.Assessments
             return ToRecord(entity);
         }
 
-        public async Task<JobProfileRecord> SetActiveAsync(Guid id, bool isActive, CancellationToken ct = default)
+        public Task<JobProfileRecord> SetActiveAsync(Guid id, bool isActive, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Assessments.JobProfile", "SetActive", "JobProfile", () => SetActiveCoreAsync(id, isActive, ct), id.ToString());
+
+        private async Task<JobProfileRecord> SetActiveCoreAsync(Guid id, bool isActive, CancellationToken ct = default)
         {
             AccessGuard.RequirePeopleManagement();
             if (id == Guid.Empty)

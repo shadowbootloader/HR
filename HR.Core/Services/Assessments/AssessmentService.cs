@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
 using HR.Services.Data;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -357,7 +358,10 @@ namespace HR.Services.Assessments
             }).ToList();
         }
 
-        public async Task<AssessmentRecord> CreateAsync(AssessmentRecord draft)
+        public Task<AssessmentRecord> CreateAsync(AssessmentRecord draft)
+            => EncryptedAudit.WatchAsync("Assessments.Catalog", "Create", "Assessment", () => CreateCoreAsync(draft));
+
+        private async Task<AssessmentRecord> CreateCoreAsync(AssessmentRecord draft)
         {
             AccessGuard.RequirePeopleManagement();
             LevelComparisonBasisRules.RequireDefined(draft.LevelComparisonBasis);
@@ -625,7 +629,10 @@ namespace HR.Services.Assessments
             return cloned!;
         }
 
-        public async Task<Guid> SaveAttemptAsync(AttemptSave save)
+        public Task<Guid> SaveAttemptAsync(AttemptSave save)
+            => EncryptedAudit.WatchAsync("Assessments.Attempt", "SaveAttempt", "AssessmentAttempt", () => SaveAttemptCoreAsync(save), save?.EmployeeId.ToString());
+
+        private async Task<Guid> SaveAttemptCoreAsync(AttemptSave save)
         {
             AccessGuard.RequirePeopleManagement();
             if (save.EmployeeId == Guid.Empty)

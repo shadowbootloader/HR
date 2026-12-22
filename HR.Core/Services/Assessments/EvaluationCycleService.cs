@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -28,7 +29,10 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public async Task<EvaluationCycleRecord> CreateCycleAsync(EvaluationCycleRecord draft)
+        public Task<EvaluationCycleRecord> CreateCycleAsync(EvaluationCycleRecord draft)
+            => EncryptedAudit.WatchAsync("Assessments.Cycle", "Create", "EvaluationCycle", () => CreateCycleCoreAsync(draft));
+
+        private async Task<EvaluationCycleRecord> CreateCycleCoreAsync(EvaluationCycleRecord draft)
         {
             AccessGuard.RequirePeopleManagement();
             ArgumentNullException.ThrowIfNull(draft);
@@ -59,7 +63,10 @@ namespace HR.Services.Assessments
             return ToRecord(entity);
         }
 
-        public async Task<EvaluationCycleRecord> UpdateCycleAsync(EvaluationCycleRecord draft)
+        public Task<EvaluationCycleRecord> UpdateCycleAsync(EvaluationCycleRecord draft)
+            => EncryptedAudit.WatchAsync("Assessments.Cycle", "Update", "EvaluationCycle", () => UpdateCycleCoreAsync(draft), draft?.Id.ToString());
+
+        private async Task<EvaluationCycleRecord> UpdateCycleCoreAsync(EvaluationCycleRecord draft)
         {
             AccessGuard.RequirePeopleManagement();
             ArgumentNullException.ThrowIfNull(draft);
@@ -90,7 +97,10 @@ namespace HR.Services.Assessments
             return ToRecord(entity);
         }
 
-        public async Task<EvaluationCycleRecord> CloseCycleAsync(Guid cycleId)
+        public Task<EvaluationCycleRecord> CloseCycleAsync(Guid cycleId)
+            => EncryptedAudit.WatchAsync("Assessments.Cycle", "Close", "EvaluationCycle", () => CloseCycleCoreAsync(cycleId), cycleId.ToString());
+
+        private async Task<EvaluationCycleRecord> CloseCycleCoreAsync(Guid cycleId)
         {
             AccessGuard.RequirePeopleManagement();
             if (cycleId == Guid.Empty)

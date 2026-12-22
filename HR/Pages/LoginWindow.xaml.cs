@@ -1,6 +1,7 @@
 using System.Windows;
 using HR.Data;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
@@ -60,6 +61,14 @@ namespace HR.Pages
                     var created = await _auth.CreateInitialAdminAsync(UsernameBox.Text, PasswordBox.Password, DisplayNameBox.Text);
                     AuthSession.SignIn(created);
                     AuthSession.EnableStoreRefresh();
+                    EncryptedAudit.Write(new EncryptedAuditWrite
+                    {
+                        Category = "Auth.Login",
+                        Operation = "BootstrapAdmin",
+                        Outcome = "success",
+                        ActorUser = created.Username,
+                        ActorRole = created.RoleLabel
+                    });
                     DialogResult = true;
                     return;
                 }
@@ -67,12 +76,28 @@ namespace HR.Pages
                 var result = await _auth.LoginAsync(UsernameBox.Text, PasswordBox.Password);
                 if (result.Outcome != LoginOutcome.Success || result.User == null)
                 {
+                    EncryptedAudit.Write(new EncryptedAuditWrite
+                    {
+                        Level = "Warning",
+                        Category = "Auth.Login",
+                        Operation = "Login",
+                        Outcome = result.Outcome.ToString(),
+                        ActorUser = UsernameBox.Text
+                    });
                     ErrorText.Text = result.Message;
                     return;
                 }
 
                 AuthSession.SignIn(result.User);
                 AuthSession.EnableStoreRefresh();
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Category = "Auth.Login",
+                    Operation = "Login",
+                    Outcome = "success",
+                    ActorUser = result.User.Username,
+                    ActorRole = result.User.RoleLabel
+                });
                 DialogResult = true;
             }
             catch (Exception ex)
