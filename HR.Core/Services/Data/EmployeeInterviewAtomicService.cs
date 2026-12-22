@@ -65,7 +65,7 @@ namespace HR.Services.Data
             return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
-                using var files = FileConsistencyScope.Enter(completeOnSuccess: ownsTransaction);
+                using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
                 await using var tx = ownsTransaction
                     ? await Db.Database.BeginTransactionAsync()
                     : null;

@@ -180,10 +180,13 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         await new EmployeeInterviewAtomicService(CreateFactory(), _storage)
             .CreateAsync(Clone(employee), new[] { NewDraft("اصلی", "سند اصلی") });
 
+        string livePath;
         await using (var liveRead = CreateReadDb())
         {
             var live = await liveRead.Db.PersonFiles.AsNoTracking()
                 .SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+            livePath = live.FileAddress;
+            Assert.True(File.Exists(_storage.FullPath(livePath)));
             employee.PersonFiles.Clear();
             employee.PersonFiles.Add(new PersonFile
             {
@@ -211,6 +214,10 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         Assert.Equal(1, await fresh.Db.InterviewRecords.CountAsync(item => item.EmployeeId == employee.EmployeeId));
         var interview = await fresh.Db.InterviewRecords.AsNoTracking().SingleAsync(item => item.EmployeeId == employee.EmployeeId);
         Assert.Equal("اصلی", interview.Interviewer);
+        var restored = await fresh.Db.PersonFiles.AsNoTracking()
+            .SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+        Assert.Equal(livePath, restored.FileAddress);
+        Assert.True(File.Exists(_storage.FullPath(restored.FileAddress)));
     }
 
     [Fact]
@@ -331,7 +338,9 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         Assert.NotNull(db.Database.CurrentTransaction);
         Assert.Equal(0, db.DisposeCalls);
 
+        Assert.NotNull(FileConsistencyScope.PeekCallerOwned(db));
         await tx.CommitAsync();
+        FileConsistencyScope.CompleteCallerOwned(db, committed: true);
 
         await using var fresh = CreateReadDb();
         Assert.True(await fresh.Db.Employees.AnyAsync(item => item.EmployeeId == employee.EmployeeId));
@@ -354,7 +363,9 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         Assert.NotNull(db.Database.CurrentTransaction);
         Assert.Equal(0, db.DisposeCalls);
 
+        Assert.NotNull(FileConsistencyScope.PeekCallerOwned(db));
         await tx.RollbackAsync();
+        FileConsistencyScope.CompleteCallerOwned(db, committed: false);
         await AssertNoEmployeeOrInterviewAsync(employee.EmployeeId);
         Assert.Equal(0, db.DisposeCalls);
     }
@@ -373,7 +384,9 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         Assert.NotNull(db.Database.CurrentTransaction);
         Assert.Equal(0, db.DisposeCalls);
 
+        Assert.NotNull(FileConsistencyScope.PeekCallerOwned(db));
         await tx.RollbackAsync();
+        FileConsistencyScope.CompleteCallerOwned(db, committed: false);
         await AssertNoEmployeeOrInterviewAsync(employee.EmployeeId);
         Assert.Equal(0, db.DisposeCalls);
     }

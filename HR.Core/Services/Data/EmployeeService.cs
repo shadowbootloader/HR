@@ -285,12 +285,13 @@ namespace HR.Services.Data
                     // Join an ambient transaction when a caller (employee+interview unit of work)
                     // already owns the boundary. Standalone calls still begin, commit, and dispose.
                     var ownsTransaction = Db.Database.CurrentTransaction == null;
-                    using var files = FileConsistencyScope.Enter(completeOnSuccess: ownsTransaction);
+                    using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
                     await using var tx = ownsTransaction
                         ? await Db.Database.BeginTransactionAsync()
                         : null;
                     try
                     {
+                        await EnsureUniqueCodesAsync(employee);
                         Db.Employees.Add(employee);
                         await Documents.SyncEmployeeAsync(Db, employee);
                         await Db.SaveChangesAsync();
@@ -456,12 +457,13 @@ namespace HR.Services.Data
             try
             {
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
-                using var files = FileConsistencyScope.Enter(completeOnSuccess: ownsTransaction);
+                using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
                 await using var tx = ownsTransaction
                     ? await Db.Database.BeginTransactionAsync()
                     : null;
                 try
                 {
+                    await EnsureUniqueCodesAsync(employee);
                     await Documents.SyncEmployeeAsync(Db, employee);
                     await Db.SaveChangesAsync();
                     if (existing.SelfAssessment != null)
@@ -596,7 +598,7 @@ namespace HR.Services.Data
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
 
-            using var files = FileConsistencyScope.Enter(completeOnSuccess: true);
+            using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction: true);
             await using var tx = await Db.Database.BeginTransactionAsync();
             try
             {
@@ -722,7 +724,8 @@ namespace HR.Services.Data
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
-            var query = Db.Employees.Where(e => e.NationalCode == nationalCode && !e.IsDeleted);
+            // Unique index IX_Employee_NationalCode includes soft-deleted rows.
+            var query = Db.Employees.Where(e => e.NationalCode == nationalCode);
             if (excludeId.HasValue)
                 query = query.Where(e => e.EmployeeId != excludeId.Value);
 
@@ -892,19 +895,7 @@ namespace HR.Services.Data
             if (problem != null)
                 throw new InvalidOperationException(problem);
 
-            // ایندکس یکتای کد ملی شامل کارمندان حذف‌شده هم هست؛ به کاربر بگوییم اگر مالک آن حذف‌شده است.
-            var nationalCode = employee.NationalCode;
-            var employeeId = employee.EmployeeId;
-            var sameNationalCode = await Db.Employees.AsNoTracking()
-                .Where(e => e.NationalCode == nationalCode && e.EmployeeId != employeeId)
-                .Select(e => (bool?)e.IsDeleted)
-                .FirstOrDefaultAsync();
-            if (sameNationalCode.HasValue)
-            {
-                throw new InvalidOperationException(sameNationalCode.Value
-                    ? "این کد ملی برای یک کارمند حذف‌شده ثبت است. او را از فهرست «حذف‌شده» بازگردانید."
-                    : "این کد ملی قبلاً ثبت شده است.");
-            }
+            await EnsureUniqueCodesAsync(employee);
 
             if (employee.GenderId == 0)
                 throw new InvalidOperationException("جدول Gender خالی است یا مقدار جنسیت نامعتبر است.");
@@ -964,7 +955,7 @@ namespace HR.Services.Data
 
                 var personnelCode = employee.Supplement.PersonnelCode;
                 var duplicatePersonnelCode = await Db.EmployeeSupplements.AsNoTracking()
-                    .AnyAsync(s => s.PersonnelCode == personnelCode && s.EmployeeId != employeeId);
+                    .AnyAsync(s => s.PersonnelCode == personnelCode && s.EmployeeId != employee.EmployeeId);
                 if (duplicatePersonnelCode)
                     throw new InvalidOperationException("این کد پرسنلی قبلاً برای کارمند دیگری (فعال یا حذف‌شده) ثبت شده است.");
             }
@@ -980,6 +971,36 @@ namespace HR.Services.Data
                 if (lang.LanguageId <= 0)
                     throw new InvalidOperationException("برای زبان، عنوان معتبر انتخاب نشده است (جدول Language را بررسی کنید).");
             }
+        }
+
+        /// <summary>
+        /// Rechecks unique national-code and personnel-code indexes inside the
+        /// write transaction. Soft-deleted employees still occupy NationalCode.
+        /// The unique indexes remain the fail-closed backstop for races.
+        /// </summary>
+        private async Task EnsureUniqueCodesAsync(Employee employee)
+        {
+            var nationalCode = employee.NationalCode;
+            var employeeId = employee.EmployeeId;
+            var sameNationalCode = await Db.Employees.AsNoTracking()
+                .Where(e => e.NationalCode == nationalCode && e.EmployeeId != employeeId)
+                .Select(e => (bool?)e.IsDeleted)
+                .FirstOrDefaultAsync();
+            if (sameNationalCode.HasValue)
+            {
+                throw new InvalidOperationException(sameNationalCode.Value
+                    ? "این کد ملی برای یک کارمند حذف‌شده ثبت است. او را از فهرست «حذف‌شده» بازگردانید."
+                    : "این کد ملی قبلاً ثبت شده است.");
+            }
+
+            if (employee.Supplement == null || string.IsNullOrWhiteSpace(employee.Supplement.PersonnelCode))
+                return;
+
+            var personnelCode = employee.Supplement.PersonnelCode;
+            var duplicatePersonnelCode = await Db.EmployeeSupplements.AsNoTracking()
+                .AnyAsync(s => s.PersonnelCode == personnelCode && s.EmployeeId != employeeId);
+            if (duplicatePersonnelCode)
+                throw new InvalidOperationException("این کد پرسنلی قبلاً برای کارمند دیگری (فعال یا حذف‌شده) ثبت شده است.");
         }
 
         private static SelfAssessmentScores ToScores(EmployeeSelfAssessment source) => new()

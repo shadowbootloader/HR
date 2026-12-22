@@ -24,24 +24,31 @@ namespace HR.Services.Data
         private readonly PersonnelDbContext? _owned;
         private readonly bool _ownsContext;
         private readonly IDbContextFactory<PersonnelDbContext>? _factory;
+        private readonly FileStorageService? _storage;
         private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
 
         private PersonnelDbContext Db => _operation.Value ?? _owned
             ?? throw new InvalidOperationException("زمینه دپارتمان در دسترس نیست.");
 
-        public DepartmentService(PersonnelDbContext db, bool ownsContext = false)
+        private bool IsolateBorrowedTracker => _factory == null && !_ownsContext;
+
+        private DocumentLinkService Documents => new(_storage);
+
+        public DepartmentService(PersonnelDbContext db, bool ownsContext = false, FileStorageService? storage = null)
         {
             _owned = db;
             _ownsContext = ownsContext;
+            _storage = storage;
         }
 
         public DepartmentService() : this(new PersonnelDbContext(), ownsContext: true)
         {
         }
 
-        public DepartmentService(IDbContextFactory<PersonnelDbContext> factory)
+        public DepartmentService(IDbContextFactory<PersonnelDbContext> factory, FileStorageService? storage = null)
         {
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+            _storage = storage;
         }
 
         public async Task<Department> EnsureHeadquartersAsync()
@@ -156,27 +163,43 @@ namespace HR.Services.Data
                     office.OfficeId = Guid.NewGuid();
             }
 
-            using var files = FileConsistencyScope.Enter(completeOnSuccess: true);
-            try
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
-                Db.Departments.Add(department);
-                await Db.SaveChangesAsync();
-                await new DocumentLinkService().SyncDepartmentLogoAsync(Db, department);
-                await Db.SaveChangesAsync();
-                files.Succeed();
-                return department;
-            }
-            catch (DbUpdateException ex)
-            {
-                files.Fail();
-                throw new InvalidOperationException(
-                    "خطا در ذخیره دپارتمان: " + (ex.GetBaseException()?.Message ?? ex.Message), ex);
-            }
-            catch
-            {
-                files.Fail();
-                throw;
-            }
+                var ownsTransaction = Db.Database.CurrentTransaction == null;
+                using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
+                await using var tx = ownsTransaction
+                    ? await Db.Database.BeginTransactionAsync()
+                    : null;
+                try
+                {
+                    if (await ExistsTitleAsync(department.Title, department.ParentDepartmentId))
+                        throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
+
+                    Db.Departments.Add(department);
+                    await Db.SaveChangesAsync();
+                    await Documents.SyncDepartmentLogoAsync(Db, department);
+                    await Db.SaveChangesAsync();
+                    if (tx != null)
+                        await tx.CommitAsync();
+                    files.Succeed();
+                    return department;
+                }
+                catch (DbUpdateException ex)
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw new InvalidOperationException(
+                        "خطا در ذخیره دپارتمان: " + (ex.GetBaseException()?.Message ?? ex.Message), ex);
+                }
+                catch
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw;
+                }
+            });
         }
 
         public async Task<Department> UpdateAsync(Department department)
@@ -197,97 +220,110 @@ namespace HR.Services.Data
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
-            if (await ExistsTitleAsync(department.Title, department.ParentDepartmentId, department.DepartmentId))
-                throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
-
-            var existing = await Db.Departments
-                .Include(d => d.Offices)
-                .FirstOrDefaultAsync(d => d.DepartmentId == department.DepartmentId);
-
-            if (existing == null)
-                throw new InvalidOperationException("دپارتمان یافت نشد.");
-
-            // جلوگیری از حلقه در درخت
-            if (department.ParentDepartmentId.HasValue &&
-                await IsDescendantAsync(department.DepartmentId, department.ParentDepartmentId.Value))
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
-                throw new InvalidOperationException("نمی‌توان زیرمجموعه را به‌عنوان والد انتخاب کرد.");
-            }
+                if (await ExistsTitleAsync(department.Title, department.ParentDepartmentId, department.DepartmentId))
+                    throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
 
-            existing.Title = department.Title;
-            existing.ParentDepartmentId = department.ParentDepartmentId;
-            existing.IsActive = department.IsActive;
-            existing.SecurityLevel = department.SecurityLevel;
-            existing.EstablishedDate = department.EstablishedDate;
-            existing.ApprovedCapacity = department.ApprovedCapacity;
-            existing.LogoPath = department.LogoPath;
-            existing.ManagerEmployeeId = department.ManagerEmployeeId;
-            existing.DeputyEmployeeId = department.DeputyEmployeeId;
-            existing.CashCustodianEmployeeId = department.CashCustodianEmployeeId;
-            existing.CostCenterCode = department.CostCenterCode;
-            existing.AnnualBudget = department.AnnualBudget;
-            existing.PettyCashLimit = department.PettyCashLimit;
-            existing.Description = department.Description;
+                var existing = await Db.Departments
+                    .Include(d => d.Offices)
+                    .FirstOrDefaultAsync(d => d.DepartmentId == department.DepartmentId);
 
-            // ادغام دفاتر: ردیف‌های موجود به‌روز می‌شوند، تازه‌ها اضافه و حذف‌شده‌ها پاک می‌شوند.
-            // (پاک‌کردن همه و افزودن دوباره با همان OfficeId، دو نمونه با یک کلید در ردیابی EF می‌سازد.)
-            var incomingOffices = department.Offices.ToList();
-            var incomingOfficeIds = incomingOffices
-                .Where(o => o.OfficeId != Guid.Empty)
-                .Select(o => o.OfficeId)
-                .ToHashSet();
+                if (existing == null)
+                    throw new InvalidOperationException("دپارتمان یافت نشد.");
 
-            foreach (var removed in existing.Offices.Where(o => !incomingOfficeIds.Contains(o.OfficeId)).ToList())
-            {
-                existing.Offices.Remove(removed);
-                Db.DepartmentOffices.Remove(removed);
-            }
-
-            foreach (var office in incomingOffices)
-            {
-                var officeName = string.IsNullOrWhiteSpace(office.Name) ? "—" : office.Name.Trim();
-                var current = office.OfficeId == Guid.Empty
-                    ? null
-                    : existing.Offices.FirstOrDefault(o => o.OfficeId == office.OfficeId);
-
-                if (current != null)
+                // جلوگیری از حلقه در درخت
+                if (department.ParentDepartmentId.HasValue &&
+                    await IsDescendantAsync(department.DepartmentId, department.ParentDepartmentId.Value))
                 {
-                    current.Name = officeName;
-                    current.City = office.City;
-                    current.Address = office.Address;
+                    throw new InvalidOperationException("نمی‌توان زیرمجموعه را به‌عنوان والد انتخاب کرد.");
                 }
-                else
+
+                existing.Title = department.Title;
+                existing.ParentDepartmentId = department.ParentDepartmentId;
+                existing.IsActive = department.IsActive;
+                existing.SecurityLevel = department.SecurityLevel;
+                existing.EstablishedDate = department.EstablishedDate;
+                existing.ApprovedCapacity = department.ApprovedCapacity;
+                existing.LogoPath = department.LogoPath;
+                existing.ManagerEmployeeId = department.ManagerEmployeeId;
+                existing.DeputyEmployeeId = department.DeputyEmployeeId;
+                existing.CashCustodianEmployeeId = department.CashCustodianEmployeeId;
+                existing.CostCenterCode = department.CostCenterCode;
+                existing.AnnualBudget = department.AnnualBudget;
+                existing.PettyCashLimit = department.PettyCashLimit;
+                existing.Description = department.Description;
+
+                // ادغام دفاتر: ردیف‌های موجود به‌روز می‌شوند، تازه‌ها اضافه و حذف‌شده‌ها پاک می‌شوند.
+                // (پاک‌کردن همه و افزودن دوباره با همان OfficeId، دو نمونه با یک کلید در ردیابی EF می‌سازد.)
+                var incomingOffices = department.Offices.ToList();
+                var incomingOfficeIds = incomingOffices
+                    .Where(o => o.OfficeId != Guid.Empty)
+                    .Select(o => o.OfficeId)
+                    .ToHashSet();
+
+                foreach (var removed in existing.Offices.Where(o => !incomingOfficeIds.Contains(o.OfficeId)).ToList())
                 {
-                    existing.Offices.Add(new DepartmentOffice
+                    existing.Offices.Remove(removed);
+                    Db.DepartmentOffices.Remove(removed);
+                }
+
+                foreach (var office in incomingOffices)
+                {
+                    var officeName = string.IsNullOrWhiteSpace(office.Name) ? "—" : office.Name.Trim();
+                    var current = office.OfficeId == Guid.Empty
+                        ? null
+                        : existing.Offices.FirstOrDefault(o => o.OfficeId == office.OfficeId);
+
+                    if (current != null)
                     {
-                        OfficeId = office.OfficeId == Guid.Empty ? Guid.NewGuid() : office.OfficeId,
-                        DepartmentId = existing.DepartmentId,
-                        Name = officeName,
-                        City = office.City,
-                        Address = office.Address
-                    });
+                        current.Name = officeName;
+                        current.City = office.City;
+                        current.Address = office.Address;
+                    }
+                    else
+                    {
+                        existing.Offices.Add(new DepartmentOffice
+                        {
+                            OfficeId = office.OfficeId == Guid.Empty ? Guid.NewGuid() : office.OfficeId,
+                            DepartmentId = existing.DepartmentId,
+                            Name = officeName,
+                            City = office.City,
+                            Address = office.Address
+                        });
+                    }
                 }
-            }
 
-            using var files = FileConsistencyScope.Enter(completeOnSuccess: true);
-            try
-            {
-                await new DocumentLinkService().SyncDepartmentLogoAsync(Db, existing);
-                await Db.SaveChangesAsync();
-                files.Succeed();
-                return existing;
-            }
-            catch (DbUpdateException ex)
-            {
-                files.Fail();
-                throw new InvalidOperationException(
-                    "خطا در به‌روزرسانی دپارتمان: " + (ex.GetBaseException()?.Message ?? ex.Message), ex);
-            }
-            catch
-            {
-                files.Fail();
-                throw;
-            }
+                var ownsTransaction = Db.Database.CurrentTransaction == null;
+                using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
+                await using var tx = ownsTransaction
+                    ? await Db.Database.BeginTransactionAsync()
+                    : null;
+                try
+                {
+                    await Documents.SyncDepartmentLogoAsync(Db, existing);
+                    await Db.SaveChangesAsync();
+                    if (tx != null)
+                        await tx.CommitAsync();
+                    files.Succeed();
+                    return existing;
+                }
+                catch (DbUpdateException ex)
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw new InvalidOperationException(
+                        "خطا در به‌روزرسانی دپارتمان: " + (ex.GetBaseException()?.Message ?? ex.Message), ex);
+                }
+                catch
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw;
+                }
+            });
         }
 
         public async Task<List<DepartmentMemberRow>> ListMembersAsync(short departmentId)
@@ -329,6 +365,8 @@ namespace HR.Services.Data
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
+            {
             var dept = await Db.Departments
                 .Include(d => d.Children)
                 .Include(d => d.Employees).ThenInclude(employee => employee.Employee)
@@ -349,20 +387,29 @@ namespace HR.Services.Data
             if (dept.Employees.Any())
                 throw new InvalidOperationException("پرونده کارمند حذف‌شده هنوز به این دپارتمان وصل است و قابل حذف نیست.");
 
-            using var files = FileConsistencyScope.Enter(completeOnSuccess: true);
-            try
-            {
-                await new DocumentLinkService().RemoveDepartmentAsync(Db, id);
-                Db.Departments.Remove(dept);
-                await Db.SaveChangesAsync();
-                files.Succeed();
-                return true;
-            }
-            catch
-            {
-                files.Fail();
-                throw;
-            }
+                var ownsTransaction = Db.Database.CurrentTransaction == null;
+                using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
+                await using var tx = ownsTransaction
+                    ? await Db.Database.BeginTransactionAsync()
+                    : null;
+                try
+                {
+                    await Documents.RemoveDepartmentAsync(Db, id);
+                    Db.Departments.Remove(dept);
+                    await Db.SaveChangesAsync();
+                    if (tx != null)
+                        await tx.CommitAsync();
+                    files.Succeed();
+                    return true;
+                }
+                catch
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw;
+                }
+            });
         }
 
         /// <summary>حدود طول و مقادیر منفی را قبل از رسیدن به SQL بررسی می‌کند (پیام فارسی به‌جای خطای مبهم).</summary>

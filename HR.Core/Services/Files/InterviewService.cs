@@ -79,17 +79,35 @@ namespace HR.Services.Files
             AccessGuard.RequirePeopleManagement();
             await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
-                var existing = await ListCoreAsync(employeeId);
-                var all = existing.Select(item => new InterviewDraft
+                var ownsTransaction = Db.Database.CurrentTransaction == null;
+                using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
+                await using var tx = ownsTransaction
+                    ? await Db.Database.BeginTransactionAsync()
+                    : null;
+                try
                 {
-                    InterviewId = item.InterviewId,
-                    HeldOn = item.HeldOn,
-                    Interviewer = item.Interviewer,
-                    Notes = item.Notes,
-                    TranscriptPath = item.TranscriptPath,
-                    AudioPath = item.AudioPath
-                }).Concat(drafts).ToList();
-                await ReplaceCoreAsync(employeeId, all);
+                    var existing = await ListCoreAsync(employeeId);
+                    var all = existing.Select(item => new InterviewDraft
+                    {
+                        InterviewId = item.InterviewId,
+                        HeldOn = item.HeldOn,
+                        Interviewer = item.Interviewer,
+                        Notes = item.Notes,
+                        TranscriptPath = item.TranscriptPath,
+                        AudioPath = item.AudioPath
+                    }).Concat(drafts).ToList();
+                    await ReplaceCoreAsync(employeeId, all);
+                    if (tx != null)
+                        await tx.CommitAsync();
+                    files.Succeed();
+                }
+                catch
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw;
+                }
             });
         }
 
@@ -120,7 +138,7 @@ namespace HR.Services.Files
             }
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
-            using var files = FileConsistencyScope.Enter(completeOnSuccess: ownsTransaction);
+            using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
             await using var tx = ownsTransaction
                 ? await Db.Database.BeginTransactionAsync()
                 : null;
@@ -170,7 +188,9 @@ namespace HR.Services.Files
                         "فایل مرحله‌ای مصاحبه پیدا نشد. ذخیره را دوباره با همان فایل‌های انتخاب‌شده تکرار کنید.");
                 }
 
-                throw new InvalidOperationException("فایل مصاحبه پیدا نشد.");
+                // Already-committed interview paths that are historically missing
+                // keep the stored relative path so an unrelated edit can proceed.
+                return path.Trim();
             }
 
             var promoted = _storage.PromotePreservingSource(path, $"employees/{employeeId:N}/interviews");

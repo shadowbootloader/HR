@@ -108,7 +108,39 @@ namespace HR.Services.Data
             public void Restore(DbContext db)
             {
                 foreach (var snapshot in _entries)
+                {
+                    if (snapshot.State != EntityState.Added &&
+                        OperationMutated(db, snapshot))
+                    {
+                        // The write committed different values for this row.
+                        // Keep the operation result so a later SaveChanges cannot
+                        // overwrite it with the caller's earlier pending edit.
+                        continue;
+                    }
+
                     snapshot.Restore(db);
+                }
+            }
+
+            private static bool OperationMutated(DbContext db, TrackedEntrySnapshot snapshot)
+            {
+                var entry = db.Entry(snapshot.Entity);
+                if (entry.State == EntityState.Detached)
+                    return false;
+                if (entry.State is EntityState.Added or EntityState.Deleted)
+                    return true;
+                if (snapshot.OriginalValues == null)
+                    return entry.State == EntityState.Modified;
+
+                foreach (var property in entry.Properties)
+                {
+                    var current = property.CurrentValue;
+                    var original = snapshot.OriginalValues[property.Metadata.Name];
+                    if (!Equals(current, original))
+                        return true;
+                }
+
+                return false;
             }
         }
 
@@ -129,9 +161,9 @@ namespace HR.Services.Data
             }
 
             public object Entity { get; }
-            private EntityState State { get; }
+            internal EntityState State { get; }
             private PropertyValues CurrentValues { get; }
-            private PropertyValues? OriginalValues { get; }
+            internal PropertyValues? OriginalValues { get; }
             private HashSet<string>? ModifiedProperties { get; }
 
             public static TrackedEntrySnapshot From(EntityEntry entry)

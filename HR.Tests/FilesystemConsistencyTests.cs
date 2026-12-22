@@ -42,6 +42,7 @@ public class FilesystemConsistencyTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         FileStorageService.TestBeforeDelete = null;
+        FileConsistencyScope.ClearAbandonedPendingStates();
         AuthSession.SignOut();
         Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, null);
         await _connection.DisposeAsync();
@@ -362,6 +363,112 @@ public class FilesystemConsistencyTests : IAsyncLifetime
         Assert.Equal("دوم", replaced.Interviewer);
         AssertReadable(replaced.TranscriptPath!, "دوم"u8.ToArray());
         AssertReadable(replaced.AudioPath!, new byte[] { 2, 2 });
+    }
+
+    [Fact]
+    public async Task AppendAsync_PreservesExistingTranscriptAndAudio_WhenANewDraftIsAdded()
+    {
+        var employee = NewEmployee("append-keep-files");
+        await using (var db = CreateWriterContext())
+            await new EmployeeService(db, storage: _storage).CreateAsync(Clone(employee));
+
+        var transcriptBytes = "پیوست"u8.ToArray();
+        var audioBytes = new byte[] { 9, 9, 9 };
+        var transcript = Stage("keep.txt", transcriptBytes, FileKind.Document);
+        var audio = Stage("keep.wav", audioBytes, FileKind.Audio);
+        await using (var db = CreateWriterContext())
+        {
+            await new InterviewService(db, _storage).ReplaceAsync(employee.EmployeeId, new[]
+            {
+                NewDraft("اول", "با فایل", transcript, audio)
+            });
+        }
+
+        string storedTranscript;
+        string storedAudio;
+        await using (var read = CreateReadDb())
+        {
+            var row = await read.Db.InterviewRecords.AsNoTracking()
+                .SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+            storedTranscript = row.TranscriptPath!;
+            storedAudio = row.AudioPath!;
+        }
+
+        await using (var db = CreateWriterContext())
+        {
+            await new InterviewService(db, _storage).AppendAsync(employee.EmployeeId, new[]
+            {
+                NewDraft("دوم", "بدون فایل")
+            });
+        }
+
+        AssertReadable(storedTranscript, transcriptBytes);
+        AssertReadable(storedAudio, audioBytes);
+        await using var fresh = CreateReadDb();
+        var rows = await fresh.Db.InterviewRecords.AsNoTracking()
+            .Where(item => item.EmployeeId == employee.EmployeeId)
+            .ToListAsync();
+        Assert.Equal(2, rows.Count);
+        var original = Assert.Single(rows, item => item.Interviewer == "اول");
+        Assert.Equal(storedTranscript, original.TranscriptPath);
+        Assert.Equal(storedAudio, original.AudioPath);
+        AssertReadable(original.TranscriptPath!, transcriptBytes);
+        AssertReadable(original.AudioPath!, audioBytes);
+    }
+
+    [Fact]
+    public async Task AppendAsync_MissingHistoricalInterviewFile_KeepsStoredPath_AndDoesNotBlockUnrelatedEdit()
+    {
+        var employee = NewEmployee("append-missing-historical");
+        await using (var db = CreateWriterContext())
+            await new EmployeeService(db, storage: _storage).CreateAsync(Clone(employee));
+
+        var transcript = Stage("gone.txt", "تاریخی"u8.ToArray(), FileKind.Document);
+        await using (var db = CreateWriterContext())
+        {
+            await new InterviewService(db, _storage).ReplaceAsync(employee.EmployeeId, new[]
+            {
+                NewDraft("اول", "فایل بعداً گم می‌شود", transcript)
+            });
+        }
+
+        string storedTranscript;
+        await using (var read = CreateReadDb())
+        {
+            storedTranscript = (await read.Db.InterviewRecords.AsNoTracking()
+                .SingleAsync(item => item.EmployeeId == employee.EmployeeId)).TranscriptPath!;
+        }
+
+        File.Delete(_storage.FullPath(storedTranscript));
+        Assert.False(File.Exists(_storage.FullPath(storedTranscript)));
+
+        employee.FirstName = "ویرایش";
+        await CreateAtomic().UpdateAsync(Clone(employee), new[] { NewDraft("دوم", "ویرایش نامرتبط") });
+
+        await using var fresh = CreateReadDb();
+        Assert.Equal("ویرایش", (await fresh.Db.Employees.AsNoTracking()
+            .SingleAsync(item => item.EmployeeId == employee.EmployeeId)).FirstName);
+        var original = await fresh.Db.InterviewRecords.AsNoTracking()
+            .SingleAsync(item => item.EmployeeId == employee.EmployeeId && item.Interviewer == "اول");
+        Assert.Equal(storedTranscript, original.TranscriptPath);
+        Assert.Equal(2, await fresh.Db.InterviewRecords.CountAsync(item => item.EmployeeId == employee.EmployeeId));
+    }
+
+    [Fact]
+    public async Task AppendAsync_MissingStagingFile_FailsClosed()
+    {
+        var employee = NewEmployee("append-missing-staging");
+        await using (var db = CreateWriterContext())
+            await new EmployeeService(db, storage: _storage).CreateAsync(Clone(employee));
+
+        var missing = Stage("missing.txt", "مرحله"u8.ToArray(), FileKind.Document);
+        File.Delete(_storage.FullPath(missing));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateAtomic().UpdateAsync(Clone(employee), new[] { NewDraft("دوم", "مرحله گم", missing) }));
+        Assert.Contains("مرحله", error.Message, StringComparison.Ordinal);
+        await using var fresh = CreateReadDb();
+        Assert.Equal(0, await fresh.Db.InterviewRecords.CountAsync(item => item.EmployeeId == employee.EmployeeId));
     }
 
     [Fact]
