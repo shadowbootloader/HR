@@ -132,6 +132,8 @@ namespace HR.Data
         public DbSet<EvaluationCycle> EvaluationCycles => Set<EvaluationCycle>();
         public DbSet<AttemptDimensionScore> AttemptDimensionScores => Set<AttemptDimensionScore>();
         public DbSet<EmployeeCriticalityAssessment> EmployeeCriticalityAssessments => Set<EmployeeCriticalityAssessment>();
+        public DbSet<AssessmentEvidence> AssessmentEvidences => Set<AssessmentEvidence>();
+        public DbSet<PerformanceBarrierFactor> PerformanceBarrierFactors => Set<PerformanceBarrierFactor>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -861,6 +863,7 @@ namespace HR.Data
             ConfigureProjects(modelBuilder);
             ConfigureEvaluationExecution(modelBuilder);
             ConfigureTalentCriticality(modelBuilder);
+            ConfigureEvidenceAndBarriers(modelBuilder);
             ConfigureRecoveryJournal(modelBuilder);
         }
 
@@ -956,6 +959,92 @@ namespace HR.Data
                     .WithMany(project => project.RoleRequirements)
                     .HasForeignKey(e => e.ProjectId)
                     .OnDelete(DeleteBehavior.Restrict);
+            });
+        }
+
+        private static void ConfigureEvidenceAndBarriers(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<AssessmentEvidence>(entity =>
+            {
+                entity.ToTable("AssessmentEvidence", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_AssessmentEvidence_EvidenceType",
+                        "[EvidenceType] IN (N'WorkSample', N'ProjectDeliverable', N'MeetingMinutes', N'Document', N'Approval', N'BehavioralExample')");
+                    table.HasCheckConstraint(
+                        "CK_AssessmentEvidence_VerificationStatus",
+                        "[VerificationStatus] IN (N'Pending', N'Verified', N'Rejected')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.EvidenceType).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.Description).HasMaxLength(2000);
+                entity.Property(e => e.ReferencePathOrUrl).HasMaxLength(500);
+                entity.Property(e => e.RecordedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.RecordedBy).HasMaxLength(100);
+                entity.Property(e => e.VerificationStatus).HasMaxLength(20).IsRequired()
+                    .HasDefaultValue(EvidenceVerificationStatuses.Pending);
+                entity.Property(e => e.VerifiedBy).HasMaxLength(100);
+                entity.Property(e => e.VerifiedAt).HasColumnType("datetime2");
+                entity.Property(e => e.ValidUntil).HasColumnType("datetime2");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_AssessmentEvidence_EmployeeId");
+                entity.HasIndex(e => e.AttemptId).HasDatabaseName("IX_AssessmentEvidence_AttemptId");
+                entity.HasIndex(e => e.ProjectId).HasDatabaseName("IX_AssessmentEvidence_ProjectId");
+                entity.HasIndex(e => e.CompetencyId).HasDatabaseName("IX_AssessmentEvidence_CompetencyId");
+                entity.HasIndex(e => e.VerificationStatus).HasDatabaseName("IX_AssessmentEvidence_VerificationStatus");
+                entity.HasOne(e => e.Employee)
+                    .WithMany()
+                    .HasForeignKey(e => e.EmployeeId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Attempt)
+                    .WithMany()
+                    .HasForeignKey(e => e.AttemptId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Project)
+                    .WithMany()
+                    .HasForeignKey(e => e.ProjectId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Competency)
+                    .WithMany()
+                    .HasForeignKey(e => e.CompetencyId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<PerformanceBarrierFactor>(entity =>
+            {
+                entity.ToTable("PerformanceBarrierFactor", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_PerformanceBarrierFactor_Category",
+                        "[Category] IN (N'Individual', N'Managerial', N'Process', N'Resource', N'External')");
+                    table.HasCheckConstraint(
+                        "CK_PerformanceBarrierFactor_Severity",
+                        "[Severity] >= 1 AND [Severity] <= 5");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Category).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.Description).HasMaxLength(2000).IsRequired();
+                entity.Property(e => e.ImpactNote).HasMaxLength(1000);
+                entity.Property(e => e.RecordedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.RecordedBy).HasMaxLength(100);
+                entity.Property(e => e.ResolvedAt).HasColumnType("datetime2");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_PerformanceBarrierFactor_EmployeeId");
+                entity.HasIndex(e => e.EvaluationCycleId).HasDatabaseName("IX_PerformanceBarrierFactor_EvaluationCycleId");
+                entity.HasIndex(e => e.AttemptId).HasDatabaseName("IX_PerformanceBarrierFactor_AttemptId");
+                entity.HasIndex(e => e.Category).HasDatabaseName("IX_PerformanceBarrierFactor_Category");
+                entity.HasIndex(e => e.ResolvedAt).HasDatabaseName("IX_PerformanceBarrierFactor_ResolvedAt");
+                entity.HasOne(e => e.Employee)
+                    .WithMany()
+                    .HasForeignKey(e => e.EmployeeId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.EvaluationCycle)
+                    .WithMany()
+                    .HasForeignKey(e => e.EvaluationCycleId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.Attempt)
+                    .WithMany()
+                    .HasForeignKey(e => e.AttemptId)
+                    .OnDelete(DeleteBehavior.NoAction);
             });
         }
 

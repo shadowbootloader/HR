@@ -208,6 +208,13 @@ namespace HR.Data.Migrations
                     b.Property<int>("EstimatedMinutes")
                         .HasColumnType("int");
 
+                    b.Property<string>("EvaluationAxis")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("General");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
@@ -282,6 +289,8 @@ namespace HR.Data.Migrations
 
                     b.ToTable("Assessment", null, t =>
                         {
+                            t.HasCheckConstraint("CK_Assessment_EvaluationAxis", "[EvaluationAxis] IN (N'General', N'Performance', N'Potential', N'Criticality')");
+
                             t.HasCheckConstraint("CK_Assessment_MaxAttempts", "[MaxAttempts] IS NULL OR [MaxAttempts] >= 1");
 
                             t.HasCheckConstraint("CK_Assessment_RetakeCooldownDays", "[RetakeCooldownDays] IS NULL OR [RetakeCooldownDays] >= 0");
@@ -528,6 +537,93 @@ namespace HR.Data.Migrations
                     b.HasIndex("CompetencyId");
 
                     b.ToTable("AssessmentDimension", (string)null);
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.AssessmentEvidence", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<Guid?>("AttemptId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("CompetencyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EvidenceType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int?>("ProjectId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("RecordedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RecordedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ReferencePathOrUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("ValidUntil")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("VerificationStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("VerifiedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId")
+                        .HasDatabaseName("IX_AssessmentEvidence_AttemptId");
+
+                    b.HasIndex("CompetencyId")
+                        .HasDatabaseName("IX_AssessmentEvidence_CompetencyId");
+
+                    b.HasIndex("EmployeeId")
+                        .HasDatabaseName("IX_AssessmentEvidence_EmployeeId");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("IX_AssessmentEvidence_ProjectId");
+
+                    b.HasIndex("VerificationStatus")
+                        .HasDatabaseName("IX_AssessmentEvidence_VerificationStatus");
+
+                    b.ToTable("AssessmentEvidence", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AssessmentEvidence_EvidenceType", "[EvidenceType] IN (N'WorkSample', N'ProjectDeliverable', N'MeetingMinutes', N'Document', N'Approval', N'BehavioralExample')");
+
+                            t.HasCheckConstraint("CK_AssessmentEvidence_VerificationStatus", "[VerificationStatus] IN (N'Pending', N'Verified', N'Rejected')");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.AssessmentLevel", b =>
@@ -1684,6 +1780,61 @@ namespace HR.Data.Migrations
                     b.ToTable("EmployeeAbility", (string)null);
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.EmployeeCriticalityAssessment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("AssessedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AssessedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("KnowledgeScarcityLevel")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("ReplacementRiskLevel")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RoleCriticalityLevel")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("SummaryScore")
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<DateTime?>("ValidUntil")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId")
+                        .HasDatabaseName("IX_EmployeeCriticalityAssessment_EmployeeId");
+
+                    b.HasIndex("EmployeeId", "AssessedAt")
+                        .HasDatabaseName("IX_EmployeeCriticalityAssessment_EmployeeAssessedAt");
+
+                    b.ToTable("EmployeeCriticalityAssessment", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EmployeeCriticalityAssessment_KnowledgeScarcityLevel", "[KnowledgeScarcityLevel] >= 1 AND [KnowledgeScarcityLevel] <= 5");
+
+                            t.HasCheckConstraint("CK_EmployeeCriticalityAssessment_ReplacementRiskLevel", "[ReplacementRiskLevel] >= 1 AND [ReplacementRiskLevel] <= 5");
+
+                            t.HasCheckConstraint("CK_EmployeeCriticalityAssessment_RoleCriticalityLevel", "[RoleCriticalityLevel] >= 1 AND [RoleCriticalityLevel] <= 5");
+
+                            t.HasCheckConstraint("CK_EmployeeCriticalityAssessment_SummaryScore", "[SummaryScore] >= 0 AND [SummaryScore] <= 100");
+                        });
+                });
+
             modelBuilder.Entity("HR.Data.Entities.EmployeeLanguage", b =>
                 {
                     b.Property<Guid>("EmployeeLanguageId")
@@ -2538,6 +2689,75 @@ namespace HR.Data.Migrations
                     b.ToTable("OtherActivity", (string)null);
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.PerformanceBarrierFactor", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<Guid?>("AttemptId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("EvaluationCycleId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ImpactNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime>("RecordedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RecordedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Severity")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId")
+                        .HasDatabaseName("IX_PerformanceBarrierFactor_AttemptId");
+
+                    b.HasIndex("Category")
+                        .HasDatabaseName("IX_PerformanceBarrierFactor_Category");
+
+                    b.HasIndex("EmployeeId")
+                        .HasDatabaseName("IX_PerformanceBarrierFactor_EmployeeId");
+
+                    b.HasIndex("EvaluationCycleId")
+                        .HasDatabaseName("IX_PerformanceBarrierFactor_EvaluationCycleId");
+
+                    b.HasIndex("ResolvedAt")
+                        .HasDatabaseName("IX_PerformanceBarrierFactor_ResolvedAt");
+
+                    b.ToTable("PerformanceBarrierFactor", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PerformanceBarrierFactor_Category", "[Category] IN (N'Individual', N'Managerial', N'Process', N'Resource', N'External')");
+
+                            t.HasCheckConstraint("CK_PerformanceBarrierFactor_Severity", "[Severity] >= 1 AND [Severity] <= 5");
+                        });
+                });
+
             modelBuilder.Entity("HR.Data.Entities.PersonFile", b =>
                 {
                     b.Property<Guid>("PersonFileId")
@@ -3290,6 +3510,38 @@ namespace HR.Data.Migrations
                     b.Navigation("Competency");
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.AssessmentEvidence", b =>
+                {
+                    b.HasOne("HR.Data.Entities.AssessmentAttempt", "Attempt")
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("HR.Data.Entities.Competency", "Competency")
+                        .WithMany()
+                        .HasForeignKey("CompetencyId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("HR.Data.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("HR.Data.Entities.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("Attempt");
+
+                    b.Navigation("Competency");
+
+                    b.Navigation("Employee");
+
+                    b.Navigation("Project");
+                });
+
             modelBuilder.Entity("HR.Data.Entities.AssessmentLevel", b =>
                 {
                     b.HasOne("HR.Data.Entities.Assessment", "Assessment")
@@ -3662,6 +3914,17 @@ namespace HR.Data.Migrations
                     b.Navigation("SkillLevel");
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.EmployeeCriticalityAssessment", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Employee");
+                });
+
             modelBuilder.Entity("HR.Data.Entities.EmployeeLanguage", b =>
                 {
                     b.HasOne("HR.Data.Entities.PersonFile", "CertificateFile")
@@ -4010,6 +4273,31 @@ namespace HR.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Employee");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.PerformanceBarrierFactor", b =>
+                {
+                    b.HasOne("HR.Data.Entities.AssessmentAttempt", "Attempt")
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("HR.Data.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("HR.Data.Entities.EvaluationCycle", "EvaluationCycle")
+                        .WithMany()
+                        .HasForeignKey("EvaluationCycleId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("Attempt");
+
+                    b.Navigation("Employee");
+
+                    b.Navigation("EvaluationCycle");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.PersonFile", b =>
