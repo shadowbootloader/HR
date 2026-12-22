@@ -33,7 +33,7 @@ namespace HR.Pages
             Loaded += async (_, _) => await LoadCurrentAsync();
         }
 
-        private static bool CanWriteLeave => AuthSession.Current?.CanManagePeople == true;
+        private static bool CanWriteLeave => PermissionRuntime.Has(PermissionKeys.EmployeesWrite);
 
         private LeaveService CreateService() => new(_dbContextFactory);
 
@@ -97,7 +97,7 @@ namespace HR.Pages
             ApplyWriteAccess();
             try
             {
-                AccessGuard.RequirePeopleManagement();
+                AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
 
                 var dateError = LeaveService.ValidateUiRange(
                     StartPicker.SelectedDate,
@@ -137,7 +137,7 @@ namespace HR.Pages
             ApplyWriteAccess();
             try
             {
-                AccessGuard.RequirePeopleManagement();
+                AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
                 using var leaves = CreateService();
                 await leaves.EndAsync(_openId.Value);
                 DialogResult = true;

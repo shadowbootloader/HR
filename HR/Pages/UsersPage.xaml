@@ -307,11 +307,13 @@
                              Background="#0B1428" Foreground="White" CaretBrush="#00E5D4" BorderBrush="#334155" FlowDirection="LeftToRight"/>
 
                 <TextBlock Style="{StaticResource FormLabel}"><Run Text="نقش"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
-                <ComboBox x:Name="RoleBox" Height="36" Margin="0,0,0,16" SelectedIndex="2" FlowDirection="RightToLeft"
+                <ComboBox x:Name="RoleBox" Height="36" Margin="0,0,0,16" SelectedIndex="3" FlowDirection="RightToLeft"
                           Background="#0B1428" Foreground="White" BorderBrush="#334155">
                     <ComboBoxItem Content="مدیر" Tag="Admin"/>
                     <ComboBoxItem Content="منابع انسانی" Tag="HR"/>
+                    <ComboBoxItem Content="مدیر دپارتمان" Tag="DepartmentManager"/>
                     <ComboBoxItem Content="بیننده" Tag="Viewer"/>
+                    <ComboBoxItem Content="کارمند" Tag="Employee"/>
                 </ComboBox>
 
                 <Button x:Name="CreateButton" Content="ایجاد کاربر" Style="{StaticResource NeonPrimaryButton}" Click="Create_Click"/>

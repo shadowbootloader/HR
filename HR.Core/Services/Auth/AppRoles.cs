@@ -5,8 +5,10 @@ namespace HR.Services.Auth
         public const string Admin = "Admin";
         public const string Hr = "HR";
         public const string Viewer = "Viewer";
+        public const string DepartmentManager = "DepartmentManager";
+        public const string Employee = "Employee";
 
-        public static readonly string[] All = { Admin, Hr, Viewer };
+        public static readonly string[] All = { Admin, Hr, DepartmentManager, Viewer, Employee };
 
         public static bool CanManagePeople(IEnumerable<string>? roles)
             => roles?.Any(role => role is Admin or Hr) == true;
@@ -21,7 +23,9 @@ namespace HR.Services.Auth
         {
             Admin => "مدیر",
             Hr => "منابع انسانی",
+            DepartmentManager => "مدیر دپارتمان",
             Viewer => "بیننده",
+            Employee => "کارمند",
             _ => role
         };
     }
@@ -34,11 +38,17 @@ namespace HR.Services.Auth
         public Guid? EmployeeId { get; init; }
         public IReadOnlyList<string> Roles { get; init; } = Array.Empty<string>();
 
-        public bool IsAdmin => AppRoles.CanManageUsers(Roles);
-        public bool CanManagePeople => AppRoles.CanManagePeople(Roles);
+        public bool IsAdmin => PermissionRuntime.Has(PermissionKeys.UsersAndAccessManage);
+        public bool CanManagePeople => PermissionRuntime.HasAnyWrite()
+            || (!PermissionRuntime.IsLoaded && AppRoles.CanManagePeople(Roles));
         public bool IsViewer => AppRoles.IsViewer(Roles);
 
+        public bool Has(string permissionKey) => PermissionRuntime.Has(permissionKey);
+
         public string RoleLabel => string.Join("، ", Roles.Select(AppRoles.PersianName));
+
+        public string PanelLabel => PermissionCatalog.PanelLabel(
+            PermissionCatalog.ClassifyPanel(Roles, PermissionRuntime.Has));
     }
 
     public static class AuthSession
@@ -99,6 +109,7 @@ namespace HR.Services.Auth
             SignedInAtUtc = null;
             LastActivityUtc = null;
             StoreRefreshEnabled = false;
+            PermissionRuntime.Clear();
         }
 
         internal static void ResetForTests()
@@ -124,18 +135,25 @@ namespace HR.Services.Auth
         public static void RequireAuthenticated()
             => EmployeeReadAccess.RequireAuthenticated();
 
+        public static void RequirePermission(string permissionKey)
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            if (!PermissionRuntime.Has(permissionKey))
+            {
+                if (permissionKey == PermissionKeys.UsersAndAccessManage)
+                    throw new UnauthorizedAccessException("فقط مدیر سامانه به این بخش دسترسی دارد.");
+                throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+            }
+        }
+
         public static void RequirePeopleManagement()
         {
             EmployeeReadAccess.RequireAuthenticated();
-            if (!AppRoles.CanManagePeople(AuthSession.Current?.Roles))
+            if (!PermissionRuntime.Has(PermissionKeys.EmployeesWrite))
                 throw new UnauthorizedAccessException("برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.");
         }
 
         public static void RequireAdmin()
-        {
-            EmployeeReadAccess.RequireAuthenticated();
-            if (!AppRoles.CanManageUsers(AuthSession.Current?.Roles))
-                throw new UnauthorizedAccessException("فقط مدیر سامانه به این بخش دسترسی دارد.");
-        }
+            => RequirePermission(PermissionKeys.UsersAndAccessManage);
     }
 }

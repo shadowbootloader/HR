@@ -155,8 +155,8 @@ public class LeaveLifecycleUiSourceTests
         Assert.Contains("ErrorText.Text = ex.Message;", end);
         Assert.Contains("await LoadCurrentAsync();", register);
         Assert.Contains("await LoadCurrentAsync();", end);
-        Assert.Contains("AccessGuard.RequirePeopleManagement();", register);
-        Assert.Contains("AccessGuard.RequirePeopleManagement();", end);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);", register);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);", end);
         Assert.Contains("catch (Exception ex)", load);
     }
 

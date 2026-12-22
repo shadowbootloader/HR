@@ -26,7 +26,7 @@ namespace HR.Pages
             _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             _workspace = new ProjectsWorkspaceService(_dbContextFactory);
             InitializeComponent();
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.ProjectsWrite) != true)
             {
                 NewProjectButton.Visibility = Visibility.Collapsed;
                 SaveButton.Visibility = Visibility.Collapsed;

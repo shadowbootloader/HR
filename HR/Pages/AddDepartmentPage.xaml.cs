@@ -34,7 +34,7 @@ namespace HR.Pages
             if (OfficesList != null)
                 OfficesList.ItemsSource = _offices;
 
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.DepartmentsWrite) != true)
                 SaveDepartmentBtn.IsEnabled = false;
             Loaded += async (_, _) => await InitAsync();
         }

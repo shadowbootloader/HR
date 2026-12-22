@@ -29,7 +29,7 @@ namespace HR.Pages
             _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             DepartmentItems.ItemsSource = Departments;
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.DepartmentsWrite) != true)
                 BtnAddDepartment.Visibility = Visibility.Collapsed;
             Loaded += async (_, _) => await LoadDepartmentsAsync();
         }

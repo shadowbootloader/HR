@@ -68,7 +68,7 @@ namespace HR.Services.Files
         /// </summary>
         public async Task AppendAsync(Guid employeeId, IReadOnlyList<InterviewDraft> drafts)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             if (drafts == null)
                 throw new ArgumentNullException(nameof(drafts));
             if (drafts.Count == 0)
@@ -76,7 +76,7 @@ namespace HR.Services.Files
 
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await HR.Services.Data.BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
@@ -113,10 +113,10 @@ namespace HR.Services.Files
 
         public async Task ReplaceAsync(Guid employeeId, IReadOnlyList<InterviewDraft> drafts)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await HR.Services.Data.BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
                 ReplaceCoreAsync(employeeId, drafts));
         }

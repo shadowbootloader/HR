@@ -30,14 +30,14 @@ namespace HR.Services.Assessments
 
         public async Task<EvaluationCycleRecord> CreateCycleAsync(EvaluationCycleRecord draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             ArgumentNullException.ThrowIfNull(draft);
             var prepared = Normalize(draft);
             Validate(prepared);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
 
             if (await CodeTakenAsync(db, prepared.Code, excludeId: null))
                 throw new InvalidOperationException(DuplicateCodeMessage);
@@ -61,7 +61,7 @@ namespace HR.Services.Assessments
 
         public async Task<EvaluationCycleRecord> UpdateCycleAsync(EvaluationCycleRecord draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             ArgumentNullException.ThrowIfNull(draft);
             if (draft.Id == Guid.Empty)
                 throw new InvalidOperationException(MissingCycleMessage);
@@ -71,7 +71,7 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
 
             var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == prepared.Id)
                 ?? throw new InvalidOperationException(MissingCycleMessage);
@@ -92,13 +92,13 @@ namespace HR.Services.Assessments
 
         public async Task<EvaluationCycleRecord> CloseCycleAsync(Guid cycleId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             if (cycleId == Guid.Empty)
                 throw new InvalidOperationException(MissingCycleMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
 
             var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == cycleId)
                 ?? throw new InvalidOperationException(MissingCycleMessage);

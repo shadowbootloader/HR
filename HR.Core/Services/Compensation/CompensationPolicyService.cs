@@ -46,10 +46,10 @@ namespace HR.Services.Compensation
 
         public async Task EnsureDefaultRulesAsync(CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             await using var db = await CreateAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             await EnsureDefaultRulesOnContextAsync(db, ct);
         }
 
@@ -78,14 +78,14 @@ namespace HR.Services.Compensation
             CompensationPolicyRuleRecord draft,
             CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             ArgumentNullException.ThrowIfNull(draft);
             var prepared = Normalize(draft);
             Validate(prepared);
 
             await using var db = await CreateAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             await EnsureDefaultRulesOnContextAsync(db, ct);
 
             CompensationPolicyRule entity;
@@ -115,13 +115,13 @@ namespace HR.Services.Compensation
 
         public async Task<CompensationPolicyRuleRecord> SetActiveAsync(Guid id, bool isActive, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             if (id == Guid.Empty)
                 throw new InvalidOperationException(MissingRuleMessage);
 
             await using var db = await CreateAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
 
             var entity = await db.CompensationPolicyRules.FirstOrDefaultAsync(item => item.Id == id, ct)
                 ?? throw new InvalidOperationException(MissingRuleMessage);
@@ -135,13 +135,13 @@ namespace HR.Services.Compensation
 
         public async Task<bool> DeleteRuleAsync(Guid id, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             if (id == Guid.Empty)
                 return false;
 
             await using var db = await CreateAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
 
             var entity = await db.CompensationPolicyRules.FirstOrDefaultAsync(item => item.Id == id, ct);
             if (entity == null)
@@ -179,19 +179,19 @@ namespace HR.Services.Compensation
             string triggerReason,
             CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             await using var db = await CreateAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             return await RecalculateEmployeeOnContextAsync(db, employeeId, triggerReason, forceLog: true, ct);
         }
 
         public async Task<int> ReevaluateAffectedAsync(CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             await using var db = await CreateAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             await EnsureDefaultRulesOnContextAsync(db, ct);
             return await RecalculateAffectedOnContextAsync(db, CompensationTriggerReasons.ManualReevaluation, ct);
         }
@@ -481,11 +481,12 @@ namespace HR.Services.Compensation
         private static void RequireCompensationRead(Guid? employeeId = null)
         {
             AccessGuard.RequireAuthenticated();
-            if (EmployeeReadAccess.CanReadFullEmployeeFile)
+            if (PermissionRuntime.Has(PermissionKeys.CompensationRead) && EmployeeReadAccess.CanReadDirectory)
                 return;
-            if (employeeId is Guid id && EmployeeReadAccess.CanReadSensitiveFields(id))
+            if (employeeId is Guid id && EmployeeReadAccess.CanReadSensitiveFields(id)
+                && (PermissionRuntime.Has(PermissionKeys.CompensationRead) || EmployeeReadAccess.IsSelfScoped))
                 return;
-            if (employeeId == null && EmployeeReadAccess.IsSelfScoped)
+            if (employeeId == null && (EmployeeReadAccess.IsSelfScoped || PermissionRuntime.Has(PermissionKeys.CompensationRead)))
                 return;
             throw new UnauthorizedAccessException(CompensationDeniedMessage);
         }

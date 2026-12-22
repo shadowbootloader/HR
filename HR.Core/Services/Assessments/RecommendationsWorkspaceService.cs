@@ -28,9 +28,10 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.RecommendationsWrite);
 
-        public static bool CanViewTalent => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanViewTalent => PermissionRuntime.Has(PermissionKeys.RecommendationsWrite)
+            || PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite);
 
         public async Task<RecommendationsWorkspaceSnapshot> LoadWorkspaceAsync(RecommendationsWorkspaceFilter? filter = null)
         {

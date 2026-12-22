@@ -8,11 +8,13 @@ namespace HR.Pages
     public partial class LoginWindow : Window
     {
         private readonly AuthService _auth;
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private bool _bootstrap;
 
         public LoginWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
             ArgumentNullException.ThrowIfNull(dbContextFactory);
+            _dbContextFactory = dbContextFactory;
             _auth = new AuthService(dbContextFactory);
             InitializeComponent();
             Loaded += async (_, _) => await PrepareAsync();
@@ -60,6 +62,7 @@ namespace HR.Pages
                     var created = await _auth.CreateInitialAdminAsync(UsernameBox.Text, PasswordBox.Password, DisplayNameBox.Text);
                     AuthSession.SignIn(created);
                     AuthSession.EnableStoreRefresh();
+                    await new PermissionService(_dbContextFactory).LoadCurrentAsync();
                     DialogResult = true;
                     return;
                 }
@@ -73,6 +76,7 @@ namespace HR.Pages
 
                 AuthSession.SignIn(result.User);
                 AuthSession.EnableStoreRefresh();
+                await new PermissionService(_dbContextFactory).LoadCurrentAsync();
                 DialogResult = true;
             }
             catch (Exception ex)

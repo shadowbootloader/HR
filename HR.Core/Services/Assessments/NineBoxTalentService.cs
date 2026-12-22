@@ -36,7 +36,7 @@ namespace HR.Services.Assessments
 
         public async Task<CriticalityAssessmentRecord> RecordCriticalityAsync(CriticalityAssessmentDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             ArgumentNullException.ThrowIfNull(draft);
             if (draft.EmployeeId == Guid.Empty)
                 throw new InvalidOperationException(MissingEmployeeMessage);
@@ -47,7 +47,7 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
 
             await RequireLiveEmployeeAsync(db, draft.EmployeeId);
 
@@ -75,13 +75,13 @@ namespace HR.Services.Assessments
 
         public async Task<CriticalityAssessmentRecord?> GetLatestCriticalityAsync(Guid employeeId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             if (employeeId == Guid.Empty)
                 throw new InvalidOperationException(MissingEmployeeMessage);
 
             await using var db = await _factory.CreateDbContextAsync();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
 
             await RequireLiveEmployeeAsync(db, employeeId);
 
@@ -96,13 +96,13 @@ namespace HR.Services.Assessments
 
         public async Task<EmployeeThreeViewsResult> GetEmployeeThreeViewsAsync(Guid employeeId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             if (employeeId == Guid.Empty)
                 throw new InvalidOperationException(MissingEmployeeMessage);
 
             await using var db = await _factory.CreateDbContextAsync();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
 
             var employee = await RequireLiveEmployeeAsync(db, employeeId);
             var snapshot = await LoadTalentSnapshotAsync(db, new[] { employeeId });
@@ -111,7 +111,7 @@ namespace HR.Services.Assessments
 
         public async Task<NineBoxPlacement> EvaluateNineBoxAsync(Guid employeeId, NineBoxOptions? options = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             if (employeeId == Guid.Empty)
                 throw new InvalidOperationException(MissingEmployeeMessage);
 
@@ -119,7 +119,7 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
 
             var employee = await RequireLiveEmployeeAsync(db, employeeId);
             var snapshot = await LoadTalentSnapshotAsync(db, new[] { employeeId });
@@ -130,12 +130,12 @@ namespace HR.Services.Assessments
             short? departmentId = null,
             NineBoxOptions? options = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var resolved = NormalizeOptions(options);
 
             await using var db = await _factory.CreateDbContextAsync();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
 
             var employees = await db.Employees.AsNoTracking()
                 .Where(item => !item.IsDeleted)

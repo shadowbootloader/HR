@@ -26,7 +26,7 @@ namespace HR.Pages
             ArgumentNullException.ThrowIfNull(dbContextFactory);
             _workspace = new EvaluationCyclesWorkspaceService(dbContextFactory);
             InitializeComponent();
-            ApplyManageVisibility(AuthSession.Current?.CanManagePeople == true);
+            ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.EvaluationCyclesWrite));
             ResetForm();
 
             Loaded += async (_, _) => await ReloadAsync();

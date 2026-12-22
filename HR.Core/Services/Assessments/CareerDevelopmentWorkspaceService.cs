@@ -27,9 +27,9 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite);
 
-        public static bool CanViewTalent => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanViewTalent => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite);
 
         public static string? ValidateIdpDraft(IdpFormDraft? draft)
         {
@@ -76,7 +76,7 @@ namespace HR.Services.Assessments
                 };
             }
 
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var talent = new NineBoxTalentService(_factory);
             var organization = await talent.GetOrganizationNineBoxAsync(filter.DepartmentId);
             var placements = organization.Placements.ToList();
@@ -131,7 +131,7 @@ namespace HR.Services.Assessments
         public async Task<TalentThreeViewSnapshot> GetThreeViewsAsync(Guid employeeId)
         {
             AccessGuard.RequireAuthenticated();
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             if (employeeId == Guid.Empty)
                 throw new InvalidOperationException(MissingEmployeeMessage);
 
@@ -170,7 +170,7 @@ namespace HR.Services.Assessments
 
         public async Task<CriticalityAssessmentRecord> RecordCriticalityAsync(CriticalityAssessmentDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var talent = new NineBoxTalentService(_factory);
             return await talent.RecordCriticalityAsync(draft);
         }
@@ -217,7 +217,7 @@ namespace HR.Services.Assessments
 
         public async Task<IndividualDevelopmentPlanDto> CreateIdpAsync(IdpFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var error = ValidateIdpDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -237,7 +237,7 @@ namespace HR.Services.Assessments
 
         public async Task<IndividualDevelopmentPlanDto> UpdateIdpAsync(IdpFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var error = ValidateIdpDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -259,7 +259,7 @@ namespace HR.Services.Assessments
 
         public async Task<IndividualDevelopmentPlanDto> TransitionIdpStatusAsync(int planId, string nextStatus)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             if (planId <= 0)
                 throw new InvalidOperationException(MissingPlanMessage);
 
@@ -280,14 +280,14 @@ namespace HR.Services.Assessments
 
         public async Task<IdpActionItemDto> SaveActionItemAsync(IdpActionItemInput input)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var governance = new GovernanceAndIdpService(_factory);
             return await governance.AddOrUpdateActionItemAsync(input);
         }
 
         public async Task<IdpActionItemDto> CompleteActionItemAsync(int actionItemId, string? effectivenessNote = null)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var governance = new GovernanceAndIdpService(_factory);
             return await governance.CompleteActionItemAsync(actionItemId, effectivenessNote);
         }
@@ -349,21 +349,21 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentAppealDto> AssignReviewerAsync(int appealId, Guid reviewerEmployeeId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var governance = new GovernanceAndIdpService(_factory);
             return await governance.AssignReviewerAsync(appealId, reviewerEmployeeId);
         }
 
         public async Task<AssessmentAppealDto> ResolveAppealAsync(ResolveAppealRequest request)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var governance = new GovernanceAndIdpService(_factory);
             return await governance.ResolveAppealAsync(request);
         }
 
         public async Task<ScoreAdjustmentAuditDto> RecordCalibrationAsync(CalibrationAdjustmentRequest request)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var governance = new GovernanceAndIdpService(_factory);
             return await governance.RecordCalibrationAdjustmentAsync(request);
         }

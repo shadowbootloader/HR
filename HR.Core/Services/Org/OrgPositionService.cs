@@ -80,14 +80,14 @@ namespace HR.Services.Org
 
         public async Task<OrgPositionRecord> CreateAsync(OrgPositionRecord draft, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             ArgumentNullException.ThrowIfNull(draft);
             var prepared = Normalize(draft);
             Validate(prepared);
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             await EnsureDepartmentAsync(db, prepared.DepartmentId, ct);
             await EnsureJobProfileAsync(db, prepared.JobProfileId, ct);
             await EnsureReportsToAsync(db, prepared.Id, prepared.DepartmentId, prepared.ReportsToPositionId, ct);
@@ -114,7 +114,7 @@ namespace HR.Services.Org
 
         public async Task<OrgPositionRecord> UpdateAsync(OrgPositionRecord draft, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             ArgumentNullException.ThrowIfNull(draft);
             if (draft.Id == Guid.Empty)
                 throw new InvalidOperationException(MissingPositionMessage);
@@ -124,7 +124,7 @@ namespace HR.Services.Org
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
 
             var entity = await db.OrgPositions.FirstOrDefaultAsync(item => item.Id == prepared.Id, ct)
                 ?? throw new InvalidOperationException(MissingPositionMessage);
@@ -157,13 +157,13 @@ namespace HR.Services.Org
 
         public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             if (id == Guid.Empty)
                 return false;
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
 
             var entity = await db.OrgPositions
                 .Include(item => item.DirectReports)
@@ -183,19 +183,19 @@ namespace HR.Services.Org
 
         public async Task<OrgPositionRecord> AssignAsync(Guid positionId, Guid employeeId, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             return await AssignCoreAsync(db, positionId, employeeId, ct);
         }
 
         public async Task<OrgPositionRecord> UnassignAsync(Guid positionId, CancellationToken ct = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
 
             var entity = await db.OrgPositions.FirstOrDefaultAsync(item => item.Id == positionId, ct)
                 ?? throw new InvalidOperationException(MissingPositionMessage);

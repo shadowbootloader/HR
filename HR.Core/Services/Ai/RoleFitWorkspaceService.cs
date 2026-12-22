@@ -30,7 +30,7 @@ namespace HR.Services.Ai
             _orchestrator = orchestrator ?? new AiOrchestratorService(_store);
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.AiWorkspaceUse);
 
         public Task<RoleCompetencyInferenceResult> InferForJobProfileAsync(
             Guid jobProfileId,
@@ -208,7 +208,7 @@ namespace HR.Services.Ai
             IReadOnlyList<InferredCompetencyRequirement> suggestions,
             CancellationToken cancellationToken = default)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AiWorkspaceUse);
             ArgumentNullException.ThrowIfNull(suggestions);
 
             var profiles = new JobProfileService(_factory);

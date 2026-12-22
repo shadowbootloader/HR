@@ -26,7 +26,7 @@ namespace HR.Services.Compensation
             _policies = new CompensationPolicyService(factory);
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.CompensationWrite);
 
         public static string? ValidateDraft(CompensationPolicyFormDraft? draft)
         {
@@ -47,7 +47,7 @@ namespace HR.Services.Compensation
         public async Task<CompensationPoliciesSnapshot> LoadAsync()
         {
             AccessGuard.RequireAuthenticated();
-            if (!EmployeeReadAccess.CanReadFullEmployeeFile && !EmployeeReadAccess.IsSelfScoped)
+            if (!PermissionRuntime.Has(PermissionKeys.CompensationRead) && !EmployeeReadAccess.IsSelfScoped)
                 throw new UnauthorizedAccessException(CompensationPolicyService.CompensationDeniedMessage);
 
             if (CanManage)
@@ -88,7 +88,7 @@ namespace HR.Services.Compensation
 
         public Task<CompensationPolicyRuleRecord> SaveAsync(CompensationPolicyFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.CompensationWrite);
             var error = ValidateDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);

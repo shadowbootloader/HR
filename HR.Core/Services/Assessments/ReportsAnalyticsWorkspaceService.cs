@@ -25,7 +25,8 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public static bool CanViewNineBox => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanViewNineBox => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite)
+            || PermissionRuntime.Has(PermissionKeys.ReportsExport);
 
         public async Task<ReportsAnalyticsSnapshot> LoadSnapshotAsync(ReportsAnalyticsFilter? filter = null)
         {
@@ -89,7 +90,7 @@ namespace HR.Services.Assessments
             {
                 CanViewOrganization = scope.CanViewOrganization,
                 CanViewNineBox = nineBox.Available,
-                CanExport = true,
+                CanExport = PermissionRuntime.Has(PermissionKeys.ReportsExport),
                 ViewKind = scope.ViewKind,
                 RoleBadge = scope.RoleBadge,
                 ScopeHint = scope.ScopeHint,

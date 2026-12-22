@@ -32,7 +32,7 @@ public class LeaveUiWiringTests
         Assert.Contains("Employee.FullName", handler);
         Assert.Contains("RequireFactory()", handler);
         Assert.Contains("new LeaveWindow(Employee.Id, Employee.FullName, RequireFactory())", handler);
-        Assert.Contains("AuthSession.Current?.CanManagePeople != true", handler);
+        Assert.Contains("PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true", handler);
         Assert.Contains("Employee.IsDeleted", handler);
     }
 
@@ -160,7 +160,7 @@ public class LeaveUiAffordanceTests
         var code = File.ReadAllText(Path.Combine(RepoRoot(), "HR", "Controls", "EmployeeRowControl.xaml.cs"));
         var update = ExtractMethod(code, "UpdateActionButtons");
 
-        Assert.Contains("if (AuthSession.Current?.CanManagePeople != true)", update);
+        Assert.Contains("if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true)", update);
         Assert.Contains("LeaveBtn.Visibility = Visibility.Collapsed;", update);
         Assert.Contains("LeaveBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;", update);
         Assert.Contains("EditBtn.Visibility = Visibility.Collapsed;", update);
@@ -176,11 +176,11 @@ public class LeaveUiAffordanceTests
         var register = ExtractMethod(code, "Register_Click");
         var end = ExtractMethod(code, "End_Click");
 
-        Assert.Contains("AuthSession.Current?.CanManagePeople == true", code);
+        Assert.Contains("PermissionRuntime.Has(PermissionKeys.EmployeesWrite)", code);
         Assert.Contains("RegisterButton.Visibility = canWrite ? Visibility.Visible : Visibility.Collapsed;", apply);
         Assert.Contains("EndButton.Visibility = CanWriteLeave ? Visibility.Visible : Visibility.Collapsed;", load);
-        Assert.Contains("AccessGuard.RequirePeopleManagement();", register);
-        Assert.Contains("AccessGuard.RequirePeopleManagement();", end);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);", register);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);", end);
     }
 
     [Fact]
@@ -243,7 +243,7 @@ public class LeaveUiAuthorizationAndRefreshTests
     {
         AuthSession.SignOut();
         Assert.Null(AuthSession.Current);
-        Assert.False(AuthSession.Current?.CanManagePeople == true);
+        Assert.False(PermissionRuntime.Has(PermissionKeys.EmployeesWrite));
 
         AuthSession.SignIn(new CurrentUser { Username = "viewer", DisplayName = "بیننده", Roles = new[] { AppRoles.Viewer } });
         Assert.False(AuthSession.Current!.CanManagePeople);

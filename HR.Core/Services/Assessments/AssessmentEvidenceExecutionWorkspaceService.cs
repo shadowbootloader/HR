@@ -48,7 +48,7 @@ namespace HR.Services.Assessments
             _fileStorage = fileStorage;
         }
 
-        public static bool CanManage => AuthSession.Current?.CanManagePeople == true;
+        public static bool CanManage => PermissionRuntime.Has(PermissionKeys.AssessmentsWrite);
 
         public static string? ValidateAssignmentDraft(ExecutionAssignmentDraft? draft)
         {
@@ -470,7 +470,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentAssignment> AssignEvaluationAsync(ExecutionAssignmentDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var error = ValidateAssignmentDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -490,7 +490,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentAssignment> UpdateAssignmentStatusAsync(Guid assignmentId, string newStatus)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (assignmentId == Guid.Empty)
                 throw new InvalidOperationException(AssessmentExecutionService.MissingAssignmentMessage);
 
@@ -503,7 +503,7 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             var assignment = await db.AssessmentAssignments.FirstOrDefaultAsync(item => item.AssignmentId == assignmentId)
                 ?? throw new InvalidOperationException(AssessmentExecutionService.MissingAssignmentMessage);
@@ -521,7 +521,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentEvidence> RecordEvidenceAsync(EvidenceFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var error = ValidateEvidenceDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -543,7 +543,7 @@ namespace HR.Services.Assessments
 
         public async Task<PerformanceBarrierFactor> RecordBarrierFactorAsync(BarrierFactorFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var error = ValidateBarrierDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -563,7 +563,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentEvidence> AddDocumentLinkAsync(DocumentLinkFormDraft draft)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var error = ValidateDocumentLinkDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
@@ -587,13 +587,13 @@ namespace HR.Services.Assessments
 
         public async Task<int> SyncEmployeeDocumentsAsync(Guid employeeId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (employeeId == Guid.Empty)
                 throw new InvalidOperationException(MissingEmployeeMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             var employee = await db.Employees
                 .Include(e => e.PersonFiles)
@@ -620,13 +620,13 @@ namespace HR.Services.Assessments
 
         public async Task RemoveDocumentLinkAsync(Guid? documentId, int? evidenceId)
         {
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (documentId == null && evidenceId == null)
                 throw new InvalidOperationException(MissingLinkTargetMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             if (documentId.HasValue)
             {
@@ -647,7 +647,7 @@ namespace HR.Services.Assessments
         {
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePeopleManagement();
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
             var employee = await db.Employees
                 .Include(e => e.PersonFiles)

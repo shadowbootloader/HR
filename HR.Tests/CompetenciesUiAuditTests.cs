@@ -48,13 +48,13 @@ public class CompetenciesUiAuditTests
         Assert.Contains("شرح و شاخص‌های رفتاری", xaml);
 
         Assert.Contains("new CompetenciesWorkspaceService(", code);
-        Assert.Contains("AuthSession.Current?.CanManagePeople == true", code);
+        Assert.Contains("PermissionRuntime.Has(PermissionKeys.CompetenciesWrite)", code);
         Assert.Contains("SetActiveAsync", code);
         Assert.Contains("SeedDefaultsAsync", code);
         Assert.Contains("ValidateDraft", code);
 
         Assert.Contains("AccessGuard.RequireAuthenticated()", workspace);
-        Assert.Contains("AccessGuard.RequirePeopleManagement()", workspace);
+        Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.CompetenciesWrite)", workspace);
         Assert.Contains("new CompetencyService(_factory)", workspace);
         Assert.DoesNotContain("new PersonnelDbContext(", workspace);
         Assert.DoesNotContain("new CompetencyService()", workspace);
