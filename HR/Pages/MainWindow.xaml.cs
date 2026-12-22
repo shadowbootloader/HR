@@ -78,6 +78,7 @@ namespace HR.Pages
                 ProjectDetailPage => "جزئیات پروژه",
                 CompetenciesPage => "مدیریت شایستگی‌ها",
                 EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
+                CareerDevelopmentPage => "توسعه شغلی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 _ => PageName.Text
             };
@@ -245,6 +246,12 @@ namespace HR.Pages
             if (ReferenceEquals(target, SettingsBtn))
             {
                 ShowCompetencies();
+                return;
+            }
+
+            if (ReferenceEquals(target, CareerBtn))
+            {
+                Navigate(GetPage(() => new CareerDevelopmentPage(_dbContextFactory), "career"), "توسعه شغلی");
                 return;
             }
 
