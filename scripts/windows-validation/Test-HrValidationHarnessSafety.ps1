@@ -121,6 +121,88 @@ Assert-True -Name 'Offline env strips HR_TEST_SQL_OPT_IN' -Condition (-not $sani
 Assert-True -Name 'Offline env strips HR_DI_LIFETIME_SQL_OPT_IN' -Condition (-not $sanitized.ContainsKey('HR_DI_LIFETIME_SQL_OPT_IN'))
 Assert-True -Name 'Offline env preserves PATH' -Condition ($sanitized['PATH'] -eq 'C:\Windows\System32')
 
+# 12. SqlFixtureSafety contract constants (exact values from HR.Tests/SqlFixtureSafety.cs)
+Assert-True -Name 'Contract: HR_TEST_SQL_OPT_IN token' -Condition ($script:HrLegacyOptInVariable -ceq 'HR_TEST_SQL_OPT_IN' -and $script:HrLegacyOptInValue -ceq 'CREATE_DISPOSABLE_HR_TEST_DATABASE')
+Assert-True -Name 'Contract: HR_DI_LIFETIME_SQL_OPT_IN token' -Condition ($script:HrLifetimeOptInVariable -ceq 'HR_DI_LIFETIME_SQL_OPT_IN' -and $script:HrLifetimeOptInValue -ceq 'CREATE_DISPOSABLE_HR_DI_LIFETIME_DATABASE')
+Assert-True -Name 'Contract: connection variable names' -Condition ($script:HrLegacyConnectionVariable -ceq 'HR_TEST_SQL' -and $script:HrLifetimeConnectionVariable -ceq 'HR_DI_LIFETIME_SQL')
+Assert-True -Name 'Contract: server identity variable names' -Condition ($script:HrLegacyServerIdentityVariable -ceq 'HR_TEST_SQL_SERVER_IDENTITY' -and $script:HrLifetimeServerIdentityVariable -ceq 'HR_DI_LIFETIME_SQL_SERVER_IDENTITY')
+
+# 13. Catalog connection string (Database=master on (localdb)\HRSmoke only)
+$catalogConn = Build-HrCatalogConnectionString
+Assert-True -Name 'Catalog connection targets (localdb)\HRSmoke Database=master' -Condition ($catalogConn -like 'Server=(localdb)\HRSmoke;Database=master;*')
+Assert-True -Name 'Catalog connection accepted by guard' -Condition ((Assert-HrSafeCatalogConnectionString -ConnectionString $catalogConn) -eq $true)
+foreach ($badConn in @(
+    'Server=(localdb)\HRSmoke;Database=Personnel;Integrated Security=true;',
+    'Server=(localdb)\HRSmoke;Database=master;Application Name=personnel;',
+    'Server=(localdb)\MSSQLLocalDB;Database=master;Integrated Security=true;',
+    'Server=.\SQLEXPRESS;Database=master;Integrated Security=true;',
+    'Server=(localdb)\HRSmoke;Database=msdb;Integrated Security=true;',
+    'Server=(localdb)\HRSmoke;Database=HR_TEST_ABC;Integrated Security=true;',
+    'Server=(localdb)\HRSmoke;Integrated Security=true;',
+    'Server=(localdb)\HRSmoke;Database=master;AttachDbFilename=C:\x.mdf;',
+    'Server=(localdb)\HRSmoke;Data Source=localhost;Database=master;',
+    ''
+)) {
+    Assert-Throws -Name ("Reject catalog connection: {0}" -f $badConn) -Block {
+        Assert-HrSafeCatalogConnectionString -ConnectionString $badConn
+    }
+}
+foreach ($badInst in @('(localdb)\MSSQLLocalDB', '(localdb)\Personnel', 'localhost')) {
+    Assert-Throws -Name ("Reject catalog SqlInstance: {0}" -f $badInst) -Block {
+        Build-HrCatalogConnectionString -SqlInstance $badInst
+    }
+}
+
+# 14. Server identity validation
+Assert-True -Name 'Accept LocalDB server identity' -Condition ((Assert-HrSafeServerIdentity -Identity 'DESKTOP-C119185\LOCALDB#5A1B2C3D') -eq 'DESKTOP-C119185\LOCALDB#5A1B2C3D')
+Assert-True -Name 'Accept LOCALDB#DRYRUN only with placeholder switch' -Condition ((Assert-HrSafeServerIdentity -Identity 'LOCALDB#DRYRUN' -AllowDryRunPlaceholder) -eq 'LOCALDB#DRYRUN')
+Assert-Throws -Name 'Reject LOCALDB#DRYRUN without placeholder switch' -Block { Assert-HrSafeServerIdentity -Identity 'LOCALDB#DRYRUN' }
+foreach ($badId in @('', ' ', 'PERSONNEL-PC\LOCALDB#ABCD1234', 'DESKTOP-C119185\SQLEXPRESS', 'DESKTOP-C119185', 'x;Database=Personnel')) {
+    Assert-Throws -Name ("Reject server identity: '{0}'" -f $badId) -Block { Assert-HrSafeServerIdentity -Identity $badId }
+}
+$sampleProbeOut = "Changed database context to 'master'." + [Environment]::NewLine + 'HR_SERVER_IDENTITY=DESKTOP-C119185\LOCALDB#5A1B2C3D|' + [Environment]::NewLine + '(1 rows affected)'
+Assert-True -Name 'Parse identity from sqlcmd output' -Condition ((Get-HrServerIdentityFromSqlCmdOutput -Output $sampleProbeOut) -eq 'DESKTOP-C119185\LOCALDB#5A1B2C3D')
+Assert-Throws -Name 'Reject sqlcmd output without identity' -Block { Get-HrServerIdentityFromSqlCmdOutput -Output 'ABORTED: Instance identity check failed.' }
+$probe = Build-HrServerIdentityProbeScript
+Assert-True -Name 'Identity probe keeps 4-part LocalDB guard' -Condition (($probe -match 'instances\\hrsmoke\\master\.mdf') -and ($probe -match 'Named pipe') -and ($probe -match 'LOCALDB#') -and ($probe -match "SERVERPROPERTY\('ServerName'\)"))
+Assert-True -Name 'Identity probe has zero DDL' -Condition (-not ($probe -match '\b(CREATE|DROP|ALTER)\s+DATABASE\b'))
+
+# 15. Contract env wiring
+$envMap = @{ PATH = 'C:\Windows\System32' }
+$null = Set-HrSqlContractEnvironment -EnvironmentMap $envMap -ConnectionString $catalogConn -ServerIdentity 'DESKTOP-C119185\LOCALDB#5A1B2C3D'
+Assert-True -Name 'Env wiring: HR_TEST_SQL_OPT_IN' -Condition ($envMap['HR_TEST_SQL_OPT_IN'] -ceq 'CREATE_DISPOSABLE_HR_TEST_DATABASE')
+Assert-True -Name 'Env wiring: HR_DI_LIFETIME_SQL_OPT_IN' -Condition ($envMap['HR_DI_LIFETIME_SQL_OPT_IN'] -ceq 'CREATE_DISPOSABLE_HR_DI_LIFETIME_DATABASE')
+Assert-True -Name 'Env wiring: HR_TEST_SQL and HR_DI_LIFETIME_SQL use catalog connection' -Condition ($envMap['HR_TEST_SQL'] -ceq $catalogConn -and $envMap['HR_DI_LIFETIME_SQL'] -ceq $catalogConn)
+Assert-True -Name 'Env wiring: both server identity variables' -Condition ($envMap['HR_TEST_SQL_SERVER_IDENTITY'] -ceq 'DESKTOP-C119185\LOCALDB#5A1B2C3D' -and $envMap['HR_DI_LIFETIME_SQL_SERVER_IDENTITY'] -ceq 'DESKTOP-C119185\LOCALDB#5A1B2C3D')
+Assert-Throws -Name 'Env wiring rejects Personnel identity' -Block {
+    Set-HrSqlContractEnvironment -EnvironmentMap @{} -ConnectionString $catalogConn -ServerIdentity 'PERSONNEL\LOCALDB#ABCD1234'
+}
+Assert-Throws -Name 'Env wiring rejects non-master catalog' -Block {
+    Set-HrSqlContractEnvironment -EnvironmentMap @{} -ConnectionString 'Server=(localdb)\HRSmoke;Database=HRSmoke_Val_abcd;' -ServerIdentity 'DESKTOP-C119185\LOCALDB#5A1B2C3D'
+}
+Assert-Throws -Name 'Env wiring rejects Personnel in existing env value' -Block {
+    Set-HrSqlContractEnvironment -EnvironmentMap @{ OTHER = 'Personnel' } -ConnectionString $catalogConn -ServerIdentity 'DESKTOP-C119185\LOCALDB#5A1B2C3D'
+}
+
+# 16. Offline stripping of every SQL / identity / recovery variable
+$sanitizedAll = Get-HrSanitizedOfflineEnvironment -BaseEnvironment @{
+    HR_TEST_SQL = 'x'; HR_TEST_SQL_OPT_IN = 'x'; HR_TEST_SQL_SERVER_IDENTITY = 'x'
+    HR_DI_LIFETIME_SQL = 'x'; HR_DI_LIFETIME_SQL_OPT_IN = 'x'; HR_DI_LIFETIME_SQL_SERVER_IDENTITY = 'x'
+    HR_TEST_SQL_RECOVERY = 'x'; HR_TEST_SQL_RECOVERY_ALLOWED_SERVERS = 'x'; HR_TEST_SQL_RECOVERY_ALLOWED_SERVER_IDENTITIES = 'x'
+    hr_test_sql_future_var = 'x'; PATH = 'C:\Windows\System32'
+}
+foreach ($k in @('HR_TEST_SQL', 'HR_TEST_SQL_OPT_IN', 'HR_TEST_SQL_SERVER_IDENTITY', 'HR_DI_LIFETIME_SQL', 'HR_DI_LIFETIME_SQL_OPT_IN', 'HR_DI_LIFETIME_SQL_SERVER_IDENTITY', 'HR_TEST_SQL_RECOVERY', 'HR_TEST_SQL_RECOVERY_ALLOWED_SERVERS', 'HR_TEST_SQL_RECOVERY_ALLOWED_SERVER_IDENTITIES', 'hr_test_sql_future_var')) {
+    Assert-True -Name ("Offline env strips {0}" -f $k) -Condition (-not $sanitizedAll.ContainsKey($k))
+}
+Assert-True -Name 'Offline env (all) preserves PATH' -Condition ($sanitizedAll['PATH'] -eq 'C:\Windows\System32')
+
+# 17. Build-HrEffectiveTestFilter
+Assert-True -Name 'Filter: offline empty stays empty' -Condition ((Build-HrEffectiveTestFilter -Filter '' -EnableSql $false) -eq '')
+Assert-True -Name 'Filter: offline custom unchanged' -Condition ((Build-HrEffectiveTestFilter -Filter 'FullyQualifiedName~LeaveConcurrency' -EnableSql $false) -eq 'FullyQualifiedName~LeaveConcurrency')
+Assert-True -Name 'Filter: SQL empty excludes Recovery test' -Condition ((Build-HrEffectiveTestFilter -Filter '' -EnableSql $true) -eq 'FullyQualifiedName!~Recovery_sql_variables_stay_unset')
+Assert-True -Name 'Filter: SQL custom wrapped with exclusion' -Condition ((Build-HrEffectiveTestFilter -Filter 'FullyQualifiedName~LeaveConcurrencySql|FullyQualifiedName~DiLifetimeSqlServer' -EnableSql $true) -eq '(FullyQualifiedName~LeaveConcurrencySql|FullyQualifiedName~DiLifetimeSqlServer)&FullyQualifiedName!~Recovery_sql_variables_stay_unset')
+Assert-True -Name 'Filter: SQL already-excluded filter unchanged' -Condition ((Build-HrEffectiveTestFilter -Filter 'FullyQualifiedName!~Recovery_sql_variables_stay_unset' -EnableSql $true) -eq 'FullyQualifiedName!~Recovery_sql_variables_stay_unset')
+
 # 10. TRX parser & compact/JSON summary formatter
 $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ('hr-val-selftest-' + [System.Guid]::NewGuid().ToString('N').Substring(0, 8))
 $null = New-Item -ItemType Directory -Path $tmpDir -Force
@@ -180,8 +262,15 @@ try {
     $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $dryOutput = & $harnessPath -RepoPath $repoRoot -EnableSql -ResetDisposableDb -DryRunSql -LogDir $dryLogDir
     $dryText = ($dryOutput -join [Environment]::NewLine)
-    Assert-True -Name 'DryRunSql exits cleanly and reports SQL_MODE=DRY_RUN' -Condition (($LASTEXITCODE -eq 0) -and ($dryText -match 'SQL_MODE=DRY_RUN\(instance=\(localdb\)\\HRSmoke,db=HRSmoke_Val_'))
+    Assert-True -Name 'DryRunSql exits cleanly and reports SQL_MODE=DRY_RUN' -Condition (($LASTEXITCODE -eq 0) -and ($dryText -match 'SQL_MODE=DRY_RUN\(instance=\(localdb\)\\HRSmoke,catalog=master,identity=LOCALDB#DRYRUN,customDb=HRSmoke_Val_'))
     Assert-True -Name 'DryRunSql writes sql-dry-run.txt plan file' -Condition (Test-Path -LiteralPath (Join-Path $dryLogDir 'sql-dry-run.txt') -PathType Leaf)
+    $planText = Get-Content -LiteralPath (Join-Path $dryLogDir 'sql-dry-run.txt') -Raw -Encoding UTF8
+    Assert-True -Name 'DryRunSql plan sets HR_TEST_SQL_OPT_IN contract token' -Condition ($planText -match 'Env\.HR_TEST_SQL_OPT_IN:\s+CREATE_DISPOSABLE_HR_TEST_DATABASE')
+    Assert-True -Name 'DryRunSql plan sets HR_DI_LIFETIME_SQL_OPT_IN contract token' -Condition ($planText -match 'Env\.HR_DI_LIFETIME_SQL_OPT_IN:\s+CREATE_DISPOSABLE_HR_DI_LIFETIME_DATABASE')
+    Assert-True -Name 'DryRunSql plan uses LOCALDB#DRYRUN identity placeholder' -Condition (($planText -match 'Env\.HR_TEST_SQL_SERVER_IDENTITY:\s+LOCALDB#DRYRUN') -and ($planText -match 'Env\.HR_DI_LIFETIME_SQL_SERVER_IDENTITY:\s+LOCALDB#DRYRUN'))
+    Assert-True -Name 'DryRunSql plan uses Database=master catalog connection' -Condition ($planText -match 'Env\.HR_TEST_SQL:\s+Server=\(localdb\)\\HRSmoke;Database=master;')
+    Assert-True -Name 'DryRunSql plan excludes Recovery_sql_variables_stay_unset' -Condition ($planText -match 'EffectiveFullFilter:\s+FullyQualifiedName!~Recovery_sql_variables_stay_unset')
+    Assert-True -Name 'DryRunSql plan has zero Personnel in env' -Condition (-not ($planText -match 'Env\.[^\r\n]*personnel'))
 }
 finally {
     if (Test-Path -LiteralPath $tmpDir) {
