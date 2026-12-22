@@ -8,15 +8,31 @@ namespace HR.Tests;
 /// <summary>
 /// Opt-in SQL Server helper for leave concurrency tests. Creates a unique
 /// database and never opens, creates, or drops <c>Personnel</c> or <c>HRSmoke</c>.
+/// The LocalDB instance name may be <c>(localdb)\HRSmoke</c>; only the catalog is restricted.
 /// Initialization is a no-op unless <c>HR_TEST_SQL</c> is set.
 /// </summary>
 public sealed class IsolatedLeaveSqlDatabase : IAsyncLifetime
 {
     public const string NamePrefix = "HRLeaveConc_";
+    public const string DocumentedThrowawayPrefix = "HR_LEAVE_CONCURRENCY_";
 
     private static readonly Regex SafeName = new(
         "^HRLeaveConc_[0-9a-f]{32}$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex DocumentedThrowawayName = new(
+        "^HR_LEAVE_CONCURRENCY_[A-Za-z0-9_]+$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly HashSet<string> ForbiddenCatalogs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Personnel",
+        "HRSmoke",
+        "master",
+        "model",
+        "msdb",
+        "tempdb"
+    };
 
     public bool IsAvailable { get; private set; }
     public string? SkipReason { get; private set; }
@@ -28,13 +44,58 @@ public sealed class IsolatedLeaveSqlDatabase : IAsyncLifetime
 
     public static void EnsureSafeDatabaseName(string? name)
     {
-        if (string.IsNullOrWhiteSpace(name)
-            || name.Equals("Personnel", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("HRSmoke", StringComparison.OrdinalIgnoreCase)
-            || !SafeName.IsMatch(name))
+        var catalog = UnwrapCatalog(name);
+        if (string.IsNullOrWhiteSpace(catalog)
+            || IsForbiddenCatalog(catalog)
+            || !SafeName.IsMatch(catalog))
         {
             throw new InvalidOperationException(
-                "Isolated leave SQL tests refuse Personnel, HRSmoke, and any non-unique database name.");
+                "Isolated leave SQL tests refuse Personnel, HRSmoke, system catalogs, and any non-unique database name.");
+        }
+    }
+
+    /// <summary>
+    /// Fail-closed connection-string guard. Parses with <see cref="SqlConnectionStringBuilder"/>
+    /// so <c>(localdb)\HRSmoke</c> is allowed as DataSource while Personnel, HRSmoke, empty,
+    /// and system catalogs remain forbidden as InitialCatalog.
+    /// </summary>
+    public static void EnsureSafeConnectionString(string? connectionString)
+    {
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException(
+                "Isolated leave SQL tests refuse an empty connection string.");
+        }
+
+        SqlConnectionStringBuilder builder;
+        try
+        {
+            builder = new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                "Isolated leave SQL connection string is invalid.", ex);
+        }
+
+        if (!string.IsNullOrWhiteSpace(builder.AttachDBFilename))
+        {
+            throw new InvalidOperationException(
+                "Isolated leave SQL tests refuse AttachDbFilename connection strings.");
+        }
+
+        EnsureSafeCatalog(builder.InitialCatalog);
+    }
+
+    public static void EnsureSafeCatalog(string? catalog)
+    {
+        var name = UnwrapCatalog(catalog);
+        if (string.IsNullOrWhiteSpace(name)
+            || IsForbiddenCatalog(name)
+            || !IsDedicatedThrowawayCatalog(name))
+        {
+            throw new InvalidOperationException(
+                "Isolated leave SQL tests refuse Personnel, HRSmoke, empty, default, and system catalogs; the InitialCatalog must use a dedicated unique throwaway prefix.");
         }
     }
 
@@ -70,6 +131,7 @@ public sealed class IsolatedLeaveSqlDatabase : IAsyncLifetime
                 MultipleActiveResultSets = true
             };
             EnsureSafeDatabaseName(databaseBuilder.InitialCatalog);
+            EnsureSafeConnectionString(databaseBuilder.ConnectionString);
 
             var options = new DbContextOptionsBuilder<PersonnelDbContext>()
                 .UseSqlServer(databaseBuilder.ConnectionString, sql => sql.UseHierarchyId())
@@ -128,6 +190,25 @@ END");
         command.CommandTimeout = 120;
         command.CommandText = sql;
         await command.ExecuteNonQueryAsync();
+    }
+
+    private static bool IsForbiddenCatalog(string catalog)
+        => ForbiddenCatalogs.Contains(catalog);
+
+    private static bool IsDedicatedThrowawayCatalog(string catalog)
+        => SafeName.IsMatch(catalog) || DocumentedThrowawayName.IsMatch(catalog);
+
+    private static string UnwrapCatalog(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return string.Empty;
+
+        var value = name.Trim();
+        if (value.Length >= 2 && value[0] == '[' && value[^1] == ']')
+            return value[1..^1].Replace("]]", "]", StringComparison.Ordinal);
+        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
+            return value[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal);
+        return value;
     }
 }
 

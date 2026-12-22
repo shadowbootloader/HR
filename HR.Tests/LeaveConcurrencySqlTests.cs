@@ -23,8 +23,7 @@ public class LeaveConcurrencySqlTests
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
         IsolatedLeaveSqlDatabase.EnsureSafeDatabaseName(_sql.DatabaseName);
-        Assert.DoesNotContain("Personnel", _sql.ConnectionString, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("HRSmoke", _sql.ConnectionString, StringComparison.OrdinalIgnoreCase);
+        IsolatedLeaveSqlDatabase.EnsureSafeConnectionString(_sql.ConnectionString);
 
         AuthSession.SignIn(new CurrentUser
         {
@@ -62,6 +61,7 @@ public class LeaveConcurrencySqlTests
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
         IsolatedLeaveSqlDatabase.EnsureSafeDatabaseName(_sql.DatabaseName);
+        IsolatedLeaveSqlDatabase.EnsureSafeConnectionString(_sql.ConnectionString);
 
         AuthSession.SignIn(new CurrentUser
         {
