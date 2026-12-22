@@ -46,7 +46,7 @@ namespace HR.Pages
             SidePanel.Medals = new ObservableCollection<SideMedalItem>();
             SidePanel.Activities = new ObservableCollection<SideActivityItem>();
             SidePanel.XpMax = 100;
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (!AssessmentAccess.CanManageAssessments)
             {
                 BtnNewTest.Visibility = Visibility.Collapsed;
                 AssignPanel.Visibility = Visibility.Collapsed;
@@ -327,7 +327,10 @@ namespace HR.Pages
                 OutlierCount = outlierCount,
                 DefinitionId = definitionId
             };
-            NewRow.RowClick += NewRow_RowClick;
+            if (AssessmentAccess.CanStartAttempt)
+                NewRow.RowClick += NewRow_RowClick;
+            else
+                NewRow.IsHitTestVisible = false;
             return NewRow;
         }
 
@@ -346,6 +349,11 @@ namespace HR.Pages
 
         private async void NewRow_RowClick(object sender, RoutedEventArgs e)
         {
+            if (!AssessmentAccess.CanStartAttempt)
+            {
+                MessageBox.Show(AssessmentAccess.TakeDeniedMessage);
+                return;
+            }
             if (sender is not AssessmentTestRow target) return;
             if (_selected == null)
             {
@@ -584,9 +592,9 @@ namespace HR.Pages
 
         private void BtnNewTest_Click(object sender, RoutedEventArgs e)
         {
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (!AssessmentAccess.CanOpenEditor)
             {
-                MessageBox.Show("ساخت آزمون فقط برای مدیر و منابع انسانی است.");
+                MessageBox.Show(AssessmentAccess.EditDeniedMessage);
                 return;
             }
 

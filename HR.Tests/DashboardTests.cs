@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
+[Collection("AuthSession")]
 public class DashboardTests
 {
     [Fact]
@@ -132,16 +133,16 @@ public class DashboardFlowTests
                 .UseSqlServer(_sql.PersonnelConnection, sql => sql.UseHierarchyId())
                 .Options);
 
-        var empty = await new DashboardService(db).GetAsync(new DateTime(2026, 11, 17));
-        Assert.True(empty.Headcount >= 0);
-        Assert.Equal(12, empty.Hires.Count);
-
         AuthSession.SignIn(new CurrentUser
         {
             Username = "dash",
             DisplayName = "داشبورد",
             Roles = new[] { AppRoles.Hr }
         });
+        var empty = await new DashboardService(db).GetAsync(new DateTime(2026, 11, 17));
+        Assert.True(empty.Headcount >= 0);
+        Assert.Equal(12, empty.Hires.Count);
+
         try
         {
             var insurance = await db.InsuranceTypes.Where(item => item.Title == "تامین اجتماعی").Select(item => item.InsuranceTypeId).SingleAsync();
@@ -195,6 +196,12 @@ public class DashboardFlowTests
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
         var previous = Environment.GetEnvironmentVariable(PersonnelConnection.EnvironmentVariable);
         Environment.SetEnvironmentVariable(PersonnelConnection.EnvironmentVariable, _sql.PersonnelConnection);
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "dash-live",
+            DisplayName = "داشبورد",
+            Roles = new[] { AppRoles.Hr }
+        });
         try
         {
             var service = new DashboardService();
@@ -235,6 +242,7 @@ public class DashboardFlowTests
         }
         finally
         {
+            AuthSession.SignOut();
             Environment.SetEnvironmentVariable(PersonnelConnection.EnvironmentVariable, previous);
         }
     }

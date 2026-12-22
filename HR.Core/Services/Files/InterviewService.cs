@@ -48,17 +48,25 @@ namespace HR.Services.Files
 
         public async Task<IReadOnlyList<InterviewRecord>> ListAsync(Guid employeeId)
         {
+            EmployeeReadAccess.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await using var operation = Enter();
-            return await Db.InterviewRecords.AsNoTracking()
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
+            var rows = await Db.InterviewRecords.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId)
                 .OrderByDescending(item => item.HeldOn)
                 .ToListAsync();
+            EmployeeReadAccess.Apply(rows);
+            return rows;
         }
 
         public async Task ReplaceAsync(Guid employeeId, IReadOnlyList<InterviewDraft> drafts)
         {
             AccessGuard.RequirePeopleManagement();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
             var existing = await Db.InterviewRecords.Where(item => item.EmployeeId == employeeId).ToListAsync();
             Db.InterviewRecords.RemoveRange(existing);
             foreach (var draft in drafts)

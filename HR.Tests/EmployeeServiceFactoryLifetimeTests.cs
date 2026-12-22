@@ -1,9 +1,11 @@
 using HR.Data;
+using HR.Services.Auth;
 using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
+[Collection("AuthSession")]
 public class EmployeeServiceFactoryLifetimeTests
 {
     [Fact]
@@ -23,6 +25,9 @@ public class EmployeeServiceFactoryLifetimeTests
     [Fact]
     public async Task Read_CreatesOneContext_AndDisposesItWhenTheQueryThrows()
     {
+        DiLifetimeSupport.SignInHr();
+        try
+        {
         var factory = new TrackingFactory();
         var service = new EmployeeService(factory);
 
@@ -32,11 +37,19 @@ public class EmployeeServiceFactoryLifetimeTests
         Assert.Equal(2, factory.CreateCalls);
         Assert.All(factory.Created, context => Assert.Equal(1, context.DisposeCalls));
         Assert.False(factory.Disposed);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
     public async Task Search_ReusesTheOperationContext_WhenItDelegatesToGetAll()
     {
+        DiLifetimeSupport.SignInHr();
+        try
+        {
         var factory = new TrackingFactory();
         var service = new EmployeeService(factory);
 
@@ -45,6 +58,11 @@ public class EmployeeServiceFactoryLifetimeTests
         Assert.Contains("HierarchyId", error.Message);
         Assert.Equal(1, factory.CreateCalls);
         Assert.Equal(1, factory.Created[0].DisposeCalls);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
@@ -68,8 +86,16 @@ public class EmployeeServiceFactoryLifetimeTests
         var service = new EmployeeService(factory);
 
         service.Dispose();
-        await AssertOneUseAsync(factory, () => service.GetAllAsync());
-        Assert.False(factory.Disposed);
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            await AssertOneUseAsync(factory, () => service.GetAllAsync());
+            Assert.False(factory.Disposed);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]
@@ -79,7 +105,15 @@ public class EmployeeServiceFactoryLifetimeTests
 
         service.Dispose();
 
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => service.GetAllAsync());
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.GetAllAsync());
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     [Fact]

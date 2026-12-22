@@ -46,7 +46,9 @@ namespace HR.Services.Data
 
         public async Task<Department> EnsureHeadquartersAsync()
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             var existing = await Db.Departments
                 .FirstOrDefaultAsync(item => item.Title == OrgChartLayout.HeadquartersTitle && item.ParentDepartmentId == null);
             if (existing != null) return existing;
@@ -62,7 +64,9 @@ namespace HR.Services.Data
 
         public async Task<List<Department>> GetAllAsync(bool onlyActive = false)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             var query = Db.Departments
                 .Include(d => d.Parent)
                 .Include(d => d.Manager)
@@ -71,16 +75,20 @@ namespace HR.Services.Data
             if (onlyActive)
                 query = query.Where(d => d.IsActive);
 
-            return await query
+            var rows = await query
                 .OrderBy(d => d.Title)
                 .AsNoTracking()
                 .ToListAsync();
+            EmployeeReadAccess.Apply(rows);
+            return rows;
         }
 
         public async Task<Department?> GetByIdAsync(short id)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
-            return await Db.Departments
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var department = await Db.Departments
                 .Include(d => d.Parent)
                 .Include(d => d.Children)
                 .Include(d => d.Offices)
@@ -89,11 +97,15 @@ namespace HR.Services.Data
                 .Include(d => d.CashCustodian)
                 .AsNoTracking()
                 .FirstOrDefaultAsync(d => d.DepartmentId == id);
+            EmployeeReadAccess.Apply(department);
+            return department;
         }
 
         public async Task<List<Department>> GetTreeAsync()
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             var all = await Db.Departments.AsNoTracking().ToListAsync();
             var lookup = all.ToLookup(d => d.ParentDepartmentId);
 
@@ -105,7 +117,9 @@ namespace HR.Services.Data
 
         public async Task<bool> ExistsTitleAsync(string title, short? parentId = null, short? excludeId = null)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             title = title.Trim();
             var query = Db.Departments.Where(d => d.Title == title && d.ParentDepartmentId == parentId);
             if (excludeId.HasValue)
@@ -124,6 +138,8 @@ namespace HR.Services.Data
             ValidateFields(department);
 
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
             if (await ExistsTitleAsync(department.Title, department.ParentDepartmentId))
                 throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
 
@@ -171,6 +187,8 @@ namespace HR.Services.Data
                 throw new InvalidOperationException("دپارتمان نمی‌تواند والد خودش باشد.");
 
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
             if (await ExistsTitleAsync(department.Title, department.ParentDepartmentId, department.DepartmentId))
                 throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
 
@@ -258,7 +276,9 @@ namespace HR.Services.Data
 
         public async Task<List<DepartmentMemberRow>> ListMembersAsync(short departmentId)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             return await Db.EmployeeSupplements.AsNoTracking()
                 .Where(item => item.DepartmentId == departmentId && !item.Employee.IsDeleted)
                 .OrderBy(item => item.Employee.LastName)
@@ -275,7 +295,9 @@ namespace HR.Services.Data
 
         public async Task<Dictionary<short, int>> CountMembersAsync()
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             var rows = await Db.EmployeeSupplements
                 .Where(s => s.DepartmentId != null && !s.Employee.IsDeleted)
                 .GroupBy(s => s.DepartmentId)
@@ -289,6 +311,8 @@ namespace HR.Services.Data
         {
             AccessGuard.RequirePeopleManagement();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
             var dept = await Db.Departments
                 .Include(d => d.Children)
                 .Include(d => d.Employees).ThenInclude(employee => employee.Employee)

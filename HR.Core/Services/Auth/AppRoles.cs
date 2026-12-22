@@ -14,6 +14,9 @@ namespace HR.Services.Auth
         public static bool CanManageUsers(IEnumerable<string>? roles)
             => roles?.Any(role => role == Admin) == true;
 
+        public static bool IsViewer(IEnumerable<string>? roles)
+            => roles?.Any(role => role == Viewer) == true;
+
         public static string PersianName(string role) => role switch
         {
             Admin => "مدیر",
@@ -33,17 +36,77 @@ namespace HR.Services.Auth
 
         public bool IsAdmin => AppRoles.CanManageUsers(Roles);
         public bool CanManagePeople => AppRoles.CanManagePeople(Roles);
+        public bool IsViewer => AppRoles.IsViewer(Roles);
 
         public string RoleLabel => string.Join("، ", Roles.Select(AppRoles.PersianName));
     }
 
     public static class AuthSession
     {
+        public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromMinutes(30);
+
         public static CurrentUser? Current { get; private set; }
 
-        public static void SignIn(CurrentUser user) => Current = user ?? throw new ArgumentNullException(nameof(user));
+        public static TimeSpan IdleTimeout { get; set; } = DefaultIdleTimeout;
 
-        public static void SignOut() => Current = null;
+        public static DateTime? SignedInAtUtc { get; private set; }
+
+        public static DateTime? LastActivityUtc { get; private set; }
+
+        /// <summary>
+        /// When true, guarded operations re-read <c>AppUser.IsActive</c> and roles from the store.
+        /// Login enables this so a deactivated or downgraded account cannot keep stale privileges.
+        /// </summary>
+        public static bool StoreRefreshEnabled { get; private set; }
+
+        internal static Func<DateTime> UtcNow { get; set; } = static () => DateTime.UtcNow;
+
+        public static bool IsExpired
+        {
+            get
+            {
+                if (Current == null || LastActivityUtc == null)
+                    return Current == null;
+
+                return UtcNow() - LastActivityUtc.Value > IdleTimeout;
+            }
+        }
+
+        public static void SignIn(CurrentUser user)
+        {
+            Current = user ?? throw new ArgumentNullException(nameof(user));
+            var now = UtcNow();
+            SignedInAtUtc = now;
+            LastActivityUtc = now;
+        }
+
+        public static void EnableStoreRefresh() => StoreRefreshEnabled = true;
+
+        public static void Touch()
+        {
+            if (Current != null)
+                LastActivityUtc = UtcNow();
+        }
+
+        public static void ReplaceCurrent(CurrentUser user)
+        {
+            Current = user ?? throw new ArgumentNullException(nameof(user));
+        }
+
+        public static void SignOut()
+        {
+            Current = null;
+            SignedInAtUtc = null;
+            LastActivityUtc = null;
+            StoreRefreshEnabled = false;
+        }
+
+        internal static void ResetForTests()
+        {
+            SignOut();
+            IdleTimeout = DefaultIdleTimeout;
+            UtcNow = static () => DateTime.UtcNow;
+        }
 
         public static string ActorName
         {
@@ -58,14 +121,19 @@ namespace HR.Services.Auth
 
     public static class AccessGuard
     {
+        public static void RequireAuthenticated()
+            => EmployeeReadAccess.RequireAuthenticated();
+
         public static void RequirePeopleManagement()
         {
+            EmployeeReadAccess.RequireAuthenticated();
             if (!AppRoles.CanManagePeople(AuthSession.Current?.Roles))
                 throw new UnauthorizedAccessException("برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.");
         }
 
         public static void RequireAdmin()
         {
+            EmployeeReadAccess.RequireAuthenticated();
             if (!AppRoles.CanManageUsers(AuthSession.Current?.Roles))
                 throw new UnauthorizedAccessException("فقط مدیر سامانه به این بخش دسترسی دارد.");
         }

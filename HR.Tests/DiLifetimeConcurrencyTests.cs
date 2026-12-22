@@ -1,11 +1,15 @@
 using HR.Data;
+using HR.Services.Auth;
 using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
+[Collection("AuthSession")]
 public class DiLifetimeConcurrencyTests
 {
+    public DiLifetimeConcurrencyTests() => DiLifetimeSupport.SignInHr();
+
     [Fact]
     public async Task TwoIndependentOperations_DoNotShareADbContext()
     {

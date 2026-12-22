@@ -1,4 +1,5 @@
 using HR.Data;
+using HR.Services.Auth;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Data
@@ -32,6 +33,8 @@ namespace HR.Services.Data
 
         public async Task<DashboardSnapshot> GetAsync(DateTime? today = null)
         {
+            EmployeeReadAccess.RequireAuthenticated();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(_db);
             var day = (today ?? DateTime.Today).Date;
             var rows = await _db.Employees.AsNoTracking()
                 .Select(employee => new DashboardPerson
@@ -61,6 +64,17 @@ namespace HR.Services.Data
                         .FirstOrDefault()
                 })
                 .ToListAsync();
+
+            if (!EmployeeReadAccess.CanReadFullEmployeeFile)
+            {
+                foreach (var person in rows)
+                {
+                    if (EmployeeReadAccess.CanReadSensitiveFields(person.EmployeeId))
+                        continue;
+                    person.BirthDate = null;
+                    person.PhotoPath = null;
+                }
+            }
 
             var departments = await _db.Departments.AsNoTracking()
                 .Select(department => new DashboardDepartment

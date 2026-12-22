@@ -644,6 +644,7 @@ namespace HR.Data
                     .IsRequired()
                     .HasConversion<string>()
                     .HasDefaultValue(LevelComparisonBasis.RoundedScore);
+                entity.Property(e => e.Version).HasDefaultValue(1);
                 entity.HasIndex(e => e.Code).IsUnique();
             });
 
@@ -697,6 +698,8 @@ namespace HR.Data
                 entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
                 entity.Property(e => e.LevelLabel).HasMaxLength(50);
                 entity.Property(e => e.Summary).HasMaxLength(500);
+                entity.Property(e => e.AssessmentTitleSnapshot).HasMaxLength(200);
+                entity.Property(e => e.AssessmentCategorySnapshot).HasMaxLength(50);
                 entity.HasOne(e => e.Assessment).WithMany(a => a.Attempts).HasForeignKey(e => e.AssessmentId).OnDelete(DeleteBehavior.NoAction);
                 entity.HasOne(e => e.Employee).WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.Cascade);
             });

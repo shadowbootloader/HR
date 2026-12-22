@@ -1,10 +1,12 @@
 using System.Text.RegularExpressions;
 using HR.Data;
+using HR.Services.Auth;
 using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
+[Collection("AuthSession")]
 public class UiCreationSiteAuditTests
 {
     private static readonly string[] UiRoots =
@@ -26,6 +28,7 @@ public class UiCreationSiteAuditTests
             @"new\s+EmployeeService\s*\(\s*\)",
             @"new\s+AuthService\s*\(\s*\)",
             @"new\s+DashboardService\s*\(\s*\)",
+            @"new\s+OrgChartService\s*\(\s*\)",
             @"new\s+GeoService\s*\(\s*\)",
             @"new\s+LeaveService\s*\(\s*\)",
             @"new\s+LookupService\s*\(",
@@ -96,6 +99,8 @@ public class UiCreationSiteAuditTests
         Assert.Contains("new AssessmentService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "EmployeOverview.xaml.cs")));
         Assert.Contains("InterviewService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "EmployeOverview.xaml.cs")));
         Assert.Contains("new DashboardService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "DashboardPage.xaml.cs")));
+        Assert.Contains("new OrgChartService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "OrgChartPage.xaml.cs")));
+        Assert.Contains("new OrgChartService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "DepartmentDetailPage.xaml.cs")));
         Assert.Contains("new Supplementary(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "AddEmployeePage.xaml.cs")));
         Assert.Contains("new EmployeeAssessmentCenterPage(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "MainWindow.xaml.cs")));
         Assert.Contains("new DashboardPage(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "MainWindow.xaml.cs")));
@@ -125,7 +130,15 @@ public class UiCreationSiteAuditTests
     {
         var reader = new ProfileCompletenessReader();
         reader.Dispose();
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => reader.ReadAllAsync());
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => reader.ReadAllAsync());
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
     }
 
     private static List<string> ScanUi(IEnumerable<string> patterns)

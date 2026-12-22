@@ -49,6 +49,7 @@ namespace HR.Data.Entities
         public DateTime CreatedAt { get; set; }
         public string? CreatedBy { get; set; }
         public LevelComparisonBasis LevelComparisonBasis { get; set; } = LevelComparisonBasis.RoundedScore;
+        public int Version { get; set; } = 1;
 
         public ICollection<AssessmentDimension> Dimensions { get; set; } = new List<AssessmentDimension>();
         public ICollection<AssessmentLevel> Levels { get; set; } = new List<AssessmentLevel>();
@@ -122,6 +123,9 @@ namespace HR.Data.Entities
         public double? TotalScore { get; set; }
         public string? LevelLabel { get; set; }
         public string? Summary { get; set; }
+        public int? AssessmentVersion { get; set; }
+        public string? AssessmentTitleSnapshot { get; set; }
+        public string? AssessmentCategorySnapshot { get; set; }
         public Assessment Assessment { get; set; } = null!;
         public Employee Employee { get; set; } = null!;
         public ICollection<AssessmentAnswer> Answers { get; set; } = new List<AssessmentAnswer>();
