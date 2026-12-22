@@ -74,6 +74,8 @@ namespace HR.Pages
                 DepartmentDetailPage => "جزئیات دپارتمان",
                 OrgChartPage => "چارت سازمانی",
                 EmployeOverview => "پرونده کارمند",
+                ProjectsPage => "لیست پروژه‌ها",
+                ProjectDetailPage => "جزئیات پروژه",
                 _ => PageName.Text
             };
             Navigate(page, title);
@@ -106,6 +108,14 @@ namespace HR.Pages
                 case OrgChartPage chart:
                     chart.NavigationRequested -= OnChildNavigation;
                     chart.NavigationRequested += OnChildNavigation;
+                    break;
+                case ProjectsPage projects:
+                    projects.NavigationRequested -= OnChildNavigation;
+                    projects.NavigationRequested += OnChildNavigation;
+                    break;
+                case ProjectDetailPage detail:
+                    detail.NavigationRequested -= OnChildNavigation;
+                    detail.NavigationRequested += OnChildNavigation;
                     break;
             }
         }
@@ -210,6 +220,12 @@ namespace HR.Pages
             if (ReferenceEquals(target, OrgChartBtn))
             {
                 Navigate(GetPage(() => new OrgChartPage(_dbContextFactory), "orgchart"), "چارت سازمانی");
+                return;
+            }
+
+            if (ReferenceEquals(target, ProjectsBtn))
+            {
+                Navigate(GetPage(() => new ProjectsPage(_dbContextFactory), "projects"), "لیست پروژه‌ها");
                 return;
             }
 
