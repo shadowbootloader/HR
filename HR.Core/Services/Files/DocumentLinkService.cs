@@ -49,7 +49,14 @@ namespace HR.Services.Files
                 if (string.IsNullOrWhiteSpace(file.FileAddress) || file.FileAddress.Trim() == "—")
                     continue;
 
-                if (!System.IO.File.Exists(_storage.FullPath(file.FileAddress)))
+                if (!StoredFileExists(file.FileAddress))
+                {
+                    var recovered = await TryRecoverPersistedPathAsync(db, file);
+                    if (recovered != null)
+                        file.FileAddress = recovered;
+                }
+
+                if (!StoredFileExists(file.FileAddress))
                 {
                     if (_storage.IsStagingPath(file.FileAddress))
                     {
@@ -130,8 +137,7 @@ namespace HR.Services.Files
         {
             if (string.IsNullOrWhiteSpace(storedPath) || storedPath.Trim() == "—") return null;
 
-            var full = _storage.FullPath(storedPath);
-            if (!System.IO.File.Exists(full))
+            if (!StoredFileExists(storedPath))
             {
                 if (_storage.IsStagingPath(storedPath))
                 {
@@ -141,6 +147,8 @@ namespace HR.Services.Files
 
                 return null;
             }
+
+            var full = _storage.FullPath(storedPath);
 
             var hash = FileStorageService.ComputeHash(full);
             var duplicatePath = FileStorageService.MatchingPath(
@@ -155,6 +163,7 @@ namespace HR.Services.Files
                     !d.IsDeleted && string.Equals(d.Sha256, hash, StringComparison.OrdinalIgnoreCase));
             }
 
+            var originalFileName = _storage.TryOriginalFileName(storedPath);
             var promoted = PromoteForCommit(storedPath, ownerFolder);
             var typeId = await RequireTypeIdAsync(db, typeTitle);
             var document = new Document
@@ -163,7 +172,7 @@ namespace HR.Services.Files
                 EmployeeId = employeeId,
                 DepartmentId = departmentId,
                 DocumentTypeId = typeId,
-                OriginalFileName = promoted.OriginalFileName,
+                OriginalFileName = originalFileName ?? promoted.OriginalFileName,
                 StoredRelativePath = promoted.RelativePath,
                 ContentType = promoted.ContentType,
                 SizeBytes = promoted.SizeBytes,
@@ -261,6 +270,26 @@ namespace HR.Services.Files
                     $"نوع سند «{title}» در جدول DocumentType نیست. بلوک ارتقای LastPersonnel.sql را اجرا کنید.");
 
             return id.Value;
+        }
+
+        private async Task<string?> TryRecoverPersistedPathAsync(PersonnelDbContext db, PersonFile file)
+        {
+            if (file.PersonFileId == Guid.Empty)
+                return null;
+
+            var persisted = await db.PersonFiles.AsNoTracking()
+                .Where(item => item.PersonFileId == file.PersonFileId)
+                .Select(item => item.FileAddress)
+                .FirstOrDefaultAsync();
+            if (string.IsNullOrWhiteSpace(persisted) || _storage.IsStagingPath(persisted))
+                return null;
+            return StoredFileExists(persisted) ? persisted : null;
+        }
+
+        private bool StoredFileExists(string storedPath)
+        {
+            var full = _storage.FullPath(storedPath);
+            return full.Length > 0 && System.IO.File.Exists(full);
         }
 
         private static string Normalize(string path) => path.Replace('\\', '/').TrimStart('/');

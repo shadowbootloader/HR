@@ -24,14 +24,16 @@ namespace HR.Services.Data
         private readonly PersonnelDbContext? _owned;
         private readonly bool _ownsContext;
         private readonly IDbContextFactory<PersonnelDbContext>? _factory;
-        private readonly FileStorageService? _storage;
+        private FileStorageService? _storage;
         private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
 
         private PersonnelDbContext Db => _operation.Value ?? _owned!;
 
         private bool IsolateBorrowedTracker => _factory == null && !_ownsContext;
 
-        private DocumentLinkService Documents => new(_storage);
+        private FileStorageService Storage => _storage ??= FileStorageService.Load();
+
+        private DocumentLinkService Documents => new(Storage);
 
         // P0-6 lives in HR.Services.Auth; P0-7 lives in this namespace. HardDelete
         // must call the Auth tracker so last-admin park/rebase stays intact.
@@ -399,12 +401,16 @@ namespace HR.Services.Data
             // Snapshot before borrowed-context isolation parks and reverts a tracked
             // Employee. UpdateCoreAsync copies from this payload, not from the parked instance.
             var payload = EmployeeUpdateGraph.Clone(employee);
+            EmployeeChildGraph.StabilizeRemovedRequiredChildren(Db, payload.EmployeeId);
             return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
                 UpdateCoreAsync(payload));
         }
 
         private async Task<Employee> UpdateCoreAsync(Employee employee)
         {
+            // Park restores scalar pending values, not collection membership.
+            // Keep the tracked Employee instance and reload persisted children from the database.
+            EmployeeChildGraph.ReloadPersistedChildren(Db, employee.EmployeeId);
             var existing = await Db.Employees
                 .Include(e => e.Supplement)
                 .Include(e => e.Educations)
@@ -570,7 +576,7 @@ namespace HR.Services.Data
                 try
                 {
                     await EnsureUniqueCodesAsync(employee);
-                    await Documents.SyncEmployeeAsync(Db, employee);
+                    await Documents.SyncEmployeeAsync(Db, existing);
                     await Db.SaveChangesAsync();
                     if (existing.SelfAssessment != null)
                         await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
@@ -692,11 +698,19 @@ namespace HR.Services.Data
         {
             foreach (var old in existing.ToList())
             {
-                existing.Remove(old);
+                var state = Db.Entry(old).State;
                 // Parked Added children are detached and were never inserted.
                 // Marking them Deleted would cancel the payload clone insert of the same key.
-                if (Db.Entry(old).State != EntityState.Detached)
-                    Db.Remove(old);
+                // Delete first: removing a required child from the collection severs a
+                // non-nullable FK before EF can mark the orphan Deleted.
+                if (state == EntityState.Detached)
+                {
+                    existing.Remove(old);
+                    continue;
+                }
+
+                Db.Remove(old);
+                existing.Remove(old);
             }
 
             if (incoming == null) return;
@@ -1339,8 +1353,8 @@ namespace HR.Services.Data
                 var file = existing.FirstOrDefault(item => item.PersonFileId == personFileId);
                 if (file == null)
                     continue;
-                existing.Remove(file);
                 Db.Remove(file);
+                existing.Remove(file);
             }
 
             foreach (var file in plan.InsertPersonFiles)

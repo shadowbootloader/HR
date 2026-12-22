@@ -44,7 +44,7 @@ public class EmployeeWriteOrderSourceTests
         Assert.True(sync < save, "UpdateAsync must synchronize documents before SaveChanges.");
         Assert.True(save < assessment, "UpdateAsync must save the employee graph before recording self-assessment.");
         Assert.True(assessment < commit, "UpdateAsync must record self-assessment before commit.");
-        Assert.Contains("SyncEmployeeAsync(Db, employee)", body);
+        Assert.Contains("SyncEmployeeAsync(Db, existing)", body);
     }
 
     [Fact]

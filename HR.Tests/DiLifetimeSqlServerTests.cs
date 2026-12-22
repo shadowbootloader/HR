@@ -873,7 +873,9 @@ public class DiLifetimeSqlServerTests
             .Where(item => item.Title == "رزومه")
             .Select(item => item.FileTypeId)
             .SingleAsync();
-        var source = Path.Combine(storage, Guid.NewGuid().ToString("N") + "-" + fileName);
+        var folder = Path.Combine(Path.GetTempPath(), "hr-di-src-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var source = Path.Combine(folder, fileName);
         await File.WriteAllBytesAsync(source, bytes ?? new byte[] { 1, 2, 3, 4 });
         var staged = new FileStorageService(storage).Stage(source, FileKind.Document);
         return new StagedResume(fileTypeId, staged.RelativePath, staged.SizeBytes);
