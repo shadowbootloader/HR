@@ -209,6 +209,9 @@ namespace HR.Pages
         private void Back_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new DepartmentsPage(_dbContextFactory));
 
+        private void AiRoleFit_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new AiWorkspacePage(_dbContextFactory));
+
         private void NewProfile_Click(object sender, RoutedEventArgs e) => ResetForm();
 
         private void ResetForm()
