@@ -76,6 +76,8 @@ namespace HR.Pages
                 EmployeOverview => "پرونده کارمند",
                 ProjectsPage => "لیست پروژه‌ها",
                 ProjectDetailPage => "جزئیات پروژه",
+                CompetenciesPage => "مدیریت شایستگی‌ها",
+                EmployeeAssessmentCenterPage => "آزمون‌ها",
                 _ => PageName.Text
             };
             Navigate(page, title);
@@ -116,6 +118,10 @@ namespace HR.Pages
                 case ProjectDetailPage detail:
                     detail.NavigationRequested -= OnChildNavigation;
                     detail.NavigationRequested += OnChildNavigation;
+                    break;
+                case EmployeeAssessmentCenterPage assessment:
+                    assessment.NavigationRequested -= OnChildNavigation;
+                    assessment.NavigationRequested += OnChildNavigation;
                     break;
             }
         }
@@ -229,14 +235,29 @@ namespace HR.Pages
                 return;
             }
 
+            if (ReferenceEquals(target, SettingsBtn))
+            {
+                ShowCompetencies();
+                return;
+            }
+
             NotificationService.Info("به‌زودی", "این بخش هنوز پیاده‌سازی نشده است.");
         }
+
+        private void ShowCompetencies()
+            => Navigate(GetPage(() => new CompetenciesPage(_dbContextFactory), "competencies"), "مدیریت شایستگی‌ها");
 
         private void ProfileMenu_Click(object sender, RoutedEventArgs e)
             => NotificationService.Info("پروفایل", $"{CurrentUserName.Text} — {CurrentUserRole.Text}");
 
         private void SettingsMenu_Click(object sender, RoutedEventArgs e)
-            => NotificationService.Info("تنظیمات", "این بخش هنوز پیاده‌سازی نشده است.");
+        {
+            if (_activeSideMenu != null)
+                _activeSideMenu.Style = (Style)FindResource("NavButton");
+            SettingsBtn.Style = (Style)FindResource("NavButtonActive");
+            _activeSideMenu = SettingsBtn;
+            ShowCompetencies();
+        }
 
         private void LogoutMenu_Click(object sender, RoutedEventArgs e)
         {

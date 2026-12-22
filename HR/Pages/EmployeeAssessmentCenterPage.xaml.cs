@@ -24,6 +24,7 @@ namespace HR.Pages
 {
     public partial class EmployeeAssessmentCenterPage : Page
     {
+        public event Action<Page>? NavigationRequested;
         public ObservableCollection<AssessmentActivityItem> Activities { get; } = new();
         private readonly List<AssessmentTestRow> _allRows = new();
         private readonly List<EmployeeModel> _roster = new();
@@ -589,6 +590,9 @@ namespace HR.Pages
                 MessageBox.Show(ex.Message, "اختصاص آزمون");
             }
         }
+
+        private void BtnCompetencies_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new CompetenciesPage(_dbContextFactory));
 
         private void BtnNewTest_Click(object sender, RoutedEventArgs e)
         {
