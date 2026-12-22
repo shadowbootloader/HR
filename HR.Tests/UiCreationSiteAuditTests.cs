@@ -98,7 +98,7 @@ public class UiCreationSiteAuditTests
         Assert.Contains("new EmployeeService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "EmployeOverview.xaml.cs")));
         Assert.Contains("new AssessmentService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "EmployeOverview.xaml.cs")));
         Assert.Contains("InterviewService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "EmployeOverview.xaml.cs")));
-        Assert.Contains("new DashboardService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "DashboardPage.xaml.cs")));
+        Assert.Contains("new DashboardWorkspaceService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "DashboardPage.xaml.cs")));
         Assert.Contains("new OrgChartService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "OrgChartPage.xaml.cs")));
         Assert.Contains("new OrgChartService(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "DepartmentDetailPage.xaml.cs")));
         Assert.Contains("new Supplementary(_dbContextFactory)", File.ReadAllText(Path.Combine(root, "HR", "Pages", "AddEmployeePage.xaml.cs")));

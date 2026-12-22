@@ -1,11 +1,12 @@
 using HR.Data;
+using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HR.Composition
 {
     /// <summary>
-    /// ریشه ترکیب. فقط factory زمینه را ثبت می‌کند و هیچ سرویس صفحه‌ای را جایگزین نمی‌کند.
+    /// ریشه ترکیب. factory زمینه و سرویس داشبورد را ثبت می‌کند.
     /// </summary>
     public static class AppComposition
     {
@@ -17,6 +18,7 @@ namespace HR.Composition
             var shared = services.FirstOrDefault(item => item.ServiceType == typeof(PersonnelDbContext));
             if (shared != null)
                 services.Remove(shared);
+            services.AddTransient<DashboardWorkspaceService>();
             return services.BuildServiceProvider();
         }
 

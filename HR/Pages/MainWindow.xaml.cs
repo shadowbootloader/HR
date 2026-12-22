@@ -84,9 +84,36 @@ namespace HR.Pages
                 JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
                 AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
+                UsersPage => "کاربران",
                 _ => PageName.Text
             };
+            HighlightNavFor(page);
             Navigate(page, title);
+        }
+
+        private void HighlightNavFor(Page page)
+        {
+            Button? target = page switch
+            {
+                EmployeeListPage or AddEmployeePage or EmployeOverview => EmployeesBtn,
+                DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or JobProfilesPage => DepartmentsBtn,
+                ProjectsPage or ProjectDetailPage => ProjectsBtn,
+                EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage => AssessmentsBtn,
+                EvaluationCyclesPage => EvaluationCyclesBtn,
+                CareerDevelopmentPage => CareerBtn,
+                ReportsAnalyticsPage => ReportsBtn,
+                RecommendationsPage => RecommendedBtn,
+                CompetenciesPage => SettingsBtn,
+                UsersPage => UsersBtn,
+                _ => null
+            };
+            if (target == null)
+                return;
+
+            if (_activeSideMenu != null)
+                _activeSideMenu.Style = (Style)FindResource("NavButton");
+            target.Style = (Style)FindResource("NavButtonActive");
+            _activeSideMenu = target;
         }
 
         private void WireNavigation(Page page)
@@ -142,7 +169,7 @@ namespace HR.Pages
             DataPanel.Navigate(GetPage(() =>
             {
                 var page = new DashboardPage(_dbContextFactory);
-                page.NavigationRequested += pageToOpen => Navigate(pageToOpen, "جزئیات");
+                page.NavigationRequested += OnChildNavigation;
                 return page;
             }, "dashboard"));
         }
