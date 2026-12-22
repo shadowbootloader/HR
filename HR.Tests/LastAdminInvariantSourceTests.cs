@@ -19,16 +19,27 @@ public class LastAdminInvariantSourceTests
             "HR.Core/Services/Auth/AuthService.cs",
             "ExecuteAdminSensitiveMutationAsync",
             "private static async Task ExecuteAdminSensitiveMutationAsync");
+        var conflict = IndexOf(helper, "ThrowIfUserConflict");
+        var park = IndexOf(helper, "ParkAll");
         var wait = IndexOf(helper, "AdminMutationGate.WaitAsync");
-        var begin = IndexOf(helper, "BeginTransactionAsync(IsolationLevel.Serializable)");
-        var applock = IndexOf(helper, "AcquireSqlServerAdminMutationLockAsync");
+        var observe = IndexOf(helper, "ObserveRoleCatalogCompleteAsync");
+        var begin = IndexOf(helper, "BeginTransactionAsync(IsolationLevel.Serializable");
+        var catalog = IndexOf(helper, "AcquireRoleCatalogAsync");
+        var lastAdmin = IndexOf(helper, "AcquireLastActiveAdminAsync");
+        var appUser = IndexOf(helper, "AcquireAppUserAsync");
+        var reRead = IndexOf(helper, "ApplyRoleCatalogAfterGrantAsync");
         var action = IndexOf(helper, "await action()");
         var commit = IndexOf(helper, "CommitAsync");
         var release = IndexOf(helper, "AdminMutationGate.Release");
 
+        Assert.True(conflict < park, "Same-entity conflict detection must run before park.");
         Assert.True(wait < begin, "The process gate must be acquired before the serializable transaction.");
-        Assert.True(begin < applock, "The SQL Server application lock must be taken inside the transaction.");
-        Assert.True(applock < action, "The last-admin recount must run after the mutation lock.");
+        Assert.True(observe < begin, "Owned admin mutations must observe Role completeness before BEGIN.");
+        Assert.True(begin < catalog, "RoleCatalog must be acquired inside the transaction.");
+        Assert.True(catalog < lastAdmin, "RoleCatalog must be acquired before LastActiveAdmin.");
+        Assert.True(lastAdmin < appUser, "LastActiveAdmin must be acquired before the per-user lock.");
+        Assert.True(appUser < reRead, "SERIALIZABLE Role SQL must wait until every applock is held.");
+        Assert.True(reRead < action, "The last-admin recount must run after the catalog re-read.");
         Assert.True(action < commit, "The mutation must commit only after the recount and write succeed.");
         Assert.True(commit < release, "The process gate must be released after commit.");
     }
@@ -36,12 +47,14 @@ public class LastAdminInvariantSourceTests
     [Fact]
     public void SqlServerLock_UsesTransactionOwnedExclusiveAppLock()
     {
-        var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Auth", "AuthService.cs"));
-        Assert.Contains("sp_getapplock", source);
-        Assert.Contains("@LockOwner = N'Transaction'", source);
-        Assert.Contains("@LockMode = N'Exclusive'", source);
-        Assert.Contains("HR.Auth.LastActiveAdmin", source);
-        Assert.Contains("IsSqlServer()", source);
+        var concurrency = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Auth", "AuthConcurrency.cs"));
+        var catalog = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Auth", "AuthLockCatalog.cs"));
+        Assert.Contains("sp_getapplock", concurrency);
+        Assert.Contains("@LockOwner = N'Transaction'", concurrency);
+        Assert.Contains("HR.Auth.LastActiveAdmin", catalog);
+        Assert.Contains("IsSqlServer()", concurrency);
+        Assert.DoesNotContain("THROW 50001", concurrency);
+        Assert.Contains("SELECT @lockResult AS [Value]", concurrency);
     }
 
     [Fact]

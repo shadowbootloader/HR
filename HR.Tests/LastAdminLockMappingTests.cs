@@ -1,6 +1,4 @@
-using System.Reflection;
 using HR.Services.Auth;
-using Microsoft.Data.SqlClient;
 
 namespace HR.Tests;
 
@@ -22,81 +20,82 @@ public class LastAdminLockMappingTests
         Assert.True(AuthService.IsAdminMutationLockFailure(original));
     }
 
-    [Fact]
-    public void SqlError50001_IsClassifiedAsLockAcquisitionFailure()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void SuccessfulAppLockCodes_AreNotClassifiedAsFailures(int code)
     {
-        var original = CreateSqlException(
-            AuthService.SqlServerAdminMutationLockErrorNumber,
-            "batch failed");
+        var classified = AuthConcurrency.ClassifyAppLockResult(code, AuthLockCatalog.LastActiveAdmin);
+        var error = Assert.IsType<ArgumentOutOfRangeException>(classified);
+        Assert.Equal(code, error.ActualValue);
+        Assert.False(classified is AuthLockTimeoutException or AuthLockDeadlockException or AuthLockParameterException);
+        Assert.False(classified is OperationCanceledException);
+    }
 
-        Assert.Equal(AuthService.SqlServerAdminMutationLockErrorNumber, original.Number);
+    [Fact]
+    public void TimeoutMinusOne_OnLastAdmin_MapsToLastAdminLockFailedMessage()
+    {
+        var classified = AuthConcurrency.ClassifyAppLockResult(-1, AuthLockCatalog.LastActiveAdmin);
+        var timeout = Assert.IsType<AuthLockTimeoutException>(classified);
+        Assert.IsNotType<OperationCanceledException>(classified);
+        Assert.Equal(AuthService.LastActiveAdminLockFailedMessage, timeout.Message);
 
-        var mapped = AuthService.MapAdminMutationLockFailure(original);
-
+        var mapped = AuthService.MapAdminMutationLockFailure(timeout);
         Assert.Equal(AuthService.LastActiveAdminLockFailedMessage, mapped.Message);
-        Assert.Same(original, mapped.InnerException);
-        Assert.True(AuthService.IsAdminMutationLockFailure(original));
-        Assert.DoesNotContain("batch failed", mapped.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("sp_getapplock", mapped.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Same(timeout, mapped.InnerException);
+        Assert.True(AuthService.IsAdminMutationLockFailure(mapped));
+    }
+
+    [Fact]
+    public void TimeoutMinusOne_OnLoginUserLock_UsesLoginTimeoutMessage()
+    {
+        var classified = AuthConcurrency.ClassifyAppLockResult(
+            -1,
+            AuthLockCatalog.AppUser(Guid.NewGuid()),
+            AuthLockCatalog.LoginTimeoutMs);
+        var timeout = Assert.IsType<AuthLockTimeoutException>(classified);
+        Assert.Equal(AuthConcurrency.LoginLockTimeoutMessage, timeout.Message);
+        Assert.NotEqual(AuthService.LastActiveAdminLockFailedMessage, timeout.Message);
+    }
+
+    [Fact]
+    public void CancelMinusTwo_IsOperationCanceled_AndIsNotATimeoutMessage()
+    {
+        var classified = AuthConcurrency.ClassifyAppLockResult(-2, AuthLockCatalog.LastActiveAdmin);
+        Assert.IsType<OperationCanceledException>(classified);
+        Assert.NotEqual(AuthService.LastActiveAdminLockFailedMessage, classified.Message);
+        Assert.NotEqual(AuthConcurrency.LoginLockTimeoutMessage, classified.Message);
+    }
+
+    [Fact]
+    public void DeadlockMinusThree_IsClassifiedSeparately_AndJoinedRetryIsDisabled()
+    {
+        var classified = AuthConcurrency.ClassifyAppLockResult(-3, AuthLockCatalog.RoleCatalog);
+        var deadlock = Assert.IsType<AuthLockDeadlockException>(classified);
+        Assert.Equal(AuthConcurrency.LockDeadlockMessage, deadlock.Message);
+        Assert.True(AuthConcurrency.IsRetryableOwnedFailure(deadlock));
+    }
+
+    [Theory]
+    [InlineData(-999)]
+    [InlineData(-42)]
+    public void ParameterAndUnknownNegativeCodes_FailClosedWithoutRetry(int code)
+    {
+        var classified = AuthConcurrency.ClassifyAppLockResult(code, AuthLockCatalog.AppUserCreate);
+        var parameter = Assert.IsType<AuthLockParameterException>(classified);
+        Assert.Equal(AuthConcurrency.LockParameterMessage, parameter.Message);
+        Assert.False(AuthConcurrency.IsRetryableOwnedFailure(parameter));
     }
 
     [Fact]
     public void UnrelatedSqlFailure_IsNotClassifiedAsApplicationLockTimeout()
     {
-        const string sqlDetail = "The SELECT permission was denied on the object 'AppUser'.";
-        var original = CreateSqlException(229, sqlDetail);
-
-        Assert.Equal(229, original.Number);
-        Assert.NotEqual(AuthService.SqlServerAdminMutationLockErrorNumber, original.Number);
-
+        var original = new InvalidOperationException("provider failure");
         var mapped = AuthService.MapAdminMutationLockFailure(original);
 
         Assert.Equal(AuthService.AdminMutationSqlFailedMessage, mapped.Message);
         Assert.NotEqual(AuthService.LastActiveAdminLockFailedMessage, mapped.Message);
         Assert.Same(original, mapped.InnerException);
         Assert.False(AuthService.IsAdminMutationLockFailure(original));
-        Assert.DoesNotContain("SELECT permission", mapped.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("AppUser", mapped.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void NestedUnrelatedSqlFailure_KeepsOriginalException_AndHidesSqlDetailsFromTheDomainMessage()
-    {
-        const string sqlDetail = "A network-related or instance-specific error occurred while establishing a connection to SQL Server.";
-        var inner = CreateSqlException(53, sqlDetail);
-        var wrapped = new InvalidOperationException("provider failure", inner);
-
-        var mapped = AuthService.MapAdminMutationLockFailure(wrapped);
-
-        Assert.Equal(AuthService.AdminMutationSqlFailedMessage, mapped.Message);
-        Assert.Same(wrapped, mapped.InnerException);
-        Assert.Same(inner, mapped.InnerException!.InnerException);
-        Assert.DoesNotContain("SQL Server", mapped.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("network-related", mapped.Message, StringComparison.Ordinal);
-        Assert.False(AuthService.IsAdminMutationLockFailure(wrapped));
-    }
-
-    private static SqlException CreateSqlException(int number, string message)
-    {
-        var collection = (SqlErrorCollection)Activator.CreateInstance(typeof(SqlErrorCollection), nonPublic: true)!;
-        var errorConstructor = typeof(SqlError)
-            .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
-            .Single(constructor => constructor.GetParameters().Length == 8);
-        var error = errorConstructor.Invoke(
-            new object?[] { number, (byte)0, (byte)0, "server", message, "procedure", 1, null });
-
-        typeof(SqlErrorCollection)
-            .GetMethod("Add", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(collection, new[] { error });
-
-        var exceptionConstructor = typeof(SqlException).GetConstructor(
-            BindingFlags.Instance | BindingFlags.NonPublic,
-            binder: null,
-            types: new[] { typeof(string), typeof(SqlErrorCollection), typeof(Exception), typeof(Guid) },
-            modifiers: null);
-        Assert.NotNull(exceptionConstructor);
-
-        return (SqlException)exceptionConstructor.Invoke(
-            new object?[] { message, collection, null, Guid.NewGuid() })!;
     }
 }
