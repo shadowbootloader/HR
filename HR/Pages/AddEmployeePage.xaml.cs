@@ -158,8 +158,8 @@ namespace HR.Pages
                 "Other" => new HR.Controls.AddEmployees.OtherActivity(),
                 "Recruitment" => new Recruitment(),
                 "Sacrifice" => new Sacrifice(),
-                "Supplementary" => new Supplementary(),
-                "Interview" => new InterviewInfo(),
+                "Supplementary" => new Supplementary(_dbContextFactory),
+                "Interview" => new InterviewInfo(_dbContextFactory),
                 "TripAbroad" => new TripAbroad(_dbContextFactory),
                 _ => throw new ArgumentOutOfRangeException(nameof(key), key, "بخش ناشناخته")
             };

@@ -1,23 +1,50 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Services.Assessments;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
     public partial class AssessmentEditorPage : Page
     {
         private readonly ObservableCollection<QuestionRecord> _questions = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
-        public AssessmentEditorPage()
+        public AssessmentEditorPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             QuestionList.ItemsSource = _questions;
             QuestionList.DisplayMemberPath = nameof(QuestionRecord.Text);
+            ApplyEditorGate();
+        }
+
+        private void ApplyEditorGate()
+        {
+            var allowed = AssessmentAccess.CanOpenEditor;
+            EditorForm.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
+            UnauthorizedText.Visibility = allowed ? Visibility.Collapsed : Visibility.Visible;
+            UnauthorizedText.Text = AssessmentAccess.EditDeniedMessage;
+            AddQuestionButton.IsEnabled = allowed;
+            SaveButton.IsEnabled = allowed;
+        }
+
+        private bool EnsureEditorAccess()
+        {
+            if (AssessmentAccess.CanOpenEditor)
+                return true;
+
+            ApplyEditorGate();
+            return false;
         }
 
         private void AddQuestion_Click(object sender, RoutedEventArgs e)
         {
+            if (!EnsureEditorAccess())
+                return;
+
             var text = QuestionBox.Text.Trim();
             if (text.Length == 0)
             {
@@ -88,9 +115,12 @@ namespace HR.Pages
 
         private async void Save_Click(object sender, RoutedEventArgs e)
         {
+            if (!EnsureEditorAccess())
+                return;
+
             try
             {
-                using var assessments = new AssessmentService();
+                using var assessments = new AssessmentService(_dbContextFactory);
                 var saved = await assessments.CreateAsync(new AssessmentRecord
                 {
                     Title = TitleBox.Text,

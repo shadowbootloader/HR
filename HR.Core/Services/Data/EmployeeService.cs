@@ -47,7 +47,10 @@ namespace HR.Services.Data
 
         public async Task<List<Employee>> GetAllAsync(bool includeDeleted = false)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            includeDeleted = EmployeeReadAccess.AllowIncludeDeleted(includeDeleted);
             var query = Db.Employees
                 .Include(e => e.Gender)
                 .Include(e => e.MaritalStatus)
@@ -62,16 +65,24 @@ namespace HR.Services.Data
             if (!includeDeleted)
                 query = query.Where(e => !e.IsDeleted);
 
-            return await query
+            var rows = await query
                 .OrderBy(e => e.LastName)
                 .ThenBy(e => e.FirstName)
                 .AsNoTracking()
                 .ToListAsync();
+            var visible = EmployeeReadAccess.RestrictToVisibleEmployees(rows).ToList();
+            EmployeeReadAccess.Apply(visible);
+            return visible;
         }
 
-        public async Task<Employee?> GetByIdAsync(Guid employeeId, bool includeDetails = true)
+        public async Task<Employee?> GetByIdAsync(Guid employeeId, bool includeDetails = true, bool includeDeleted = false)
         {
+            EmployeeReadAccess.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
+            includeDeleted = EmployeeReadAccess.AllowIncludeDeleted(includeDeleted);
             var query = Db.Employees.AsQueryable();
 
             if (includeDetails)
@@ -152,40 +163,56 @@ namespace HR.Services.Data
                     .Include(e => e.OrganizationCooperations).ThenInclude(o => o.SectorType);
             }
 
-            return await query
+            var employee = await query
                 .AsNoTracking()
-                .FirstOrDefaultAsync(e => e.EmployeeId == employeeId);
+                .FirstOrDefaultAsync(e => e.EmployeeId == employeeId && (includeDeleted || !e.IsDeleted));
+            EmployeeReadAccess.Apply(employee);
+            return employee;
         }
 
         public async Task<Employee?> GetByNationalCodeAsync(string nationalCode)
         {
+            EmployeeReadAccess.RequireFullEmployeeFile();
             await using var operation = Enter();
-            return await Db.Employees
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireFullEmployeeFile();
+            var employee = await Db.Employees
                 .Include(e => e.Supplement)
                 .AsNoTracking()
                 .FirstOrDefaultAsync(e => e.NationalCode == nationalCode && !e.IsDeleted);
+            EmployeeReadAccess.Apply(employee);
+            return employee;
         }
 
         public async Task<Employee?> GetByPersonnelCodeAsync(string personnelCode)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
-            return await Db.Employees
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var employee = await Db.Employees
                 .Include(e => e.Supplement)
                 .AsNoTracking()
                 .FirstOrDefaultAsync(e => e.Supplement != null &&
                                           e.Supplement.PersonnelCode == personnelCode &&
                                           !e.IsDeleted);
+            if (employee != null)
+                EmployeeReadAccess.RequireEmployeeRecord(employee.EmployeeId);
+            EmployeeReadAccess.Apply(employee);
+            return employee;
         }
 
         public async Task<List<Employee>> SearchAsync(string term)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             if (string.IsNullOrWhiteSpace(term))
                 return await GetAllAsync();
 
             term = term.Trim();
+            var matchNationalCode = EmployeeReadAccess.CanReadFullEmployeeFile;
 
-            return await Db.Employees
+            var rows = await Db.Employees
                 .Include(e => e.Gender)
                 .Include(e => e.Supplement)
                     .ThenInclude(s => s!.Department)
@@ -194,17 +221,24 @@ namespace HR.Services.Data
                 .Where(e => !e.IsDeleted &&
                        (e.FirstName.Contains(term) ||
                         e.LastName.Contains(term) ||
-                        e.NationalCode.Contains(term) ||
+                        (matchNationalCode && e.NationalCode.Contains(term)) ||
                         (e.Supplement != null && e.Supplement.PersonnelCode.Contains(term)) ||
                         (e.FirstName + " " + e.LastName).Contains(term)))
                 .OrderBy(e => e.LastName)
                 .AsNoTracking()
                 .ToListAsync();
+            var visible = EmployeeReadAccess.RestrictToVisibleEmployees(rows).ToList();
+            EmployeeReadAccess.Apply(visible);
+            return visible;
         }
 
         public async Task<List<DirectManagerOption>> ListDirectManagerOptionsAsync(short departmentId, Guid? excludeEmployeeId)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            if (!EmployeeReadAccess.CanReadDirectory)
+                return new List<DirectManagerOption>();
             return await Db.EmployeeSupplements.AsNoTracking()
                 .Where(item => item.DepartmentId == departmentId && !item.Employee.IsDeleted)
                 .Where(item => excludeEmployeeId == null || item.EmployeeId != excludeEmployeeId)
@@ -224,6 +258,8 @@ namespace HR.Services.Data
         {
             await using var operation = Enter();
             AccessGuard.RequirePeopleManagement();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
             if (employee == null)
                 throw new ArgumentNullException(nameof(employee));
 
@@ -234,12 +270,12 @@ namespace HR.Services.Data
 
             NormalizeForInsert(employee);
             await ValidateAsync(employee);
-            await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
 
             try
             {
                 await using var tx = await Db.Database.BeginTransactionAsync();
                 Db.Employees.Add(employee);
+                await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
                 await Db.SaveChangesAsync();
                 if (employee.SelfAssessment != null)
                     await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
@@ -255,6 +291,8 @@ namespace HR.Services.Data
         public async Task<Employee> UpdateAsync(Employee employee)
         {
             await using var operation = Enter();
+            AccessGuard.RequirePeopleManagement();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
             if (employee == null)
                 throw new ArgumentNullException(nameof(employee));
@@ -381,11 +419,10 @@ namespace HR.Services.Data
                     : null;
             }
 
-            await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
-
             try
             {
                 await using var tx = await Db.Database.BeginTransactionAsync();
+                await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
                 await Db.SaveChangesAsync();
                 if (existing.SelfAssessment != null)
                     await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
@@ -492,6 +529,8 @@ namespace HR.Services.Data
         {
             await using var operation = Enter();
             AccessGuard.RequirePeopleManagement();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
             var employee = await Db.Employees.FindAsync(employeeId);
             if (employee == null) return false;
 
@@ -504,6 +543,10 @@ namespace HR.Services.Data
         {
             await using var operation = Enter();
             AccessGuard.RequirePeopleManagement();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
+
+            await using var tx = await Db.Database.BeginTransactionAsync();
             var employee = await Db.Employees
                 .Include(e => e.Supplement)
                 .Include(e => e.SelfAssessment)
@@ -532,7 +575,11 @@ namespace HR.Services.Data
                 .Include(e => e.RelatedPersons)
                 .FirstOrDefaultAsync(e => e.EmployeeId == employeeId);
 
-            if (employee == null) return false;
+            if (employee == null)
+            {
+                await tx.CommitAsync();
+                return false;
+            }
 
             var managedDepartments = await Db.Departments
                 .Where(d => d.ManagerEmployeeId == employeeId
@@ -587,12 +634,15 @@ namespace HR.Services.Data
             if (employee.SelfAssessment != null) Db.Remove(employee.SelfAssessment);
             Db.Employees.Remove(employee);
             await Db.SaveChangesAsync();
+            await tx.CommitAsync();
             return true;
         }
 
         public async Task<bool> RestoreAsync(Guid employeeId)
         {
             await using var operation = Enter();
+            AccessGuard.RequirePeopleManagement();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
             var employee = await Db.Employees.FindAsync(employeeId);
             if (employee == null) return false;
@@ -606,7 +656,10 @@ namespace HR.Services.Data
 
         public async Task<bool> ExistsNationalCodeAsync(string nationalCode, Guid? excludeId = null)
         {
+            AccessGuard.RequirePeopleManagement();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
             var query = Db.Employees.Where(e => e.NationalCode == nationalCode && !e.IsDeleted);
             if (excludeId.HasValue)
                 query = query.Where(e => e.EmployeeId != excludeId.Value);
@@ -616,7 +669,9 @@ namespace HR.Services.Data
 
         public async Task<bool> ExistsPersonnelCodeAsync(string personnelCode, Guid? excludeId = null)
         {
+            EmployeeReadAccess.RequireAuthenticated();
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             var query = Db.EmployeeSupplements
                 .Where(s => s.PersonnelCode == personnelCode);
 

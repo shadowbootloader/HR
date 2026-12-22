@@ -189,7 +189,7 @@ namespace HR.Pages
         {
             if (item.EmployeeId is Guid employeeId)
             {
-                NavigationRequested?.Invoke(new EmployeOverview(new EmployeeModel { Id = employeeId, FullName = item.Title }));
+                NavigationRequested?.Invoke(new EmployeOverview(_dbContextFactory, new EmployeeModel { Id = employeeId, FullName = item.Title }));
                 return;
             }
             if (item.DepartmentId is short departmentId)

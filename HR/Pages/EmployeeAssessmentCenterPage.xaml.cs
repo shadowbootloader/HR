@@ -7,11 +7,13 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using HR.Controls;
 using HR.Controls.Assessment;
+using HR.Data;
 using HR.Models;
 using HR.Services;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 using LiveChartsCore;
 using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
@@ -34,15 +36,17 @@ namespace HR.Pages
         private int _pickerPage = 1;
         private const int PickerPageSize = 8;
         private bool _loadingPeople;
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
-        public EmployeeAssessmentCenterPage()
+        public EmployeeAssessmentCenterPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             Hero.Medals = new ObservableCollection<MedalItem>();
             SidePanel.Medals = new ObservableCollection<SideMedalItem>();
             SidePanel.Activities = new ObservableCollection<SideActivityItem>();
             SidePanel.XpMax = 100;
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (!AssessmentAccess.CanManageAssessments)
             {
                 BtnNewTest.Visibility = Visibility.Collapsed;
                 AssignPanel.Visibility = Visibility.Collapsed;
@@ -56,12 +60,12 @@ namespace HR.Pages
             _loadingPeople = true;
             try
             {
-                using var employees = new EmployeeService();
+                using var employees = new EmployeeService(_dbContextFactory);
                 var rows = await employees.GetAllAsync();
                 _roster.Clear();
                 foreach (var employee in rows)
                     _roster.Add(EmployeeListPage.MapToModel(employee));
-                await EmployeeListPage.ApplyRosterMetricsAsync(_roster);
+                await EmployeeListPage.ApplyRosterMetricsAsync(_roster, _dbContextFactory);
 
                 var keep = _selected?.Id;
                 var currentDepartment = PickerDepartment.SelectedItem as string;
@@ -199,7 +203,7 @@ namespace HR.Pages
 
         private async System.Threading.Tasks.Task ReloadAssessmentsAsync()
         {
-            using var assessments = new AssessmentService();
+            using var assessments = new AssessmentService(_dbContextFactory);
             try
             {
                 _definitions = (await assessments.ListAsync()).ToList();
@@ -323,7 +327,10 @@ namespace HR.Pages
                 OutlierCount = outlierCount,
                 DefinitionId = definitionId
             };
-            NewRow.RowClick += NewRow_RowClick;
+            if (AssessmentAccess.CanStartAttempt)
+                NewRow.RowClick += NewRow_RowClick;
+            else
+                NewRow.IsHitTestVisible = false;
             return NewRow;
         }
 
@@ -342,6 +349,11 @@ namespace HR.Pages
 
         private async void NewRow_RowClick(object sender, RoutedEventArgs e)
         {
+            if (!AssessmentAccess.CanStartAttempt)
+            {
+                MessageBox.Show(AssessmentAccess.TakeDeniedMessage);
+                return;
+            }
             if (sender is not AssessmentTestRow target) return;
             if (_selected == null)
             {
@@ -353,7 +365,7 @@ namespace HR.Pages
             var record = _definitions.FirstOrDefault(item => item.Code == target.DefinitionId);
             if (record == null)
             {
-                using var lookup = new AssessmentService();
+                using var lookup = new AssessmentService(_dbContextFactory);
                 record = await lookup.GetByCodeAsync(target.DefinitionId);
             }
             if (record == null)
@@ -373,7 +385,7 @@ namespace HR.Pages
             shell.Submitted += async (_, submitted) =>
             {
                 var result = submitted.Result ?? AssessmentScoringEngine.Compute(definition, submitted);
-                using var assessments = new AssessmentService();
+                using var assessments = new AssessmentService(_dbContextFactory);
                 await assessments.SaveAttemptAsync(new AttemptSave
                 {
                     AssessmentCode = definition.Id,
@@ -565,7 +577,7 @@ namespace HR.Pages
             var due = AssignDue.SelectedDate?.Date ?? DateTime.Today.AddDays(30);
             try
             {
-                using var assessments = new AssessmentService();
+                using var assessments = new AssessmentService(_dbContextFactory);
                 await assessments.AssignAsync(_selected.Id, test.Code, due);
                 MessageBox.Show(
                     $"آزمون «{test.Title}» تا {due:yyyy/MM/dd} به {_selected.FullName} اختصاص داده شد و در نمای کلی او دیده می‌شود.",
@@ -580,13 +592,13 @@ namespace HR.Pages
 
         private void BtnNewTest_Click(object sender, RoutedEventArgs e)
         {
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (!AssessmentAccess.CanOpenEditor)
             {
-                MessageBox.Show("ساخت آزمون فقط برای مدیر و منابع انسانی است.");
+                MessageBox.Show(AssessmentAccess.EditDeniedMessage);
                 return;
             }
 
-            NavigationService?.Navigate(new AssessmentEditorPage());
+            NavigationService?.Navigate(new AssessmentEditorPage(_dbContextFactory));
         }
 
         private void ProfileHeroControl_NextMedalClick(object sender, RoutedEventArgs e) { }

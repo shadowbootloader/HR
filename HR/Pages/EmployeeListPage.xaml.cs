@@ -123,7 +123,7 @@ namespace HR.Pages
                     _all.Add(MapToModel(e));
                 }
 
-                await ApplyRosterMetricsAsync(_all);
+                await ApplyRosterMetricsAsync(_all, _dbContextFactory);
 
                 ApplyFilter(resetPage: true);
             }
@@ -138,9 +138,13 @@ namespace HR.Pages
             }
         }
 
-        public static async Task ApplyRosterMetricsAsync(IList<EmployeeModel> rows)
+        public static async Task ApplyRosterMetricsAsync(
+            IList<EmployeeModel> rows,
+            IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
-            using (var completeness = new ProfileCompletenessReader())
+            ArgumentNullException.ThrowIfNull(dbContextFactory);
+            await using var completenessDb = dbContextFactory.CreateDbContext();
+            using (var completeness = new ProfileCompletenessReader(completenessDb))
             {
                 var reports = await completeness.ReadAllAsync();
                 foreach (var row in rows)
@@ -151,7 +155,7 @@ namespace HR.Pages
                 }
             }
 
-            using var assessments = new AssessmentService();
+            using var assessments = new AssessmentService(dbContextFactory);
             var scores = await assessments.ScoreAveragesAsync();
             foreach (var row in rows)
             {
@@ -168,7 +172,7 @@ namespace HR.Pages
                 Id = e.EmployeeId,
                 FullName = $"{e.FirstName} {e.LastName}".Trim(),
                 Email = e.Email,
-                NationalCode = e.NationalCode,
+                NationalCode = EmployeeReadAccess.CanReadFullEmployeeFile ? e.NationalCode : string.Empty,
                 PersonnelCode = e.Supplement?.PersonnelCode ?? "—",
                 Position = e.Supplement?.PositionTitle ?? "—",
                 Department = e.Supplement?.Department?.Title ?? "—",
@@ -220,7 +224,7 @@ namespace HR.Pages
                     x.FullName.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
                     x.Position.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
                     x.Department.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
-                    x.NationalCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
+                    (EmployeeReadAccess.CanReadFullEmployeeFile && x.NationalCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase)) ||
                     x.PersonnelCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
                     x.Email.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase));
             }

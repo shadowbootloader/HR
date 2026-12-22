@@ -1,9 +1,11 @@
 using HR.Data;
+using HR.Services.Auth;
 using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
+[Collection("AuthSession")]
 public class DashboardServiceFactoryLifetimeTests
 {
     [Fact]
@@ -33,7 +35,15 @@ public class DashboardServiceFactoryLifetimeTests
         Assert.NotNull(factory.Created);
         Assert.Equal(1, factory.Created.DisposeCalls);
         Assert.False(factory.Disposed);
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => service.GetAsync());
+        DiLifetimeSupport.SignInHr();
+        try
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.GetAsync());
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
         Assert.Equal(1, factory.CreateCalls);
     }
 

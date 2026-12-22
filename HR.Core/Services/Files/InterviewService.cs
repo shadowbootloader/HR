@@ -17,40 +17,63 @@ namespace HR.Services.Files
 
     public sealed class InterviewService : IDisposable
     {
-        private readonly PersonnelDbContext _db;
+        private readonly PersonnelDbContext? _owned;
         private readonly FileStorageService _storage;
         private readonly bool _owns;
+        private readonly IDbContextFactory<PersonnelDbContext>? _factory;
+        private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
+
+        private PersonnelDbContext Db => _operation.Value ?? _owned
+            ?? throw new InvalidOperationException("زمینه مصاحبه در دسترس نیست.");
 
         public InterviewService(PersonnelDbContext? db = null, FileStorageService? storage = null)
         {
             if (db == null)
             {
-                _db = new PersonnelDbContext();
+                _owned = new PersonnelDbContext();
                 _owns = true;
             }
             else
             {
-                _db = db;
+                _owned = db;
             }
             _storage = storage ?? FileStorageService.Load();
         }
 
+        public InterviewService(IDbContextFactory<PersonnelDbContext> factory, FileStorageService? storage = null)
+        {
+            _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+            _storage = storage ?? FileStorageService.Load();
+        }
+
         public async Task<IReadOnlyList<InterviewRecord>> ListAsync(Guid employeeId)
-            => await _db.InterviewRecords.AsNoTracking()
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
+            var rows = await Db.InterviewRecords.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId)
                 .OrderByDescending(item => item.HeldOn)
                 .ToListAsync();
+            EmployeeReadAccess.Apply(rows);
+            return rows;
+        }
 
         public async Task ReplaceAsync(Guid employeeId, IReadOnlyList<InterviewDraft> drafts)
         {
             AccessGuard.RequirePeopleManagement();
-            var existing = await _db.InterviewRecords.Where(item => item.EmployeeId == employeeId).ToListAsync();
-            _db.InterviewRecords.RemoveRange(existing);
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
+            var existing = await Db.InterviewRecords.Where(item => item.EmployeeId == employeeId).ToListAsync();
+            Db.InterviewRecords.RemoveRange(existing);
             foreach (var draft in drafts)
             {
                 if (string.IsNullOrWhiteSpace(draft.Interviewer))
                     throw new InvalidOperationException("نام مصاحبه‌کننده الزامی است.");
-                _db.InterviewRecords.Add(new InterviewRecord
+                Db.InterviewRecords.Add(new InterviewRecord
                 {
                     InterviewId = draft.InterviewId == Guid.Empty ? Guid.NewGuid() : draft.InterviewId,
                     EmployeeId = employeeId,
@@ -62,7 +85,7 @@ namespace HR.Services.Files
                 });
             }
 
-            await _db.SaveChangesAsync();
+            await Db.SaveChangesAsync();
         }
 
         private string? Promote(string? path, Guid employeeId)
@@ -75,7 +98,44 @@ namespace HR.Services.Files
 
         public void Dispose()
         {
-            if (_owns) _db.Dispose();
+            if (_owns) _owned?.Dispose();
+        }
+
+        private OperationScope Enter()
+        {
+            if (_operation.Value != null || _factory == null)
+                return OperationScope.None;
+
+            var db = _factory.CreateDbContext();
+            _operation.Value = db;
+            return new OperationScope(this, db);
+        }
+
+        private sealed class OperationScope : IAsyncDisposable
+        {
+            private readonly InterviewService? _owner;
+            private readonly PersonnelDbContext? _db;
+
+            private OperationScope()
+            {
+            }
+
+            public OperationScope(InterviewService owner, PersonnelDbContext db)
+            {
+                _owner = owner;
+                _db = db;
+            }
+
+            public static OperationScope None { get; } = new();
+
+            public async ValueTask DisposeAsync()
+            {
+                if (_owner == null || _db == null)
+                    return;
+
+                _owner._operation.Value = null;
+                await _db.DisposeAsync();
+            }
         }
     }
 }

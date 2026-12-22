@@ -39,7 +39,7 @@ namespace HR.Pages
             try
             {
                 // صفحه کش می‌شود؛ پس سرویس برای هر بارگذاری جداگانه ساخته و بسته می‌شود.
-                using var service = new DepartmentService();
+                using var service = new DepartmentService(_dbContextFactory);
                 var list = await service.GetAllAsync();
                 var counts = await service.CountMembersAsync();
 

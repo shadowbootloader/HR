@@ -21,12 +21,17 @@ namespace HR.Services.Data
 
     public class DepartmentService : IDepartmentService, IDisposable
     {
-        private readonly PersonnelDbContext _db;
+        private readonly PersonnelDbContext? _owned;
         private readonly bool _ownsContext;
+        private readonly IDbContextFactory<PersonnelDbContext>? _factory;
+        private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
+
+        private PersonnelDbContext Db => _operation.Value ?? _owned
+            ?? throw new InvalidOperationException("زمینه دپارتمان در دسترس نیست.");
 
         public DepartmentService(PersonnelDbContext db, bool ownsContext = false)
         {
-            _db = db;
+            _owned = db;
             _ownsContext = ownsContext;
         }
 
@@ -34,24 +39,35 @@ namespace HR.Services.Data
         {
         }
 
+        public DepartmentService(IDbContextFactory<PersonnelDbContext> factory)
+        {
+            _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        }
+
         public async Task<Department> EnsureHeadquartersAsync()
         {
-            var existing = await _db.Departments
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var existing = await Db.Departments
                 .FirstOrDefaultAsync(item => item.Title == OrgChartLayout.HeadquartersTitle && item.ParentDepartmentId == null);
             if (existing != null) return existing;
 
-            existing = await _db.Departments.FirstOrDefaultAsync(item => item.Title == OrgChartLayout.HeadquartersTitle);
+            existing = await Db.Departments.FirstOrDefaultAsync(item => item.Title == OrgChartLayout.HeadquartersTitle);
             if (existing != null) return existing;
 
             var created = new Department { Title = OrgChartLayout.HeadquartersTitle, IsActive = true };
-            _db.Departments.Add(created);
-            await _db.SaveChangesAsync();
+            Db.Departments.Add(created);
+            await Db.SaveChangesAsync();
             return created;
         }
 
         public async Task<List<Department>> GetAllAsync(bool onlyActive = false)
         {
-            var query = _db.Departments
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var query = Db.Departments
                 .Include(d => d.Parent)
                 .Include(d => d.Manager)
                 .AsQueryable();
@@ -59,15 +75,20 @@ namespace HR.Services.Data
             if (onlyActive)
                 query = query.Where(d => d.IsActive);
 
-            return await query
+            var rows = await query
                 .OrderBy(d => d.Title)
                 .AsNoTracking()
                 .ToListAsync();
+            EmployeeReadAccess.Apply(rows);
+            return rows;
         }
 
         public async Task<Department?> GetByIdAsync(short id)
         {
-            return await _db.Departments
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var department = await Db.Departments
                 .Include(d => d.Parent)
                 .Include(d => d.Children)
                 .Include(d => d.Offices)
@@ -76,11 +97,16 @@ namespace HR.Services.Data
                 .Include(d => d.CashCustodian)
                 .AsNoTracking()
                 .FirstOrDefaultAsync(d => d.DepartmentId == id);
+            EmployeeReadAccess.Apply(department);
+            return department;
         }
 
         public async Task<List<Department>> GetTreeAsync()
         {
-            var all = await _db.Departments.AsNoTracking().ToListAsync();
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var all = await Db.Departments.AsNoTracking().ToListAsync();
             var lookup = all.ToLookup(d => d.ParentDepartmentId);
 
             foreach (var dept in all)
@@ -91,8 +117,11 @@ namespace HR.Services.Data
 
         public async Task<bool> ExistsTitleAsync(string title, short? parentId = null, short? excludeId = null)
         {
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             title = title.Trim();
-            var query = _db.Departments.Where(d => d.Title == title && d.ParentDepartmentId == parentId);
+            var query = Db.Departments.Where(d => d.Title == title && d.ParentDepartmentId == parentId);
             if (excludeId.HasValue)
                 query = query.Where(d => d.DepartmentId != excludeId.Value);
             return await query.AnyAsync();
@@ -108,12 +137,15 @@ namespace HR.Services.Data
             department.Title = department.Title.Trim();
             ValidateFields(department);
 
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
             if (await ExistsTitleAsync(department.Title, department.ParentDepartmentId))
                 throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
 
             if (department.ParentDepartmentId.HasValue)
             {
-                var parentExists = await _db.Departments.AnyAsync(d => d.DepartmentId == department.ParentDepartmentId.Value);
+                var parentExists = await Db.Departments.AnyAsync(d => d.DepartmentId == department.ParentDepartmentId.Value);
                 if (!parentExists)
                     throw new InvalidOperationException("دپارتمان والد یافت نشد.");
             }
@@ -126,10 +158,10 @@ namespace HR.Services.Data
 
             try
             {
-                _db.Departments.Add(department);
-                await _db.SaveChangesAsync();
-                await new DocumentLinkService().SyncDepartmentLogoAsync(_db, department);
-                await _db.SaveChangesAsync();
+                Db.Departments.Add(department);
+                await Db.SaveChangesAsync();
+                await new DocumentLinkService().SyncDepartmentLogoAsync(Db, department);
+                await Db.SaveChangesAsync();
                 return department;
             }
             catch (DbUpdateException ex)
@@ -154,10 +186,13 @@ namespace HR.Services.Data
             if (department.ParentDepartmentId == department.DepartmentId)
                 throw new InvalidOperationException("دپارتمان نمی‌تواند والد خودش باشد.");
 
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
             if (await ExistsTitleAsync(department.Title, department.ParentDepartmentId, department.DepartmentId))
                 throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
 
-            var existing = await _db.Departments
+            var existing = await Db.Departments
                 .Include(d => d.Offices)
                 .FirstOrDefaultAsync(d => d.DepartmentId == department.DepartmentId);
 
@@ -197,7 +232,7 @@ namespace HR.Services.Data
             foreach (var removed in existing.Offices.Where(o => !incomingOfficeIds.Contains(o.OfficeId)).ToList())
             {
                 existing.Offices.Remove(removed);
-                _db.DepartmentOffices.Remove(removed);
+                Db.DepartmentOffices.Remove(removed);
             }
 
             foreach (var office in incomingOffices)
@@ -228,8 +263,8 @@ namespace HR.Services.Data
 
             try
             {
-                await new DocumentLinkService().SyncDepartmentLogoAsync(_db, existing);
-                await _db.SaveChangesAsync();
+                await new DocumentLinkService().SyncDepartmentLogoAsync(Db, existing);
+                await Db.SaveChangesAsync();
                 return existing;
             }
             catch (DbUpdateException ex)
@@ -241,7 +276,10 @@ namespace HR.Services.Data
 
         public async Task<List<DepartmentMemberRow>> ListMembersAsync(short departmentId)
         {
-            return await _db.EmployeeSupplements.AsNoTracking()
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            return await Db.EmployeeSupplements.AsNoTracking()
                 .Where(item => item.DepartmentId == departmentId && !item.Employee.IsDeleted)
                 .OrderBy(item => item.Employee.LastName)
                 .ThenBy(item => item.Employee.FirstName)
@@ -257,7 +295,10 @@ namespace HR.Services.Data
 
         public async Task<Dictionary<short, int>> CountMembersAsync()
         {
-            var rows = await _db.EmployeeSupplements
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var rows = await Db.EmployeeSupplements
                 .Where(s => s.DepartmentId != null && !s.Employee.IsDeleted)
                 .GroupBy(s => s.DepartmentId)
                 .Select(g => new { g.Key, Count = g.Count() })
@@ -269,7 +310,10 @@ namespace HR.Services.Data
         public async Task<bool> DeleteAsync(short id)
         {
             AccessGuard.RequirePeopleManagement();
-            var dept = await _db.Departments
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
+            var dept = await Db.Departments
                 .Include(d => d.Children)
                 .Include(d => d.Employees).ThenInclude(employee => employee.Employee)
                 .Include(d => d.Offices)
@@ -289,9 +333,9 @@ namespace HR.Services.Data
             if (dept.Employees.Any())
                 throw new InvalidOperationException("پرونده کارمند حذف‌شده هنوز به این دپارتمان وصل است و قابل حذف نیست.");
 
-            await new DocumentLinkService().RemoveDepartmentAsync(_db, id);
-            _db.Departments.Remove(dept);
-            await _db.SaveChangesAsync();
+            await new DocumentLinkService().RemoveDepartmentAsync(Db, id);
+            Db.Departments.Remove(dept);
+            await Db.SaveChangesAsync();
             return true;
         }
 
@@ -334,7 +378,7 @@ namespace HR.Services.Data
         /// <summary>آیا candidateId زیرمجموعه (مستقیم/غیرمستقیم) rootId است؟</summary>
         private async Task<bool> IsDescendantAsync(short rootId, short candidateId)
         {
-            var all = await _db.Departments
+            var all = await Db.Departments
                 .Select(d => new { d.DepartmentId, d.ParentDepartmentId })
                 .AsNoTracking()
                 .ToListAsync();
@@ -358,7 +402,44 @@ namespace HR.Services.Data
 
         public void Dispose()
         {
-            if (_ownsContext) _db.Dispose();
+            if (_ownsContext) _owned?.Dispose();
+        }
+
+        private OperationScope Enter()
+        {
+            if (_operation.Value != null || _factory == null)
+                return OperationScope.None;
+
+            var db = _factory.CreateDbContext();
+            _operation.Value = db;
+            return new OperationScope(this, db);
+        }
+
+        private sealed class OperationScope : IAsyncDisposable
+        {
+            private readonly DepartmentService? _owner;
+            private readonly PersonnelDbContext? _db;
+
+            private OperationScope()
+            {
+            }
+
+            public OperationScope(DepartmentService owner, PersonnelDbContext db)
+            {
+                _owner = owner;
+                _db = db;
+            }
+
+            public static OperationScope None { get; } = new();
+
+            public async ValueTask DisposeAsync()
+            {
+                if (_owner == null || _db == null)
+                    return;
+
+                _owner._operation.Value = null;
+                await _db.DisposeAsync();
+            }
         }
     }
 }

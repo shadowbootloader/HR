@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Models;
 using HR.Services.Files;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Win32;
 
 namespace HR.Controls.AddEmployees
@@ -9,10 +11,15 @@ namespace HR.Controls.AddEmployees
     public partial class InterviewInfo : UserControl, IEmployeeSection
     {
         private readonly List<InterviewDraft> _drafts = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private string? _text;
         private string? _audio;
 
-        public InterviewInfo() => InitializeComponent();
+        public InterviewInfo(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+        {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+            InitializeComponent();
+        }
 
         public string SectionTitle => "مصاحبه";
 
@@ -29,7 +36,7 @@ namespace HR.Controls.AddEmployees
         public async System.Threading.Tasks.Task PersistAsync(Guid employeeId)
         {
             if (_drafts.Count == 0) return;
-            using var interviews = new InterviewService();
+            using var interviews = new InterviewService(_dbContextFactory);
             var existing = await interviews.ListAsync(employeeId);
             var all = existing.Select(item => new InterviewDraft
             {

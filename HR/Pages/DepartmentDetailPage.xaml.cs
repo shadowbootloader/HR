@@ -172,7 +172,7 @@ namespace HR.Pages
 
             try
             {
-                using var service = new DepartmentService();
+                using var service = new DepartmentService(_dbContextFactory);
                 var dept = await service.GetByIdAsync(_department.Id);
                 var members = dept == null
                     ? new List<DepartmentMemberRow>()
@@ -348,7 +348,7 @@ namespace HR.Pages
 
             try
             {
-                using var service = new DepartmentService();
+                using var service = new DepartmentService(_dbContextFactory);
                 var ok = await service.DeleteAsync(_department.Id);
                 if (!ok)
                 {
@@ -416,7 +416,7 @@ namespace HR.Pages
             _staff.Clear();
             foreach (var employee in rows.Where(item => item.Supplement?.DepartmentId == _department.Id))
                 _staff.Add(EmployeeListPage.MapToModel(employee));
-            await EmployeeListPage.ApplyRosterMetricsAsync(_staff);
+            await EmployeeListPage.ApplyRosterMetricsAsync(_staff, _dbContextFactory);
             _staffLoaded = true;
             RenderStaff();
         }
@@ -462,11 +462,9 @@ namespace HR.Pages
         private async System.Threading.Tasks.Task LoadChartAsync()
         {
             if (_department == null || _chartLoaded) return;
-            await using var db = _dbContextFactory.CreateDbContext();
-            var tree = OrgChartLayout.Build(
-                await OrgChartPage.LoadDepartmentsAsync(db),
-                await OrgChartPage.LoadPeopleAsync(db),
-                _department.Id);
+            using var orgChart = new OrgChartService(_dbContextFactory);
+            var snapshot = await orgChart.LoadAsync();
+            var tree = OrgChartLayout.Build(snapshot.Departments, snapshot.People, _department.Id);
             DeptChart.Show(tree);
             _chartLoaded = true;
         }

@@ -59,6 +59,7 @@ namespace HR.Pages
 
                     var created = await _auth.CreateInitialAdminAsync(UsernameBox.Text, PasswordBox.Password, DisplayNameBox.Text);
                     AuthSession.SignIn(created);
+                    AuthSession.EnableStoreRefresh();
                     DialogResult = true;
                     return;
                 }
@@ -71,6 +72,7 @@ namespace HR.Pages
                 }
 
                 AuthSession.SignIn(result.User);
+                AuthSession.EnableStoreRefresh();
                 DialogResult = true;
             }
             catch (Exception ex)

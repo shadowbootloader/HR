@@ -47,13 +47,13 @@ namespace HR.Services.Auth
         public Task<AppUser> CreateUserAsync(string username, string password, string? displayName, IEnumerable<string> roles, Guid? employeeId)
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(db => CreateUserCoreAsync(db, username, password, displayName, roles, employeeId));
+            return RunAdminAsync(db => CreateUserCoreAsync(db, username, password, displayName, roles, employeeId));
         }
 
         public Task ResetPasswordAsync(Guid userId, string password)
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(async db =>
+            return RunAdminAsync(async db =>
             {
                 ValidatePassword(password);
                 var user = await RequireUserAsync(db, userId);
@@ -67,7 +67,7 @@ namespace HR.Services.Auth
         public Task SetActiveAsync(Guid userId, bool isActive)
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(async db =>
+            return RunAdminAsync(async db =>
             {
                 if (AuthSession.Current?.UserId == userId && !isActive)
                     throw new InvalidOperationException("نمی‌توانید حساب خود را غیرفعال کنید.");
@@ -81,7 +81,7 @@ namespace HR.Services.Auth
         public Task UpdateDisplayNameAsync(Guid userId, string? displayName)
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(async db =>
+            return RunAdminAsync(async db =>
             {
                 var user = await RequireUserAsync(db, userId);
                 var name = displayName?.Trim();
@@ -93,7 +93,7 @@ namespace HR.Services.Auth
         public Task DeleteUserAsync(Guid userId)
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(async db =>
+            return RunAdminAsync(async db =>
             {
                 if (AuthSession.Current?.UserId == userId)
                     throw new InvalidOperationException("نمی‌توانید حساب خود را حذف کنید.");
@@ -121,7 +121,7 @@ namespace HR.Services.Auth
         public Task AssignRolesAsync(Guid userId, IEnumerable<string> roles)
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(async db =>
+            return RunAdminAsync(async db =>
             {
                 var user = await db.AppUsers.Include(item => item.Roles).FirstOrDefaultAsync(item => item.AppUserId == userId)
                     ?? throw new InvalidOperationException("کاربر یافت نشد.");
@@ -138,7 +138,7 @@ namespace HR.Services.Auth
         public Task<IReadOnlyList<AppUser>> ListUsersAsync()
         {
             AccessGuard.RequireAdmin();
-            return RunAsync(async db => (IReadOnlyList<AppUser>)await db.AppUsers
+            return RunAdminAsync(async db => (IReadOnlyList<AppUser>)await db.AppUsers
                 .Include(user => user.Roles).ThenInclude(link => link.Role)
                 .Include(user => user.Employee)
                 .OrderBy(user => user.Username)
@@ -253,6 +253,22 @@ namespace HR.Services.Auth
         private async Task<AppUser> RequireUserAsync(PersonnelDbContext db, Guid userId)
             => await db.AppUsers.FirstOrDefaultAsync(user => user.AppUserId == userId)
                ?? throw new InvalidOperationException("کاربر یافت نشد.");
+
+        private Task RunAdminAsync(Func<PersonnelDbContext, Task> action)
+            => RunAsync(async db =>
+            {
+                await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+                AccessGuard.RequireAdmin();
+                await action(db);
+            });
+
+        private Task<T> RunAdminAsync<T>(Func<PersonnelDbContext, Task<T>> action)
+            => RunAsync(async db =>
+            {
+                await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+                AccessGuard.RequireAdmin();
+                return await action(db);
+            });
 
         private async Task RunAsync(Func<PersonnelDbContext, Task> action)
         {
