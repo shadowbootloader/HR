@@ -50,7 +50,27 @@ namespace HR.Services.Assessments
             ["eq-short"] = "شخصیتی",
             ["riasec-short"] = "رغبت شغلی",
             ["manager-eval"] = "مهارتی",
-            ["self-sliders"] = "خودارزیابی"
+            ["self-sliders"] = "خودارزیابی",
+            ["technical-work-sample"] = "تخصصی",
+            ["sjt-workplace"] = "موقعیتی",
+            ["problem-solving-rca"] = "تحلیلی",
+            ["ocean-workstyle"] = "شخصیتی",
+            ["eq-role"] = "شخصیتی",
+            ["attention-accuracy"] = "عملیاتی",
+            ["communication-roleplay"] = "مهارتی",
+            ["manager-assessment-center"] = "مدیریتی",
+            ["star-interview"] = "مصاحبه",
+            ["competency-rubric-5"] = "شایستگی",
+            ["performance-4d"] = "عملکرد",
+            ["potential-growth"] = "استعداد",
+            ["manager-360-justice"] = "مدیریتی",
+            ["promotion-succession"] = "جانشینی",
+            ["role-criticality-risk"] = "بحرانیت",
+            ["probation-onboarding"] = "استقرار",
+            ["employee-360"] = "۳۶۰ درجه",
+            ["training-idp-kirkpatrick"] = "توسعه",
+            ["commitment-stewardship"] = "رفتاری",
+            ["meyer-allen-retention"] = "ماندگاری"
         };
 
         /// <summary>
@@ -67,6 +87,9 @@ namespace HR.Services.Assessments
         private async Task SeedCatalogCoreAsync()
         {
             var actor = AuthSession.ActorName;
+            await EnsureDefaultCompetenciesAsync(actor);
+            var competencyIds = await LoadCompetencyIdsAsync();
+
             await EnsureDefinitionAsync(ManagerAssessmentSeed.Code, ManagerAssessmentSeed.Create, actor);
             foreach (var definition in PersonalityAssessmentCatalog.All())
                 await EnsureDefinitionAsync(definition.Code, () => definition, actor);
@@ -82,8 +105,17 @@ namespace HR.Services.Assessments
             else if (self != null)
                 SelfAssessmentCatalog.ApplyStoredLevels(self);
 
+            foreach (var definition in DefaultAssessmentsCatalog.All())
+            {
+                DefaultAssessmentsCatalog.ResolveCompetencyLinks(definition, competencyIds);
+                await EnsureDefinitionAsync(definition.Code, () => definition, actor);
+            }
+
             var knownCodes = CategoryByCode.Keys.ToArray();
-            var knownRows = await Db.Assessments.Where(item => knownCodes.Contains(item.Code)).ToListAsync();
+            var knownRows = await Db.Assessments
+                .Include(item => item.Dimensions)
+                .Where(item => knownCodes.Contains(item.Code))
+                .ToListAsync();
             foreach (var row in knownRows.Concat(Db.Assessments.Local).Distinct())
             {
                 if (CategoryByCode.TryGetValue(row.Code, out var category) && row.Category != category)
@@ -91,6 +123,8 @@ namespace HR.Services.Assessments
                 if (row.Version < 1)
                     row.Version = 1;
             }
+
+            await AlignDefaultCatalogMetadataAsync(competencyIds);
 
             var unversioned = await Db.Assessments.Where(item => item.Version < 1).ToListAsync();
             foreach (var row in unversioned)
@@ -107,6 +141,77 @@ namespace HR.Services.Assessments
             if (Db.Assessments.Local.Any(item => item.Code == code))
                 return;
             Db.Assessments.Add(ToEntity(create(), actor));
+        }
+
+        private async Task EnsureDefaultCompetenciesAsync(string actor)
+        {
+            var now = DateTime.UtcNow;
+            foreach (var item in CompetencyService.DefaultCatalog)
+            {
+                if (await Db.Competencies.AnyAsync(row => row.Code == item.Code))
+                    continue;
+                if (Db.Competencies.Local.Any(row => row.Code == item.Code))
+                    continue;
+
+                Db.Competencies.Add(new Competency
+                {
+                    Id = Guid.NewGuid(),
+                    Code = item.Code,
+                    Title = item.Title,
+                    Category = item.Category,
+                    Description = item.Description,
+                    IsActive = true,
+                    CreatedAt = now,
+                    CreatedBy = actor
+                });
+            }
+
+            if (Db.ChangeTracker.HasChanges())
+                await Db.SaveChangesAsync();
+        }
+
+        private async Task<Dictionary<string, Guid>> LoadCompetencyIdsAsync()
+        {
+            var rows = await Db.Competencies.AsNoTracking().Select(item => new { item.Code, item.Id }).ToListAsync();
+            var map = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in rows)
+                map[row.Code] = row.Id;
+            foreach (var local in Db.Competencies.Local)
+                map[local.Code] = local.Id;
+            return map;
+        }
+
+        private async Task AlignDefaultCatalogMetadataAsync(IReadOnlyDictionary<string, Guid> competencyIds)
+        {
+            var definitions = DefaultAssessmentsCatalog.All()
+                .ToDictionary(item => item.Code, StringComparer.OrdinalIgnoreCase);
+            var codes = definitions.Keys.ToArray();
+            var rows = await Db.Assessments
+                .Include(item => item.Dimensions)
+                .Where(item => codes.Contains(item.Code))
+                .ToListAsync();
+
+            foreach (var row in rows.Concat(Db.Assessments.Local.Where(item => definitions.ContainsKey(item.Code))).Distinct())
+            {
+                if (!definitions.TryGetValue(row.Code, out var definition))
+                    continue;
+
+                var axis = EvaluationAxes.Normalize(definition.EvaluationAxis);
+                if (!string.Equals(row.EvaluationAxis, axis, StringComparison.Ordinal))
+                    row.EvaluationAxis = axis;
+
+                foreach (var dimension in row.Dimensions)
+                {
+                    if (dimension.CompetencyId != null)
+                        continue;
+                    var source = definition.Dimensions.FirstOrDefault(item =>
+                        string.Equals(item.Key, dimension.Key, StringComparison.OrdinalIgnoreCase));
+                    if (source?.CompetencyCode == null)
+                        continue;
+                    if (competencyIds.TryGetValue(source.CompetencyCode, out var competencyId))
+                        dimension.CompetencyId = competencyId;
+                }
+            }
         }
 
         public static bool LoadsStoredLevels(string? assessmentCode)
@@ -569,7 +674,7 @@ namespace HR.Services.Assessments
                 }
 
                 if (includeCatalog && entry.Entity is Assessment or AssessmentDimension or AssessmentLevel
-                    or AssessmentQuestion or AssessmentOption)
+                    or AssessmentQuestion or AssessmentOption or Competency)
                 {
                     entry.State = EntityState.Detached;
                     continue;
@@ -736,6 +841,7 @@ namespace HR.Services.Assessments
             entity.EstimatedMinutes = draft.EstimatedMinutes;
             entity.QuestionsPerPage = draft.QuestionsPerPage <= 0 ? 2 : draft.QuestionsPerPage;
             entity.LevelComparisonBasis = draft.LevelComparisonBasis;
+            entity.EvaluationAxis = EvaluationAxes.Normalize(draft.EvaluationAxis);
         }
 
         private async Task ReplaceGraphAsync(Assessment entity, AssessmentRecord draft)
@@ -876,7 +982,8 @@ namespace HR.Services.Assessments
                 Version = record.Version < 1 ? 1 : record.Version,
                 Status = AssessmentStatuses.Published,
                 ParentAssessmentId = record.ParentAssessmentId,
-                PublishedAt = DateTime.UtcNow
+                PublishedAt = DateTime.UtcNow,
+                EvaluationAxis = EvaluationAxes.Normalize(record.EvaluationAxis)
             };
 
             foreach (var dimension in record.Dimensions)
@@ -974,6 +1081,7 @@ namespace HR.Services.Assessments
                 Version = entity.Version < 1 ? 1 : entity.Version,
                 Status = AssessmentStatuses.Normalize(entity.Status),
                 ParentAssessmentId = entity.ParentAssessmentId,
+                EvaluationAxis = EvaluationAxes.Normalize(entity.EvaluationAxis),
                 Dimensions = entity.Dimensions.Select(item => new DimensionRecord
                 {
                     Key = item.Key,

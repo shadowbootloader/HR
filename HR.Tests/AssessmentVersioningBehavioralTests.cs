@@ -286,7 +286,7 @@ public class AssessmentVersioningBehavioralTests
             var manager = await afterSeed.Assessments.SingleAsync(item => item.Code == ManagerAssessmentSeed.Code);
             Assert.Equal(5, manager.Version);
             Assert.Equal("عنوان حفظ‌شده", manager.Title);
-            Assert.Equal(7, await afterSeed.Assessments.CountAsync());
+            Assert.Equal(DefaultAssessmentsCatalog.ExpectedTotalSeededCount, await afterSeed.Assessments.CountAsync());
             Assert.All(await afterSeed.Assessments.ToListAsync(), item => Assert.True(item.Version >= 1));
         }
 

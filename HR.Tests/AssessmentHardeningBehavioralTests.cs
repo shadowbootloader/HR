@@ -422,7 +422,7 @@ public class AssessmentHardeningBehavioralTests
         Assert.Equal(1, await fresh.Assessments.CountAsync(item => item.Code == SelfAssessmentCatalog.Code));
         Assert.Equal(1, await fresh.Assessments.CountAsync(item => item.Code == "disc-short"));
         Assert.Equal(1, await fresh.Assessments.CountAsync(item => item.Code == "big-five-short"));
-        Assert.Equal(7, await fresh.Assessments.CountAsync());
+        Assert.Equal(DefaultAssessmentsCatalog.ExpectedTotalSeededCount, await fresh.Assessments.CountAsync());
         Assert.Equal(10, await fresh.AssessmentQuestions.CountAsync(item => item.Assessment.Code == SelfAssessmentCatalog.Code));
         Assert.Equal(4, await fresh.AssessmentLevels.CountAsync(item => item.Assessment.Code == SelfAssessmentCatalog.Code));
     }
