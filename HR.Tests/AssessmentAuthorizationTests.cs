@@ -4,10 +4,17 @@ using HR.Services.Data;
 
 namespace HR.Tests;
 
+/// <summary>
+/// Helper / dummy-connection P0-3 checks. These tests call authorization seams
+/// and service guards, then stop at a tracking factory or a dummy SQL Server
+/// connection that fails on HierarchyId. They are not relational persistence proofs.
+/// Behavioral SQLite coverage lives in <see cref="AssessmentAuthorizationBehavioralTests"/>.
+/// </summary>
 [Collection("AuthSession")]
 public class AssessmentAuthorizationTests
 {
     private const string AccessDenied = "برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.";
+    private const string EmployeeReadAccessMessage = "برای مشاهده اطلاعات کارکنان باید وارد سامانه شوید.";
 
     [Theory]
     [InlineData(AppRoles.Viewer, false)]
@@ -234,6 +241,41 @@ public class AssessmentAuthorizationTests
 
             Assert.Contains("HierarchyId", error.Message);
             Assert.Equal(1, factory.CreateCalls);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
+    }
+
+    [Fact]
+    public async Task SignedOut_HistoryAsync_ThrowsUnauthorized_BeforeAContextIsCreated()
+    {
+        AuthSession.SignOut();
+        var factory = new TrackingFactory();
+        var service = new AssessmentService(factory);
+
+        var error = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            service.HistoryAsync(Guid.NewGuid()));
+
+        Assert.Equal(EmployeeReadAccessMessage, error.Message);
+        Assert.Equal(0, factory.CreateCalls);
+    }
+
+    [Fact]
+    public async Task Viewer_SeedCatalogAsync_ThrowsUnauthorized_BeforeAContextIsCreated()
+    {
+        SignIn(AppRoles.Viewer);
+        try
+        {
+            var factory = new TrackingFactory();
+            var service = new AssessmentService(factory);
+
+            var error = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                service.SeedCatalogAsync());
+
+            Assert.Equal("فقط مدیر سامانه به این بخش دسترسی دارد.", error.Message);
+            Assert.Equal(0, factory.CreateCalls);
         }
         finally
         {

@@ -74,7 +74,7 @@ internal static class DiLifetimeSql
     {
         DiLifetimeSqlSafety.AssertTestConnectionString(connection);
         await using var db = Open(connection);
-        await new HR.Services.Assessments.AssessmentService(db).EnsureSelfAssessmentAsync();
+        await HR.Services.Assessments.AssessmentCatalogBootstrap.RunAsync(db);
     }
 
     public static PersonnelDbContext Open(string connection)
