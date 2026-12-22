@@ -131,6 +131,7 @@ namespace HR.Data
         public DbSet<ProjectRoleRequirement> ProjectRoleRequirements => Set<ProjectRoleRequirement>();
         public DbSet<EvaluationCycle> EvaluationCycles => Set<EvaluationCycle>();
         public DbSet<AttemptDimensionScore> AttemptDimensionScores => Set<AttemptDimensionScore>();
+        public DbSet<EmployeeCriticalityAssessment> EmployeeCriticalityAssessments => Set<EmployeeCriticalityAssessment>();
         public DbSet<AssessmentEvidence> AssessmentEvidences => Set<AssessmentEvidence>();
         public DbSet<PerformanceBarrierFactor> PerformanceBarrierFactors => Set<PerformanceBarrierFactor>();
 
@@ -655,6 +656,9 @@ namespace HR.Data
                     table.HasCheckConstraint(
                         "CK_Assessment_RetakeCooldownDays",
                         "[RetakeCooldownDays] IS NULL OR [RetakeCooldownDays] >= 0");
+                    table.HasCheckConstraint(
+                        "CK_Assessment_EvaluationAxis",
+                        "[EvaluationAxis] IN (N'General', N'Performance', N'Potential', N'Criticality')");
                 });
                 entity.HasKey(e => e.AssessmentId);
                 entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
@@ -670,6 +674,7 @@ namespace HR.Data
                     .HasDefaultValue(LevelComparisonBasis.RoundedScore);
                 entity.Property(e => e.Version).HasDefaultValue(1);
                 entity.Property(e => e.Status).HasMaxLength(20).IsRequired().HasDefaultValue(AssessmentStatuses.Published);
+                entity.Property(e => e.EvaluationAxis).HasMaxLength(20).IsRequired().HasDefaultValue(EvaluationAxes.General);
                 entity.Property(e => e.UpdatedBy).HasMaxLength(100);
                 entity.HasIndex(e => new { e.Code, e.Version }).IsUnique();
                 entity.HasIndex(e => e.Code);
@@ -857,6 +862,7 @@ namespace HR.Data
 
             ConfigureProjects(modelBuilder);
             ConfigureEvaluationExecution(modelBuilder);
+            ConfigureTalentCriticality(modelBuilder);
             ConfigureEvidenceAndBarriers(modelBuilder);
             ConfigureRecoveryJournal(modelBuilder);
         }
@@ -1089,6 +1095,41 @@ namespace HR.Data
                 entity.HasOne(e => e.Competency)
                     .WithMany()
                     .HasForeignKey(e => e.CompetencyId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+        }
+
+        private static void ConfigureTalentCriticality(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<EmployeeCriticalityAssessment>(entity =>
+            {
+                entity.ToTable("EmployeeCriticalityAssessment", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_EmployeeCriticalityAssessment_RoleCriticalityLevel",
+                        "[RoleCriticalityLevel] >= 1 AND [RoleCriticalityLevel] <= 5");
+                    table.HasCheckConstraint(
+                        "CK_EmployeeCriticalityAssessment_KnowledgeScarcityLevel",
+                        "[KnowledgeScarcityLevel] >= 1 AND [KnowledgeScarcityLevel] <= 5");
+                    table.HasCheckConstraint(
+                        "CK_EmployeeCriticalityAssessment_ReplacementRiskLevel",
+                        "[ReplacementRiskLevel] >= 1 AND [ReplacementRiskLevel] <= 5");
+                    table.HasCheckConstraint(
+                        "CK_EmployeeCriticalityAssessment_SummaryScore",
+                        "[SummaryScore] >= 0 AND [SummaryScore] <= 100");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.SummaryScore).HasColumnType("decimal(5,2)");
+                entity.Property(e => e.Notes).HasMaxLength(1000);
+                entity.Property(e => e.AssessedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.AssessedBy).HasMaxLength(100);
+                entity.Property(e => e.ValidUntil).HasColumnType("datetime2");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_EmployeeCriticalityAssessment_EmployeeId");
+                entity.HasIndex(e => new { e.EmployeeId, e.AssessedAt })
+                    .HasDatabaseName("IX_EmployeeCriticalityAssessment_EmployeeAssessedAt");
+                entity.HasOne(e => e.Employee)
+                    .WithMany()
+                    .HasForeignKey(e => e.EmployeeId)
                     .OnDelete(DeleteBehavior.Restrict);
             });
         }

@@ -208,6 +208,13 @@ namespace HR.Data.Migrations
                     b.Property<int>("EstimatedMinutes")
                         .HasColumnType("int");
 
+                    b.Property<string>("EvaluationAxis")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("General");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
@@ -282,6 +289,8 @@ namespace HR.Data.Migrations
 
                     b.ToTable("Assessment", null, t =>
                         {
+                            t.HasCheckConstraint("CK_Assessment_EvaluationAxis", "[EvaluationAxis] IN (N'General', N'Performance', N'Potential', N'Criticality')");
+
                             t.HasCheckConstraint("CK_Assessment_MaxAttempts", "[MaxAttempts] IS NULL OR [MaxAttempts] >= 1");
 
                             t.HasCheckConstraint("CK_Assessment_RetakeCooldownDays", "[RetakeCooldownDays] IS NULL OR [RetakeCooldownDays] >= 0");
@@ -1769,6 +1778,61 @@ namespace HR.Data.Migrations
                     b.HasIndex("SkillLevelId");
 
                     b.ToTable("EmployeeAbility", (string)null);
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.EmployeeCriticalityAssessment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("AssessedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AssessedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("KnowledgeScarcityLevel")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("ReplacementRiskLevel")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RoleCriticalityLevel")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("SummaryScore")
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<DateTime?>("ValidUntil")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId")
+                        .HasDatabaseName("IX_EmployeeCriticalityAssessment_EmployeeId");
+
+                    b.HasIndex("EmployeeId", "AssessedAt")
+                        .HasDatabaseName("IX_EmployeeCriticalityAssessment_EmployeeAssessedAt");
+
+                    b.ToTable("EmployeeCriticalityAssessment", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EmployeeCriticalityAssessment_KnowledgeScarcityLevel", "[KnowledgeScarcityLevel] >= 1 AND [KnowledgeScarcityLevel] <= 5");
+
+                            t.HasCheckConstraint("CK_EmployeeCriticalityAssessment_ReplacementRiskLevel", "[ReplacementRiskLevel] >= 1 AND [ReplacementRiskLevel] <= 5");
+
+                            t.HasCheckConstraint("CK_EmployeeCriticalityAssessment_RoleCriticalityLevel", "[RoleCriticalityLevel] >= 1 AND [RoleCriticalityLevel] <= 5");
+
+                            t.HasCheckConstraint("CK_EmployeeCriticalityAssessment_SummaryScore", "[SummaryScore] >= 0 AND [SummaryScore] <= 100");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.EmployeeLanguage", b =>
@@ -3848,6 +3912,17 @@ namespace HR.Data.Migrations
                     b.Navigation("Employee");
 
                     b.Navigation("SkillLevel");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.EmployeeCriticalityAssessment", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Employee");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.EmployeeLanguage", b =>
