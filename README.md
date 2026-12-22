@@ -56,6 +56,12 @@
 
 _Last updated: 2026-12-22_
 
+## قابلیت آزمایشی جدا (ادغام نشده)
+
+فرم راستی‌آزمایی مهارت با شاهد و لاگ رمزشده با کلید نامتقارن روی شاخه جدا برای ارزیابی مانده است. مستندات فنی:
+
+- [`docs/experimental/skills-evidence-and-encrypted-logs/README.md`](docs/experimental/skills-evidence-and-encrypted-logs/README.md)
+
 ## پیش‌نیازها
 
 - ویندوز، به‌همراه **.NET 10 SDK**

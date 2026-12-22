@@ -10,6 +10,9 @@ namespace HR.Pages
 {
     public partial class AiWorkspacePage : Page
     {
+        public event Action<Page>? NavigationRequested;
+
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private readonly AiWorkspaceService _workspace;
         private readonly ObservableCollection<ResumeSkillItem> _skills = new();
         private RoleCompetencyInferenceResult? _inference;
@@ -18,6 +21,7 @@ namespace HR.Pages
         public AiWorkspacePage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
             ArgumentNullException.ThrowIfNull(dbContextFactory);
+            _dbContextFactory = dbContextFactory;
             _workspace = new AiWorkspaceService(dbContextFactory);
             InitializeComponent();
             ResumeSkillItems.ItemsSource = _skills;
@@ -94,6 +98,9 @@ namespace HR.Pages
             ApplyResumeButton.IsEnabled = canManage;
             ApplySuggestionsButton.IsEnabled = canManage;
         }
+
+        private void OpenSkillsVerification_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new SkillsVerificationPage(_dbContextFactory));
 
         private void Tab_Click(object sender, RoutedEventArgs e)
         {

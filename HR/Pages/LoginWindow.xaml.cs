@@ -1,6 +1,7 @@
 using System.Windows;
 using HR.Data;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
@@ -60,6 +61,10 @@ namespace HR.Pages
                     var created = await _auth.CreateInitialAdminAsync(UsernameBox.Text, PasswordBox.Password, DisplayNameBox.Text);
                     AuthSession.SignIn(created);
                     AuthSession.EnableStoreRefresh();
+                    AppLog.Info("auth.bootstrap", "مدیر اولیه ساخته شد.", new Dictionary<string, string?>
+                    {
+                        ["username"] = created.Username
+                    });
                     DialogResult = true;
                     return;
                 }
@@ -67,12 +72,21 @@ namespace HR.Pages
                 var result = await _auth.LoginAsync(UsernameBox.Text, PasswordBox.Password);
                 if (result.Outcome != LoginOutcome.Success || result.User == null)
                 {
+                    AppLog.Warning("auth.login", "ورود ناموفق بود.", new Dictionary<string, string?>
+                    {
+                        ["username"] = UsernameBox.Text,
+                        ["outcome"] = result.Outcome.ToString()
+                    });
                     ErrorText.Text = result.Message;
                     return;
                 }
 
                 AuthSession.SignIn(result.User);
                 AuthSession.EnableStoreRefresh();
+                AppLog.Info("auth.login", "ورود موفق بود.", new Dictionary<string, string?>
+                {
+                    ["username"] = result.User.Username
+                });
                 DialogResult = true;
             }
             catch (Exception ex)

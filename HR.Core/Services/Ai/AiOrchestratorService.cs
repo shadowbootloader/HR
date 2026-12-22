@@ -1,3 +1,5 @@
+using HR.Services.Logging;
+
 namespace HR.Services.Ai
 {
     /// <summary>
@@ -101,6 +103,10 @@ namespace HR.Services.Ai
                     _lastStatus = result.Status;
                 else
                     _lastStatus = AiConnectionStatus.Offline(result.Error);
+                AppLog.Info("ai.complete", result.Succeeded ? "پاسخ مدل دریافت شد." : "مدل پاسخ موفق نداد؛ منطق داخلی ادامه می‌دهد.", new Dictionary<string, string?>
+                {
+                    ["succeeded"] = result.Succeeded.ToString()
+                });
                 return result;
             }
             catch (Exception)

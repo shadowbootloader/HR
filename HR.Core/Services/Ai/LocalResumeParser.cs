@@ -17,7 +17,8 @@ namespace HR.Services.Ai
             {
                 RawText = text,
                 UsedAi = false,
-                SourceLabel = "منطق داخلی / بدون مدل"
+                SourceLabel = "منطق داخلی / بدون مدل",
+                DraftSource = ResumeSkillSources.LocalParser
             };
 
             var haystack = Normalize(text);
@@ -32,8 +33,15 @@ namespace HR.Services.Ai
                     Category = entry.Category == "soft" ? ResumeSkillCategories.Soft : ResumeSkillCategories.Technical,
                     ProficiencyLevel = InferLevel(haystack, entry.Name),
                     CompetencyCode = entry.CompetencyCode,
-                    Selected = true
+                    Selected = true,
+                    Source = ResumeSkillSources.LocalParser,
+                    VerificationStatus = SkillVerificationStatuses.Claimed,
+                    EvidenceQuote = ResumeGroundingCheck.FindQuoteSnippet(text, entry.Name)
+                        ?? ResumeGroundingCheck.FindQuoteSnippet(text, entry.Terms.FirstOrDefault()),
+                    SourceSection = ResumeGroundingCheck.DetectSection(text, entry.Name)
                 };
+                ResumeGroundingCheck.Apply(item, text);
+                item.ConfidenceLevel = ResumeGroundingCheck.InferConfidence(item);
                 AddSkill(result, item);
             }
 
@@ -44,15 +52,23 @@ namespace HR.Services.Ai
                 if (!ContainsAny(haystack, competency.Title, competency.Code, competency.Description))
                     continue;
 
-                AddSkill(result, new ResumeSkillItem
+                var competencySkill = new ResumeSkillItem
                 {
                     Name = competency.Title,
                     Category = ResumeSkillCategories.Competency,
                     ProficiencyLevel = InferLevel(haystack, competency.Title),
                     CompetencyCode = competency.Code,
                     CompetencyId = competency.Id,
-                    Selected = true
-                });
+                    Selected = true,
+                    Source = ResumeSkillSources.LocalParser,
+                    VerificationStatus = SkillVerificationStatuses.Claimed,
+                    EvidenceQuote = ResumeGroundingCheck.FindQuoteSnippet(text, competency.Title)
+                        ?? ResumeGroundingCheck.FindQuoteSnippet(text, competency.Code),
+                    SourceSection = ResumeGroundingCheck.DetectSection(text, competency.Title)
+                };
+                ResumeGroundingCheck.Apply(competencySkill, text);
+                competencySkill.ConfidenceLevel = ResumeGroundingCheck.InferConfidence(competencySkill);
+                AddSkill(result, competencySkill);
             }
 
             result.Experience.AddRange(ExtractSectionLines(text, "سوابق", "تجربه", "experience", "work history", "سوابق شغلی"));
@@ -77,6 +93,14 @@ namespace HR.Services.Ai
                     continue;
                 skill.CompetencyId = match.Id;
                 skill.CompetencyCode = match.Code;
+            }
+
+            ResumeGroundingCheck.FlagUnknownCompetencies(result.Skills, catalog);
+            ResumeGroundingCheck.ApplyAll(result);
+            foreach (var skill in result.Skills)
+            {
+                if (string.IsNullOrWhiteSpace(skill.ConfidenceLevel) || !SkillConfidenceLevels.IsDefined(skill.ConfidenceLevel))
+                    skill.ConfidenceLevel = ResumeGroundingCheck.InferConfidence(skill);
             }
         }
 

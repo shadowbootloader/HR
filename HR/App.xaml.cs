@@ -10,6 +10,7 @@ using HR.Data;
 using HR.Pages;
 using HR.Services.Assessments;
 using HR.Services.Data;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -32,6 +33,7 @@ namespace HR
         protected override void OnStartup(StartupEventArgs e)
         {
             ApplyDefaultFont();
+            AppLog.Info("app.start", "سامانه منابع انسانی راه‌اندازی شد.");
             var provider = AppComposition.Build();
             // تنها نقطهٔ حل factory؛ همین نمونه به LookupCache، LoginWindow و MainWindow داده می‌شود.
             _dbContextFactory = ResolveDbContextFactory(provider);
@@ -48,6 +50,7 @@ namespace HR
 
         protected override void OnExit(ExitEventArgs e)
         {
+            AppLog.Info("app.exit", "سامانه منابع انسانی بسته شد.");
             _services?.Dispose();
             _services = null;
             _dbContextFactory = null;
@@ -99,6 +102,7 @@ namespace HR
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
             Debug.WriteLine(e.Exception);
+            AppLog.Error("app.dispatcher", "خطای پیش‌بینی‌نشده در رابط کاربری.", e.Exception);
 
             MessageBox.Show(
                 e.Exception.Message,
@@ -112,7 +116,10 @@ namespace HR
         private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
         {
             if (e.ExceptionObject is Exception exception)
+            {
                 Debug.WriteLine(exception);
+                AppLog.Error("app.domain", "خطای پیش‌بینی‌نشده در فرآیند.", exception);
+            }
         }
     }
 }

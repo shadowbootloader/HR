@@ -723,7 +723,7 @@ namespace HR.Services.Ai
             {
                 if (!TitleMatches(ability.Ability?.Title, requirement))
                     continue;
-                var mapped = SkillLevelToScore(ability.SkillLevelId);
+                var mapped = SkillLevelToScore(ability.SkillLevelId) * AbilityVerificationWeight(ability.Description);
                 best = best.HasValue ? Math.Max(best.Value, mapped) : mapped;
             }
 
@@ -734,7 +734,8 @@ namespace HR.Services.Ai
                               || TitleMatches(skill.Name, requirement);
                 if (!matches)
                     continue;
-                var mapped = ProficiencyToScore(skill.ProficiencyLevel);
+                var mapped = ProficiencyToScore(skill.ProficiencyLevel)
+                    * SkillVerificationStatuses.RankingWeight(skill.VerificationStatus);
                 best = best.HasValue ? Math.Max(best.Value, mapped) : mapped;
             }
 
@@ -771,6 +772,19 @@ namespace HR.Services.Ai
                    || requirement.CompetencyTitle.Contains(title, StringComparison.OrdinalIgnoreCase)
                    || (!string.IsNullOrWhiteSpace(requirement.CompetencyCode)
                        && title.Contains(requirement.CompetencyCode, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static double AbilityVerificationWeight(string? description)
+        {
+            if (string.IsNullOrWhiteSpace(description))
+                return SkillVerificationStatuses.RankingWeight(SkillVerificationStatuses.Claimed);
+            if (description.Contains("تأییدشده", StringComparison.Ordinal)
+                || description.Contains("Verified", StringComparison.OrdinalIgnoreCase))
+                return SkillVerificationStatuses.RankingWeight(SkillVerificationStatuses.Verified);
+            if (description.Contains("خوداظهاری", StringComparison.Ordinal)
+                || description.Contains("Claimed", StringComparison.OrdinalIgnoreCase))
+                return SkillVerificationStatuses.RankingWeight(SkillVerificationStatuses.Claimed);
+            return 1.0;
         }
 
         private static double SkillLevelToScore(byte skillLevelId)
