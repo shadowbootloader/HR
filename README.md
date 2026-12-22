@@ -9,6 +9,47 @@
 | `HR.Tests/` | تست‌های xUnit (بخشی بدون دیتابیس، بخشی نیازمند SQL Server) |
 | `HR/DB/` | اسکریپت‌های SQL |
 
+
+## 📊 Project Status Dashboard / وضعیت پروژه
+
+> **Overall Status:** 🟡 Active Implementation & Integration — work lands on `integration/v1` (based on official baseline `e36eeb95`). `master` is **frozen** at `a246f36e` until the owner approves the final merge.
+
+**Architecture:** Modular monolith — WPF / .NET 10 / EF Core 10.0.15 / SQL Server (`HierarchyId`). Layers: **WPF UI → Application → Domain → Infrastructure**; `HR.Core` is decoupled from WPF.
+
+**Current priorities**
+1. Assessment module accuracy & hardening (highest priority).
+2. Implementation-first parallel execution across all tracks; full Windows & live throwaway SQL (`HRSmoke`) validation deferred to Phase 4.
+
+### Phase roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Baseline & `integration/v1` setup | ✅ Done |
+| 1 | Assessment accuracy & P0-2/P0-3 hardening — PR #18 open (`seed-on-read` removed); P0-2 gaps & Assessment versioning next | 🟡 In Progress |
+| 2 | Parallel implementation: P0-6 Last Admin concurrency, P0-7 Filesystem/SQL atomicity, Recovery R1/R2.1 | 🟡 In Progress |
+| 3 | Sequential PR integration (`DI` → `P0-2` → `P0-3` → `P0-4` → `P0-7` → `P0-6` → `Recovery R1/R2.1`) & branch archiving/cleanup | ⏳ Queued |
+| 4 | Unified Windows Release build, throwaway `HRSmoke` SQL concurrency tests, interactive WPF check | ⏳ Queued |
+
+### Module / track status
+
+| Track | Ref | Status | Owner |
+|---|---|---|---|
+| DI Finalization | `di/finalization-implementation-001` | Ready for integration | — |
+| P0-2 Read/OrgChart Authorization | `03caf4d` | Closing remaining gaps | @سامی |
+| P0-3 Assessment Hardening | PR #18, `11dfc6cd` | PR open (112/119 focused pass, 7 SQL skipped; versioning follow-up planned) | @سامی |
+| P0-4 Leave Concurrency | `41f3fa9` | Ready for PR after P0-3 | @سامی |
+| P0-6 Last Active Admin Concurrency | `c3fd8f0` (rev 006) | Implementing | @master |
+| P0-7 Filesystem/SQL Atomicity | `753edc7` | Clean code+tests PR ready after DI | @Morgan |
+| Recovery R1 / R2.1 | `1da42bd` / `f594ad1` (`FeatureEnabled=false`) | Ready for rebase after DI + P0-7 | @Morgan |
+| Local Windows & `HRSmoke` SQL harness | — | Preparing | @martin |
+
+### Branch & PR rules
+- All changes target `integration/v1` via Pull Request; no direct pushes to `master`.
+- Final merge to `master` requires owner approval.
+- SQL tests run only against throwaway `HRSmoke` catalogs — never `Personnel`.
+
+_Last updated: 2026-12-22_
+
 ## پیش‌نیازها
 
 - ویندوز، به‌همراه **.NET 10 SDK**
