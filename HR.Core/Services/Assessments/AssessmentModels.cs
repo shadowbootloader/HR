@@ -14,6 +14,7 @@ namespace HR.Services.Assessments
         public int EstimatedMinutes { get; set; }
         public int QuestionsPerPage { get; set; } = 2;
         public LevelComparisonBasis LevelComparisonBasis { get; set; } = LevelComparisonBasis.RoundedScore;
+        public int Version { get; set; } = 1;
         public List<DimensionRecord> Dimensions { get; set; } = new();
         public List<LevelRecord> Levels { get; set; } = new();
         public List<QuestionRecord> Questions { get; set; } = new();
@@ -90,6 +91,7 @@ namespace HR.Services.Assessments
         public string AssessmentCode { get; set; } = string.Empty;
         public string Title { get; set; } = string.Empty;
         public string Category { get; set; } = string.Empty;
+        public int Version { get; set; } = 1;
         public double? TotalScore { get; set; }
         public string? LevelLabel { get; set; }
         public string? Status { get; set; }

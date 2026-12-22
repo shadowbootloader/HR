@@ -212,7 +212,9 @@ public class AssessmentHardeningBehavioralTests
             Assert.Equal(attemptId, history.AttemptId);
             Assert.Equal(storedScore, history.TotalScore);
             Assert.Equal(storedLevel, history.LevelLabel);
-            Assert.Equal("عنوان عوض‌شده", history.Title);
+            Assert.Equal("ارزیابی مدیر", history.Title);
+            Assert.Equal("شغلی", history.Category);
+            Assert.Equal(1, history.Version);
         }
         finally
         {
