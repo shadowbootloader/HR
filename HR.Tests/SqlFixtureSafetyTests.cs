@@ -249,6 +249,52 @@ public class SqlFixtureSafetyTests
     }
 
     [Fact]
+    public void CurrentDbScript_ContainsIdempotentRecoveryR1JournalSchema()
+    {
+        var script = SqlFixtureSafety.ReadDbScript(SqlFixtureSafety.FindDbScript());
+        var batches = SqlFixtureSafety.SplitSqlBatches(script);
+        Assert.NotEmpty(batches);
+
+        foreach (var table in new[]
+        {
+            "DocumentStorageControl",
+            "DocumentOperationGroup",
+            "DocumentOperationItem",
+            "DocumentOperationAlert",
+            "DocumentOperationAudit"
+        })
+        {
+            Assert.Contains("OBJECT_ID(N'dbo." + table + "'", script, StringComparison.Ordinal);
+            Assert.Contains("CREATE TABLE [dbo].[" + table + "]", script, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("CK_DocumentStorageControl_Singleton", script, StringComparison.Ordinal);
+        Assert.Contains("CK_DocumentStorageControl_SchemaVersion", script, StringComparison.Ordinal);
+        Assert.Contains("CK_DocumentOperationGroup_OwnerKind", script, StringComparison.Ordinal);
+        Assert.Contains("CK_DocumentOperationItem_Kind", script, StringComparison.Ordinal);
+        Assert.Contains("CK_DocumentOperationItem_State", script, StringComparison.Ordinal);
+        Assert.Contains("CK_DocumentOperationAudit_Action", script, StringComparison.Ordinal);
+        Assert.Contains("UX_DocumentOperationGroup_Owner_Open", script, StringComparison.Ordinal);
+        Assert.Contains("IX_DocumentOperationGroup_Claim", script, StringComparison.Ordinal);
+        Assert.Contains("IX_DocumentOperationGroup_IdempotencyKey", script, StringComparison.Ordinal);
+        Assert.Contains("IX_DocumentOperationItem_GroupId_Slot", script, StringComparison.Ordinal);
+        Assert.Contains("FK_DocumentOperationItem_DocumentOperationGroup_GroupId", script, StringComparison.Ordinal);
+        Assert.Contains("[Open] = 1", script, StringComparison.Ordinal);
+        Assert.Contains("INSERT INTO [dbo].[DocumentStorageControl]", script, StringComparison.Ordinal);
+        Assert.Contains("[FeatureEnabled]", script, StringComparison.Ordinal);
+        Assert.Contains("VALUES (1, 1, 0)", script, StringComparison.Ordinal);
+
+        var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
+        foreach (var batch in batches)
+        {
+            if (SqlFixtureSafety.ShouldSkipSchemaBatch(batch))
+                continue;
+            SqlFixtureSafety.AssertSchemaBatchIsSafe(batch, owned, SqlFixtureSafety.LegacyDatabasePrefix);
+            Assert.DoesNotContain("\nGO", batch, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
     public void ExtendedPropertyExec_IsAllowlisted()
     {
         var owned = SqlFixtureSafety.CreateUniqueDatabaseName(SqlFixtureSafety.LegacyDatabasePrefix);
