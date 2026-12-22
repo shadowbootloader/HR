@@ -11,10 +11,17 @@
     external module dependencies.
 
     ABSOLUTE SAFETY RED LINE:
-    - Offline mode is the default and explicitly strips HR_TEST_SQL,
-      HR_TEST_SQL_OPT_IN, and HR_DI_LIFETIME_SQL_OPT_IN from child processes.
-    - Opt-in SQL mode (-EnableSql) allows ONLY server "(localdb)\HRSmoke" and
-      disposable database names matching "^HRSmoke_Val_[A-Za-z0-9_]{4,48}$".
+    - Offline mode is the default and strips every SQL fixture variable
+      (HR_TEST_SQL*, HR_DI_LIFETIME_SQL*, HR_TEST_SQL_RECOVERY*) from child processes.
+    - Opt-in SQL mode (-EnableSql) follows the HR.Tests SqlFixtureSafety contract:
+      HR_TEST_SQL_OPT_IN=CREATE_DISPOSABLE_HR_TEST_DATABASE,
+      HR_DI_LIFETIME_SQL_OPT_IN=CREATE_DISPOSABLE_HR_DI_LIFETIME_DATABASE,
+      HR_TEST_SQL / HR_DI_LIFETIME_SQL = (localdb)\HRSmoke with Database=master,
+      HR_TEST_SQL_SERVER_IDENTITY / HR_DI_LIFETIME_SQL_SERVER_IDENTITY =
+      SERVERPROPERTY('ServerName') captured through the audited LocalDB guard.
+      DisposableSqlCatalog itself creates and drops HR_TEST_* / HR_DI_LIFETIME_*.
+    - Only server "(localdb)\HRSmoke" is allowed. Optional custom disposable
+      databases must match "^HRSmoke_Val_[A-Za-z0-9_]{4,48}$".
     - Any reference to "Personnel" (case-insensitive) in server, database name,
       connection string, file path, SQL script, or environment map is
       hard-rejected before sqlcmd or dotnet test is started.
@@ -48,6 +55,7 @@ param(
     [switch]$KeepDisposableDb,
     [string]$SqlSchemaScript = '',
     [switch]$DryRunSql,
+    [string]$SqlServerIdentityOverride = '',
     [switch]$LoadFunctionsOnly
 )
 
@@ -56,7 +64,31 @@ $ErrorActionPreference = 'Stop'
 
 $script:HrAllowedSqlInstancePattern = '^(?i)\(localdb\)\\HRSmoke\z'
 $script:HrAllowedDisposableDbPattern = '^HRSmoke_Val_[A-Za-z0-9_]{4,48}\z'
-$script:HrSqlOptInEnvVars = @('HR_TEST_SQL', 'HR_TEST_SQL_OPT_IN', 'HR_DI_LIFETIME_SQL_OPT_IN')
+$script:HrSqlOptInEnvVars = @(
+    'HR_TEST_SQL',
+    'HR_TEST_SQL_OPT_IN',
+    'HR_TEST_SQL_SERVER_IDENTITY',
+    'HR_DI_LIFETIME_SQL',
+    'HR_DI_LIFETIME_SQL_OPT_IN',
+    'HR_DI_LIFETIME_SQL_SERVER_IDENTITY',
+    'HR_TEST_SQL_RECOVERY',
+    'HR_TEST_SQL_RECOVERY_ALLOWED_SERVERS',
+    'HR_TEST_SQL_RECOVERY_ALLOWED_SERVER_IDENTITIES'
+)
+$script:HrSqlEnvPrefixPattern = '^(?i)HR_(TEST_SQL|DI_LIFETIME_SQL)'
+# Exact contract values from HR.Tests/SqlFixtureSafety.cs
+$script:HrLegacyOptInVariable = 'HR_TEST_SQL_OPT_IN'
+$script:HrLegacyOptInValue = 'CREATE_DISPOSABLE_HR_TEST_DATABASE'
+$script:HrLegacyConnectionVariable = 'HR_TEST_SQL'
+$script:HrLegacyServerIdentityVariable = 'HR_TEST_SQL_SERVER_IDENTITY'
+$script:HrLifetimeOptInVariable = 'HR_DI_LIFETIME_SQL_OPT_IN'
+$script:HrLifetimeOptInValue = 'CREATE_DISPOSABLE_HR_DI_LIFETIME_DATABASE'
+$script:HrLifetimeConnectionVariable = 'HR_DI_LIFETIME_SQL'
+$script:HrLifetimeServerIdentityVariable = 'HR_DI_LIFETIME_SQL_SERVER_IDENTITY'
+$script:HrCatalogConnectionString = 'Server=(localdb)\HRSmoke;Database=master;Integrated Security=true;TrustServerCertificate=true;Connection Timeout=15;'
+$script:HrDryRunServerIdentity = 'LOCALDB#DRYRUN'
+$script:HrLocalDbServerIdentityPattern = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\LOCALDB#[0-9A-Fa-f]{4,32}\z'
+$script:HrRecoveryVariablesTestName = 'Recovery_sql_variables_stay_unset'
 $script:HrForbiddenDbNames = @('master', 'model', 'msdb', 'tempdb', 'personnel')
 
 function Test-HrContainsPersonnel {
@@ -207,10 +239,17 @@ function Get-HrSanitizedOfflineEnvironment {
 
     $keysToRemove = @()
     foreach ($k in $result.Keys) {
+        $matched = $false
         foreach ($blocked in $script:HrSqlOptInEnvVars) {
             if ($k -ieq $blocked) {
-                $keysToRemove += $k
+                $matched = $true
             }
+        }
+        if ($k -match $script:HrSqlEnvPrefixPattern) {
+            $matched = $true
+        }
+        if ($matched) {
+            $keysToRemove += $k
         }
     }
     foreach ($k in $keysToRemove) {
@@ -222,22 +261,10 @@ function Get-HrSanitizedOfflineEnvironment {
     return $result
 }
 
-function Build-HrSqlLifecycleScript {
+function Get-HrSqlInstanceGuardHeader {
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]
-        [ValidateSet('CreateOrReset', 'Drop')]
-        [string]$Mode,
-
-        [Parameter(Mandatory = $true)]
-        [string]$DisposableDbName,
-
-        [switch]$ResetIfExists
-    )
-
-    $null = Assert-HrSafeSqlTarget -SqlInstance '(localdb)\HRSmoke' -DisposableDbName $DisposableDbName
-
-    $guardHeader = @"
+    param()
+    $text = @"
 USE [master];
 GO
 SET NOCOUNT ON;
@@ -279,6 +306,224 @@ BEGIN
 END
 GO
 "@
+    return $text
+}
+
+function Assert-HrSafeCatalogConnectionString {
+    <#
+    .SYNOPSIS
+        Validates the SqlFixtureSafety catalog connection string: (localdb)\HRSmoke,
+        Database=master only, no AttachDbFilename/User Instance, never Personnel.
+        Database=master is only a login catalog for DisposableSqlCatalog; this
+        harness never issues DDL against master/model/msdb/tempdb/Personnel.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$ConnectionString
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ConnectionString)) {
+        throw [System.ArgumentException]::new('SAFETY_BLOCK: Catalog connection string is empty.')
+    }
+    if (Test-HrContainsPersonnel -Value $ConnectionString) {
+        throw [System.ArgumentException]::new("SAFETY_BLOCK: ConnectionString contains forbidden token 'Personnel'.")
+    }
+
+    $serverCount = 0
+    $dbCount = 0
+    foreach ($part in ($ConnectionString -split ';')) {
+        if ([string]::IsNullOrWhiteSpace($part)) {
+            continue
+        }
+        $eq = $part.IndexOf('=')
+        if ($eq -lt 1) {
+            throw [System.ArgumentException]::new('SAFETY_BLOCK: Catalog connection string is malformed.')
+        }
+        $key = $part.Substring(0, $eq).Trim().ToLowerInvariant()
+        $val = $part.Substring($eq + 1).Trim()
+        if (@('server', 'data source', 'address', 'addr', 'network address') -contains $key) {
+            $serverCount++
+            if ($val -notmatch $script:HrAllowedSqlInstancePattern) {
+                throw [System.ArgumentException]::new("SAFETY_BLOCK: Catalog connection string server '$val' is not allowed. Only '(localdb)\HRSmoke' is permitted.")
+            }
+        }
+        elseif (@('database', 'initial catalog') -contains $key) {
+            $dbCount++
+            if ($val -ine 'master') {
+                throw [System.ArgumentException]::new("SAFETY_BLOCK: Catalog connection string must use Database=master (DisposableSqlCatalog creates HR_TEST_* / HR_DI_LIFETIME_*).")
+            }
+        }
+        elseif (@('attachdbfilename', 'extended properties', 'initial file name', 'user instance', 'failover partner', 'failoverpartner') -contains $key) {
+            throw [System.ArgumentException]::new("SAFETY_BLOCK: Catalog connection string key '$key' is not allowed.")
+        }
+    }
+    if ($serverCount -ne 1) {
+        throw [System.ArgumentException]::new('SAFETY_BLOCK: Catalog connection string must contain exactly one Server=(localdb)\HRSmoke.')
+    }
+    if ($dbCount -ne 1) {
+        throw [System.ArgumentException]::new('SAFETY_BLOCK: Catalog connection string must contain exactly one Database=master.')
+    }
+    return $true
+}
+
+function Build-HrCatalogConnectionString {
+    [CmdletBinding()]
+    param(
+        [string]$SqlInstance = '(localdb)\HRSmoke'
+    )
+
+    if (Test-HrContainsPersonnel -Value $SqlInstance) {
+        throw [System.ArgumentException]::new("SAFETY_BLOCK: SqlInstance contains forbidden token 'Personnel'.")
+    }
+    if ([string]::IsNullOrWhiteSpace($SqlInstance) -or ($SqlInstance -notmatch $script:HrAllowedSqlInstancePattern)) {
+        throw [System.ArgumentException]::new("SAFETY_BLOCK: SqlInstance '$SqlInstance' is not allowed. Only '(localdb)\HRSmoke' is permitted.")
+    }
+    $connStr = $script:HrCatalogConnectionString
+    $null = Assert-HrSafeCatalogConnectionString -ConnectionString $connStr
+    return $connStr
+}
+
+function Assert-HrSafeServerIdentity {
+    <#
+    .SYNOPSIS
+        Validates a SERVERPROPERTY('ServerName') value for HR_*_SQL_SERVER_IDENTITY.
+        Live values must look like MACHINE\LOCALDB#<hex>. The LOCALDB#DRYRUN
+        placeholder is accepted only with -AllowDryRunPlaceholder.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$Identity,
+
+        [switch]$AllowDryRunPlaceholder
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Identity) -or $Identity.Trim().Length -lt 2) {
+        throw [System.ArgumentException]::new('SAFETY_BLOCK: SQL server identity is empty.')
+    }
+    if (Test-HrContainsPersonnel -Value $Identity) {
+        throw [System.ArgumentException]::new("SAFETY_BLOCK: SQL server identity contains forbidden token 'Personnel'.")
+    }
+    $value = $Identity.Trim()
+    if ($AllowDryRunPlaceholder -and ($value -ceq $script:HrDryRunServerIdentity)) {
+        return $value
+    }
+    if ($value -notmatch $script:HrLocalDbServerIdentityPattern) {
+        throw [System.ArgumentException]::new("SAFETY_BLOCK: SQL server identity '$value' is not a LocalDB identity (expected MACHINE\LOCALDB#<hex>).")
+    }
+    return $value
+}
+
+function Build-HrServerIdentityProbeScript {
+    [CmdletBinding()]
+    param()
+
+    $guardHeader = Get-HrSqlInstanceGuardHeader
+    $body = @"
+$guardHeader
+SELECT N'HR_SERVER_IDENTITY=' + CONVERT(nvarchar(256), SERVERPROPERTY('ServerName')) + N'|';
+GO
+"@
+    return $body
+}
+
+function Get-HrServerIdentityFromSqlCmdOutput {
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()]
+        [string]$Output
+    )
+
+    $m = [regex]::Matches([string]$Output, 'HR_SERVER_IDENTITY=([^|\r\n]+)\|')
+    if ($m.Count -ne 1) {
+        throw [System.InvalidOperationException]::new('SAFETY_BLOCK: Could not read exactly one SERVERPROPERTY(''ServerName'') value from (localdb)\HRSmoke.')
+    }
+    return (Assert-HrSafeServerIdentity -Identity $m[0].Groups[1].Value.Trim())
+}
+
+function Set-HrSqlContractEnvironment {
+    <#
+    .SYNOPSIS
+        Writes the exact SqlFixtureSafety contract variables into a child env map.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$EnvironmentMap,
+
+        [Parameter(Mandatory = $true)]
+        [string]$ConnectionString,
+
+        [Parameter(Mandatory = $true)]
+        [string]$ServerIdentity,
+
+        [switch]$AllowDryRunPlaceholder
+    )
+
+    $null = Assert-HrSafeCatalogConnectionString -ConnectionString $ConnectionString
+    $identity = Assert-HrSafeServerIdentity -Identity $ServerIdentity -AllowDryRunPlaceholder:$AllowDryRunPlaceholder
+
+    $EnvironmentMap[$script:HrLegacyOptInVariable] = $script:HrLegacyOptInValue
+    $EnvironmentMap[$script:HrLegacyConnectionVariable] = $ConnectionString
+    $EnvironmentMap[$script:HrLegacyServerIdentityVariable] = $identity
+    $EnvironmentMap[$script:HrLifetimeOptInVariable] = $script:HrLifetimeOptInValue
+    $EnvironmentMap[$script:HrLifetimeConnectionVariable] = $ConnectionString
+    $EnvironmentMap[$script:HrLifetimeServerIdentityVariable] = $identity
+
+    foreach ($key in @($EnvironmentMap.Keys)) {
+        if (Test-HrContainsPersonnel -Value ([string]$EnvironmentMap[$key])) {
+            throw [System.ArgumentException]::new("SAFETY_BLOCK: Environment variable '$key' contains forbidden token 'Personnel'.")
+        }
+    }
+    return $EnvironmentMap
+}
+
+function Build-HrEffectiveTestFilter {
+    <#
+    .SYNOPSIS
+        With -EnableSql, excludes Recovery_sql_variables_stay_unset (it asserts
+        HR_TEST_SQL is unset and would fail falsely). Offline: filter unchanged.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()]
+        [string]$Filter = '',
+
+        [bool]$EnableSql = $false
+    )
+
+    if (-not $EnableSql) {
+        return $Filter
+    }
+    $exclusion = 'FullyQualifiedName!~' + $script:HrRecoveryVariablesTestName
+    if ([string]::IsNullOrWhiteSpace($Filter)) {
+        return $exclusion
+    }
+    if ($Filter -match ('!~\s*[A-Za-z0-9_.]*' + [regex]::Escape($script:HrRecoveryVariablesTestName))) {
+        return $Filter
+    }
+    return ('({0})&{1}' -f $Filter.Trim(), $exclusion)
+}
+
+function Build-HrSqlLifecycleScript {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('CreateOrReset', 'Drop')]
+        [string]$Mode,
+
+        [Parameter(Mandatory = $true)]
+        [string]$DisposableDbName,
+
+        [switch]$ResetIfExists
+    )
+
+    $null = Assert-HrSafeSqlTarget -SqlInstance '(localdb)\HRSmoke' -DisposableDbName $DisposableDbName
+
+    $guardHeader = Get-HrSqlInstanceGuardHeader
 
     if ($Mode -eq 'CreateOrReset') {
         $dropBlock = ''
@@ -678,6 +923,7 @@ try {
     $connString = ''
 
     if ($EnableSql) {
+        $useCustomDisposableDb = ((-not [string]::IsNullOrWhiteSpace($DisposableDbName)) -or [bool]$ResetDisposableDb -or (-not [string]::IsNullOrWhiteSpace($SqlSchemaScript)))
         if ([string]::IsNullOrWhiteSpace($DisposableDbName)) {
             $resolvedDisposableDb = New-HrDisposableDbName
         }
@@ -699,16 +945,14 @@ try {
             -FilePath $SqlSchemaScript `
             -SqlScriptContent $schemaContent
 
-        $connString = Build-HrDisposableConnectionString -SqlInstance $SqlInstance -DisposableDbName $resolvedDisposableDb
-        $childEnv['HR_TEST_SQL'] = $connString
-        $childEnv['HR_TEST_SQL_OPT_IN'] = '1'
-        $childEnv['HR_DI_LIFETIME_SQL_OPT_IN'] = '1'
+        $connString = Build-HrCatalogConnectionString -SqlInstance $SqlInstance
+        $customDbConnString = Build-HrDisposableConnectionString -SqlInstance $SqlInstance -DisposableDbName $resolvedDisposableDb
 
-        $null = Assert-HrSafeSqlTarget `
-            -SqlInstance $SqlInstance `
-            -DisposableDbName $resolvedDisposableDb `
-            -ConnectionString $connString `
-            -EnvironmentMap $childEnv
+        $identityForEnv = $script:HrDryRunServerIdentity
+        if (-not [string]::IsNullOrWhiteSpace($SqlServerIdentityOverride)) {
+            $identityForEnv = Assert-HrSafeServerIdentity -Identity $SqlServerIdentityOverride -AllowDryRunPlaceholder:$DryRunSql
+        }
+        $null = Set-HrSqlContractEnvironment -EnvironmentMap $childEnv -ConnectionString $connString -ServerIdentity $identityForEnv -AllowDryRunPlaceholder
 
         # Legacy unhardened SqlServerFixture.cs static pre-flight guard
         $fixturePath = Join-Path $workDir 'HR.Tests\SqlServerFixture.cs'
@@ -725,9 +969,11 @@ try {
 
         $createSql = Build-HrSqlLifecycleScript -Mode 'CreateOrReset' -DisposableDbName $resolvedDisposableDb -ResetIfExists:$ResetDisposableDb
         $dropSql = Build-HrSqlLifecycleScript -Mode 'Drop' -DisposableDbName $resolvedDisposableDb
+        $identityProbeSql = Build-HrServerIdentityProbeScript
 
         if ($DryRunSql) {
-            $sqlModeLabel = 'DRY_RUN(instance=(localdb)\HRSmoke,db={0},reset={1},cleanup={2})' -f $resolvedDisposableDb, [bool]$ResetDisposableDb, (-not [bool]$KeepDisposableDb)
+            $customLabel = if ($useCustomDisposableDb) { $resolvedDisposableDb } else { 'none' }
+            $sqlModeLabel = 'DRY_RUN(instance=(localdb)\HRSmoke,catalog=master,identity={0},customDb={1},reset={2},cleanup={3})' -f $childEnv[$script:HrLegacyServerIdentityVariable], $customLabel, [bool]$ResetDisposableDb, (-not [bool]$KeepDisposableDb)
             if ($legacyFixtureDetected -and [string]::IsNullOrWhiteSpace($Filter)) {
                 $notes.Add('LEGACY_SQL_FIXTURE_DETECTED: pass -Filter or merge hardened SqlServerFixture before live -EnableSql')
             }
@@ -738,14 +984,24 @@ DisposableDbName: $resolvedDisposableDb
 ResetDisposable:  $([bool]$ResetDisposableDb)
 KeepDisposable:   $([bool]$KeepDisposableDb)
 SchemaScript:     $SqlSchemaScript
+UseCustomDisposableDb: $useCustomDisposableDb
+CustomDbConnection: $customDbConnString
 ConnectionString: $connString
-Env.HR_TEST_SQL:               $($childEnv['HR_TEST_SQL'])
-Env.HR_TEST_SQL_OPT_IN:        $($childEnv['HR_TEST_SQL_OPT_IN'])
-Env.HR_DI_LIFETIME_SQL_OPT_IN: $($childEnv['HR_DI_LIFETIME_SQL_OPT_IN'])
+Env.HR_TEST_SQL:                        $($childEnv['HR_TEST_SQL'])
+Env.HR_TEST_SQL_OPT_IN:                 $($childEnv['HR_TEST_SQL_OPT_IN'])
+Env.HR_TEST_SQL_SERVER_IDENTITY:        $($childEnv['HR_TEST_SQL_SERVER_IDENTITY'])
+Env.HR_DI_LIFETIME_SQL:                 $($childEnv['HR_DI_LIFETIME_SQL'])
+Env.HR_DI_LIFETIME_SQL_OPT_IN:          $($childEnv['HR_DI_LIFETIME_SQL_OPT_IN'])
+Env.HR_DI_LIFETIME_SQL_SERVER_IDENTITY: $($childEnv['HR_DI_LIFETIME_SQL_SERVER_IDENTITY'])
+EffectiveFullFilter:                    $(Build-HrEffectiveTestFilter -Filter '' -EnableSql $true)
+EffectiveFocusedFilter:                 $(if ([string]::IsNullOrWhiteSpace($Filter)) { '(none)' } else { Build-HrEffectiveTestFilter -Filter $Filter -EnableSql $true })
 LegacyFixtureGuard:            $(if ($legacyFixtureDetected) { 'DETECTED_UNHARDENED_FIXTURE' } else { 'CLEAN' })
 SqlCmdCommand:                 sqlcmd -S "(localdb)\HRSmoke" -d master -E -f 65001 -b -r1 -l 15 -t 60 -X -i <script>
 
---- CREATE/RESET T-SQL ---
+--- SERVER IDENTITY PROBE T-SQL (not executed in dry-run) ---
+$identityProbeSql
+
+--- CUSTOM DISPOSABLE DB CREATE/RESET T-SQL (only when -DisposableDbName/-ResetDisposableDb/-SqlSchemaScript) ---
 $createSql
 
 --- CLEANUP DROP T-SQL ---
@@ -786,14 +1042,30 @@ $dropSql
             throw "SAFETY_BLOCK: Checked-out HR.Tests/SqlServerFixture.cs still contains legacy DROP/CREATE DATABASE Personnel. Pass a focused -Filter excluding legacy SqlServerFixture tests, or run on a commit with hardened SqlServerFixture."
         }
 
-        $sqlModeLabel = 'LIVE(instance=(localdb)\HRSmoke,db={0},reset={1},cleanup={2})' -f $resolvedDisposableDb, [bool]$ResetDisposableDb, (-not [bool]$KeepDisposableDb)
-        $createSqlFile = Join-Path $LogDir 'sql-create.sql'
-        [System.IO.File]::WriteAllText($createSqlFile, $createSql, [System.Text.Encoding]::UTF8)
-        $sqlCreateRes = Invoke-HrSqlCmdSafe -SqlFilePath $createSqlFile -WorkingDirectory $workDir -LogFile (Join-Path $LogDir 'sql-create.log')
-        if ($sqlCreateRes.ExitCode -ne 0) {
-            throw "Disposable DB creation failed (exit $($sqlCreateRes.ExitCode)). See $(Join-Path $LogDir 'sql-create.log')."
+        # Capture SERVERPROPERTY('ServerName') through the audited 4-part LocalDB guard.
+        $probeSqlFile = Join-Path $LogDir 'sql-identity-probe.sql'
+        [System.IO.File]::WriteAllText($probeSqlFile, $identityProbeSql, [System.Text.Encoding]::UTF8)
+        $probeRes = Invoke-HrSqlCmdSafe -SqlFilePath $probeSqlFile -WorkingDirectory $workDir -LogFile (Join-Path $LogDir 'sql-identity-probe.log')
+        if ($probeRes.ExitCode -ne 0) {
+            throw "SAFETY_BLOCK: (localdb)\HRSmoke identity probe failed (exit $($probeRes.ExitCode)). See $(Join-Path $LogDir 'sql-identity-probe.log')."
         }
-        $createdDisposableDb = $true
+        $liveIdentity = Get-HrServerIdentityFromSqlCmdOutput -Output $probeRes.StdOut
+        if ((-not [string]::IsNullOrWhiteSpace($SqlServerIdentityOverride)) -and ($liveIdentity -ine $SqlServerIdentityOverride.Trim())) {
+            throw "SAFETY_BLOCK: Live SERVERPROPERTY('ServerName') '$liveIdentity' does not match -SqlServerIdentityOverride '$SqlServerIdentityOverride'."
+        }
+        $null = Set-HrSqlContractEnvironment -EnvironmentMap $childEnv -ConnectionString $connString -ServerIdentity $liveIdentity
+
+        $customLabel = if ($useCustomDisposableDb) { $resolvedDisposableDb } else { 'none' }
+        $sqlModeLabel = 'LIVE(instance=(localdb)\HRSmoke,catalog=master,identity={0},customDb={1},reset={2},cleanup={3})' -f $liveIdentity, $customLabel, [bool]$ResetDisposableDb, (-not [bool]$KeepDisposableDb)
+        if ($useCustomDisposableDb) {
+            $createSqlFile = Join-Path $LogDir 'sql-create.sql'
+            [System.IO.File]::WriteAllText($createSqlFile, $createSql, [System.Text.Encoding]::UTF8)
+            $sqlCreateRes = Invoke-HrSqlCmdSafe -SqlFilePath $createSqlFile -WorkingDirectory $workDir -LogFile (Join-Path $LogDir 'sql-create.log')
+            if ($sqlCreateRes.ExitCode -ne 0) {
+                throw "Disposable DB creation failed (exit $($sqlCreateRes.ExitCode)). See $(Join-Path $LogDir 'sql-create.log')."
+            }
+            $createdDisposableDb = $true
+        }
 
         if (-not [string]::IsNullOrWhiteSpace($SqlSchemaScript)) {
             $schemaRes = Invoke-HrSqlCmdSafe -SqlFilePath $SqlSchemaScript -WorkingDirectory $workDir -LogFile (Join-Path $LogDir 'sql-schema.log')
@@ -850,7 +1122,9 @@ $dropSql
     $fullExit = 0
     if ($buildRes.ExitCode -eq 0 -and -not $SkipFullSuite) {
         $fullTrx = Join-Path $LogDir 'full-tests.trx'
-        $fullArgs = 'test "{0}" -c Release --no-build --logger "trx;LogFileName=full-tests.trx" --results-directory "{1}" --verbosity minimal' -f $buildTarget, $LogDir
+        $fullFilter = Build-HrEffectiveTestFilter -Filter '' -EnableSql ([bool]$EnableSql)
+        $fullFilterArg = if ([string]::IsNullOrWhiteSpace($fullFilter)) { '' } else { ' --filter "{0}"' -f $fullFilter }
+        $fullArgs = 'test "{0}" -c Release --no-build{2} --logger "trx;LogFileName=full-tests.trx" --results-directory "{1}" --verbosity minimal' -f $buildTarget, $LogDir, $fullFilterArg
         $fullRes = Invoke-HrProcess -FileName $dotnetCmd.Source -Arguments $fullArgs -WorkingDirectory $workDir -Environment $childEnv -LogFile (Join-Path $LogDir 'full-tests.log')
         $fullExit = $fullRes.ExitCode
         $fullSummary = Get-HrTrxSummary -TrxPath $fullTrx
@@ -861,7 +1135,7 @@ $dropSql
     $focusedExit = 0
     if ($buildRes.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($Filter)) {
         $focusedTrx = Join-Path $LogDir 'focused-tests.trx'
-        $focusedArgs = 'test "{0}" -c Release --no-build --filter "{1}" --logger "trx;LogFileName=focused-tests.trx" --results-directory "{2}" --verbosity minimal' -f $buildTarget, $Filter, $LogDir
+        $focusedArgs = 'test "{0}" -c Release --no-build --filter "{1}" --logger "trx;LogFileName=focused-tests.trx" --results-directory "{2}" --verbosity minimal' -f $buildTarget, (Build-HrEffectiveTestFilter -Filter $Filter -EnableSql ([bool]$EnableSql)), $LogDir
         $focusedRes = Invoke-HrProcess -FileName $dotnetCmd.Source -Arguments $focusedArgs -WorkingDirectory $workDir -Environment $childEnv -LogFile (Join-Path $LogDir 'focused-tests.log')
         $focusedExit = $focusedRes.ExitCode
         $focusedSummary = Get-HrTrxSummary -TrxPath $focusedTrx
