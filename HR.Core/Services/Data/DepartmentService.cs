@@ -157,6 +157,9 @@ namespace HR.Services.Data
                     throw new InvalidOperationException("دپارتمان والد یافت نشد.");
             }
 
+            if (department.DepartmentId > 0 && department.ParentDepartmentId == department.DepartmentId)
+                throw new InvalidOperationException(DepartmentHierarchy.SelfParentMessage);
+
             foreach (var office in department.Offices)
             {
                 if (office.OfficeId == Guid.Empty)
@@ -215,7 +218,7 @@ namespace HR.Services.Data
             ValidateFields(department);
 
             if (department.ParentDepartmentId == department.DepartmentId)
-                throw new InvalidOperationException("دپارتمان نمی‌تواند والد خودش باشد.");
+                throw new InvalidOperationException(DepartmentHierarchy.SelfParentMessage);
 
             // Snapshot before borrowed-context isolation parks and reverts a tracked
             // Department. UpdateAsync copies from this payload, not from the parked instance.
@@ -236,12 +239,7 @@ namespace HR.Services.Data
                 if (existing == null)
                     throw new InvalidOperationException("دپارتمان یافت نشد.");
 
-                // جلوگیری از حلقه در درخت
-                if (payload.ParentDepartmentId.HasValue &&
-                    await IsDescendantAsync(payload.DepartmentId, payload.ParentDepartmentId.Value))
-                {
-                    throw new InvalidOperationException("نمی‌توان زیرمجموعه را به‌عنوان والد انتخاب کرد.");
-                }
+                await EnsureParentDoesNotCycleAsync(payload.DepartmentId, payload.ParentDepartmentId);
 
                 existing.Title = payload.Title;
                 existing.ParentDepartmentId = payload.ParentDepartmentId;
@@ -363,6 +361,51 @@ namespace HR.Services.Data
             return rows.Where(x => x.Key != null).ToDictionary(x => x.Key!.Value, x => x.Count);
         }
 
+        public async Task<List<Department>> GetEligibleParentsAsync(short? editingId = null)
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var all = await Db.Departments.AsNoTracking().OrderBy(item => item.Title).ToListAsync();
+            var parentById = all.ToDictionary(item => item.DepartmentId, item => item.ParentDepartmentId);
+            return all
+                .Where(item => DepartmentHierarchy.IsEligibleParent(parentById, editingId, item.DepartmentId))
+                .ToList();
+        }
+
+        public async Task<Department> ReparentAsync(short id, short? newParentId)
+        {
+            AccessGuard.RequirePeopleManagement();
+            if (id <= 0)
+                throw new InvalidOperationException("شناسه دپارتمان نامعتبر است.");
+            if (newParentId == id)
+                throw new InvalidOperationException(DepartmentHierarchy.SelfParentMessage);
+
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePeopleManagement();
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
+            {
+                var existing = await Db.Departments.FirstOrDefaultAsync(item => item.DepartmentId == id)
+                    ?? throw new InvalidOperationException("دپارتمان یافت نشد.");
+
+                if (newParentId.HasValue)
+                {
+                    var parentExists = await Db.Departments.AnyAsync(item => item.DepartmentId == newParentId.Value);
+                    if (!parentExists)
+                        throw new InvalidOperationException("دپارتمان والد یافت نشد.");
+                }
+
+                await EnsureParentDoesNotCycleAsync(id, newParentId);
+                if (await ExistsTitleAsync(existing.Title, newParentId, existing.DepartmentId))
+                    throw new InvalidOperationException("دپارتمان هم‌نام در همین سطح والد وجود دارد.");
+
+                existing.ParentDepartmentId = newParentId;
+                await Db.SaveChangesAsync();
+                return existing;
+            });
+        }
+
         public async Task<bool> DeleteAsync(short id)
         {
             AccessGuard.RequirePeopleManagement();
@@ -375,6 +418,7 @@ namespace HR.Services.Data
                 .Include(d => d.Children)
                 .Include(d => d.Employees).ThenInclude(employee => employee.Employee)
                 .Include(d => d.Offices)
+                .Include(d => d.Positions)
                 .FirstOrDefaultAsync(d => d.DepartmentId == id);
 
             if (dept == null) return false;
@@ -384,6 +428,9 @@ namespace HR.Services.Data
 
             if (dept.Children.Any())
                 throw new InvalidOperationException("این دپارتمان زیرمجموعه دارد و قابل حذف نیست. ابتدا دپارتمان‌های فرزند را جابه‌جا یا حذف کنید.");
+
+            if (dept.Positions.Any())
+                throw new InvalidOperationException("این دپارتمان جایگاه سازمانی دارد و قابل حذف نیست. ابتدا جایگاه‌ها را حذف کنید.");
 
             if (dept.Employees.Any(row => row.Employee != null && !row.Employee.IsDeleted))
                 throw new InvalidOperationException("این دپارتمان کارمند فعال دارد و قابل حذف نیست. ابتدا کارکنان را به دپارتمان دیگری منتقل کنید.");
@@ -479,29 +526,18 @@ namespace HR.Services.Data
             }
         }
 
-        /// <summary>آیا candidateId زیرمجموعه (مستقیم/غیرمستقیم) rootId است؟</summary>
-        private async Task<bool> IsDescendantAsync(short rootId, short candidateId)
+        private async Task EnsureParentDoesNotCycleAsync(short departmentId, short? parentId)
         {
-            var all = await Db.Departments
-                .Select(d => new { d.DepartmentId, d.ParentDepartmentId })
+            if (parentId is not short candidate)
+                return;
+            if (candidate == departmentId)
+                throw new InvalidOperationException(DepartmentHierarchy.SelfParentMessage);
+
+            var parentById = await Db.Departments
                 .AsNoTracking()
-                .ToListAsync();
-
-            var children = all.ToLookup(x => x.ParentDepartmentId);
-            var stack = new Stack<short>();
-            stack.Push(rootId);
-
-            while (stack.Count > 0)
-            {
-                var current = stack.Pop();
-                foreach (var child in children[current])
-                {
-                    if (child.DepartmentId == candidateId) return true;
-                    stack.Push(child.DepartmentId);
-                }
-            }
-
-            return false;
+                .ToDictionaryAsync(item => item.DepartmentId, item => item.ParentDepartmentId);
+            if (DepartmentHierarchy.WouldCreateCycle(parentById, departmentId, candidate))
+                throw new InvalidOperationException(DepartmentHierarchy.CycleMessage);
         }
 
         public void Dispose()

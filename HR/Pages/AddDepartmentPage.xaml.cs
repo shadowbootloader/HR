@@ -50,9 +50,8 @@ namespace HR.Pages
             {
                 // والدین
                 using var departmentService = new DepartmentService(_dbContextFactory);
-                var departments = await departmentService.GetAllAsync();
+                var departments = await departmentService.GetEligibleParentsAsync(_editingId);
                 var parentItems = departments
-                    .Where(d => !_editingId.HasValue || d.DepartmentId != _editingId.Value)
                     .Select(d => new ParentItem(d.DepartmentId, d.Title))
                     .ToList();
                 parentItems.Insert(0, new ParentItem(null, "— بدون والد —"));

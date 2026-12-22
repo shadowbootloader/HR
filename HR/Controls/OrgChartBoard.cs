@@ -88,7 +88,7 @@ namespace HR.Controls
 
         private static Border Card(OrgBox node)
         {
-            var person = node.Kind == "person";
+            var person = node.Kind is "person" or "position" or "vacant";
             var photo = ImagePicker.Load(node.LogoPath);
             var mark = new Ellipse
             {
@@ -122,7 +122,7 @@ namespace HR.Controls
             {
                 Child = row,
                 Background = new SolidColorBrush(person ? Color.FromRgb(0x0F, 0x17, 0x2A) : Color.FromRgb(0x11, 0x18, 0x27)),
-                BorderBrush = new SolidColorBrush(person ? Color.FromRgb(0x33, 0x41, 0x55) : Color.FromRgb(0x38, 0xBD, 0xF8)),
+                BorderBrush = new SolidColorBrush(BorderColor(node.Kind)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(10, 8, 10, 8),
@@ -139,6 +139,14 @@ namespace HR.Controls
                 Fill = Line(),
                 HorizontalAlignment = HorizontalAlignment.Center
             };
+
+        private static Color BorderColor(string kind) => kind switch
+        {
+            "position" => Color.FromRgb(0xF5, 0xB9, 0x42),
+            "vacant" => Color.FromRgb(0xF9, 0x73, 0x16),
+            "person" => Color.FromRgb(0x33, 0x41, 0x55),
+            _ => Color.FromRgb(0x38, 0xBD, 0xF8)
+        };
 
         private static SolidColorBrush Line() => new(Color.FromRgb(0x33, 0x41, 0x55));
     }

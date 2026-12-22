@@ -26,10 +26,12 @@ public class OrgChartAuthorizationTests
 
         var load = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.LoadAsync());
         var withHeadquarters = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.LoadAsync(ensureHeadquarters: true));
+        var department = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.LoadDepartmentAsync(1));
         var graphs = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.LoadRedactedGraphsAsync());
 
         Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, load.Message);
         Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, withHeadquarters.Message);
+        Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, department.Message);
         Assert.Equal(EmployeeReadAccess.SignInRequiredMessage, graphs.Message);
         Assert.Equal(0, factory.CreateCalls);
     }
@@ -160,11 +162,15 @@ public class OrgChartAuthorizationTests
         Assert.DoesNotContain("new DepartmentService(", orgChart);
         Assert.Contains("new OrgChartService(_dbContextFactory)", orgChart);
         Assert.Contains("orgChart.LoadAsync(ensureHeadquarters: true)", orgChart);
+        Assert.Contains("snapshot.Positions", orgChart);
+        Assert.Contains("OrgChartViewMode", orgChart);
 
         Assert.DoesNotContain("OrgChartPage.LoadPeopleAsync", departmentDetail);
         Assert.DoesNotContain("OrgChartPage.LoadDepartmentsAsync", departmentDetail);
         Assert.Contains("new OrgChartService(_dbContextFactory)", departmentDetail);
-        Assert.Contains("orgChart.LoadAsync()", departmentDetail);
+        Assert.Contains("orgChart.LoadDepartmentAsync(_department.Id)", departmentDetail);
+        Assert.Contains("snapshot.Positions", departmentDetail);
+        Assert.Contains("OrgChartViewMode", departmentDetail);
     }
 
     [Fact]

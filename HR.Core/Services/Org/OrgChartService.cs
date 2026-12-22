@@ -10,6 +10,7 @@ namespace HR.Services.Org
     {
         public IReadOnlyList<OrgDepartmentInput> Departments { get; init; } = Array.Empty<OrgDepartmentInput>();
         public IReadOnlyList<OrgPersonInput> People { get; init; } = Array.Empty<OrgPersonInput>();
+        public IReadOnlyList<OrgPositionInput> Positions { get; init; } = Array.Empty<OrgPositionInput>();
     }
 
     /// <summary>
@@ -52,6 +53,12 @@ namespace HR.Services.Org
             var graphs = await LoadGraphsAsync();
             ApplyReadPolicy(graphs);
             return Map(graphs);
+        }
+
+        public async Task<OrgChartSnapshot> LoadDepartmentAsync(short departmentId)
+        {
+            var snapshot = await LoadAsync();
+            return OrgChartLayout.ForSubtree(snapshot, departmentId);
         }
 
         internal async Task<OrgChartRedactedGraphs> LoadRedactedGraphsAsync()
@@ -128,10 +135,20 @@ namespace HR.Services.Org
             foreach (var person in people)
                 person.Employee.Supplement ??= person;
 
+            var positions = await Db.OrgPositions
+                .Include(item => item.JobProfile)
+                .Include(item => item.Occupant)
+                    .ThenInclude(occupant => occupant!.PersonFiles)
+                        .ThenInclude(file => file.FileType)
+                .Where(item => item.IsActive)
+                .AsNoTracking()
+                .ToListAsync();
+
             return new OrgChartRedactedGraphs
             {
                 Departments = departments,
-                People = people
+                People = people,
+                Positions = positions
             };
         }
 
@@ -141,6 +158,9 @@ namespace HR.Services.Org
             EmployeeReadAccess.Apply(graphs.People.Select(item => item.Employee));
             EmployeeReadAccess.Apply(graphs.People
                 .Select(item => item.DirectManager)
+                .OfType<Employee>());
+            EmployeeReadAccess.Apply(graphs.Positions
+                .Select(item => item.Occupant)
                 .OfType<Employee>());
         }
 
@@ -172,10 +192,43 @@ namespace HR.Services.Org
                 })
                 .ToList();
 
+            var photos = graphs.People.ToDictionary(item => item.EmployeeId, item => PortraitPath(item.Employee));
+            var positions = graphs.Positions
+                .Select(item =>
+                {
+                    var occupant = item.Occupant;
+                    var occupantLive = occupant != null && !occupant.IsDeleted;
+                    string? photo = null;
+                    if (occupantLive && occupant != null)
+                    {
+                        photo = photos.TryGetValue(occupant.EmployeeId, out var fromPeople)
+                            ? fromPeople
+                            : PortraitPath(occupant);
+                    }
+
+                    return new OrgPositionInput
+                    {
+                        Id = item.Id,
+                        DepartmentId = item.DepartmentId,
+                        Title = item.Title,
+                        JobProfileId = item.JobProfileId,
+                        JobProfileTitle = item.JobProfile?.Title,
+                        ReportsToPositionId = item.ReportsToPositionId,
+                        OccupantEmployeeId = occupantLive ? item.OccupantEmployeeId : null,
+                        OccupantName = occupantLive && occupant != null
+                            ? (occupant.FirstName + " " + occupant.LastName).Trim()
+                            : null,
+                        OccupantPhotoPath = photo,
+                        SortOrder = item.SortOrder
+                    };
+                })
+                .ToList();
+
             return new OrgChartSnapshot
             {
                 Departments = departments,
-                People = people
+                People = people,
+                Positions = positions
             };
         }
 
@@ -227,5 +280,6 @@ namespace HR.Services.Org
     {
         public List<Department> Departments { get; init; } = new();
         public List<EmployeeSupplement> People { get; init; } = new();
+        public List<OrgPosition> Positions { get; init; } = new();
     }
 }

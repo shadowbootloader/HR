@@ -13,6 +13,8 @@ namespace HR.Services.Data
 
         Task<Department> CreateAsync(Department department);
         Task<Department> UpdateAsync(Department department);
+        Task<Department> ReparentAsync(short id, short? newParentId);
+        Task<List<Department>> GetEligibleParentsAsync(short? editingId = null);
         Task<bool> DeleteAsync(short id);
         Task<Dictionary<short, int>> CountMembersAsync();
     }

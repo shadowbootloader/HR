@@ -9,6 +9,12 @@
     <DockPanel>
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="12,12,12,0">
             <TextBlock Text="چارت سازمانی" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
+            <TextBlock Text="نمایش" Margin="16,0,8,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
+            <ComboBox x:Name="ViewMode" Width="140" Height="34" VerticalAlignment="Center" SelectedIndex="0" SelectionChanged="ViewMode_Changed">
+                <ComboBoxItem Content="هر دو" Tag="Both"/>
+                <ComboBoxItem Content="جایگاه‌ها" Tag="Positions"/>
+                <ComboBoxItem Content="افراد" Tag="People"/>
+            </ComboBox>
             <TextBlock Text="بزرگ‌نمایی" Margin="16,0,8,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
             <Slider x:Name="Zoom" Width="140" Minimum="0.6" Maximum="1.8" Value="1" VerticalAlignment="Center" ValueChanged="Zoom_Changed"/>
             <Button Content="بازگشت به دپارتمان‌ها" Margin="16,0,0,0" Height="34" Padding="12,0"
