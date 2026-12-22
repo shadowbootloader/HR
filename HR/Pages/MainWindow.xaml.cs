@@ -79,6 +79,9 @@ namespace HR.Pages
                 CompetenciesPage => "مدیریت شایستگی‌ها",
                 EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
                 RecommendationsPage => "پیشنهادها و تطبیق استعداد",
+                CareerDevelopmentPage => "توسعه شغلی",
+                JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
+                AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 _ => PageName.Text
             };
@@ -124,6 +127,10 @@ namespace HR.Pages
                 case EmployeeAssessmentCenterPage assessment:
                     assessment.NavigationRequested -= OnChildNavigation;
                     assessment.NavigationRequested += OnChildNavigation;
+                    break;
+                case JobProfilesPage jobProfiles:
+                    jobProfiles.NavigationRequested -= OnChildNavigation;
+                    jobProfiles.NavigationRequested += OnChildNavigation;
                     break;
             }
         }
@@ -252,6 +259,12 @@ namespace HR.Pages
             if (ReferenceEquals(target, SettingsBtn))
             {
                 ShowCompetencies();
+                return;
+            }
+
+            if (ReferenceEquals(target, CareerBtn))
+            {
+                Navigate(GetPage(() => new CareerDevelopmentPage(_dbContextFactory), "career"), "توسعه شغلی");
                 return;
             }
 
