@@ -24,23 +24,50 @@ namespace HR.Services.Data
         private readonly PersonnelDbContext? _owned;
         private readonly bool _ownsContext;
         private readonly IDbContextFactory<PersonnelDbContext>? _factory;
+        private readonly FileStorageService? _storage;
         private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
 
         private PersonnelDbContext Db => _operation.Value ?? _owned!;
 
-        public EmployeeService(PersonnelDbContext db, bool ownsContext = false)
+        private bool IsolateBorrowedTracker => _factory == null && !_ownsContext;
+
+        private DocumentLinkService Documents => new(_storage);
+
+        // P0-6 lives in HR.Services.Auth; P0-7 lives in this namespace. HardDelete
+        // must call the Auth tracker so last-admin park/rebase stays intact.
+        private static class AuthBorrowedContextTracker
+        {
+            public static HashSet<Guid> CollectHardDeleteCandidates(PersonnelDbContext db, Guid employeeId)
+                => HR.Services.Auth.BorrowedContextTracker.CollectHardDeleteCandidates(db, employeeId);
+
+            public static void ThrowIfHardDeleteConflict(PersonnelDbContext db, Guid employeeId, IReadOnlyCollection<Guid> candidates)
+                => HR.Services.Auth.BorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, candidates);
+
+            public static HR.Services.Auth.BorrowedContextTracker.ChangeTrackerSnapshot Capture(PersonnelDbContext db)
+                => HR.Services.Auth.BorrowedContextTracker.Capture(db);
+
+            public static HR.Services.Auth.BorrowedContextTracker.CallerPendingChanges ParkExceptUsers(PersonnelDbContext db)
+                => HR.Services.Auth.BorrowedContextTracker.ParkExceptUsers(db);
+
+            public static Task RefreshTrackedEmployeeLinksAsync(PersonnelDbContext db, Guid employeeId, CancellationToken cancellationToken)
+                => HR.Services.Auth.BorrowedContextTracker.RefreshTrackedEmployeeLinksAsync(db, employeeId, cancellationToken);
+        }
+
+        public EmployeeService(PersonnelDbContext db, bool ownsContext = false, FileStorageService? storage = null)
         {
             _owned = db;
             _ownsContext = ownsContext;
+            _storage = storage;
         }
 
         public EmployeeService() : this(new PersonnelDbContext(), ownsContext: true)
         {
         }
 
-        public EmployeeService(IDbContextFactory<PersonnelDbContext> factory)
+        public EmployeeService(IDbContextFactory<PersonnelDbContext> factory, FileStorageService? storage = null)
         {
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+            _storage = storage;
         }
 
         // ==================== خواندن ====================
@@ -271,21 +298,43 @@ namespace HR.Services.Data
             NormalizeForInsert(employee);
             await ValidateAsync(employee);
 
-            try
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
             {
-                await using var tx = await Db.Database.BeginTransactionAsync();
-                Db.Employees.Add(employee);
-                await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
-                await Db.SaveChangesAsync();
-                if (employee.SelfAssessment != null)
-                    await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
-                await tx.CommitAsync();
-                return employee;
-            }
-            catch (DbUpdateException ex)
-            {
-                throw new InvalidOperationException(FormatDbError(ex), ex);
-            }
+                try
+                {
+                    // Join an ambient transaction when a caller (employee+interview unit of work)
+                    // already owns the boundary. Standalone calls still begin, commit, and dispose.
+                    var ownsTransaction = Db.Database.CurrentTransaction == null;
+                    using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
+                    await using var tx = ownsTransaction
+                        ? await Db.Database.BeginTransactionAsync()
+                        : null;
+                    try
+                    {
+                        await EnsureUniqueCodesAsync(employee);
+                        Db.Employees.Add(employee);
+                        await Documents.SyncEmployeeAsync(Db, employee);
+                        await Db.SaveChangesAsync();
+                        if (employee.SelfAssessment != null)
+                            await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                        if (tx != null)
+                            await tx.CommitAsync();
+                        files.Succeed();
+                        return employee;
+                    }
+                    catch
+                    {
+                        if (tx != null)
+                            await tx.RollbackAsync();
+                        files.Fail();
+                        throw;
+                    }
+                }
+                catch (DbUpdateException ex)
+                {
+                    throw new InvalidOperationException(FormatDbError(ex), ex);
+                }
+            });
         }
 
         public async Task<Employee> UpdateAsync(Employee employee)
@@ -300,6 +349,12 @@ namespace HR.Services.Data
             if (employee.EmployeeId == Guid.Empty)
                 throw new InvalidOperationException("شناسه کارمند برای ویرایش نامعتبر است.");
 
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
+                UpdateCoreAsync(employee));
+        }
+
+        private async Task<Employee> UpdateCoreAsync(Employee employee)
+        {
             var existing = await Db.Employees
                 .Include(e => e.Supplement)
                 .Include(e => e.Educations)
@@ -421,12 +476,29 @@ namespace HR.Services.Data
 
             try
             {
-                await using var tx = await Db.Database.BeginTransactionAsync();
-                await new DocumentLinkService().SyncEmployeeAsync(Db, employee);
-                await Db.SaveChangesAsync();
-                if (existing.SelfAssessment != null)
-                    await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
-                await tx.CommitAsync();
+                var ownsTransaction = Db.Database.CurrentTransaction == null;
+                using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
+                await using var tx = ownsTransaction
+                    ? await Db.Database.BeginTransactionAsync()
+                    : null;
+                try
+                {
+                    await EnsureUniqueCodesAsync(employee);
+                    await Documents.SyncEmployeeAsync(Db, employee);
+                    await Db.SaveChangesAsync();
+                    if (existing.SelfAssessment != null)
+                        await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                    if (tx != null)
+                        await tx.CommitAsync();
+                    files.Succeed();
+                }
+                catch
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw;
+                }
             }
             catch (DbUpdateException ex)
             {
@@ -548,8 +620,8 @@ namespace HR.Services.Data
 
             var db = Db;
             db.ChangeTracker.DetectChanges();
-            var candidates = BorrowedContextTracker.CollectHardDeleteCandidates(db, employeeId);
-            BorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, candidates);
+            var candidates = AuthBorrowedContextTracker.CollectHardDeleteCandidates(db, employeeId);
+            AuthBorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, candidates);
 
             var ownsAtStart = db.Database.CurrentTransaction == null;
             var attempt = 0;
@@ -559,7 +631,7 @@ namespace HR.Services.Data
                 attempt++;
                 try
                 {
-                    return await HardDeleteOnceAsync(db, employeeId, cancellationToken);
+                    return await HardDeleteOnceAsync(db, employeeId, Documents, cancellationToken);
                 }
                 catch (HardDeleteLinkedSetChangedException) when (ownsAtStart && attempt < AuthLockCatalog.HardDeleteRetryLimit)
                 {
@@ -576,15 +648,17 @@ namespace HR.Services.Data
         private static async Task<bool> HardDeleteOnceAsync(
             PersonnelDbContext db,
             Guid employeeId,
+            DocumentLinkService documents,
             CancellationToken cancellationToken)
         {
             db.ChangeTracker.DetectChanges();
-            var candidates = BorrowedContextTracker.CollectHardDeleteCandidates(db, employeeId);
-            BorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, candidates);
+            var candidates = AuthBorrowedContextTracker.CollectHardDeleteCandidates(db, employeeId);
+            AuthBorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, candidates);
 
-            var snapshot = BorrowedContextTracker.Capture(db);
-            var parked = BorrowedContextTracker.ParkExceptUsers(db);
+            var snapshot = AuthBorrowedContextTracker.Capture(db);
+            var parked = AuthBorrowedContextTracker.ParkExceptUsers(db);
             Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? tx = null;
+            FileConsistencyScope? files = null;
             var began = false;
             try
             {
@@ -598,11 +672,16 @@ namespace HR.Services.Data
                     began = true;
                 }
 
+                // Own the filesystem journal only when this call owns the SQL
+                // transaction. A caller-owned transaction stays Pending until
+                // CompleteCallerOwned after the caller commits or rolls back.
+                files = FileConsistencyScope.EnterFor(db, ownsTransaction: began);
+
                 await AuthConcurrency.AcquireEmployeeAsync(db, employeeId, cancellationToken);
 
                 var linkedIds = await AuthConcurrency.DiscoverLinkedUserIdsAsync(db, employeeId, cancellationToken);
                 var discovered = candidates.Concat(linkedIds).Distinct().ToList();
-                BorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, discovered);
+                AuthBorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, discovered);
 
                 await AuthConcurrency.AcquireAppUsersAscendingAsync(
                     db, linkedIds, AuthLockCatalog.DefaultTimeoutMs, cancellationToken);
@@ -613,6 +692,7 @@ namespace HR.Services.Data
                     snapshot.Restore(db);
                     if (tx != null)
                         await tx.RollbackAsync(cancellationToken);
+                    files.Fail();
                     if (began)
                         AuthConcurrency.ReleaseOwnedProcessGates(db);
                     if (!began)
@@ -620,7 +700,7 @@ namespace HR.Services.Data
                     throw new HardDeleteLinkedSetChangedException();
                 }
 
-                BorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, verified);
+                AuthBorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, verified);
                 parked.ParkUsers(db);
 
                 var employee = await db.Employees
@@ -655,6 +735,7 @@ namespace HR.Services.Data
                 {
                     if (tx != null)
                         await tx.CommitAsync(cancellationToken);
+                    files.Succeed();
                     parked.Restore(db);
                     if (began)
                         AuthConcurrency.ReleaseOwnedProcessGates(db);
@@ -679,7 +760,7 @@ namespace HR.Services.Data
                 foreach (var report in directReports)
                     report.DirectManagerEmployeeId = null;
 
-                await new DocumentLinkService().RemoveEmployeeAsync(db, employeeId);
+                await documents.RemoveEmployeeAsync(db, employeeId);
 
                 var attempts = await db.AssessmentAttempts
                     .Where(attempt => attempt.EmployeeId == employeeId)
@@ -714,9 +795,10 @@ namespace HR.Services.Data
                 if (employee.SelfAssessment != null) db.Remove(employee.SelfAssessment);
                 db.Employees.Remove(employee);
                 await db.SaveChangesAsync(cancellationToken);
-                await BorrowedContextTracker.RefreshTrackedEmployeeLinksAsync(db, employeeId, cancellationToken);
+                await AuthBorrowedContextTracker.RefreshTrackedEmployeeLinksAsync(db, employeeId, cancellationToken);
                 if (tx != null)
                     await tx.CommitAsync(cancellationToken);
+                files.Succeed();
                 parked.RebaseHardDeleteRestore(db, verified);
                 if (began)
                     AuthConcurrency.ReleaseOwnedProcessGates(db);
@@ -735,12 +817,14 @@ namespace HR.Services.Data
                     catch (Exception) { }
                 }
 
+                files?.Fail();
                 if (began)
                     AuthConcurrency.ReleaseOwnedProcessGates(db);
                 throw;
             }
             finally
             {
+                files?.Dispose();
                 if (tx != null)
                     await tx.DisposeAsync();
             }
@@ -776,7 +860,8 @@ namespace HR.Services.Data
             await using var operation = Enter();
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePeopleManagement();
-            var query = Db.Employees.Where(e => e.NationalCode == nationalCode && !e.IsDeleted);
+            // Unique index IX_Employee_NationalCode includes soft-deleted rows.
+            var query = Db.Employees.Where(e => e.NationalCode == nationalCode);
             if (excludeId.HasValue)
                 query = query.Where(e => e.EmployeeId != excludeId.Value);
 
@@ -946,19 +1031,7 @@ namespace HR.Services.Data
             if (problem != null)
                 throw new InvalidOperationException(problem);
 
-            // ایندکس یکتای کد ملی شامل کارمندان حذف‌شده هم هست؛ به کاربر بگوییم اگر مالک آن حذف‌شده است.
-            var nationalCode = employee.NationalCode;
-            var employeeId = employee.EmployeeId;
-            var sameNationalCode = await Db.Employees.AsNoTracking()
-                .Where(e => e.NationalCode == nationalCode && e.EmployeeId != employeeId)
-                .Select(e => (bool?)e.IsDeleted)
-                .FirstOrDefaultAsync();
-            if (sameNationalCode.HasValue)
-            {
-                throw new InvalidOperationException(sameNationalCode.Value
-                    ? "این کد ملی برای یک کارمند حذف‌شده ثبت است. او را از فهرست «حذف‌شده» بازگردانید."
-                    : "این کد ملی قبلاً ثبت شده است.");
-            }
+            await EnsureUniqueCodesAsync(employee);
 
             if (employee.GenderId == 0)
                 throw new InvalidOperationException("جدول Gender خالی است یا مقدار جنسیت نامعتبر است.");
@@ -1018,7 +1091,7 @@ namespace HR.Services.Data
 
                 var personnelCode = employee.Supplement.PersonnelCode;
                 var duplicatePersonnelCode = await Db.EmployeeSupplements.AsNoTracking()
-                    .AnyAsync(s => s.PersonnelCode == personnelCode && s.EmployeeId != employeeId);
+                    .AnyAsync(s => s.PersonnelCode == personnelCode && s.EmployeeId != employee.EmployeeId);
                 if (duplicatePersonnelCode)
                     throw new InvalidOperationException("این کد پرسنلی قبلاً برای کارمند دیگری (فعال یا حذف‌شده) ثبت شده است.");
             }
@@ -1034,6 +1107,36 @@ namespace HR.Services.Data
                 if (lang.LanguageId <= 0)
                     throw new InvalidOperationException("برای زبان، عنوان معتبر انتخاب نشده است (جدول Language را بررسی کنید).");
             }
+        }
+
+        /// <summary>
+        /// Rechecks unique national-code and personnel-code indexes inside the
+        /// write transaction. Soft-deleted employees still occupy NationalCode.
+        /// The unique indexes remain the fail-closed backstop for races.
+        /// </summary>
+        private async Task EnsureUniqueCodesAsync(Employee employee)
+        {
+            var nationalCode = employee.NationalCode;
+            var employeeId = employee.EmployeeId;
+            var sameNationalCode = await Db.Employees.AsNoTracking()
+                .Where(e => e.NationalCode == nationalCode && e.EmployeeId != employeeId)
+                .Select(e => (bool?)e.IsDeleted)
+                .FirstOrDefaultAsync();
+            if (sameNationalCode.HasValue)
+            {
+                throw new InvalidOperationException(sameNationalCode.Value
+                    ? "این کد ملی برای یک کارمند حذف‌شده ثبت است. او را از فهرست «حذف‌شده» بازگردانید."
+                    : "این کد ملی قبلاً ثبت شده است.");
+            }
+
+            if (employee.Supplement == null || string.IsNullOrWhiteSpace(employee.Supplement.PersonnelCode))
+                return;
+
+            var personnelCode = employee.Supplement.PersonnelCode;
+            var duplicatePersonnelCode = await Db.EmployeeSupplements.AsNoTracking()
+                .AnyAsync(s => s.PersonnelCode == personnelCode && s.EmployeeId != employeeId);
+            if (duplicatePersonnelCode)
+                throw new InvalidOperationException("این کد پرسنلی قبلاً برای کارمند دیگری (فعال یا حذف‌شده) ثبت شده است.");
         }
 
         private static SelfAssessmentScores ToScores(EmployeeSelfAssessment source) => new()

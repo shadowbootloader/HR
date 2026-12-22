@@ -81,11 +81,25 @@ public class EmployeeWriteOrderSourceTests
     }
 
     [Fact]
-    public void DepartmentService_WriteOrder_WasNotChangedByThisTask()
+    public void DepartmentService_WriteOrder_UsesOneTransactionBeforeLogoCompensation()
     {
         var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Data", "DepartmentService.cs"));
-        Assert.DoesNotContain("BeginTransactionAsync", source);
-        Assert.Contains("await new DocumentLinkService().SyncDepartmentLogoAsync(Db, department);", source);
+        Assert.Contains("BeginTransactionAsync", source);
+        Assert.Contains("await Documents.SyncDepartmentLogoAsync(Db, department);", source);
+        Assert.Contains("FileConsistencyScope.EnterFor(Db, ownsTransaction)", source);
+
+        var create = DepartmentMethodBody(source, "public async Task<Department> CreateAsync(Department department)");
+        var begin = create.IndexOf("BeginTransactionAsync", StringComparison.Ordinal);
+        var add = create.IndexOf("Db.Departments.Add(department)", StringComparison.Ordinal);
+        var firstSave = create.IndexOf("SaveChangesAsync", StringComparison.Ordinal);
+        var sync = create.IndexOf("SyncDepartmentLogoAsync", StringComparison.Ordinal);
+        var commit = create.IndexOf("CommitAsync", StringComparison.Ordinal);
+        var succeed = create.IndexOf("files.Succeed()", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && add > begin, "CreateAsync must begin the transaction before inserting the department.");
+        Assert.True(firstSave > add, "CreateAsync must persist the department inside the open transaction so the identity exists for logo promotion.");
+        Assert.True(sync > firstSave, "CreateAsync must promote the logo after the department identity is assigned.");
+        Assert.True(commit > sync, "CreateAsync must commit only after logo sync and the second save.");
+        Assert.True(succeed > commit, "CreateAsync must complete filesystem cleanup only after SQL commit.");
     }
 
     private static string MethodBody(string methodName)
@@ -103,6 +117,15 @@ public class EmployeeWriteOrderSourceTests
         Assert.True(start >= 0, methodName + " was not found.");
         var next = source.IndexOf("\n        public ", start + signature.Length, StringComparison.Ordinal);
         Assert.True(next > start, "Could not bound " + methodName + ".");
+        return source[start..next];
+    }
+
+    private static string DepartmentMethodBody(string source, string signature)
+    {
+        var start = source.IndexOf(signature, StringComparison.Ordinal);
+        Assert.True(start >= 0, signature + " was not found.");
+        var next = source.IndexOf("\n        public ", start + signature.Length, StringComparison.Ordinal);
+        Assert.True(next > start, "Could not bound " + signature + ".");
         return source[start..next];
     }
 

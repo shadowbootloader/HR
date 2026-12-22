@@ -784,9 +784,9 @@ public class DiLifetimeSqlServerTests
             await using var check = DiLifetimeSql.Open(connection);
             Assert.True(await check.Employees.AnyAsync(item => item.EmployeeId == created.EmployeeId));
             Assert.True(await check.Documents.AnyAsync(item => item.EmployeeId == created.EmployeeId && !item.IsDeleted));
-            // Filesystem deletion is not covered by SQL rollback. RemoveEmployeeAsync
-            // deletes files before SaveChanges; a later rollback cannot restore them.
-            Assert.False(File.Exists(new FileStorageService(storage.Root).FullPath(promoted)));
+            // Hard delete journals file removal until after SQL commit. A failed
+            // SaveChanges rolls the transaction back and must leave the live file.
+            Assert.True(File.Exists(new FileStorageService(storage.Root).FullPath(promoted)));
         }
         finally
         {

@@ -386,7 +386,7 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
         SignInPeopleManager(admin);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => new EmployeeService(db).HardDeleteAsync(employeeId));
-        Assert.Equal(BorrowedContextTracker.SameEntityConflictMessage, error.Message);
+        Assert.Equal(HR.Services.Auth.BorrowedContextTracker.SameEntityConflictMessage, error.Message);
         Assert.Equal(EntityState.Modified, db.Entry(tracked).State);
         Assert.Null(tracked.EmployeeId);
         Assert.True(await EmployeeExistsAsync(employeeId));
@@ -419,7 +419,7 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
         SignInPeopleManager(admin);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => new EmployeeService(db).HardDeleteAsync(employeeId));
-        Assert.Equal(BorrowedContextTracker.SameEntityConflictMessage, error.Message);
+        Assert.Equal(HR.Services.Auth.BorrowedContextTracker.SameEntityConflictMessage, error.Message);
         Assert.Equal(EntityState.Added, db.Entry(added).State);
         Assert.True(await EmployeeExistsAsync(employeeId));
     }

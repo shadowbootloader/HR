@@ -549,7 +549,8 @@ public class AssessmentAuthorizationBehavioralTests
         Assert.Contains("AccessGuard.RequirePeopleManagement();", MethodBody(employee, "CreateAsync"));
         Assert.Contains("AccessGuard.RequirePeopleManagement();", MethodBody(employee, "UpdateAsync"));
         Assert.Contains("RecordSelfAssessmentAsync", MethodBody(employee, "CreateAsync"));
-        Assert.Contains("RecordSelfAssessmentAsync", MethodBody(employee, "UpdateAsync"));
+        Assert.Contains("UpdateCoreAsync", MethodBody(employee, "UpdateAsync"));
+        Assert.Contains("RecordSelfAssessmentAsync", MethodBody(employee, "UpdateCoreAsync"));
     }
 
     private static AttemptSave ManagerAttempt(Guid employeeId, double? forgedScore = null) => new()
