@@ -9,6 +9,9 @@ namespace HR.Pages
 {
     public partial class RecommendationsPage : Page
     {
+        public event Action<Page>? NavigationRequested;
+
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private readonly RecommendationsWorkspaceService _workspace;
         private RecommendationsWorkspaceSnapshot? _snapshot;
         private string _activeTab = "match";
@@ -22,6 +25,7 @@ namespace HR.Pages
         public RecommendationsPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
             ArgumentNullException.ThrowIfNull(dbContextFactory);
+            _dbContextFactory = dbContextFactory;
             _workspace = new RecommendationsWorkspaceService(dbContextFactory);
             InitializeComponent();
 
@@ -327,5 +331,8 @@ namespace HR.Pages
 
         private static System.Windows.Media.Brush BrushFrom(string hex)
             => (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(hex)!;
+
+        private void AiRoleFit_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new AiWorkspacePage(_dbContextFactory));
     }
 }

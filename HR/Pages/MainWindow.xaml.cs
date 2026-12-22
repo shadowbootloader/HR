@@ -9,6 +9,7 @@ using System.Windows.Media;
 using HR.Controls;
 using HR.Data;
 using HR.Services;
+using HR.Services.Ai;
 using HR.Services.Auth;
 using Microsoft.EntityFrameworkCore;
 namespace HR.Pages
@@ -37,6 +38,20 @@ namespace HR.Pages
             NotificationService.Initialize(NotificationHost);
 
             ShowDashboard();
+            _ = RefreshAiStatusAsync();
+        }
+
+        private async Task RefreshAiStatusAsync()
+        {
+            try
+            {
+                var status = await new AiOrchestratorService().GetStatusAsync();
+                AiStatusPillText.Text = status.PillText;
+            }
+            catch (Exception)
+            {
+                AiStatusPillText.Text = AiConnectionStatus.OfflinePillText;
+            }
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -82,6 +97,8 @@ namespace HR.Pages
                 CareerDevelopmentPage => "توسعه شغلی",
                 ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
                 JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
+                AiWorkspacePage => "هوش مصنوعی منابع انسانی",
+                CompensationPoliciesPage => "سیاست‌ها و قوانین محاسبه حقوق و مزایا",
                 AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 UsersPage => "کاربران",
@@ -102,8 +119,9 @@ namespace HR.Pages
                 EvaluationCyclesPage => EvaluationCyclesBtn,
                 CareerDevelopmentPage => CareerBtn,
                 ReportsAnalyticsPage => ReportsBtn,
+                CompensationPoliciesPage => CompensationBtn,
                 RecommendationsPage => RecommendedBtn,
-                CompetenciesPage => SettingsBtn,
+                CompetenciesPage or AiWorkspacePage => SettingsBtn,
                 UsersPage => UsersBtn,
                 _ => null
             };
@@ -160,7 +178,17 @@ namespace HR.Pages
                     jobProfiles.NavigationRequested -= OnChildNavigation;
                     jobProfiles.NavigationRequested += OnChildNavigation;
                     break;
+                case CompetenciesPage competencies:
+                    competencies.NavigationRequested -= OnChildNavigation;
+                    competencies.NavigationRequested += OnChildNavigation;
+                    break;
+                case RecommendationsPage recommendations:
+                    recommendations.NavigationRequested -= OnChildNavigation;
+                    recommendations.NavigationRequested += OnChildNavigation;
+                    break;
             }
+
+            _ = RefreshAiStatusAsync();
         }
 
         private void ShowDashboard()
@@ -287,6 +315,12 @@ namespace HR.Pages
             if (ReferenceEquals(target, ReportsBtn))
             {
                 Navigate(GetPage(() => new ReportsAnalyticsPage(_dbContextFactory), "reports"), "گزارش‌ها و تحلیل‌های سرمایه انسانی");
+                return;
+            }
+
+            if (ReferenceEquals(target, CompensationBtn))
+            {
+                Navigate(GetPage(() => new CompensationPoliciesPage(_dbContextFactory), "compensation"), "سیاست‌ها و قوانین محاسبه حقوق و مزایا");
                 return;
             }
 

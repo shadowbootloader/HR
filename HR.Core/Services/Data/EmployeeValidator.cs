@@ -36,11 +36,9 @@ namespace HR.Services.Data
             if (Length(employee.Description) > DescriptionMaxLength)
                 return $"توضیحات نباید بیش از {DescriptionMaxLength} نویسه باشد.";
 
-            var email = employee.Email?.Trim() ?? string.Empty;
-            if (email.Length == 0)
-                return "ایمیل الزامی است.";
-            if (email.Length > EmailMaxLength || !IsEmail(email))
-                return "قالب ایمیل نامعتبر است.";
+            var emailError = ValidateContactEmail(employee.Email);
+            if (emailError != null)
+                return emailError;
 
             if (employee.BirthDate.Year < 1900)
                 return "تاریخ تولد نامعتبر است.";
@@ -70,6 +68,20 @@ namespace HR.Services.Data
 
             return null;
         }
+
+        /// <summary>ایمیل بخش تماس‌ها؛ همان قاعده ذخیره کارمند.</summary>
+        public static string? ValidateContactEmail(string? email)
+        {
+            var value = email?.Trim() ?? string.Empty;
+            if (value.Length == 0)
+                return "ایمیل الزامی است.";
+            if (value.Length > EmailMaxLength || !IsEmail(value))
+                return "قالب ایمیل نامعتبر است.";
+            return null;
+        }
+
+        public static string NormalizeContactEmail(string? email)
+            => email?.Trim() ?? string.Empty;
 
         private static int Length(string? value) => value?.Length ?? 0;
 

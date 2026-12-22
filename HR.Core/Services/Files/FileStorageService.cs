@@ -301,7 +301,7 @@ namespace HR.Services.Files
             var name = originalName
                        ?? meta?.OriginalFileName
                        ?? Path.GetFileName(fullPath);
-            var contentType = meta?.ContentType ?? ContentTypeFor(Path.GetExtension(fullPath));
+            var contentType = meta?.ContentType ?? FileContentDetector.DetectContentType(fullPath);
             var hash = string.IsNullOrWhiteSpace(meta?.Sha256) ? ComputeHash(fullPath) : meta!.Sha256;
             var size = new FileInfo(fullPath).Length;
             var stored = new StoredFile(relative.Replace('\\', '/'), name, contentType, size, hash);

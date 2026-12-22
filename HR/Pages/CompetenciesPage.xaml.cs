@@ -11,6 +11,9 @@ namespace HR.Pages
 {
     public partial class CompetenciesPage : Page
     {
+        public event Action<Page>? NavigationRequested;
+
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private readonly CompetenciesWorkspaceService _workspace;
         private CompetenciesListSnapshot? _snapshot;
         private Guid? _editingId;
@@ -23,6 +26,7 @@ namespace HR.Pages
         public CompetenciesPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
             ArgumentNullException.ThrowIfNull(dbContextFactory);
+            _dbContextFactory = dbContextFactory;
             _workspace = new CompetenciesWorkspaceService(dbContextFactory);
             InitializeComponent();
             ApplyManageVisibility(AuthSession.Current?.CanManagePeople == true);
@@ -349,5 +353,8 @@ namespace HR.Pages
                 Description = DescriptionBox.Text,
                 IsActive = ActiveCheck.IsChecked == true
             };
+
+        private void AiWorkspace_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new AiWorkspacePage(_dbContextFactory));
     }
 }

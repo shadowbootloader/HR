@@ -1,6 +1,7 @@
 ﻿<UserControl x:Class="HR.Controls.AddEmployees.Sacrifice"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:HR.Controls"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:local="clr-namespace:HR.Controls.AddEmployees"
@@ -56,6 +57,7 @@
 
             <!-- فرم -->
             <WrapPanel FlowDirection="RightToLeft">
+                <controls:RequiredLabel Text="نام و نام خانوادگی" Margin="10,8,4,0"/>
                 <TextBox x:Name="Sacrifice_FullNameTB"
                          Style="{StaticResource DarkOutlinedTextBox}"
                          Width="200"

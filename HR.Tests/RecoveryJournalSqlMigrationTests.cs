@@ -87,7 +87,11 @@ public class RecoveryJournalSqlMigrationTests
         Assert.True(await IndexExistsAsync(db, "IX_DocumentOperationItem_GroupId_Slot"));
         Assert.True(await IndexExistsAsync(db, "IX_DocumentOperationAlert_ResolvedAt"));
 
-        Assert.Equal("rowversion", await ColumnTypeAsync(db, "DocumentOperationGroup", "RowVersion"));
+        var rowVersionType = await ColumnTypeAsync(db, "DocumentOperationGroup", "RowVersion");
+        Assert.True(
+            string.Equals(rowVersionType, "timestamp", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(rowVersionType, "rowversion", StringComparison.OrdinalIgnoreCase),
+            $"DocumentOperationGroup.RowVersion type was '{rowVersionType}', expected timestamp or rowversion.");
         Assert.Equal("datetime2", await ColumnTypeAsync(db, "DocumentOperationGroup", "LeaseUntil"));
         Assert.Equal("bigint", await ColumnTypeAsync(db, "DocumentOperationGroup", "LeaseVersion"));
     }

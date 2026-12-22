@@ -395,6 +395,7 @@ TargetType="{x:Type TextBlock}">
                         <StackPanel>
                             <TextBlock Text="جایگاه‌های این واحد" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
                             <WrapPanel>
+                                <controls:RequiredLabel Text="عنوان جایگاه" Margin="0,0,6,8" VerticalAlignment="Center"/>
                                 <TextBox x:Name="PositionTitleTB" Width="180" Height="34" Margin="0,0,8,8" Background="#1E293B" Foreground="White" BorderBrush="#334155" Padding="8,4"
                                          materialDesign:HintAssist.Hint="عنوان جایگاه"/>
                                 <ComboBox x:Name="PositionJobProfileCB" Width="200" Height="34" Margin="0,0,8,8"/>
@@ -403,7 +404,9 @@ TargetType="{x:Type TextBlock}">
                                         Background="#2563EB" Foreground="White" BorderThickness="0" Click="AddPosition_Click"/>
                             </WrapPanel>
                             <WrapPanel>
+                                <controls:RequiredLabel Text="جایگاه" Margin="0,0,6,8" VerticalAlignment="Center"/>
                                 <ComboBox x:Name="PositionPickCB" Width="200" Height="34" Margin="0,0,8,8"/>
+                                <controls:RequiredLabel Text="فرد" Margin="0,0,6,8" VerticalAlignment="Center"/>
                                 <ComboBox x:Name="PositionOccupantCB" Width="200" Height="34" Margin="0,0,8,8"/>
                                 <Button Content="انتصاب" Height="34" Padding="12,0" Margin="0,0,8,8"
                                         Background="#0F766E" Foreground="White" BorderThickness="0" Click="AssignPosition_Click"/>

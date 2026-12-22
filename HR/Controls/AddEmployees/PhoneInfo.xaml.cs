@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using HR.Models;
 using HR.Services;
 using HR.Services.Data;
+using CoreValidator = HR.Services.Data.EmployeeValidator;
 
 namespace HR.Controls.AddEmployees
 {
@@ -79,6 +80,7 @@ namespace HR.Controls.AddEmployees
 
         public void LoadFrom(EmployeeProfile profile)
         {
+            ContactEmailTb.Text = profile.Email ?? string.Empty;
             _items.Clear();
             foreach (var phone in profile.Phones)
                 _items.Add(phone);
@@ -89,6 +91,7 @@ namespace HR.Controls.AddEmployees
 
         public void SaveTo(EmployeeProfile profile)
         {
+            profile.Email = CoreValidator.NormalizeContactEmail(ContactEmailTb.Text);
             profile.Phones.Clear();
             foreach (var phone in _items)
                 profile.Phones.Add(phone);
@@ -96,6 +99,13 @@ namespace HR.Controls.AddEmployees
 
         public bool Validate(out string message)
         {
+            var emailError = CoreValidator.ValidateContactEmail(ContactEmailTb.Text);
+            if (emailError != null)
+            {
+                message = emailError;
+                return false;
+            }
+
             var duplicate = _items
                 .GroupBy(p => p.Number)
                 .FirstOrDefault(g => g.Count() > 1);
