@@ -1,6 +1,7 @@
 using System.Data.Common;
 using HR.Data;
 using HR.Data.Entities;
+using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Data;
 using HR.Services.Files;
@@ -36,6 +37,7 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
         await db.Database.EnsureCreatedAsync();
         await SeedLookupsAsync(db);
         DiLifetimeSupport.SignInHr();
+        await AssessmentCatalogBootstrap.RunAsync(db);
     }
 
     public async Task DisposeAsync()
@@ -167,7 +169,7 @@ public class EmployeeInterviewAtomicityTests : IAsyncLifetime
 
         await AssertNoPartialEmployeeGraphAsync(employee.EmployeeId);
         await using var fresh = CreateReadDb();
-        Assert.Equal(0, await fresh.Db.Assessments.CountAsync());
+        Assert.True(await fresh.Db.Assessments.AnyAsync(item => item.Code == SelfAssessmentCatalog.Code && item.IsActive));
         Assert.Equal(0, await fresh.Db.AssessmentAttempts.CountAsync());
         Assert.Equal(0, await fresh.Db.EmployeeSelfAssessments.CountAsync());
     }
