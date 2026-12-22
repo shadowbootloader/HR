@@ -17,6 +17,7 @@ namespace HR.Services.Assessments
         public int Version { get; set; } = 1;
         public string Status { get; set; } = AssessmentStatuses.Published;
         public Guid? ParentAssessmentId { get; set; }
+        public string EvaluationAxis { get; set; } = EvaluationAxes.General;
         public List<DimensionRecord> Dimensions { get; set; } = new();
         public List<LevelRecord> Levels { get; set; } = new();
         public List<QuestionRecord> Questions { get; set; } = new();
@@ -28,6 +29,7 @@ namespace HR.Services.Assessments
         public string Title { get; set; } = string.Empty;
         public double Weight { get; set; }
         public Guid? CompetencyId { get; set; }
+        public string? CompetencyCode { get; set; }
     }
 
     public sealed class LevelRecord
