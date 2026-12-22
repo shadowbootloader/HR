@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Projects
@@ -48,7 +49,10 @@ namespace HR.Services.Projects
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public async Task<Project> CreateProjectAsync(Project project)
+        public Task<Project> CreateProjectAsync(Project project)
+            => EncryptedAudit.WatchAsync("Projects", "Create", "Project", () => CreateProjectCoreAsync(project));
+
+        private async Task<Project> CreateProjectCoreAsync(Project project)
         {
             AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             if (project == null) throw new ArgumentNullException(nameof(project));
@@ -83,7 +87,10 @@ namespace HR.Services.Projects
             return prepared;
         }
 
-        public async Task<Project> UpdateProjectAsync(Project project)
+        public Task<Project> UpdateProjectAsync(Project project)
+            => EncryptedAudit.WatchAsync("Projects", "Update", "Project", () => UpdateProjectCoreAsync(project), project?.Id.ToString());
+
+        private async Task<Project> UpdateProjectCoreAsync(Project project)
         {
             AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             if (project == null) throw new ArgumentNullException(nameof(project));
@@ -185,7 +192,10 @@ namespace HR.Services.Projects
                 .ToListAsync();
         }
 
-        public async Task<Project> ChangeStatusAsync(int projectId, string status)
+        public Task<Project> ChangeStatusAsync(int projectId, string status)
+            => EncryptedAudit.WatchAsync("Projects", "ChangeStatus", "Project", () => ChangeStatusCoreAsync(projectId, status), projectId.ToString());
+
+        private async Task<Project> ChangeStatusCoreAsync(int projectId, string status)
         {
             AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             var next = NormalizeRequired(status, InvalidStatusMessage);
@@ -211,7 +221,10 @@ namespace HR.Services.Projects
             return project;
         }
 
-        public async Task<Project> UpdateProgressAsync(int projectId, int progressPercent)
+        public Task<Project> UpdateProgressAsync(int projectId, int progressPercent)
+            => EncryptedAudit.WatchAsync("Projects", "UpdateProgress", "Project", () => UpdateProgressCoreAsync(projectId, progressPercent), projectId.ToString());
+
+        private async Task<Project> UpdateProgressCoreAsync(int projectId, int progressPercent)
         {
             AccessGuard.RequirePermission(PermissionKeys.ProjectsWrite);
             if (progressPercent < 0 || progressPercent > 100)

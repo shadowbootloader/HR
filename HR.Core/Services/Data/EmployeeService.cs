@@ -4,6 +4,7 @@ using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Compensation;
 using HR.Services.Files;
+using HR.Services.Logging;
 using HR.Data.Entities;
 using Microsoft.EntityFrameworkCore;
 using System;
@@ -363,6 +364,7 @@ namespace HR.Services.Data
                 }
             });
             await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, created.EmployeeId, CompensationTriggerReasons.ConditionChanged);
+            EncryptedAudit.Info("Data.Employee", "Create", outcome: "success");
             return created;
         }
 
@@ -408,6 +410,7 @@ namespace HR.Services.Data
             var updated = await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
                 UpdateCoreAsync(payload));
             await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, updated.EmployeeId, CompensationTriggerReasons.ConditionChanged);
+            EncryptedAudit.Info("Data.Employee", "Update", outcome: "success");
             return updated;
         }
 
@@ -738,6 +741,7 @@ namespace HR.Services.Data
 
             employee.IsDeleted = true;
             await Db.SaveChangesAsync();
+            EncryptedAudit.Info("Data.Employee", "SoftDelete", outcome: "success");
             return true;
         }
 
@@ -979,6 +983,7 @@ namespace HR.Services.Data
 
             employee.IsDeleted = false;
             await Db.SaveChangesAsync();
+            EncryptedAudit.Info("Data.Employee", "Restore", outcome: "success");
             return true;
         }
 

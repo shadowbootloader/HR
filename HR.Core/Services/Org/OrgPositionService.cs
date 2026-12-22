@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
 using HR.Services.Compensation;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Org
@@ -78,7 +79,10 @@ namespace HR.Services.Org
             return rows.Select(ToRecord).ToList();
         }
 
-        public async Task<OrgPositionRecord> CreateAsync(OrgPositionRecord draft, CancellationToken ct = default)
+        public Task<OrgPositionRecord> CreateAsync(OrgPositionRecord draft, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Org.Position", "Create", "OrgPosition", () => CreateCoreAsync(draft, ct));
+
+        private async Task<OrgPositionRecord> CreateCoreAsync(OrgPositionRecord draft, CancellationToken ct = default)
         {
             AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             ArgumentNullException.ThrowIfNull(draft);
@@ -112,7 +116,10 @@ namespace HR.Services.Org
             return await LoadRecordAsync(db, entity.Id, ct);
         }
 
-        public async Task<OrgPositionRecord> UpdateAsync(OrgPositionRecord draft, CancellationToken ct = default)
+        public Task<OrgPositionRecord> UpdateAsync(OrgPositionRecord draft, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Org.Position", "Update", "OrgPosition", () => UpdateCoreAsync(draft, ct), draft?.Id.ToString());
+
+        private async Task<OrgPositionRecord> UpdateCoreAsync(OrgPositionRecord draft, CancellationToken ct = default)
         {
             AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             ArgumentNullException.ThrowIfNull(draft);
@@ -155,7 +162,10 @@ namespace HR.Services.Org
             return await LoadRecordAsync(db, entity.Id, ct);
         }
 
-        public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
+        public Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Org.Position", "Delete", "OrgPosition", () => DeleteCoreAsync(id, ct), id.ToString());
+
+        private async Task<bool> DeleteCoreAsync(Guid id, CancellationToken ct = default)
         {
             AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             if (id == Guid.Empty)
@@ -181,7 +191,10 @@ namespace HR.Services.Org
             return true;
         }
 
-        public async Task<OrgPositionRecord> AssignAsync(Guid positionId, Guid employeeId, CancellationToken ct = default)
+        public Task<OrgPositionRecord> AssignAsync(Guid positionId, Guid employeeId, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Org.Position", "Assign", "OrgPosition", () => AssignPublicCoreAsync(positionId, employeeId, ct), positionId.ToString());
+
+        private async Task<OrgPositionRecord> AssignPublicCoreAsync(Guid positionId, Guid employeeId, CancellationToken ct = default)
         {
             AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             await using var db = await _factory.CreateDbContextAsync(ct);
@@ -190,7 +203,10 @@ namespace HR.Services.Org
             return await AssignCoreAsync(db, positionId, employeeId, ct);
         }
 
-        public async Task<OrgPositionRecord> UnassignAsync(Guid positionId, CancellationToken ct = default)
+        public Task<OrgPositionRecord> UnassignAsync(Guid positionId, CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Org.Position", "Unassign", "OrgPosition", () => UnassignCoreAsync(positionId, ct), positionId.ToString());
+
+        private async Task<OrgPositionRecord> UnassignCoreAsync(Guid positionId, CancellationToken ct = default)
         {
             AccessGuard.RequirePermission(PermissionKeys.DepartmentsWrite);
             await using var db = await _factory.CreateDbContextAsync(ct);

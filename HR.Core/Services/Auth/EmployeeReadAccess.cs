@@ -40,12 +40,18 @@ namespace HR.Services.Auth
         {
             var current = AuthSession.Current;
             if (current == null)
-                throw new UnauthorizedAccessException(SignInRequiredMessage);
+            {
+                var denied = new UnauthorizedAccessException(SignInRequiredMessage);
+                HR.Services.Logging.EncryptedAudit.AccessDenied("EmployeeReadAccess.RequireAuthenticated", denied);
+                throw denied;
+            }
 
             if (AuthSession.IsExpired)
             {
                 AuthSession.SignOut();
-                throw new UnauthorizedAccessException(SessionExpiredMessage);
+                var denied = new UnauthorizedAccessException(SessionExpiredMessage);
+                HR.Services.Logging.EncryptedAudit.AccessDenied("EmployeeReadAccess.SessionExpired", denied);
+                throw denied;
             }
 
             AuthSession.Touch();

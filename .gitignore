@@ -359,5 +359,12 @@ MigrationBackup/
 # Ionide (cross platform F# VS Code tools) working folder
 .ionide/
 
+# Encrypted audit logs and owner private keys must never enter git
+*.elog.jsonl
+private.pem
+**/private.pem
+*.elog.jsonl.tmp
+
+
 # Fody - auto-generated XML schema
 FodyWeavers.xsd

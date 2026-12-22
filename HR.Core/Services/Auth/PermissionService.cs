@@ -1,5 +1,6 @@
 using HR.Data;
 using HR.Data.Entities;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Auth
@@ -163,6 +164,19 @@ namespace HR.Services.Auth
             row.UpdatedBy = AuthSession.ActorName;
             db.PermissionAuditLogs.Add(NewAudit(PermissionAuditTargets.Role, roleName, permissionKey, GrantLabel(old), GrantLabel(granted)));
             await db.SaveChangesAsync(cancellationToken);
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Category = "Auth.Permission",
+                Operation = "SetRoleGrant",
+                EntityType = "RolePermissionRule",
+                EntityId = roleName,
+                Outcome = "success",
+                Context = new Dictionary<string, string>
+                {
+                    ["permissionKey"] = permissionKey,
+                    ["granted"] = granted ? "true" : "false"
+                }
+            });
             await LoadCurrentAsync(cancellationToken);
         }
 
@@ -217,6 +231,19 @@ namespace HR.Services.Auth
 
             db.PermissionAuditLogs.Add(NewAudit(PermissionAuditTargets.User, userId.ToString("D"), permissionKey, old, effect));
             await db.SaveChangesAsync(cancellationToken);
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Category = "Auth.Permission",
+                Operation = "SetUserOverride",
+                EntityType = "UserPermissionOverride",
+                EntityId = userId.ToString("D"),
+                Outcome = "success",
+                Context = new Dictionary<string, string>
+                {
+                    ["permissionKey"] = permissionKey,
+                    ["effect"] = effect
+                }
+            });
             await LoadCurrentAsync(cancellationToken);
         }
 
@@ -245,6 +272,14 @@ namespace HR.Services.Auth
                 rows.Count.ToString(),
                 "Reset"));
             await db.SaveChangesAsync(cancellationToken);
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Category = "Auth.Permission",
+                Operation = "ResetUserOverrides",
+                EntityType = "UserPermissionOverride",
+                EntityId = userId.ToString("D"),
+                Outcome = "success"
+            });
             await LoadCurrentAsync(cancellationToken);
         }
 

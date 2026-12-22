@@ -140,9 +140,11 @@ namespace HR.Services.Auth
             EmployeeReadAccess.RequireAuthenticated();
             if (!PermissionRuntime.Has(permissionKey))
             {
-                if (permissionKey == PermissionKeys.UsersAndAccessManage)
-                    throw new UnauthorizedAccessException("فقط مدیر سامانه به این بخش دسترسی دارد.");
-                throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+                var denied = permissionKey == PermissionKeys.UsersAndAccessManage
+                    ? new UnauthorizedAccessException("فقط مدیر سامانه به این بخش دسترسی دارد.")
+                    : new UnauthorizedAccessException(PermissionService.DeniedMessage);
+                HR.Services.Logging.EncryptedAudit.AccessDenied("AccessGuard.RequirePermission", denied);
+                throw denied;
             }
         }
 
@@ -150,10 +152,22 @@ namespace HR.Services.Auth
         {
             EmployeeReadAccess.RequireAuthenticated();
             if (!PermissionRuntime.Has(PermissionKeys.EmployeesWrite))
-                throw new UnauthorizedAccessException("برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.");
+            {
+                var denied = new UnauthorizedAccessException("برای ایجاد، ویرایش یا حذف، نقش منابع انسانی یا مدیر لازم است.");
+                HR.Services.Logging.EncryptedAudit.AccessDenied("AccessGuard.RequirePeopleManagement", denied);
+                throw denied;
+            }
         }
 
         public static void RequireAdmin()
-            => RequirePermission(PermissionKeys.UsersAndAccessManage);
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            if (!PermissionRuntime.Has(PermissionKeys.UsersAndAccessManage))
+            {
+                var denied = new UnauthorizedAccessException("فقط مدیر سامانه به این بخش دسترسی دارد.");
+                HR.Services.Logging.EncryptedAudit.AccessDenied("AccessGuard.RequireAdmin", denied);
+                throw denied;
+            }
+        }
     }
 }

@@ -4,6 +4,7 @@ using HR.Data.Entities;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using HR.Services.Logging;
 
 namespace HR.Services.Auth
 {
@@ -228,7 +229,12 @@ namespace HR.Services.Auth
             string username,
             string password,
             CancellationToken cancellationToken = default)
-            => RunAsync(db => LoginCoordinatedAsync(db, username, password, cancellationToken), cancellationToken);
+            => EncryptedAudit.WatchAsync(
+                "Auth.Login",
+                "Login",
+                "AppUser",
+                () => RunAsync(db => LoginCoordinatedAsync(db, username, password, cancellationToken), cancellationToken),
+                context: new Dictionary<string, string> { ["usernamePresent"] = string.IsNullOrWhiteSpace(username) ? "false" : "true" });
 
         private static async Task EnsureRolesCoordinatedAsync(PersonnelDbContext db, CancellationToken cancellationToken)
         {
