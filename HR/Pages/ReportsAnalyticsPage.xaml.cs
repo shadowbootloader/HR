@@ -94,6 +94,10 @@ namespace HR.Pages
                 EmptyTitle.Text = snapshot.EmptyTitle;
                 EmptyHint.Text = snapshot.EmptyHint;
             }
+
+            var exportVisibility = snapshot.CanExport ? Visibility.Visible : Visibility.Collapsed;
+            ExportCsvButton.Visibility = exportVisibility;
+            ExportTextButton.Visibility = exportVisibility;
         }
 
         private void BindLookups(ReportsAnalyticsSnapshot snapshot)
