@@ -17,7 +17,7 @@ namespace HR.Services.Assessments
         public const string ClosedCycleMessage = "چرخه ارزیابی بسته‌شده قابل استفاده نیست.";
         public const string MissingCycleMessage = "چرخه ارزیابی یافت نشد.";
         public const string CycleEndedMessage = "ثبت ارزیابی پس از تاریخ پایان چرخه ارزیابی ممکن نیست.";
-        public const string DuplicateAttemptMessage = "این ارزیابی قبلاً برای همین کارمند، آزمون، چرخه و ارزیاب ثبت شده است.";
+        public const string DuplicateAttemptMessage = "نتیجه این آزمون قبلاً ثبت شده است.";
         public const string FinalizedResultMessage = "نتیجه این ارزیابی نهایی شده و ثبت دوباره ممکن نیست.";
 
         public static string OutOfRangeAnswerMessage(string questionCode)

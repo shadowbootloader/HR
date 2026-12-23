@@ -597,15 +597,13 @@ namespace HR.Pages
             }
 
             RecordingCycle.ItemsSource = openCycles;
-            var openCount = openCycles.Count - 1;
-            if (previousCycle is Guid keep && openCycles.Any(item => item.Id == keep))
+            var personChanged = _selected?.Id != _recordingChoicesEmployeeId;
+            if (!personChanged && previousCycle is Guid keep && openCycles.Any(item => item.Id == keep))
                 RecordingCycle.SelectedItem = openCycles.First(item => item.Id == keep);
-            else if (openCount == 1)
-                RecordingCycle.SelectedItem = openCycles[1];
             else
                 RecordingCycle.SelectedItem = openCycles[0];
+            UpdateRecordingCycleHint(openCycles.Count - 1);
 
-            var personChanged = _selected?.Id != _recordingChoicesEmployeeId;
             _recordingChoicesEmployeeId = _selected?.Id;
             if (personChanged || RecordingEvalType.SelectedItem == null)
             {
@@ -621,6 +619,20 @@ namespace HR.Pages
                     }
                 }
             }
+        }
+
+        private void RecordingCycle_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var openCount = RecordingCycle?.Items.Count > 0 ? RecordingCycle.Items.Count - 1 : 0;
+            UpdateRecordingCycleHint(openCount);
+        }
+
+        private void UpdateRecordingCycleHint(int openCount)
+        {
+            if (RecordingCycleHint == null) return;
+            RecordingCycleHint.Visibility = openCount > 0 && SelectedRecordingCycleId() == null
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private Guid? SelectedRecordingCycleId()

@@ -389,6 +389,7 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         again.StartedAt = startedAt;
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveAttemptAsync(again));
         Assert.Equal(AssessmentAttemptPersistence.DuplicateAttemptMessage, error.Message);
+        Assert.Equal("نتیجه این آزمون قبلاً ثبت شده است.", error.Message);
         Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
     }
 
@@ -499,6 +500,56 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         SignIn(AppRoles.Hr);
         await using var fresh = _store.Open();
         Assert.Equal(1, await fresh.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task TwoRetakesWithoutACycle_BothCountInTheNineBoxPerformanceAverage()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await using (var db = _store.Open())
+        {
+            var assessment = AssessmentService.ToEntity(new AssessmentRecord
+            {
+                Code = "record-ninebox",
+                Title = "عملکرد",
+                Category = "عملکرد",
+                ScoringMode = "weightedSum",
+                NormalizeTo100 = true,
+                EvaluationAxis = EvaluationAxes.Performance,
+                Levels = { new LevelRecord { MinScore = 0, MaxScore = 100, Label = "ثبت" } },
+                Questions =
+                {
+                    new QuestionRecord
+                    {
+                        Code = "q1",
+                        SortOrder = 1,
+                        QuestionType = "Scale",
+                        Text = "نمره",
+                        IsRequired = true,
+                        CountsTowardTotal = true,
+                        Weight = 1,
+                        MinValue = 0,
+                        MaxValue = 10
+                    }
+                }
+            }, "seed");
+            db.Assessments.Add(assessment);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = _store.Open())
+        {
+            var service = new AssessmentService(db);
+            await service.SaveAttemptAsync(ScaleAttempt(
+                employeeId, "record-ninebox", 0, EvaluationTypes.Self, cycleId: null, evaluatorId: null));
+            await service.SaveAttemptAsync(ScaleAttempt(
+                employeeId, "record-ninebox", 10, EvaluationTypes.Self, cycleId: null, evaluatorId: null));
+        }
+
+        var views = await new NineBoxTalentService(_store.Factory()).GetEmployeeThreeViewsAsync(employeeId);
+        Assert.Equal(2, views.PerformanceView.ValidCycleCount);
+        Assert.Equal(2, views.PerformanceView.ValidAttemptCount);
+        Assert.Equal(50, views.PerformanceView.Score);
     }
 
     [Fact]
@@ -625,6 +676,10 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         Assert.Contains("EvaluationTypes.Manager", code);
         Assert.Contains("_recordingChoicesEmployeeId", code);
         Assert.Contains("حساب شما به کارمند وصل نیست؛ ارزیاب این ارزیابی ثبت نمی‌شود.", code);
+        Assert.Contains("RecordingCycle.SelectedItem = openCycles[0];", code);
+        Assert.Contains("if (!personChanged && previousCycle is Guid keep", code);
+        Assert.DoesNotContain("else if (openCount == 1)", code);
+        Assert.Contains("چرخه فعالی هست و می‌توانید آن را انتخاب کنید.", xaml);
 
         var shell = File.ReadAllText(Path.Combine(root, "HR", "Pages", "AssessmentTestShellPage.xaml.cs"));
         Assert.Contains("await Submitted(_session)", shell);

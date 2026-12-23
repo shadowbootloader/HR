@@ -557,7 +557,8 @@
                                VerticalAlignment="Center" Margin="0,0,12,0"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" FlowDirection="RightToLeft">
                         <ComboBox x:Name="RecordingCycle" Width="240" Height="36" Margin="0,0,8,0"
-                                  Style="{StaticResource DarkOutlinedComboBox}" DisplayMemberPath="Title"/>
+                                  Style="{StaticResource DarkOutlinedComboBox}" DisplayMemberPath="Title"
+                                  SelectionChanged="RecordingCycle_SelectionChanged"/>
                         <ComboBox x:Name="RecordingEvalType" Width="180" Height="36" Margin="0,0,8,0"
                                   Style="{StaticResource DarkOutlinedComboBox}">
                             <ComboBoxItem Content="خودارزیابی" Tag="Self" IsSelected="True"/>
@@ -566,6 +567,9 @@
                             <ComboBoxItem Content="۳۶۰ درجه" Tag="ThreeSixty"/>
                             <ComboBoxItem Content="آزمون تخصصی" Tag="TechnicalExam"/>
                         </ComboBox>
+                        <TextBlock x:Name="RecordingCycleHint" Text="چرخه فعالی هست و می‌توانید آن را انتخاب کنید."
+                                   Foreground="#94A3B8" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"
+                                   Visibility="Collapsed"/>
                     </StackPanel>
                 </DockPanel>
             </Border>
