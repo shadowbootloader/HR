@@ -24,6 +24,7 @@ namespace HR.Pages
         private IApprovedOrgChartService? _service;
         private bool _loading;
         private bool _allowClose;
+        private bool _canApproveThisChart;
 
         public ApprovedChartEditorPage(
             IDbContextFactory<PersonnelDbContext> dbContextFactory,
@@ -65,12 +66,19 @@ namespace HR.Pages
                 var canDraft = ApprovedChartAccess.CanDraft();
                 if (canDraft)
                     document = await _service.OpenDraftAsync(_departmentId);
+                else if (ApprovedChartAccess.CanApprove())
+                {
+                    document = await _service.GetDraftAsync(_departmentId)
+                        ?? await _service.GetApprovedAsync(_departmentId)
+                        ?? throw new InvalidOperationException("پیش‌نویس یا چارت مصوبی برای این واحد ثبت نشده است.");
+                }
                 else
                     document = await _service.GetApprovedAsync(_departmentId)
                         ?? throw new InvalidOperationException("چارت مصوبی برای این واحد ثبت نشده است.");
 
                 _session.Load(document, readOnly: !canDraft || document.Version.Status != OrgChartVersionStatus.Draft);
                 await BindVersionsAsync();
+                await RefreshApproveScopeAsync();
                 Render();
             }
             catch (Exception ex)
@@ -173,7 +181,8 @@ namespace HR.Pages
             SeatTitleTB.IsEnabled = editable;
             SeatProfileCB.IsEnabled = editable;
             SeatDescriptionTB.IsEnabled = editable;
-            ApproveBtn.Visibility = editable && ApprovedChartAccess.CanApprove() ? Visibility.Visible : Visibility.Collapsed;
+            var draftOpen = _session.Document?.Version.Status == OrgChartVersionStatus.Draft;
+            ApproveBtn.Visibility = draftOpen && _canApproveThisChart ? Visibility.Visible : Visibility.Collapsed;
             ExportBtn.Visibility = ApprovedChartAccess.CanExport() && _session.Document != null ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -308,6 +317,7 @@ namespace HR.Pages
                     _session.SnapshotSeats());
                 _session.MarkSaved(saved);
                 await BindVersionsAsync();
+                await RefreshApproveScopeAsync();
                 Render();
                 NotificationService.Success("پیش‌نویس", "چارت ذخیره شد.");
                 return true;
@@ -340,7 +350,7 @@ namespace HR.Pages
         private async void Approve_Click(object sender, RoutedEventArgs e)
         {
             if (_service == null || _session.Document == null) return;
-            if (!ApprovedChartAccess.CanApprove())
+            if (!ApprovedChartAccess.CanApprove() || !_canApproveThisChart)
             {
                 NotificationService.Warning("تصویب", ApprovedChartAccess.ApproveDeniedMessage);
                 return;
@@ -358,6 +368,7 @@ namespace HR.Pages
                     string.IsNullOrWhiteSpace(note) ? null : note.Trim());
                 _session.Load(approved, readOnly: true);
                 await BindVersionsAsync();
+                await RefreshApproveScopeAsync();
                 Render();
                 NotificationService.Success("تصویب", "چارت مصوب شد.");
             }
@@ -405,6 +416,7 @@ namespace HR.Pages
                 var document = await _service.GetVersionAsync(pick.VersionId)
                     ?? throw new InvalidOperationException("نسخه یافت نشد.");
                 _session.Load(document, readOnly: true);
+                await RefreshApproveScopeAsync();
                 Render();
             }
             catch (Exception ex)
@@ -437,6 +449,16 @@ namespace HR.Pages
                 Render();
                 e.Handled = true;
             }
+        }
+
+        private async Task RefreshApproveScopeAsync()
+        {
+            _canApproveThisChart = false;
+            if (_session.Document?.Version.Status != OrgChartVersionStatus.Draft)
+                return;
+            if (!ApprovedChartAccess.CanApprove())
+                return;
+            _canApproveThisChart = await ApprovedChartApprovalScope.CanCurrentUserApproveAsync(_dbContextFactory, _departmentId);
         }
 
         private static string ToPersian(DateTime utc)

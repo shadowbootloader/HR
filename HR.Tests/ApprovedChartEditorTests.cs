@@ -174,8 +174,20 @@ public class ApprovedChartEditorTests
         try
         {
             Assert.True(ApprovedChartAccess.CanDraft());
+            Assert.False(ApprovedChartAccess.CanApprove());
+            Assert.Equal(PermissionKeys.DepartmentsApproveChart, ApprovedChartAccess.ApprovalPermissionKey);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
+
+        SignIn(AppRoles.DepartmentManager);
+        try
+        {
+            Assert.True(ApprovedChartAccess.CanView());
+            Assert.False(ApprovedChartAccess.CanDraft());
             Assert.True(ApprovedChartAccess.CanApprove());
-            Assert.Equal("", ApprovedChartAccess.ApprovalPermissionKey);
         }
         finally
         {
@@ -211,9 +223,8 @@ public class ApprovedChartEditorTests
     public void Composition_DoesNotInventTheRealServiceOrExporter()
     {
         ApprovedChartComposition.ResetOverrides();
-        var missingService = Assert.Throws<InvalidOperationException>(() =>
-            ApprovedChartComposition.CreateService(new UnusedFactory()));
-        Assert.Equal(ApprovedChartComposition.MissingServiceMessage, missingService.Message);
+        var service = ApprovedChartComposition.CreateService(new UnusedFactory());
+        Assert.IsType<ApprovedOrgChartService>(service);
 
         var missingExporter = Assert.Throws<InvalidOperationException>(() => ApprovedChartComposition.CreateExporter());
         Assert.Equal(ApprovedChartComposition.MissingExporterMessage, missingExporter.Message);

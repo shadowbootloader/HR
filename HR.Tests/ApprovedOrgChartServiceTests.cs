@@ -451,7 +451,32 @@ public class ApprovedOrgChartServiceTests : IAsyncLifetime
             service.ApproveAsync(draft.Version.VersionId, draft.Version.ConcurrencyToken, null));
         Assert.Equal(PermissionService.DeniedMessage, hrApprove.Message);
 
-        SignIn(AppRoles.DepartmentManager);
+        var managerEmployee = await SeedEmployeeAsync("مدیر", "واحد", department.DepartmentId);
+        await using (var db = _store.Open())
+        {
+            var row = await db.Departments.SingleAsync(item => item.DepartmentId == department.DepartmentId);
+            row.ManagerEmployeeId = managerEmployee;
+            var userId = Guid.NewGuid();
+            db.AppUsers.Add(new AppUser
+            {
+                AppUserId = userId,
+                Username = "dept-manager-" + Next(),
+                DisplayName = "مدیر واحد",
+                EmployeeId = managerEmployee,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+            AuthSession.SignIn(new CurrentUser
+            {
+                UserId = userId,
+                Username = "dept-manager",
+                DisplayName = "مدیر واحد",
+                EmployeeId = managerEmployee,
+                Roles = new[] { AppRoles.DepartmentManager }
+            });
+        }
+
         var managerDraft = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             service.OpenDraftAsync(department.DepartmentId));
         Assert.Equal(PermissionService.DeniedMessage, managerDraft.Message);
@@ -489,6 +514,14 @@ public class ApprovedOrgChartServiceTests : IAsyncLifetime
         Assert.Contains("UX_OrgChartVersion_DepartmentApproved", script, StringComparison.Ordinal);
         Assert.Contains("WHERE [Status] = 0", script, StringComparison.Ordinal);
         Assert.Contains("WHERE [Status] = 1", script, StringComparison.Ordinal);
+        Assert.Contains("SET ANSI_NULLS ON", script, StringComparison.Ordinal);
+        Assert.Contains("SET QUOTED_IDENTIFIER ON", script, StringComparison.Ordinal);
+        var firstGo = script.IndexOf("GO", StringComparison.Ordinal);
+        Assert.True(firstGo > 0);
+        var firstBatch = script[..firstGo];
+        Assert.Contains("SET ANSI_NULLS ON", firstBatch, StringComparison.Ordinal);
+        Assert.Contains("SET QUOTED_IDENTIFIER ON", firstBatch, StringComparison.Ordinal);
+        Assert.DoesNotContain("CREATE TABLE", firstBatch, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("DROP TABLE", script, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("interface IApprovedOrgChartService", File.ReadAllText(Path.Combine(root, "HR.Core", "Services", "Org", "ApprovedChartContracts.cs")));
     }

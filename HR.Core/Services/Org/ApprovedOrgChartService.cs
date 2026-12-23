@@ -310,6 +310,7 @@ namespace HR.Services.Org
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var version = await LoadDraftForWriteAsync(db, versionId, concurrencyToken, ct);
+            await ApprovedChartApprovalScope.EnsureCanApproveAsync(db, version.DepartmentId, ct);
             var prepared = version.Seats.Select(seat => new PreparedSeat
             {
                 SeatId = seat.SeatId,

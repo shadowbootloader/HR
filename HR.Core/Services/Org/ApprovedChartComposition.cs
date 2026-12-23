@@ -4,8 +4,8 @@ using Microsoft.EntityFrameworkCore;
 namespace HR.Services.Org
 {
     /// <summary>
-    /// تنها نقطهٔ اتصال کلاس‌های واقعی بخش A و B.
-    /// تا ادغام آن شاخه‌ها این کارخانه پیام فارسی می‌دهد و پیاده‌سازی جعلی نمی‌سازد.
+    /// نقطهٔ اتصال سرویس چارت مصوب و نویسندهٔ Visio.
+    /// بخش A وصل شده است. بخش B هنوز وصل نشده و خروجی پیام فارسی می‌دهد.
     /// </summary>
     public static class ApprovedChartComposition
     {
@@ -24,10 +24,7 @@ namespace HR.Services.Org
             if (ServiceOverride != null)
                 return ServiceOverride;
 
-            // CONNECT_APPROVED_ORG_CHART_SERVICE:
-            // return new ApprovedOrgChartService(factory);
-            _ = factory;
-            throw new InvalidOperationException(MissingServiceMessage);
+            return new ApprovedOrgChartService(factory);
         }
 
         public static IVisioOrgChartExporter CreateExporter()
@@ -40,9 +37,7 @@ namespace HR.Services.Org
             throw new InvalidOperationException(MissingExporterMessage);
         }
 
-        public static bool IsServiceConnected
-            => ServiceOverride != null;
-        // پس از اتصال بخش A این ویژگی باید وجود سازندهٔ واقعی را هم نشان دهد.
+        public static bool IsServiceConnected => true;
 
         public static void ResetOverrides()
         {
