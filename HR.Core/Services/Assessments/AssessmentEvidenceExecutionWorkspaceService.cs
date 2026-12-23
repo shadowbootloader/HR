@@ -174,6 +174,8 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            if (!EmployeeReadAccess.IsSelfScoped && !PermissionRuntime.Has(PermissionKeys.AssessmentsRead))
+                throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
 
             var canManage = CanManage;
             var selfScoped = EmployeeReadAccess.IsSelfScoped;
