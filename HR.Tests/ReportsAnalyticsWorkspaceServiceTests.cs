@@ -191,6 +191,51 @@ public class ReportsAnalyticsWorkspaceServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Export_WithoutReportsExportPermission_IsRejectedByService()
+    {
+        var seeded = await SeedAnalyticsGraphAsync();
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "dept-manager",
+            DisplayName = "مدیر دپارتمان",
+            EmployeeId = seeded.ManagerId,
+            Roles = new[] { AppRoles.DepartmentManager }
+        });
+
+        var snapshot = await _workspace.LoadSnapshotAsync();
+        Assert.False(snapshot.CanExport);
+        Assert.False(string.IsNullOrWhiteSpace(snapshot.TextSummary));
+
+        var csv = Assert.Throws<UnauthorizedAccessException>(() => _workspace.BuildCsv(snapshot));
+        var csvBytes = Assert.Throws<UnauthorizedAccessException>(() => _workspace.BuildCsvUtf8Bom(snapshot));
+        var text = Assert.Throws<UnauthorizedAccessException>(() => _workspace.BuildTextSummary(snapshot));
+        Assert.Equal(ReportsAnalyticsWorkspaceService.ExportDeniedMessage, csv.Message);
+        Assert.Equal(ReportsAnalyticsWorkspaceService.ExportDeniedMessage, csvBytes.Message);
+        Assert.Equal(ReportsAnalyticsWorkspaceService.ExportDeniedMessage, text.Message);
+        Assert.Contains("خروجی", csv.Message);
+    }
+
+    [Fact]
+    public async Task Export_WithReportsExportPermission_KeepsCsvAndTextOutput()
+    {
+        await SeedAnalyticsGraphAsync();
+        var snapshot = await _workspace.LoadSnapshotAsync();
+        Assert.True(snapshot.CanExport);
+
+        var csv = _workspace.BuildCsv(snapshot);
+        var bytes = _workspace.BuildCsvUtf8Bom(snapshot);
+        var text = _workspace.BuildTextSummary(snapshot);
+
+        Assert.StartsWith("\uFEFF", csv);
+        Assert.Contains("بخش,عنوان,مقدار,توضیح", csv);
+        Assert.Equal(0xEF, bytes[0]);
+        Assert.Equal(0xBB, bytes[1]);
+        Assert.Equal(0xBF, bytes[2]);
+        Assert.Equal(snapshot.TextSummary, text);
+        Assert.Contains("شاخص‌های اجرایی", text);
+    }
+
+    [Fact]
     public async Task CsvAndTextExport_UseUtf8BomEscapingHeadersAndPersianSummary()
     {
         await SeedAnalyticsGraphAsync();
@@ -257,8 +302,14 @@ public class ReportsAnalyticsWorkspaceServiceTests : IAsyncLifetime
         Assert.Contains("SaveFileDialog", pageCode);
         Assert.Contains("BuildCsvUtf8Bom", pageCode);
         Assert.Contains("BuildTextSummary", pageCode);
+        Assert.Contains("snapshot.CanExport ? Visibility.Visible : Visibility.Collapsed", pageCode);
+        Assert.Contains("ExportCsvButton.Visibility = exportVisibility", pageCode);
+        Assert.Contains("ExportTextButton.Visibility = exportVisibility", pageCode);
+        Assert.Contains("StatusText.Text = ex.Message", pageCode);
 
         Assert.Contains("AccessGuard.RequireAuthenticated()", workspace);
+        Assert.Contains("PermissionKeys.ReportsExport", workspace);
+        Assert.Contains("ExportDeniedMessage", workspace);
         Assert.Contains("new AssessmentAnalyticsService(_factory)", workspace);
         Assert.Contains("new NineBoxTalentService(_factory)", workspace);
         Assert.Contains("new DepartmentService(_factory)", workspace);
