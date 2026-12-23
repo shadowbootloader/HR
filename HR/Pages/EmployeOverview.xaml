@@ -63,6 +63,58 @@
                 <controls:AchievementsFeedbackCard x:Name="Achievements" DockPanel.Dock="Top" VerticalAlignment="Top" Margin="10,5,0,0">
 
                 </controls:AchievementsFeedbackCard>
+                <Border x:Name="ProjectsCard" DockPanel.Dock="Top" Background="#111827" BorderBrush="#1E293B" BorderThickness="1"
+                        CornerRadius="10" Padding="12" Margin="10,8,0,8" FlowDirection="RightToLeft">
+                    <StackPanel>
+                        <TextBlock Text="پروژه‌ها" Foreground="White" FontSize="16" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="ProjectsStateText" Foreground="#94A3B8" Margin="0,8,0,0" TextWrapping="Wrap"
+                                   Text="پروژه‌ای برای نمایش نیست."/>
+                        <ItemsControl x:Name="ProjectsList" Margin="0,8,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="10"
+                                            Padding="10" Margin="0,0,0,8" Cursor="Hand" MouseLeftButtonUp="ProjectRow_Click"
+                                            Tag="{Binding ProjectId}">
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <Border DockPanel.Dock="Right" CornerRadius="8" Padding="8,2" Margin="8,0,0,0"
+                                                        Background="{Binding StatusBrush}">
+                                                    <TextBlock Text="{Binding StatusLabel}" Foreground="White" FontSize="12" FontWeight="SemiBold"/>
+                                                </Border>
+                                                <TextBlock FontWeight="SemiBold" Foreground="White" TextWrapping="Wrap">
+                                                    <Run Text="{Binding Code}" Foreground="#22D3EE"/>
+                                                    <Run Text="  "/>
+                                                    <Run Text="{Binding Title}"/>
+                                                </TextBlock>
+                                            </DockPanel>
+                                            <TextBlock Margin="0,6,0,0" Foreground="#CBD5E1" TextWrapping="Wrap">
+                                                <Run Text="{Binding MembershipLabel}"/>
+                                                <Run Text="  ·  "/>
+                                                <Run Text="{Binding RoleTitle}"/>
+                                                <Run Text="  · تخصیص "/>
+                                                <Run Text="{Binding AllocationLabel}"/>
+                                            </TextBlock>
+                                            <ProgressBar Margin="0,8,0,0" Height="8" Minimum="0" Maximum="100"
+                                                         Value="{Binding ProgressPercent}" Foreground="#3B82F6" Background="#1E293B"/>
+                                            <TextBlock Margin="0,6,0,0" Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap">
+                                                <Run Text="پیشرفت "/>
+                                                <Run Text="{Binding ProgressLabel}"/>
+                                                <Run Text="  · شروع "/>
+                                                <Run Text="{Binding StartDateLabel}"/>
+                                                <Run Text="  · پایان برنامه "/>
+                                                <Run Text="{Binding PlannedEndLabel}"/>
+                                                <Run Text="  · پیوستن "/>
+                                                <Run Text="{Binding JoinedLabel}"/>
+                                                <Run Text="  · خروج "/>
+                                                <Run Text="{Binding LeftLabel}"/>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
             </DockPanel>
         </ScrollViewer>
     </Grid>

@@ -1067,7 +1067,6 @@ namespace HR.Data.Migrations
 
                     b.Property<string>("NewBreakdownJson")
                         .IsRequired()
-                        .HasMaxLength(8000)
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<decimal>("NewSalary")
@@ -1081,7 +1080,6 @@ namespace HR.Data.Migrations
 
                     b.Property<string>("PreviousBreakdownJson")
                         .IsRequired()
-                        .HasMaxLength(8000)
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<decimal>("PreviousSalary")
@@ -2059,7 +2057,6 @@ namespace HR.Data.Migrations
 
                     b.Property<string>("BreakdownJson")
                         .IsRequired()
-                        .HasMaxLength(8000)
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime>("CalculatedAt")
@@ -2735,9 +2732,9 @@ namespace HR.Data.Migrations
                     b.Property<byte>("GeoTypeId")
                         .HasColumnType("tinyint");
 
-                    b.Property<int>("Level")
+                    b.Property<short>("Level")
                         .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("int")
+                        .HasColumnType("smallint")
                         .HasComputedColumnSql("[Node].[GetLevel]()", true);
 
                     b.Property<string>("Name")
@@ -3305,6 +3302,109 @@ namespace HR.Data.Migrations
                     b.HasKey("MilitaryStatusId");
 
                     b.ToTable("MilitaryStatus", (string)null);
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.OrgChartVersion", b =>
+                {
+                    b.Property<Guid>("VersionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ApprovalNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("ApprovedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ApprovedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<short>("DepartmentId")
+                        .HasColumnType("smallint");
+
+                    b.Property<byte>("Status")
+                        .HasColumnType("tinyint");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("int");
+
+                    b.HasKey("VersionId");
+
+                    b.HasIndex(new[] { "DepartmentId" }, "IX_OrgChartVersion_DepartmentId");
+
+                    b.HasIndex(new[] { "DepartmentId" }, "UX_OrgChartVersion_DepartmentApproved")
+                        .IsUnique()
+                        .HasFilter("[Status] = 1");
+
+                    b.HasIndex(new[] { "DepartmentId" }, "UX_OrgChartVersion_DepartmentDraft")
+                        .IsUnique()
+                        .HasFilter("[Status] = 0");
+
+                    b.HasIndex(new[] { "DepartmentId", "VersionNumber" }, "UX_OrgChartVersion_Department_VersionNumber")
+                        .IsUnique();
+
+                    b.ToTable("OrgChartVersion", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_OrgChartVersion_Status", "[Status] IN (0, 1, 2)");
+                        });
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.OrgChartVersionSeat", b =>
+                {
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SeatId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid?>("JobProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ReportsToSeatId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("VersionId", "SeatId");
+
+                    b.HasIndex("JobProfileId")
+                        .HasDatabaseName("IX_OrgChartVersionSeat_JobProfileId");
+
+                    b.HasIndex("ReportsToSeatId")
+                        .HasDatabaseName("IX_OrgChartVersionSeat_ReportsToSeatId");
+
+                    b.HasIndex("SeatId")
+                        .HasDatabaseName("IX_OrgChartVersionSeat_SeatId");
+
+                    b.ToTable("OrgChartVersionSeat", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_OrgChartVersionSeat_NotSelfReport", "[ReportsToSeatId] IS NULL OR [ReportsToSeatId] <> [SeatId]");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.OrgPosition", b =>
@@ -5324,6 +5424,28 @@ namespace HR.Data.Migrations
                     b.Navigation("Employee");
                 });
 
+            modelBuilder.Entity("HR.Data.Entities.OrgChartVersion", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Department", "Department")
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Department");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.OrgChartVersionSeat", b =>
+                {
+                    b.HasOne("HR.Data.Entities.OrgChartVersion", "Version")
+                        .WithMany("Seats")
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Version");
+                });
+
             modelBuilder.Entity("HR.Data.Entities.OrgPosition", b =>
                 {
                     b.HasOne("HR.Data.Entities.Department", "Department")
@@ -5730,6 +5852,11 @@ namespace HR.Data.Migrations
                     b.Navigation("CompetencyRequirements");
 
                     b.Navigation("Kpis");
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.OrgChartVersion", b =>
+                {
+                    b.Navigation("Seats");
                 });
 
             modelBuilder.Entity("HR.Data.Entities.OrgPosition", b =>

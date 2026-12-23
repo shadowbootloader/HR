@@ -285,14 +285,17 @@ namespace HR.Services.Data
                     }
                     else
                     {
-                        existing.Offices.Add(new DepartmentOffice
+                        var createdOffice = new DepartmentOffice
                         {
                             OfficeId = office.OfficeId == Guid.Empty ? Guid.NewGuid() : office.OfficeId,
                             DepartmentId = existing.DepartmentId,
                             Name = officeName,
                             City = office.City,
                             Address = office.Address
-                        });
+                        };
+                        existing.Offices.Add(createdOffice);
+                        // افزودن به مجموعهٔ والد ردیابی‌شده به‌تنهایی ردیف را Modified می‌کند؛ درج صریح لازم است.
+                        Db.DepartmentOffices.Add(createdOffice);
                     }
                 }
 

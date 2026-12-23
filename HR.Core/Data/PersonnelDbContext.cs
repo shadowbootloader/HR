@@ -45,6 +45,8 @@ namespace HR.Data
         public DbSet<Department> Departments => Set<Department>();
         public DbSet<DepartmentOffice> DepartmentOffices => Set<DepartmentOffice>();
         public DbSet<OrgPosition> OrgPositions => Set<OrgPosition>();
+        public DbSet<OrgChartVersion> OrgChartVersions => Set<OrgChartVersion>();
+        public DbSet<OrgChartVersionSeat> OrgChartVersionSeats => Set<OrgChartVersionSeat>();
         public DbSet<Geo> Geos => Set<Geo>();
 
         // Child tables
@@ -343,6 +345,7 @@ namespace HR.Data
             });
 
             ConfigureOrgPositions(modelBuilder);
+            ConfigureApprovedOrgChart(modelBuilder);
             ConfigureCompensationPolicies(modelBuilder);
 
             // ==================== Geo ====================
@@ -352,7 +355,9 @@ namespace HR.Data
                 entity.HasKey(e => e.GeoId);
                 entity.Property(e => e.Node).IsRequired();
                 entity.HasIndex(e => e.Node).IsUnique();
-                entity.Property(e => e.Level).HasComputedColumnSql("[Node].[GetLevel]()", stored: true);
+                entity.Property(e => e.Level)
+                    .HasColumnType("smallint")
+                    .HasComputedColumnSql("[Node].[GetLevel]()", stored: true);
             });
 
             // ==================== Education ====================
@@ -1369,6 +1374,60 @@ namespace HR.Data
             });
         }
 
+        private static void ConfigureApprovedOrgChart(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<OrgChartVersion>(entity =>
+            {
+                entity.ToTable("OrgChartVersion", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_OrgChartVersion_Status",
+                        "[Status] IN (0, 1, 2)");
+                });
+                entity.HasKey(e => e.VersionId);
+                entity.Property(e => e.Status).IsRequired();
+                entity.Property(e => e.CreatedAtUtc).IsRequired();
+                entity.Property(e => e.CreatedBy).HasMaxLength(100);
+                entity.Property(e => e.ApprovedBy).HasMaxLength(100);
+                entity.Property(e => e.ApprovalNote).HasMaxLength(500);
+                entity.Property(e => e.ConcurrencyToken).IsRequired().IsConcurrencyToken();
+                entity.HasIndex(e => e.DepartmentId, "IX_OrgChartVersion_DepartmentId");
+                entity.HasIndex(e => new { e.DepartmentId, e.VersionNumber }, "UX_OrgChartVersion_Department_VersionNumber")
+                    .IsUnique();
+                entity.HasIndex(e => e.DepartmentId, "UX_OrgChartVersion_DepartmentDraft")
+                    .IsUnique()
+                    .HasFilter("[Status] = 0");
+                entity.HasIndex(e => e.DepartmentId, "UX_OrgChartVersion_DepartmentApproved")
+                    .IsUnique()
+                    .HasFilter("[Status] = 1");
+                entity.HasOne(e => e.Department)
+                    .WithMany()
+                    .HasForeignKey(e => e.DepartmentId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasMany(e => e.Seats)
+                    .WithOne(seat => seat.Version)
+                    .HasForeignKey(seat => seat.VersionId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<OrgChartVersionSeat>(entity =>
+            {
+                entity.ToTable("OrgChartVersionSeat", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_OrgChartVersionSeat_NotSelfReport",
+                        "[ReportsToSeatId] IS NULL OR [ReportsToSeatId] <> [SeatId]");
+                });
+                entity.HasKey(e => new { e.VersionId, e.SeatId });
+                entity.Property(e => e.Title).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.Description).HasMaxLength(500);
+                entity.Property(e => e.SortOrder).HasDefaultValue(0).IsRequired();
+                entity.HasIndex(e => e.SeatId).HasDatabaseName("IX_OrgChartVersionSeat_SeatId");
+                entity.HasIndex(e => e.ReportsToSeatId).HasDatabaseName("IX_OrgChartVersionSeat_ReportsToSeatId");
+                entity.HasIndex(e => e.JobProfileId).HasDatabaseName("IX_OrgChartVersionSeat_JobProfileId");
+            });
+        }
+
         private static void ConfigureCompensationPolicies(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<CompensationPolicyRule>(entity =>
@@ -1433,7 +1492,7 @@ namespace HR.Data
                 entity.Property(e => e.BaseSalary).HasColumnType("decimal(18,0)");
                 entity.Property(e => e.TotalPackage).HasColumnType("decimal(18,0)");
                 entity.Property(e => e.PreviousTotal).HasColumnType("decimal(18,0)");
-                entity.Property(e => e.BreakdownJson).HasMaxLength(8000).IsRequired();
+                entity.Property(e => e.BreakdownJson).IsRequired();
                 entity.Property(e => e.StateFingerprint).HasMaxLength(64).IsRequired();
                 entity.Property(e => e.LastTriggerReason).HasMaxLength(80).IsRequired();
                 entity.Property(e => e.CalculatedAt).HasColumnType("datetime2").IsRequired();
@@ -1454,8 +1513,8 @@ namespace HR.Data
                 entity.Property(e => e.Delta).HasColumnType("decimal(18,0)");
                 entity.Property(e => e.PreviousSalary).HasColumnType("decimal(18,0)");
                 entity.Property(e => e.NewSalary).HasColumnType("decimal(18,0)");
-                entity.Property(e => e.PreviousBreakdownJson).HasMaxLength(8000).IsRequired();
-                entity.Property(e => e.NewBreakdownJson).HasMaxLength(8000).IsRequired();
+                entity.Property(e => e.PreviousBreakdownJson).IsRequired();
+                entity.Property(e => e.NewBreakdownJson).IsRequired();
                 entity.Property(e => e.Explanation).HasMaxLength(4000);
                 entity.Property(e => e.OccurredAt).HasColumnType("datetime2").IsRequired();
                 entity.Property(e => e.Actor).HasMaxLength(100).IsRequired();

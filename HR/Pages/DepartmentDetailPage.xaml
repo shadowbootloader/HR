@@ -390,6 +390,10 @@ TargetType="{x:Type TextBlock}">
                             <ComboBoxItem Content="جایگاه‌ها" Tag="Positions"/>
                             <ComboBoxItem Content="افراد" Tag="People"/>
                         </ComboBox>
+                        <CheckBox x:Name="DeptVacantOnly" Content="فقط جایگاه‌های خالی" VerticalAlignment="Center" Foreground="White" Margin="16,0,0,0"
+                                  Checked="DeptVacantOnly_Changed" Unchecked="DeptVacantOnly_Changed"/>
+                        <Button Content="چارت مصوب" Height="34" Padding="12,0" Margin="16,0,0,0"
+                                Background="#1D4ED8" Foreground="White" BorderThickness="0" Click="OpenApprovedChart_Click"/>
                     </StackPanel>
                     <Border DockPanel.Dock="Bottom" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,8,0,0">
                         <StackPanel>

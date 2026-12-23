@@ -321,8 +321,9 @@ namespace HR.Services.Data
                     var storage = FileStorageService.Load();
                     var plan = EmployeeJournalPlanner.PlanCreate(employee, storage, ResolveIdempotencyKey());
                     var processor = NewJournalProcessor(storage);
+                    var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(Db);
                     await EmployeeJournalSave.RunAsync(
-                        () => CommitCreateAsync(employee, plan),
+                        () => CommitCreateAsync(employee, plan, compensationReady),
                         plan.Group == null ? null : () => processor.PassAsync(plan.Group.GroupId),
                         plan.RequiresActiveFile);
                     return employee;
@@ -332,6 +333,7 @@ namespace HR.Services.Data
                 {
                     // Join an ambient transaction when a caller (employee+interview unit of work)
                     // already owns the boundary. Standalone calls still begin, commit, and dispose.
+                    var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(Db);
                     var ownsTransaction = Db.Database.CurrentTransaction == null;
                     using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
                     await using var tx = ownsTransaction
@@ -345,6 +347,8 @@ namespace HR.Services.Data
                         await Db.SaveChangesAsync();
                         if (employee.SelfAssessment != null)
                             await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                        if (compensationReady)
+                            await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, employee.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                         if (tx != null)
                             await tx.CommitAsync();
                         files.Succeed();
@@ -363,12 +367,11 @@ namespace HR.Services.Data
                     throw new InvalidOperationException(FormatDbError(ex), ex);
                 }
             });
-            await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, created.EmployeeId, CompensationTriggerReasons.ConditionChanged);
             EncryptedAudit.Info("Data.Employee", "Create", outcome: "success");
             return created;
         }
 
-        private async Task CommitCreateAsync(Employee employee, EmployeeJournalPlan plan)
+        private async Task CommitCreateAsync(Employee employee, EmployeeJournalPlan plan, bool compensationReady)
         {
             try
             {
@@ -383,6 +386,8 @@ namespace HR.Services.Data
                         throw new InvalidOperationException("Self-assessment must join the employee transaction.");
                     await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
                 }
+                if (compensationReady)
+                    await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, employee.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                 await tx.CommitAsync();
             }
             catch (DbUpdateException ex)
@@ -409,7 +414,6 @@ namespace HR.Services.Data
             EmployeeChildGraph.StabilizeRemovedRequiredChildren(Db, payload.EmployeeId);
             var updated = await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, () =>
                 UpdateCoreAsync(payload));
-            await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, updated.EmployeeId, CompensationTriggerReasons.ConditionChanged);
             EncryptedAudit.Info("Data.Employee", "Update", outcome: "success");
             return updated;
         }
@@ -567,8 +571,9 @@ namespace HR.Services.Data
             {
                 var updateStorage = FileStorageService.Load();
                 var updateProcessor = NewJournalProcessor(updateStorage);
+                var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(Db);
                 await EmployeeJournalSave.RunAsync(
-                    () => CommitUpdateAsync(existing, journalPlan),
+                    () => CommitUpdateAsync(existing, journalPlan, compensationReady),
                     journalPlan?.Group == null ? null : () => updateProcessor.PassAsync(journalPlan.Group.GroupId),
                     journalPlan?.RequiresActiveFile == true);
                 return existing;
@@ -576,6 +581,7 @@ namespace HR.Services.Data
 
             try
             {
+                var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(Db);
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
                 using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
                 await using var tx = ownsTransaction
@@ -588,6 +594,8 @@ namespace HR.Services.Data
                     await Db.SaveChangesAsync();
                     if (existing.SelfAssessment != null)
                         await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                    if (compensationReady)
+                        await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                     if (tx != null)
                         await tx.CommitAsync();
                     files.Succeed();
@@ -608,7 +616,7 @@ namespace HR.Services.Data
             return existing;
         }
 
-        private async Task CommitUpdateAsync(Employee existing, EmployeeJournalPlan? plan)
+        private async Task CommitUpdateAsync(Employee existing, EmployeeJournalPlan? plan, bool compensationReady)
         {
             try
             {
@@ -622,6 +630,8 @@ namespace HR.Services.Data
                         throw new InvalidOperationException("Self-assessment must join the employee transaction.");
                     await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
                 }
+                if (compensationReady)
+                    await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                 await tx.CommitAsync();
             }
             catch (DbUpdateException ex)

@@ -12,8 +12,8 @@ namespace HR.Data.Entities
         public string? NativeName { get; set; }
         public string? CountryCode { get; set; }
 
-        // Computed column
-        public int Level { get; set; }
+        // Computed column. SQL Server hierarchyid.GetLevel() returns smallint.
+        public short Level { get; set; }
 
         public GeoType GeoType { get; set; } = null!;
     }

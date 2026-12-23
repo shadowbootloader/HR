@@ -156,9 +156,15 @@ namespace HR.Services.Org
             entity.SortOrder = prepared.SortOrder;
             entity.IsActive = prepared.IsActive;
             entity.Description = prepared.Description;
-            await db.SaveChangesAsync(ct);
-            if (entity.OccupantEmployeeId is Guid occupantAfterUpdate)
-                await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, occupantAfterUpdate, CompensationTriggerReasons.PositionUpdated, ct);
+            var occupantAfterUpdate = entity.OccupantEmployeeId;
+            var compensationReady = occupantAfterUpdate != null && await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                await db.SaveChangesAsync(ct);
+                if (compensationReady && occupantAfterUpdate is Guid occupantIdAfterUpdate)
+                    await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, occupantIdAfterUpdate, CompensationTriggerReasons.PositionUpdated, ct);
+                await tx.CommitAsync(ct);
+            }
             return await LoadRecordAsync(db, entity.Id, ct);
         }
 
@@ -182,6 +188,13 @@ namespace HR.Services.Org
                 return false;
             if (entity.OccupantEmployeeId != null)
                 throw new InvalidOperationException(OccupiedDeleteMessage);
+
+            var onApprovedChart = await db.OrgChartVersionSeats
+                .AnyAsync(seat => seat.SeatId == entity.Id
+                    && seat.Version.DepartmentId == entity.DepartmentId
+                    && seat.Version.Status == (byte)OrgChartVersionStatus.Approved, ct);
+            if (onApprovedChart)
+                throw new InvalidOperationException(ApprovedOrgChartService.ApprovedSeatDeleteMessage);
 
             foreach (var report in entity.DirectReports)
                 report.ReportsToPositionId = entity.ReportsToPositionId;
@@ -217,9 +230,14 @@ namespace HR.Services.Org
                 ?? throw new InvalidOperationException(MissingPositionMessage);
             var previousOccupant = entity.OccupantEmployeeId;
             entity.OccupantEmployeeId = null;
-            await db.SaveChangesAsync(ct);
-            if (previousOccupant is Guid clearedId)
-                await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, clearedId, CompensationTriggerReasons.PositionCleared, ct);
+            var compensationReady = previousOccupant != null && await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                await db.SaveChangesAsync(ct);
+                if (compensationReady && previousOccupant is Guid clearedId)
+                    await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, clearedId, CompensationTriggerReasons.PositionCleared, ct);
+                await tx.CommitAsync(ct);
+            }
             return await LoadRecordAsync(db, entity.Id, ct);
         }
 
@@ -249,10 +267,18 @@ namespace HR.Services.Org
 
             var displacedId = entity.OccupantEmployeeId;
             entity.OccupantEmployeeId = employeeId;
-            await db.SaveChangesAsync(ct);
-            await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, employeeId, CompensationTriggerReasons.NewPositionAssignment, ct);
-            if (displacedId is Guid displaced && displaced != employeeId)
-                await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, displaced, CompensationTriggerReasons.PositionCleared, ct);
+            var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                await db.SaveChangesAsync(ct);
+                if (compensationReady)
+                {
+                    await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, employeeId, CompensationTriggerReasons.NewPositionAssignment, ct);
+                    if (displacedId is Guid displaced && displaced != employeeId)
+                        await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, displaced, CompensationTriggerReasons.PositionCleared, ct);
+                }
+                await tx.CommitAsync(ct);
+            }
             return await LoadRecordAsync(db, entity.Id, ct);
         }
 

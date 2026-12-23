@@ -1,0 +1,606 @@
+using System.Data.Common;
+using System.Text.RegularExpressions;
+using HR.Data;
+using HR.Data.Entities;
+using HR.Services.Auth;
+using HR.Services.Compensation;
+using HR.Services.Data;
+using HR.Services.Files;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+
+namespace HR.Tests;
+
+/// <summary>
+/// Offline regression coverage for SQL script limits, upgrade-tail completeness,
+/// Geo.Level mapping, and employee/compensation transaction sharing.
+/// </summary>
+public class SqlUpgradeAndCompensationRegressionTests
+{
+    private static readonly Regex LengthPattern = new(
+        @"\[?(?<kind>n?varchar)\]?\s*\(\s*(?<len>max|\d+)\s*\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    [Fact]
+    public void DbScript_HasNoNvarcharOrVarcharLengthAboveSqlServerLimit()
+    {
+        var script = ReadDbScript();
+        var violations = new List<string>();
+        var line = 1;
+        foreach (var raw in script.Split('\n'))
+        {
+            var text = raw.TrimEnd('\r');
+            foreach (Match match in LengthPattern.Matches(text))
+            {
+                var kind = match.Groups["kind"].Value;
+                var lenText = match.Groups["len"].Value;
+                if (lenText.Equals("max", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var length = int.Parse(lenText);
+                var limit = kind.StartsWith("n", StringComparison.OrdinalIgnoreCase) ? 4000 : 8000;
+                if (length > limit)
+                    violations.Add($"line {line}: {kind}({length}) exceeds {limit}");
+            }
+            line++;
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+        Assert.DoesNotContain("[nvarchar](8000)", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("[BreakdownJson] [nvarchar](max)", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("[PreviousBreakdownJson] [nvarchar](max)", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("[NewBreakdownJson] [nvarchar](max)", script, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void FreshCreateAndUpgradeTail_CoverEveryEfTableAndColumn()
+    {
+        using var db = CreateModelContext();
+        var ef = ReadEfSchema(db);
+        var script = ReadDbScript();
+        var tailStart = FindUpgradeTailStart(script);
+        var createPart = script[..tailStart];
+        var tail = script[tailStart..];
+
+        var fresh = ParseCreateTables(script);
+        foreach (var added in ParseAddedColumns(script))
+        {
+            if (!fresh.TryGetValue(added.Table, out var cols))
+            {
+                cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                fresh[added.Table] = cols;
+            }
+            cols.Add(added.Column);
+        }
+        AssertCoversEf(ef, fresh, "fresh create");
+
+        var upgraded = CloneSchema(OriginalCreateColumns);
+        MergeSchema(upgraded, ParseCreateTables(tail));
+        foreach (var added in ParseAddedColumns(tail))
+        {
+            if (!upgraded.TryGetValue(added.Table, out var cols))
+            {
+                cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                upgraded[added.Table] = cols;
+            }
+            cols.Add(added.Column);
+        }
+
+        AssertCoversEf(ef, upgraded, "old schema plus upgrade tail");
+
+        Assert.Contains("LevelComparisonBasis", upgraded["Assessment"]);
+        Assert.Contains("MinInclusive", upgraded["AssessmentLevel"]);
+        Assert.Contains("MaxInclusive", upgraded["AssessmentLevel"]);
+        Assert.Contains("CK_Assessment_LevelComparisonBasis", tail, StringComparison.Ordinal);
+        Assert.Contains("DF_Assessment_LevelComparisonBasis", tail, StringComparison.Ordinal);
+        Assert.Contains("DF_AssessmentLevel_MinInclusive", tail, StringComparison.Ordinal);
+        Assert.Contains("DF_AssessmentLevel_MaxInclusive", tail, StringComparison.Ordinal);
+
+        // Current CREATE TABLE already includes the later assessment columns.
+        var currentCreate = ParseCreateTables(createPart);
+        Assert.Contains("LevelComparisonBasis", currentCreate["Assessment"]);
+        Assert.Contains("MinInclusive", currentCreate["AssessmentLevel"]);
+        Assert.Contains("MaxInclusive", currentCreate["AssessmentLevel"]);
+    }
+
+    [Fact]
+    public void GeoLevel_MapsIntClrToSqlSmallInt()
+    {
+        using var db = CreateModelContext();
+        var entity = db.GetService<IDesignTimeModel>().Model.FindEntityType(typeof(Geo));
+        Assert.NotNull(entity);
+        var level = entity!.FindProperty(nameof(Geo.Level));
+        Assert.NotNull(level);
+        Assert.Equal(typeof(short), level!.ClrType);
+        Assert.Equal("smallint", level.GetColumnType());
+        Assert.Equal("[Node].[GetLevel]()", level.GetComputedColumnSql());
+    }
+
+    [Fact]
+    public void CompensationJsonMappings_UseNvarcharMaxWithoutLegacyLength()
+    {
+        using var db = CreateModelContext();
+        var model = db.GetService<IDesignTimeModel>().Model;
+        AssertNvarcharMax(model, typeof(EmployeeCompensationSnapshot), nameof(EmployeeCompensationSnapshot.BreakdownJson));
+        AssertNvarcharMax(model, typeof(CompensationAdjustmentLog), nameof(CompensationAdjustmentLog.PreviousBreakdownJson));
+        AssertNvarcharMax(model, typeof(CompensationAdjustmentLog), nameof(CompensationAdjustmentLog.NewBreakdownJson));
+    }
+
+    [Fact]
+    public void EmployeeWritePaths_CheckCompensationSchemaBeforeStartingTheTransaction()
+    {
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Data", "EmployeeService.cs"));
+        AssertSchemaCheckBeforeBegin(source, "private async Task CommitCreateAsync");
+        AssertSchemaCheckBeforeBegin(source, "private async Task CommitUpdateAsync");
+
+        var create = Slice(source, "public async Task<Employee> CreateAsync(Employee employee)", "private async Task CommitCreateAsync");
+        Assert.True(create.IndexOf("IsSchemaReadyAsync", StringComparison.Ordinal) < create.IndexOf("BeginTransactionAsync", StringComparison.Ordinal));
+        Assert.True(create.IndexOf("AfterEmployeeChangeAsync", StringComparison.Ordinal) < create.LastIndexOf("CommitAsync", StringComparison.Ordinal));
+        Assert.DoesNotContain("AfterEmployeeChangeAsync", Slice(source, "EncryptedAudit.Info(\"Data.Employee\", \"Create\"", "private async Task CommitCreateAsync"));
+
+        var update = Slice(source, "private async Task<Employee> UpdateCoreAsync(Employee employee)", "private async Task CommitUpdateAsync");
+        Assert.True(update.IndexOf("IsSchemaReadyAsync", StringComparison.Ordinal) < update.IndexOf("BeginTransactionAsync", StringComparison.Ordinal));
+        Assert.True(update.LastIndexOf("AfterEmployeeChangeAsync", StringComparison.Ordinal) < update.LastIndexOf("CommitAsync", StringComparison.Ordinal));
+    }
+
+    private static void AssertSchemaCheckBeforeBegin(string source, string signature)
+    {
+        var start = source.IndexOf(signature, StringComparison.Ordinal);
+        Assert.True(start >= 0, signature);
+        var body = source[start..];
+        var begin = body.IndexOf("BeginTransactionAsync", StringComparison.Ordinal);
+        Assert.True(begin >= 0, signature + " must begin a transaction.");
+        var caller = signature.Contains("Create", StringComparison.Ordinal) ? "CommitCreateAsync(employee, plan, compensationReady)" : "CommitUpdateAsync(existing, journalPlan, compensationReady)";
+        Assert.Contains("IsSchemaReadyAsync", source);
+        Assert.Contains(caller, source);
+        Assert.True(source.IndexOf("IsSchemaReadyAsync", StringComparison.Ordinal) < source.IndexOf(caller, StringComparison.Ordinal));
+    }
+
+    private static void AssertNvarcharMax(IModel model, Type clr, string propertyName)
+    {
+        var property = model.FindEntityType(clr)!.FindProperty(propertyName)!;
+        Assert.Equal("nvarchar(max)", property.GetColumnType());
+        Assert.Null(property.GetMaxLength());
+    }
+
+    private static void AssertCoversEf(
+        Dictionary<string, HashSet<string>> ef,
+        Dictionary<string, HashSet<string>> sql,
+        string path)
+    {
+        var missing = new List<string>();
+        foreach (var (table, columns) in ef)
+        {
+            if (!sql.TryGetValue(table, out var have))
+            {
+                missing.Add(path + " missing table " + table);
+                continue;
+            }
+
+            foreach (var column in columns)
+            {
+                if (!have.Contains(column))
+                    missing.Add(path + " missing " + table + "." + column);
+            }
+        }
+
+        Assert.True(missing.Count == 0, string.Join(Environment.NewLine, missing));
+    }
+
+    private static Dictionary<string, HashSet<string>> ReadEfSchema(PersonnelDbContext db)
+    {
+        var model = db.GetService<IDesignTimeModel>().Model;
+        var schema = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entity in model.GetEntityTypes())
+        {
+            var table = entity.GetTableName();
+            if (string.IsNullOrWhiteSpace(table) || entity.IsOwned())
+                continue;
+            if (!schema.TryGetValue(table, out var cols))
+            {
+                cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                schema[table] = cols;
+            }
+
+            foreach (var property in entity.GetProperties())
+            {
+                var column = property.GetColumnName();
+                if (!string.IsNullOrWhiteSpace(column))
+                    cols.Add(column);
+            }
+        }
+
+        return schema;
+    }
+
+    private static Dictionary<string, HashSet<string>> ParseCreateTables(string sql)
+    {
+        var tables = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var pattern = new Regex(@"CREATE TABLE \[dbo\]\.\[(?<table>[^\]]+)\]\s*\(", RegexOptions.IgnoreCase);
+        foreach (Match match in pattern.Matches(sql))
+        {
+            var table = match.Groups["table"].Value;
+            var start = match.Index + match.Length;
+            var depth = 1;
+            var i = start;
+            while (i < sql.Length && depth > 0)
+            {
+                if (sql[i] == '(') depth++;
+                else if (sql[i] == ')') depth--;
+                i++;
+            }
+
+            var body = sql[start..(i - 1)];
+            if (!tables.TryGetValue(table, out var cols))
+            {
+                cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                tables[table] = cols;
+            }
+
+            foreach (var raw in body.Split('\n'))
+            {
+                var line = raw.Trim().TrimEnd(',');
+                if (line.Length == 0 || line.StartsWith("CONSTRAINT", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var column = Regex.Match(line, @"^\[(?<column>[^\]]+)\]\s+(\[|AS\b)", RegexOptions.IgnoreCase);
+                if (column.Success)
+                    cols.Add(column.Groups["column"].Value);
+            }
+        }
+
+        return tables;
+    }
+
+    private static List<(string Table, string Column)> ParseAddedColumns(string tail)
+    {
+        var added = new List<(string Table, string Column)>();
+        foreach (Match match in Regex.Matches(tail, @"COL_LENGTH\(N'dbo\.(?<table>[^']+)', N'(?<column>[^']+)'\)", RegexOptions.IgnoreCase))
+            added.Add((match.Groups["table"].Value, match.Groups["column"].Value));
+        foreach (Match match in Regex.Matches(tail, @"ALTER TABLE \[dbo\]\.\[(?<table>[^\]]+)\]\s+ADD \[(?<column>[^\]]+)\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+            added.Add((match.Groups["table"].Value, match.Groups["column"].Value));
+        return added;
+    }
+
+    private static Dictionary<string, HashSet<string>> CloneSchema(Dictionary<string, string[]> source)
+    {
+        var clone = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (table, columns) in source)
+            clone[table] = new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase);
+        return clone;
+    }
+
+    private static void MergeSchema(Dictionary<string, HashSet<string>> target, Dictionary<string, HashSet<string>> extra)
+    {
+        foreach (var (table, columns) in extra)
+        {
+            if (!target.TryGetValue(table, out var have))
+            {
+                have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                target[table] = have;
+            }
+            have.UnionWith(columns);
+        }
+    }
+
+    private static int FindUpgradeTailStart(string script)
+    {
+        var markers = new[]
+        {
+            "Assessment level comparison basis and inclusive score bounds",
+            "Assessment definition version and frozen attempt snapshots"
+        };
+        foreach (var marker in markers)
+        {
+            var index = script.IndexOf(marker, StringComparison.Ordinal);
+            if (index >= 0)
+                return index;
+        }
+
+        throw new InvalidOperationException("Upgrade tail marker was not found in DbScript.sql.");
+    }
+
+    private static string ReadDbScript()
+        => SqlFixtureSafety.ReadDbScript(SqlFixtureSafety.FindDbScript());
+
+    private static PersonnelDbContext CreateModelContext()
+    {
+        var options = new DbContextOptionsBuilder<PersonnelDbContext>()
+            .UseSqlServer(
+                "Server=127.0.0.1,1;Database=HR_Schema_ModelOnly;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=1;Pooling=false",
+                sql => sql.UseHierarchyId())
+            .Options;
+        return new PersonnelDbContext(options);
+    }
+
+    private static string Slice(string source, string startMarker, string endMarker)
+    {
+        var start = source.IndexOf(startMarker, StringComparison.Ordinal);
+        Assert.True(start >= 0, startMarker);
+        var end = source.IndexOf(endMarker, start + startMarker.Length, StringComparison.Ordinal);
+        Assert.True(end > start, endMarker);
+        return source[start..end];
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "HR.slnx")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("HR.slnx پیدا نشد.");
+    }
+
+    // Original CREATE TABLE columns from the first DbScript.sql baseline (cb2b8c8).
+    private static readonly Dictionary<string, string[]> OriginalCreateColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Ability"] = ["AbilityId", "Title"],
+        ["AbroadReason"] = ["AbroadReasonId", "Title"],
+        ["AccountTypeBank"] = ["AccountTypeId", "Title"],
+        ["Address"] = ["AddressId", "EmployeeId", "PostalCode", "Title", "Address", "RelatedPersonId"],
+        ["AmountUnit"] = ["AmountUnitId", "Title"],
+        ["AppUser"] = ["AppUserId", "Username", "DisplayName", "PasswordHash", "PasswordSalt", "Iterations", "EmployeeId", "IsActive", "FailedAttemptCount", "LockoutEndUtc", "LastLoginAt", "CreatedAt"],
+        ["Assessment"] = ["AssessmentId", "Code", "Title", "Description", "Category", "ScoringMode", "NormalizeTo100", "EstimatedMinutes", "QuestionsPerPage", "IsActive", "CreatedAt", "CreatedBy"],
+        ["AssessmentAnswer"] = ["AnswerId", "AttemptId", "QuestionId", "OptionId", "NumericValue", "TextValue", "Score"],
+        ["AssessmentAssignment"] = ["AssignmentId", "EmployeeId", "AssessmentId", "DueDate", "AssignedAt", "AssignedBy"],
+        ["AssessmentAttempt"] = ["AttemptId", "AssessmentId", "EmployeeId", "Status", "StartedAt", "SubmittedAt", "TotalScore", "LevelLabel", "Summary"],
+        ["AssessmentDimension"] = ["DimensionId", "AssessmentId", "Key", "Title", "Weight"],
+        ["AssessmentLevel"] = ["LevelId", "AssessmentId", "MinScore", "MaxScore", "Label", "ColorHex"],
+        ["AssessmentOption"] = ["OptionId", "QuestionId", "Code", "Text", "Score", "SortOrder"],
+        ["AssessmentQuestion"] = ["QuestionId", "AssessmentId", "Code", "SortOrder", "QuestionType", "Text", "HelpText", "IsRequired", "CountsTowardTotal", "Weight", "DimensionKey", "MinValue", "MaxValue", "MinLabel", "MaxLabel"],
+        ["BackgroundRecord"] = ["BackgroundRecordId", "EmployeeId", "RelatedPersonId", "RecordTypeId", "Title", "Description"],
+        ["Bank"] = ["BankId", "Title"],
+        ["BankAccount"] = ["BankAccountId", "EmployeeId", "BankId", "AccountNumber", "Sheba", "CardNumber", "AccountTypeId", "Description"],
+        ["CenterType"] = ["CenterTypeId", "Title"],
+        ["cities"] = ["id", "name", "state_id", "state_code", "country_id", "country_code", "type", "level", "parent_id", "latitude", "longitude", "native", "population", "timezone", "translations", "created_at", "updated_at", "flag", "wikiDataId"],
+        ["Citizenship"] = ["CitizenshipId", "EmployeeId", "CountryId", "CitizenshipReasonId", "StartDate", "Description", "RelatedPersonId"],
+        ["CitizenshipReason"] = ["CitizenshipReasonId", "Title"],
+        ["CooperationType"] = ["CooperationTypeId", "Title"],
+        ["countries"] = ["id", "name", "iso3", "numeric_code", "iso2", "phonecode", "capital", "currency", "currency_name", "currency_symbol", "tld", "native", "region", "region_id", "subregion", "subregion_id", "nationality", "area_sq_km", "postal_code_format", "postal_code_regex", "timezones", "translations", "latitude", "longitude", "emoji", "emojiU", "population", "gdp", "created_at", "updated_at", "flag", "wikiDataId"],
+        ["Course"] = ["CourseId", "EmployeeId", "Title", "InstitutionName", "DurationHours", "Description", "Certificate", "CertificateFileId"],
+        ["Denomination"] = ["DenominationId", "ReligionId", "Title"],
+        ["Department"] = ["DepartmentId", "Title", "ParentDepartmentId", "IsActive", "SecurityLevel", "EstablishedDate", "ApprovedCapacity", "LogoPath", "ManagerEmployeeId", "DeputyEmployeeId", "CashCustodianEmployeeId", "CostCenterCode", "AnnualBudget", "PettyCashLimit", "Description"],
+        ["DepartmentOffice"] = ["OfficeId", "DepartmentId", "Name", "City", "Address"],
+        ["Document"] = ["DocumentId", "EmployeeId", "DepartmentId", "DocumentTypeId", "OriginalFileName", "StoredRelativePath", "ContentType", "SizeBytes", "Sha256", "CreatedAt", "CreatedBy", "IsDeleted"],
+        ["DocumentType"] = ["DocumentTypeId", "Title"],
+        ["Education"] = ["EducationId", "EmployeeId", "StatusId", "DegreeId", "FieldOfStudy", "InstitutionName", "GPA", "StartDate", "EndDate", "ThesisTitle", "Description", "EducationLocationNode", "CertificateFileId"],
+        ["EducationDegree"] = ["DegreeId", "Title"],
+        ["EducationStatus"] = ["StatusId", "Title"],
+        ["Employee"] = ["EmployeeId", "FirstName", "LastName", "FatherName", "NationalCode", "BirthCertificateNumber", "BirthDate", "IssueDate", "Email", "ChildrenCount", "InsuranceNumber", "Description", "IsDeleted", "GenderId", "MaritalStatusId", "MilitaryStatusId", "ExemptionTypeId", "ExemptionReasonId", "IssueNode", "BirthNode", "ResidenceNode", "ReligionId", "DenominationId"],
+        ["EmployeeAbility"] = ["EmployeeAbilityId", "EmployeeId", "AbilityId", "SkillLevelId", "Description"],
+        ["EmployeeLanguage"] = ["EmployeeLanguageId", "EmployeeId", "LanguageId", "ReadingLevelId", "WritingLevelId", "ComprehensionLevelId", "SpeakingLevelId", "Description", "CertificateFileId"],
+        ["EmployeeSelfAssessment"] = ["EmployeeSelfAssessmentId", "EmployeeId", "Discipline", "Speed", "Effort", "Negotiation", "Patience", "Creativity", "Punctuality", "Teamwork", "Accuracy", "Planning", "Description"],
+        ["EmployeeSoftware"] = ["EmployeeSoftwareId", "EmployeeId", "SoftwareId", "SkillLevelId", "Description", "CertificateFileId"],
+        ["EmployeeSupplement"] = ["EmployeeSupplementId", "EmployeeId", "PositionTitle", "InsuranceTypeId", "CooperationTypeId", "StartDate", "EndDate", "Salary", "BankAccountId", "ResumeFileId", "PersonnelCode", "DepartmentId", "DirectManagerEmployeeId"],
+        ["EmployeeWorkInterest"] = ["EmployeeWorkInterestId", "EmployeeId", "InterestLevelId", "Title", "Description"],
+        ["EmploymentEndReason"] = ["EndReasonId", "Title"],
+        ["EmploymentHistory"] = ["EmploymentHistoryId", "EmployeeId", "WorkplaceName", "JobTitle", "PhoneNumber", "StartDate", "EndDate", "EndReasonId", "Description"],
+        ["ExemptionReason"] = ["ExemptionReasonId", "ExemptionTypeId", "Title"],
+        ["ExemptionType"] = ["ExemptionTypeId", "Title"],
+        ["FileType"] = ["FileTypeId", "Title"],
+        ["ForeignCooperation"] = ["ForeignCooperationId", "EmployeeId", "RelatedPersonId", "StartDate", "EndDate", "CenterName", "CenterTypeId", "Description"],
+        ["ForeignRelative"] = ["ForeignRelativeId", "EmployeeId", "FirstName", "LastName", "AbroadReasonId", "StartDate", "Description", "GeoLocation"],
+        ["ForeignTravel"] = ["ForeignTravelId", "EmployeeId", "TravelReasonId", "DepartureDate", "ReturnDate", "TransportTypeId", "Description", "GeoOrigin", "GeoDestination"],
+        ["Gender"] = ["GenderId", "Title"],
+        ["Geo"] = ["GeoId", "Node", "GeoTypeId", "SourceId", "Name", "NativeName", "CountryCode", "Level"],
+        ["GeoType"] = ["GeoTypeId", "Title"],
+        ["HiringRecord"] = ["HiringRecordId", "EmployeeId", "SectorTypeId", "OrganizationName", "HiringResultId", "Description"],
+        ["HiringResult"] = ["HiringResultId", "Title"],
+        ["InsuranceType"] = ["InsuranceTypeId", "Title"],
+        ["InterestLevel"] = ["InterestLevelId", "Title"],
+        ["InterviewRecord"] = ["InterviewId", "EmployeeId", "HeldOn", "Interviewer", "Notes", "TranscriptPath", "AudioPath"],
+        ["Language"] = ["LanguageId", "Title"],
+        ["LeaveRecord"] = ["LeaveId", "EmployeeId", "LeaveType", "StartDate", "EndDate", "IsCancelled", "CreatedAt", "CreatedBy"],
+        ["MaritalStatus"] = ["MaritalStatusId", "Title"],
+        ["MilitaryStatus"] = ["MilitaryStatusId", "Title"],
+        ["OrganizationCooperation"] = ["OrganizationCooperationId", "EmployeeId", "OrganizationName", "SectorTypeId", "Description"],
+        ["OtherActivity"] = ["OtherActivityId", "EmployeeId", "Title", "ExecutionPlace", "Description"],
+        ["PersonFile"] = ["PersonFileId", "EmployeeId", "RelatedPersonId", "FileTypeId", "FileAddress", "FileSize"],
+        ["PhoneNumber"] = ["PhoneNumberId", "EmployeeId", "RelatedPersonId", "Number", "OwnerFirstName", "OwnerLastName", "PhoneNumberStatus", "PhoneNumberType", "StartDate", "EndDate", "Description"],
+        ["PhoneStatus"] = ["PhoneStatusId", "Title"],
+        ["PhoneType"] = ["PhoneTypeId", "Title"],
+        ["RecordType"] = ["RecordTypeId", "Title"],
+        ["regions"] = ["id", "name", "translations", "created_at", "updated_at", "flag", "wikiDataId"],
+        ["RelatedPerson"] = ["RelatedPersonId", "EmployeeId", "FirstName", "LastName", "FatherName", "NationalCode", "BirthCertificateNumber", "BirthDate", "IssueDate", "JobTitle", "Relationship", "PersonRole", "PhoneNumber", "Address", "Description", "IssueCity", "BirthCity"],
+        ["Religion"] = ["ReligionId", "Title"],
+        ["Role"] = ["RoleId", "Name"],
+        ["SacrificeRecord"] = ["SacrificeRecordId", "EmployeeId", "SacrificeRelationshipId", "SacrificeTypeId", "Amount", "AmountUnitId", "Description", "RelatedPersonID"],
+        ["SacrificeRelationship"] = ["SacrificeRelationshipId", "Title"],
+        ["SacrificeType"] = ["SacrificeTypeId", "Title"],
+        ["SectorType"] = ["SectorTypeId", "Title"],
+        ["SkillLevel"] = ["SkillLevelId", "Title"],
+        ["Software"] = ["SoftwareId", "Title"],
+        ["states"] = ["id", "name", "country_id", "country_code", "fips_code", "iso2", "iso3166_2", "type", "level", "parent_id", "native", "latitude", "longitude", "timezone", "translations", "created_at", "updated_at", "flag", "wikiDataId", "population"],
+        ["subregions"] = ["id", "name", "translations", "region_id", "created_at", "updated_at", "flag", "wikiDataId"],
+        ["TransportType"] = ["TransportTypeId", "Title"],
+        ["TravelReason"] = ["TravelReasonId", "Title"],
+        ["UserRole"] = ["AppUserId", "RoleId"],
+    };
+
+}
+
+[Collection("AuthSession")]
+public class EmployeeCompensationTransactionTests : IAsyncLifetime
+{
+    private SqlitePersonnelStore _store = null!;
+    private string _storageRoot = null!;
+
+    public async Task InitializeAsync()
+    {
+        AuthSession.ResetForTests();
+        _store = await SqlitePersonnelStore.CreateAsync();
+        _storageRoot = Path.Combine(Path.GetTempPath(), "hr-comp-tx-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_storageRoot);
+        Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, _storageRoot);
+        await SeedLookupsAsync();
+        DiLifetimeSupport.SignInHr();
+    }
+
+    public async Task DisposeAsync()
+    {
+        AuthSession.ResetForTests();
+        Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, null);
+        await _store.DisposeAsync();
+        if (Directory.Exists(_storageRoot))
+            Directory.Delete(_storageRoot, recursive: true);
+    }
+
+    [Fact]
+    public async Task CreateAsync_SharesOneTransactionWithCompensation_AndRollsBackTogether()
+    {
+        var recorder = new RecordingInterceptor();
+        var employee = DiLifetimeSupport.ValidEmployee(DiLifetimeSupport.NextNationalCode(), "TX-CR", "comp-create");
+        await using (var db = _store.Open(recorder))
+            await new EmployeeService(db, ownsContext: false).CreateAsync(employee);
+
+        Assert.Equal(1, recorder.TransactionStarts);
+        Assert.Equal(1, recorder.TransactionCommits);
+        Assert.Contains(recorder.CommandTexts, text => text.Contains("EmployeeCompensationSnapshot", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("CompensationAdjustmentLog", StringComparison.OrdinalIgnoreCase));
+        await using (var check = _store.Open())
+        {
+            Assert.True(await check.Employees.AnyAsync(item => item.EmployeeId == employee.EmployeeId));
+            Assert.True(await check.EmployeeCompensationSnapshots.AnyAsync(item => item.EmployeeId == employee.EmployeeId));
+        }
+
+        var failing = DiLifetimeSupport.ValidEmployee(DiLifetimeSupport.NextNationalCode(), "TX-CF", "comp-create-fail");
+        var fail = new FailOnCompensationWriteInterceptor();
+        await using (var db = _store.Open(fail))
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() =>
+                new EmployeeService(db, ownsContext: false).CreateAsync(failing));
+        }
+
+        await using var after = _store.Open();
+        Assert.False(await after.Employees.AnyAsync(item => item.EmployeeId == failing.EmployeeId));
+        Assert.False(await after.EmployeeCompensationSnapshots.AnyAsync(item => item.EmployeeId == failing.EmployeeId));
+        Assert.False(await after.CompensationAdjustmentLogs.AnyAsync(item => item.EmployeeId == failing.EmployeeId));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_SharesOneTransactionWithCompensation_AndRollsBackTogether()
+    {
+        var employee = DiLifetimeSupport.ValidEmployee(DiLifetimeSupport.NextNationalCode(), "TX-UP", "comp-update");
+        await using (var db = _store.Open())
+            await new EmployeeService(db, ownsContext: false).CreateAsync(Clone(employee));
+
+        employee.LastName = "ویرایش";
+        var recorder = new RecordingInterceptor();
+        await using (var db = _store.Open(recorder))
+            await new EmployeeService(db, ownsContext: false).UpdateAsync(Clone(employee));
+
+        Assert.Equal(1, recorder.TransactionStarts);
+        Assert.Equal(1, recorder.TransactionCommits);
+
+        employee.LastName = "نباید بماند";
+        employee.Supplement!.StartDate = new DateTime(2018, 1, 1);
+        var fail = new FailOnCompensationWriteInterceptor();
+        await using (var db = _store.Open(fail))
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() =>
+                new EmployeeService(db, ownsContext: false).UpdateAsync(Clone(employee)));
+        }
+
+        await using var check = _store.Open();
+        Assert.Equal("ویرایش", await check.Employees.Where(item => item.EmployeeId == employee.EmployeeId).Select(item => item.LastName).SingleAsync());
+    }
+
+    [Fact]
+    public async Task CreateAsync_SucceedsWhenCompensationTablesAreAbsent()
+    {
+        await using (var db = _store.Open())
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS CompensationAdjustmentLog");
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS EmployeeCompensationSnapshot");
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS CompensationPolicyRule");
+            Assert.False(await CompensationAutoRecalc.IsSchemaReadyAsync(db));
+        }
+
+        var employee = DiLifetimeSupport.ValidEmployee(DiLifetimeSupport.NextNationalCode(), "TX-NS", "comp-missing");
+        await using (var db = _store.Open())
+            await new EmployeeService(db, ownsContext: false).CreateAsync(employee);
+
+        await using var check = _store.Open();
+        Assert.True(await check.Employees.AnyAsync(item => item.EmployeeId == employee.EmployeeId && !item.IsDeleted));
+    }
+
+    private async Task SeedLookupsAsync()
+    {
+        await using var db = _store.Open();
+        db.Genders.Add(new Gender { GenderId = 1, Title = "مرد" });
+        db.Genders.Add(new Gender { GenderId = 2, Title = "زن" });
+        db.MaritalStatuses.Add(new MaritalStatus { MaritalStatusId = 1, Title = "مجرد" });
+        db.InsuranceTypes.Add(new InsuranceType { InsuranceTypeId = 1, Title = "تامین اجتماعی" });
+        db.CooperationTypes.Add(new CooperationType { CooperationTypeId = 1, Title = "تمام‌وقت" });
+        await db.SaveChangesAsync();
+    }
+
+    private static Employee Clone(Employee source) => new()
+    {
+        EmployeeId = source.EmployeeId,
+        FirstName = source.FirstName,
+        LastName = source.LastName,
+        FatherName = source.FatherName,
+        NationalCode = source.NationalCode,
+        BirthCertificateNumber = source.BirthCertificateNumber,
+        BirthDate = source.BirthDate,
+        IssueDate = source.IssueDate,
+        Email = source.Email,
+        InsuranceNumber = source.InsuranceNumber,
+        GenderId = source.GenderId,
+        MaritalStatusId = source.MaritalStatusId,
+        Supplement = source.Supplement == null ? null : new EmployeeSupplement
+        {
+            EmployeeSupplementId = source.Supplement.EmployeeSupplementId,
+            EmployeeId = source.EmployeeId,
+            PositionTitle = source.Supplement.PositionTitle,
+            PersonnelCode = source.Supplement.PersonnelCode,
+            InsuranceTypeId = source.Supplement.InsuranceTypeId,
+            CooperationTypeId = source.Supplement.CooperationTypeId,
+            StartDate = source.Supplement.StartDate,
+            Salary = source.Supplement.Salary
+        }
+    };
+
+    private sealed class FailOnCompensationWriteInterceptor : DbCommandInterceptor
+    {
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<int> result)
+        {
+            ThrowIfCompensationWrite(command);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            ThrowIfCompensationWrite(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            ThrowIfCompensationWrite(command);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            ThrowIfCompensationWrite(command);
+            return ValueTask.FromResult(result);
+        }
+
+        private static void ThrowIfCompensationWrite(DbCommand command)
+        {
+            var text = command.CommandText ?? string.Empty;
+            if (text.Contains("INSERT", StringComparison.OrdinalIgnoreCase)
+                && (text.Contains("CompensationAdjustmentLog", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("EmployeeCompensationSnapshot", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException("forced compensation write failure");
+            }
+        }
+    }
+}
