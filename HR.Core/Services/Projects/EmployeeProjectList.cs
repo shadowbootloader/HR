@@ -105,7 +105,7 @@ namespace HR.Services.Projects
             }
 
             return rows
-                .OrderByDescending(item => item.IsActiveMembership || item.IsManager && !item.IsFormerMember)
+                .OrderByDescending(item => item.IsActiveMembership || item.IsManager)
                 .ThenBy(item => item.Code, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(item => item.Title, StringComparer.CurrentCulture)
                 .ThenByDescending(item => item.JoinedAt)

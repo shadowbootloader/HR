@@ -101,6 +101,34 @@ public class EmployeeProjectsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public void Compose_CurrentManagerFormerMember_SortsWithCurrentProjectsAndKeepsLabel()
+    {
+        var employee = Guid.NewGuid();
+        var formerOnly = Project(6, "AAA-FORMER", "فقط سابق", ProjectStatuses.Completed, 100);
+        var managerFormer = Project(7, "ZZZ-MGR", "مدیر سابق", ProjectStatuses.Active, 55, managerId: employee);
+
+        var rows = EmployeeProjectList.Compose(
+            employee,
+            new[]
+            {
+                Member(14, employee, formerOnly, "عضو", 20, active: false, leftAt: new DateTime(2026, 2, 1)),
+                Member(15, employee, managerFormer, "راهبر", 40, active: false, leftAt: new DateTime(2026, 3, 1))
+            },
+            new[] { managerFormer });
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("ZZZ-MGR", rows[0].Code);
+        Assert.True(rows[0].IsManager);
+        Assert.True(rows[0].IsFormerMember);
+        Assert.Equal(EmployeeProjectList.ManagerRoleTitle + " · " + EmployeeProjectList.FormerMemberLabel, rows[0].MembershipLabel);
+        Assert.Equal("مدیر پروژه · عضو سابق", rows[0].MembershipLabel);
+        Assert.Equal("AAA-FORMER", rows[1].Code);
+        Assert.False(rows[1].IsManager);
+        Assert.True(rows[1].IsFormerMember);
+        Assert.Equal(EmployeeProjectList.FormerMemberLabel, rows[1].MembershipLabel);
+    }
+
+    [Fact]
     public void Compose_CancelledProject_FollowsProjectsPageArchiveLabel()
     {
         var employee = Guid.NewGuid();
