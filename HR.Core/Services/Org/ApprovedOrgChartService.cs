@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Compensation;
 using HR.Services.Data;
 using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
@@ -225,6 +226,8 @@ namespace HR.Services.Org
                 }
             }
 
+            // درج پیش‌نویس تازه است. ایندکس یکتای فیلترشده دو پیش‌نویس باز را رد می‌کند.
+            // اینجا دو ردیف وضعیت عوض نمی‌کنند؛ ترتیب UPDATE مثل تصویب لازم نیست.
             db.OrgChartVersions.Add(version);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
@@ -292,6 +295,7 @@ namespace HR.Services.Org
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var version = await LoadDraftForWriteAsync(db, versionId, concurrencyToken, ct);
+            // حذف پیش‌نویس ایندکس Status=0 را خالی می‌کند و ردیف دیگری را به پیش‌نویس تبدیل نمی‌کند.
             db.OrgChartVersions.Remove(version);
             await SaveOrStaleAsync(db, ct);
             await tx.CommitAsync(ct);
@@ -339,10 +343,18 @@ namespace HR.Services.Org
                     "این جایگاه‌ها متصدی دارند و نمی‌توان آن‌ها را از چارت مصوب حذف کرد: " + names);
             }
 
+            var occupantsToRecalculate = new HashSet<Guid>();
             foreach (var seat in prepared)
             {
                 if (liveById.TryGetValue(seat.SeatId, out var live))
                 {
+                    if (live.OccupantEmployeeId is Guid occupant
+                        && (live.JobProfileId != seat.JobProfileId
+                            || !string.Equals(live.Title, seat.Title, StringComparison.Ordinal)))
+                    {
+                        occupantsToRecalculate.Add(occupant);
+                    }
+
                     live.Title = seat.Title;
                     live.JobProfileId = seat.JobProfileId;
                     live.ReportsToPositionId = seat.ReportsToSeatId;
@@ -370,6 +382,22 @@ namespace HR.Services.Org
             foreach (var position in removing)
                 position.IsActive = false;
 
+            await SaveOrStaleAsync(db, ct);
+
+            if (occupantsToRecalculate.Count > 0)
+            {
+                var compensation = new CompensationPolicyService(db);
+                foreach (var employeeId in occupantsToRecalculate)
+                {
+                    await compensation.RecalculateEmployeeOnContextAsync(
+                        db,
+                        employeeId,
+                        CompensationTriggerReasons.PositionUpdated,
+                        forceLog: false,
+                        ct);
+                }
+            }
+
             var previous = await db.OrgChartVersions
                 .Where(item => item.DepartmentId == version.DepartmentId && item.Status == (byte)OrgChartVersionStatus.Approved)
                 .ToListAsync(ct);
@@ -378,6 +406,11 @@ namespace HR.Services.Org
                 current.Status = (byte)OrgChartVersionStatus.Superseded;
                 current.ConcurrencyToken = Guid.NewGuid();
             }
+
+            // ایندکس یکتای فیلترشده Status=1 در SQL Server به‌ازای هر دستور چک می‌شود.
+            // ردیف قبلی باید اول جایگزین شود؛ وگرنه تصویب دوم بسته به ترتیب GUID شکست می‌خورد.
+            if (previous.Count > 0)
+                await SaveOrStaleAsync(db, ct);
 
             version.Status = (byte)OrgChartVersionStatus.Approved;
             version.ApprovedAtUtc = DateTime.UtcNow;
