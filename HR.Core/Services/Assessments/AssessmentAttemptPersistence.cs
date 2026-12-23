@@ -16,6 +16,7 @@ namespace HR.Services.Assessments
         public const string MissingEvaluatorMessage = "ارزیاب یافت نشد.";
         public const string ClosedCycleMessage = "چرخه ارزیابی بسته‌شده قابل استفاده نیست.";
         public const string MissingCycleMessage = "چرخه ارزیابی یافت نشد.";
+        public const string CycleEndedMessage = "ثبت ارزیابی پس از تاریخ پایان چرخه ارزیابی ممکن نیست.";
         public const string DuplicateAttemptMessage = "این ارزیابی قبلاً برای همین کارمند، آزمون، چرخه و ارزیاب ثبت شده است.";
         public const string FinalizedResultMessage = "نتیجه این ارزیابی نهایی شده و ثبت دوباره ممکن نیست.";
 
@@ -99,6 +100,17 @@ namespace HR.Services.Assessments
             var match = assignments.FirstOrDefault(item =>
                 AssignmentStatuses.IsOpen(item.Status)
                 && SameContext(item, attempt));
+            if (match == null
+                && EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self)
+            {
+                match = assignments.FirstOrDefault(item =>
+                    AssignmentStatuses.IsOpen(item.Status)
+                    && EvaluationTypes.Normalize(item.EvaluationType) == EvaluationTypes.Self
+                    && item.EvaluationCycleId == null
+                    && item.EvaluatorEmployeeId == null
+                    && item.ProjectId == null);
+            }
+
             if (match == null)
                 return;
 
@@ -138,7 +150,8 @@ namespace HR.Services.Assessments
             PersonnelDbContext db,
             AttemptExecutionContext context,
             Guid employeeId,
-            bool requireActiveProjectMembership)
+            bool requireActiveProjectMembership,
+            bool forRecording = false)
         {
             if (!EvaluationTypes.IsDefined(context.EvaluationType))
                 throw new InvalidOperationException(InvalidEvaluationTypeMessage);
@@ -150,7 +163,11 @@ namespace HR.Services.Assessments
             }
 
             if (context.EvaluationCycleId is Guid cycleId)
+            {
                 await RequireUsableCycleAsync(db, cycleId);
+                if (forRecording)
+                    await RequireCycleOpenForRecordingAsync(db, cycleId);
+            }
 
             if (context.ProjectId is int projectId)
                 await RequireActiveProjectMembershipAsync(db, projectId, employeeId, requireActiveProjectMembership);
@@ -162,6 +179,16 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingCycleMessage);
             if (EvaluationCycleStatuses.IsClosed(cycle.Status) || !cycle.IsActive)
                 throw new InvalidOperationException(ClosedCycleMessage);
+        }
+
+        public static async Task RequireCycleOpenForRecordingAsync(PersonnelDbContext db, Guid cycleId)
+        {
+            var cycle = await db.EvaluationCycles.AsNoTracking().FirstOrDefaultAsync(item => item.Id == cycleId)
+                ?? throw new InvalidOperationException(MissingCycleMessage);
+            if (EvaluationCycleStatuses.IsClosed(cycle.Status) || !cycle.IsActive)
+                throw new InvalidOperationException(ClosedCycleMessage);
+            if (DateTime.Today > cycle.EndDate.Date)
+                throw new InvalidOperationException(CycleEndedMessage);
         }
 
         public static async Task RequireActiveProjectMembershipAsync(
@@ -324,9 +351,13 @@ namespace HR.Services.Assessments
                 ? query.Where(item => item.EvaluationCycleId == cycleId)
                 : query.Where(item => item.EvaluationCycleId == null);
             query = query.Where(item => item.EvaluationType == context.EvaluationType);
-            query = context.EvaluatorEmployeeId is Guid evaluatorId
-                ? query.Where(item => item.EvaluatorEmployeeId == evaluatorId)
-                : query.Where(item => item.EvaluatorEmployeeId == null);
+            if (EvaluationTypes.Normalize(context.EvaluationType) != EvaluationTypes.Self)
+            {
+                query = context.EvaluatorEmployeeId is Guid evaluatorId
+                    ? query.Where(item => item.EvaluatorEmployeeId == evaluatorId)
+                    : query.Where(item => item.EvaluatorEmployeeId == null);
+            }
+
             return query;
         }
 

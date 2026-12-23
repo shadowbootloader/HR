@@ -19,7 +19,7 @@ namespace HR.Pages
         private int PageSize => _def.QuestionsPerPage <= 0 ? 1 : _def.QuestionsPerPage;
         private int PageCount => Math.Max(1, (int)Math.Ceiling(_questions.Count / (double)PageSize));
 
-        public event EventHandler<AssessmentSession>? Submitted;
+        public event Func<AssessmentSession, Task>? Submitted;
 
         public AssessmentTestShellPage(AssessmentDefinition definition, AssessmentSession session)
         {
@@ -124,7 +124,7 @@ namespace HR.Pages
             ShowPage(_session.CurrentIndex - 1);
         }
 
-        private void BtnNext_Click(object sender, RoutedEventArgs e)
+        private async void BtnNext_Click(object sender, RoutedEventArgs e)
         {
             if (!AssessmentAccess.CanStartAttempt) return;
             if (!SaveCurrentPage()) return;
@@ -136,7 +136,18 @@ namespace HR.Pages
                 // موتور امتیاز — قوانین داخل خود تعریف آزمون
                 var result = AssessmentScoringEngine.Compute(_def, _session);
 
-                Submitted?.Invoke(this, _session);
+                try
+                {
+                    if (Submitted != null)
+                        await Submitted(_session);
+                }
+                catch (Exception ex)
+                {
+                    _session.Status = AssessmentStatus.InProgress;
+                    _session.CompletedAt = null;
+                    MessageBox.Show(ex.Message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
 
                 MessageBox.Show(
                     result.Summary + Environment.NewLine + Environment.NewLine +

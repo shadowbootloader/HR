@@ -381,7 +381,9 @@ namespace HR.Pages
             var definition = AssessmentDefinitionMapper.ToDefinition(record);
             var cycleId = SelectedRecordingCycleId();
             var evaluationType = SelectedRecordingEvaluationType();
-            var evaluatorId = AuthSession.Current?.EmployeeId;
+            var evaluatorId = evaluationType == EvaluationTypes.Self
+                ? null
+                : AuthSession.Current?.EmployeeId;
             var session = new AssessmentSession
             {
                 DefinitionId = definition.Id,
@@ -389,38 +391,31 @@ namespace HR.Pages
                 Status = AssessmentStatus.NotStarted
             };
             var shell = new AssessmentTestShellPage(definition, session);
-            shell.Submitted += async (_, submitted) =>
+            shell.Submitted += async submitted =>
             {
                 var result = submitted.Result ?? AssessmentScoringEngine.Compute(definition, submitted);
                 using var assessments = new AssessmentService(_dbContextFactory);
-                try
+                await assessments.SaveAttemptAsync(new AttemptSave
                 {
-                    await assessments.SaveAttemptAsync(new AttemptSave
+                    AssessmentCode = definition.Id,
+                    EmployeeId = person.Id,
+                    StartedAt = submitted.StartedAt ?? DateTime.UtcNow,
+                    SubmittedAt = submitted.CompletedAt ?? DateTime.UtcNow,
+                    TotalScore = result.TotalScore,
+                    LevelLabel = result.LevelLabel,
+                    Summary = result.Summary,
+                    EvaluationCycleId = cycleId,
+                    EvaluationType = evaluationType,
+                    EvaluatorEmployeeId = evaluatorId,
+                    Answers = submitted.Answers.Select(pair => new AnswerSave
                     {
-                        AssessmentCode = definition.Id,
-                        EmployeeId = person.Id,
-                        StartedAt = submitted.StartedAt ?? DateTime.UtcNow,
-                        SubmittedAt = submitted.CompletedAt ?? DateTime.UtcNow,
-                        TotalScore = result.TotalScore,
-                        LevelLabel = result.LevelLabel,
-                        Summary = result.Summary,
-                        EvaluationCycleId = cycleId,
-                        EvaluationType = evaluationType,
-                        EvaluatorEmployeeId = evaluatorId,
-                        Answers = submitted.Answers.Select(pair => new AnswerSave
-                        {
-                            QuestionCode = pair.Key,
-                            OptionCode = pair.Value.SelectedOptionIds.FirstOrDefault(),
-                            NumericValue = pair.Value.Numeric,
-                            TextValue = pair.Value.Text,
-                            Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
-                        }).ToList()
-                    });
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(ex.Message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
+                        QuestionCode = pair.Key,
+                        OptionCode = pair.Value.SelectedOptionIds.FirstOrDefault(),
+                        NumericValue = pair.Value.Numeric,
+                        TextValue = pair.Value.Text,
+                        Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
+                    }).ToList()
+                });
             };
             NavigationService?.Navigate(shell);
         }
@@ -565,7 +560,7 @@ namespace HR.Pages
                 var cycles = new EvaluationCycleService(_dbContextFactory);
                 foreach (var cycle in await cycles.ListCyclesAsync(EvaluationCycleStatuses.Active))
                 {
-                    if (!cycle.IsActive)
+                    if (!cycle.IsActive || cycle.EndDate.Date < DateTime.Today)
                         continue;
                     openCycles.Add(new RecordingCycleOption
                     {

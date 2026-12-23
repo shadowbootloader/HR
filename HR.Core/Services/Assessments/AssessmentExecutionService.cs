@@ -112,7 +112,7 @@ namespace HR.Services.Assessments
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
             await AssessmentAttemptPersistence.ValidateContextAsync(
-                db, context, save.Attempt.EmployeeId, requireActiveProjectMembership: context.ProjectId != null);
+                db, context, save.Attempt.EmployeeId, requireActiveProjectMembership: context.ProjectId != null, forRecording: true);
 
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(db, save.Attempt.AssessmentCode);
             var submittedAt = save.Attempt.SubmittedAt == default ? DateTime.UtcNow : save.Attempt.SubmittedAt;

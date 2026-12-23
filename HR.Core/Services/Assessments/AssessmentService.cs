@@ -650,7 +650,7 @@ namespace HR.Services.Assessments
             };
             AssessmentAccess.RequireRecordAttempt(save.EmployeeId, context.EvaluationType);
             await AssessmentAttemptPersistence.ValidateContextAsync(
-                Db, context, save.EmployeeId, requireActiveProjectMembership: false);
+                Db, context, save.EmployeeId, requireActiveProjectMembership: false, forRecording: true);
 
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, save.AssessmentCode);
             var submittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt;
