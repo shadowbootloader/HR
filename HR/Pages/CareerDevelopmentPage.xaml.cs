@@ -26,6 +26,7 @@ namespace HR.Pages
         private bool _busy;
         private bool _reloadQueued;
         private readonly SearchDebounce _searchDebounce = new();
+        private string? _shownKey;
 
         public CareerDevelopmentPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -55,6 +56,10 @@ namespace HR.Pages
                 _idps = await _workspace.LoadIdpsAsync(ReadIdpFilter());
                 _appeals = await _workspace.LoadAppealsAsync(ReadAppealFilter());
                 ApplyManageVisibility(_idps.CanManage);
+                var key = CareerKey();
+                if (key == _shownKey)
+                    return;
+                _shownKey = key;
                 BindLookups();
                 BindKpis();
                 BindNineBox();
@@ -77,6 +82,20 @@ namespace HR.Pages
                 _reloadQueued = false;
                 await ReloadAsync();
             }
+        }
+
+        private string CareerKey()
+        {
+            var boxes = _nineBox == null
+                ? ""
+                : string.Join(";", _nineBox.Boxes.SelectMany(box => box.Employees.Select(card => card.EmployeeId + ":" + box.BoxNumber)));
+            var plans = _idps == null
+                ? ""
+                : string.Join(";", _idps.Plans.Select(plan => plan.Id + ":" + plan.Status + ":" + plan.TargetRoleTitle));
+            var appeals = _appeals == null
+                ? ""
+                : string.Join(";", _appeals.Appeals.Select(appeal => appeal.Id + ":" + appeal.Status));
+            return _tab + "|" + _idpStatusFilter + "|" + _appealStatusFilter + "|" + boxes + "|" + plans + "|" + appeals;
         }
 
         private void ApplyManageVisibility(bool canManage)

@@ -36,6 +36,7 @@ namespace HR
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            StartupTiming.Mark("process-start");
             ApplyDefaultFont();
             var provider = AppComposition.Build();
             // تنها نقطهٔ حل factory؛ همین نمونه به LookupCache، LoginWindow و MainWindow داده می‌شود.
@@ -48,6 +49,7 @@ namespace HR
             Services = provider;
             EncryptedAudit.Info("HR.App", "Startup", "application starting");
             _logger.LogInformation("HR application starting");
+            StartupTiming.Mark("services-ready");
             WarmDatabase(_dbContextFactory);
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -104,6 +106,7 @@ namespace HR
             var factory = _dbContextFactory
                 ?? throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
             var login = new LoginWindow(factory);
+            StartupTiming.Mark("login-shown");
             var accepted = login.ShowDialog() == true;
             if (!accepted)
             {
@@ -139,6 +142,7 @@ namespace HR
                     Shutdown();
             };
             main.Show();
+            StartupTiming.Mark("main-window-shown");
         }
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

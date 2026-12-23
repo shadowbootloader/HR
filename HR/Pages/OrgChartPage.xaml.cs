@@ -14,6 +14,7 @@ namespace HR.Pages
 
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private bool _reloadInProgress;
+        private string? _shownKey;
         private OrgChartSnapshot? _snapshot;
         private Guid? _focusSeatId;
 
@@ -37,7 +38,15 @@ namespace HR.Pages
             {
                 using var orgChart = new OrgChartService(_dbContextFactory);
                 var snapshot = await orgChart.LoadAsync(ensureHeadquarters: true);
+                var key = SnapshotKey(snapshot) + "|" + CurrentViewMode() + "|" + (VacantOnly.IsChecked == true);
                 _snapshot = snapshot;
+                if (key == _shownKey)
+                {
+                    await BindVacanciesAsync();
+                    return;
+                }
+
+                _shownKey = key;
                 BindDepartments(snapshot);
                 ShowTree();
                 await BindVacanciesAsync();
@@ -121,6 +130,17 @@ namespace HR.Pages
         {
             if (!IsLoaded) return;
             ShowTree();
+        }
+
+        private static string SnapshotKey(OrgChartSnapshot snapshot)
+        {
+            var departments = string.Join(";", snapshot.Departments.Select(item =>
+                item.Id + ":" + item.Title + ":" + item.ParentId + ":" + item.ManagerId + ":" + item.ManagerName + ":" + item.LogoPath));
+            var people = string.Join(";", snapshot.People.Select(item =>
+                item.EmployeeId + ":" + item.DepartmentId + ":" + item.Name + ":" + item.Position + ":" + item.IsDeleted + ":" + item.PhotoPath));
+            var positions = string.Join(";", snapshot.Positions.Select(item =>
+                item.Id + ":" + item.DepartmentId + ":" + item.Title + ":" + item.OccupantEmployeeId + ":" + item.OccupantName + ":" + item.OccupantPhotoPath));
+            return departments + "#" + people + "#" + positions;
         }
 
         private OrgChartViewMode CurrentViewMode()

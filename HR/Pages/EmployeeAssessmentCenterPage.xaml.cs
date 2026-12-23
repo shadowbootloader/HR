@@ -37,6 +37,9 @@ namespace HR.Pages
         private int _pickerPage = 1;
         private const int PickerPageSize = 8;
         private bool _loadingPeople;
+        private bool _rosterReady;
+        private bool _reloadOnReturn;
+        private LiveChartsCore.SkiaSharpView.WPF.CartesianChart? _scoreChart;
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public EmployeeAssessmentCenterPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
@@ -53,7 +56,13 @@ namespace HR.Pages
                 AssignPanel.Visibility = Visibility.Collapsed;
             }
             AssignDue.SelectedDate = DateTime.Today.AddDays(30);
-            Loaded += async (_, _) => await LoadPeopleAsync();
+            Loaded += async (_, _) =>
+            {
+                if (_rosterReady && !_reloadOnReturn)
+                    return;
+                _reloadOnReturn = false;
+                await LoadPeopleAsync();
+            };
         }
 
         private async System.Threading.Tasks.Task LoadPeopleAsync()
@@ -62,7 +71,7 @@ namespace HR.Pages
             try
             {
                 using var employees = new EmployeeService(_dbContextFactory);
-                var rows = await employees.GetAllAsync();
+                var rows = await employees.GetRosterAsync();
                 _roster.Clear();
                 foreach (var employee in rows)
                     _roster.Add(EmployeeListPage.MapToModel(employee));
@@ -84,14 +93,18 @@ namespace HR.Pages
                     ? currentDepartment
                     : "همه";
                 _selected = keep == null ? null : _roster.FirstOrDefault(person => person.Id == keep);
+                _rosterReady = true;
             }
             catch (Exception ex)
             {
                 MessageBox.Show(ex.Message, "فهرست پرسنل", MessageBoxButton.OK, MessageBoxImage.Warning);
+                _rosterReady = false;
             }
             finally
             {
                 _loadingPeople = false;
+                if (_roster.Count > 0 || _selected != null)
+                    _rosterReady = true;
             }
 
             if (_selected == null)
@@ -197,7 +210,8 @@ namespace HR.Pages
             PickerPanel.Visibility = Visibility.Visible;
             BindSelectedPerson(null);
             RenderPicker();
-            ScoreChart.Series = Array.Empty<ISeries>();
+            if (_scoreChart != null)
+                _scoreChart.Series = Array.Empty<ISeries>();
             BindSide(Array.Empty<AttemptSummary>());
             UpdateFooterStats();
         }
@@ -266,9 +280,32 @@ namespace HR.Pages
             RefreshList();
         }
 
+        private LiveChartsCore.SkiaSharpView.WPF.CartesianChart EnsureScoreChart()
+        {
+            if (_scoreChart != null)
+                return _scoreChart;
+
+            _scoreChart = new LiveChartsCore.SkiaSharpView.WPF.CartesianChart
+            {
+                Height = 150,
+                Margin = new Thickness(0, 0, 8, 8),
+                Visibility = Visibility.Collapsed
+            };
+            DockPanel.SetDock(_scoreChart, Dock.Top);
+            if (ScoreChartHost.Parent is DockPanel dock)
+            {
+                var index = dock.Children.IndexOf(ScoreChartHost);
+                dock.Children.Insert(index, _scoreChart);
+                dock.Children.Remove(ScoreChartHost);
+            }
+
+            return _scoreChart;
+        }
+
         private void BindChart(IReadOnlyList<AttemptSummary> history)
         {
-            ScoreChart.Series = new ISeries[]
+            var chart = EnsureScoreChart();
+            chart.Series = new ISeries[]
             {
                 new ColumnSeries<double>
                 {
@@ -277,7 +314,7 @@ namespace HR.Pages
                     Name = "نمره"
                 }
             };
-            ScoreChart.XAxes = new[]
+            chart.XAxes = new[]
             {
                 new Axis
                 {
@@ -285,7 +322,7 @@ namespace HR.Pages
                     LabelsPaint = new SolidColorPaint(SKColor.Parse("#94A3B8"))
                 }
             };
-            ScoreChart.YAxes = new[]
+            chart.YAxes = new[]
             {
                 new Axis { MinLimit = 0, MaxLimit = 100, LabelsPaint = new SolidColorPaint(SKColor.Parse("#94A3B8")) }
             };
@@ -406,6 +443,7 @@ namespace HR.Pages
                     }).ToList()
                 });
             };
+            _reloadOnReturn = true;
             NavigationService?.Navigate(shell);
         }
 
@@ -592,13 +630,22 @@ namespace HR.Pages
         }
 
         private void BtnCompetencies_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new CompetenciesPage(_dbContextFactory));
+        {
+            _reloadOnReturn = true;
+            NavigationRequested?.Invoke(new CompetenciesPage(_dbContextFactory));
+        }
 
         private void BtnEvaluationCycles_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new EvaluationCyclesPage(_dbContextFactory));
+        {
+            _reloadOnReturn = true;
+            NavigationRequested?.Invoke(new EvaluationCyclesPage(_dbContextFactory));
+        }
 
         private void BtnEvidenceExecution_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new AssessmentEvidenceExecutionPage(_dbContextFactory));
+        {
+            _reloadOnReturn = true;
+            NavigationRequested?.Invoke(new AssessmentEvidenceExecutionPage(_dbContextFactory));
+        }
 
         private void BtnNewTest_Click(object sender, RoutedEventArgs e)
         {
@@ -608,6 +655,7 @@ namespace HR.Pages
                 return;
             }
 
+            _reloadOnReturn = true;
             NavigationService?.Navigate(new AssessmentEditorPage(_dbContextFactory));
         }
 

@@ -85,6 +85,91 @@ namespace HR.Services.Assessments
             await ExecuteWriteAsync(includeCatalog: true, includeAssignments: false, SeedCatalogCoreAsync);
         }
 
+        /// <summary>
+        /// بررسی ارزان کامل‌بودن کاتالوگ. اگر هر ردیف لازم کم باشد، بذر باید دوباره اجرا شود.
+        /// </summary>
+        public static async Task<bool> IsSeededCatalogCompleteAsync(PersonnelDbContext db)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+
+            var competencyCodes = CompetencyService.DefaultCatalog.Select(item => item.Code).ToArray();
+            var presentCompetencies = await db.Competencies.AsNoTracking()
+                .Where(item => competencyCodes.Contains(item.Code))
+                .Select(item => item.Code)
+                .ToListAsync();
+            if (presentCompetencies.Count < competencyCodes.Length)
+                return false;
+
+            var requiredCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ManagerAssessmentSeed.Code, SelfAssessmentCatalog.Code };
+            foreach (var definition in PersonalityAssessmentCatalog.All())
+                requiredCodes.Add(definition.Code);
+            foreach (var definition in DefaultAssessmentsCatalog.All())
+                requiredCodes.Add(definition.Code);
+
+            var assessments = await db.Assessments.AsNoTracking()
+                .Where(item => requiredCodes.Contains(item.Code))
+                .Select(item => new { item.AssessmentId, item.Code, item.Category, item.Version, item.EvaluationAxis })
+                .ToListAsync();
+            var byCode = assessments
+                .GroupBy(item => item.Code, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+            if (requiredCodes.Any(code => !byCode.ContainsKey(code)))
+                return false;
+
+            foreach (var pair in CategoryByCode)
+            {
+                if (!byCode.TryGetValue(pair.Key, out var row) || row.Category != pair.Value || row.Version < 1)
+                    return false;
+            }
+
+            if (!byCode.TryGetValue(SelfAssessmentCatalog.Code, out var self))
+                return false;
+            var selfLevels = await db.AssessmentLevels.AsNoTracking()
+                .CountAsync(level => level.AssessmentId == self.AssessmentId);
+            if (selfLevels < SelfAssessmentCatalog.LevelBands().Count())
+                return false;
+
+            var definitions = DefaultAssessmentsCatalog.All()
+                .ToDictionary(item => item.Code, StringComparer.OrdinalIgnoreCase);
+            foreach (var definition in definitions.Values)
+            {
+                if (!byCode.TryGetValue(definition.Code, out var row))
+                    return false;
+                var axis = EvaluationAxes.Normalize(definition.EvaluationAxis);
+                if (!string.Equals(row.EvaluationAxis, axis, StringComparison.Ordinal))
+                    return false;
+            }
+
+            var defaultIds = assessments
+                .Where(item => definitions.ContainsKey(item.Code))
+                .Select(item => item.AssessmentId)
+                .ToList();
+            var missingLink = await db.AssessmentDimensions.AsNoTracking()
+                .AnyAsync(dimension => defaultIds.Contains(dimension.AssessmentId) && dimension.CompetencyId == null);
+            if (missingLink)
+            {
+                // بعضی ابعاد اصلاً شایستگی ندارند. فقط وقتی ناقص است که کاتالوگ برای همان کلید شایستگی خواسته باشد.
+                var openDimensions = await db.AssessmentDimensions.AsNoTracking()
+                    .Where(dimension => defaultIds.Contains(dimension.AssessmentId) && dimension.CompetencyId == null)
+                    .Select(dimension => new { dimension.AssessmentId, dimension.Key })
+                    .ToListAsync();
+                var idToCode = assessments.ToDictionary(item => item.AssessmentId, item => item.Code);
+                foreach (var dimension in openDimensions)
+                {
+                    if (!idToCode.TryGetValue(dimension.AssessmentId, out var code))
+                        continue;
+                    if (!definitions.TryGetValue(code, out var definition))
+                        continue;
+                    var source = definition.Dimensions.FirstOrDefault(item =>
+                        string.Equals(item.Key, dimension.Key, StringComparison.OrdinalIgnoreCase));
+                    if (source?.CompetencyCode != null)
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
         private async Task SeedCatalogCoreAsync()
         {
             var actor = AuthSession.ActorName;

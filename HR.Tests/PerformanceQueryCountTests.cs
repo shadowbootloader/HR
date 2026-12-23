@@ -206,6 +206,106 @@ public class PerformanceQueryCountTests
     }
 
     [Fact]
+    public async Task CatalogBootstrap_SkipsWorkWhenTheSeedIsAlreadyComplete()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "admin",
+            DisplayName = "مدیر آزمون",
+            Roles = new[] { AppRoles.Admin }
+        });
+        try
+        {
+            await AssessmentCatalogBootstrap.RunAsync(store.Factory());
+            await using (var db = store.Open())
+                Assert.True(await AssessmentService.IsSeededCatalogCompleteAsync(db));
+
+            var recorder = new RecordingInterceptor();
+            await AssessmentCatalogBootstrap.RunAsync(store.Factory(recorder));
+            Assert.InRange(recorder.CommandTexts.Count, 1, 8);
+            Assert.DoesNotContain(recorder.CommandTexts, sql => sql.Contains("INSERT", StringComparison.OrdinalIgnoreCase));
+
+            await using (var db = store.Open())
+            {
+                var victim = await db.Assessments.FirstAsync(item => item.Code == "manager-eval");
+                db.Assessments.Remove(victim);
+                await db.SaveChangesAsync();
+                Assert.False(await AssessmentService.IsSeededCatalogCompleteAsync(db));
+            }
+
+            await AssessmentCatalogBootstrap.RunAsync(store.Factory());
+            await using (var db = store.Open())
+            {
+                Assert.True(await AssessmentService.IsSeededCatalogCompleteAsync(db));
+                Assert.Equal(DefaultAssessmentsCatalog.ExpectedTotalSeededCount, await db.Assessments.CountAsync());
+            }
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
+    }
+
+    [Fact]
+    public async Task RosterProjection_KeepsTheSameVisibleListFields()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        var adminId = await SeedAdminAndEmployeeAsync(store);
+        AuthSession.ResetForTests();
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = adminId,
+            Username = "admin",
+            DisplayName = "مدیر",
+            Roles = new[] { AppRoles.Admin }
+        });
+        try
+        {
+            using var service = new EmployeeService(store.Factory());
+            var full = await service.GetAllAsync(includeDeleted: true);
+            var roster = await service.GetRosterAsync(includeDeleted: true);
+            Assert.Equal(full.Select(item => item.EmployeeId), roster.Select(item => item.EmployeeId));
+            foreach (var expected in full)
+            {
+                var actual = Assert.Single(roster, item => item.EmployeeId == expected.EmployeeId);
+                Assert.Equal(expected.FirstName, actual.FirstName);
+                Assert.Equal(expected.LastName, actual.LastName);
+                Assert.Equal(expected.Email, actual.Email);
+                Assert.Equal(expected.NationalCode, actual.NationalCode);
+                Assert.Equal(expected.IsDeleted, actual.IsDeleted);
+                Assert.Equal(expected.Gender?.Title, actual.Gender?.Title);
+                Assert.Equal(expected.Supplement?.PersonnelCode, actual.Supplement?.PersonnelCode);
+                Assert.Equal(expected.Supplement?.PositionTitle, actual.Supplement?.PositionTitle);
+                Assert.Equal(expected.Supplement?.Department?.Title, actual.Supplement?.Department?.Title);
+                Assert.Equal(
+                    expected.Leaves.Any(leave => LeaveService.Covers(leave, DateTime.Today)),
+                    actual.Leaves.Any(leave => LeaveService.Covers(leave, DateTime.Today)));
+                Assert.Equal(EmployeePhotos.PortraitPath(expected.PersonFiles), EmployeePhotos.PortraitPath(actual.PersonFiles));
+            }
+        }
+        finally
+        {
+            AuthSession.ResetForTests();
+        }
+    }
+
+    [Fact]
+    public void StartupTimingMarks_ArePresentWithoutPersonalData()
+    {
+        var app = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "App.xaml.cs"));
+        var login = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Pages", "LoginWindow.xaml.cs"));
+        var timing = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "StartupTiming.cs"));
+        Assert.Contains("StartupTiming.Mark(\"process-start\")", app, StringComparison.Ordinal);
+        Assert.Contains("StartupTiming.Mark(\"services-ready\")", app, StringComparison.Ordinal);
+        Assert.Contains("StartupTiming.Mark(\"login-shown\")", app, StringComparison.Ordinal);
+        Assert.Contains("StartupTiming.Mark(\"main-window-shown\")", app, StringComparison.Ordinal);
+        Assert.Contains("StartupTiming.Mark(\"login-usable\")", login, StringComparison.Ordinal);
+        Assert.Contains("elapsedMs", timing, StringComparison.Ordinal);
+        Assert.DoesNotContain("Username", timing, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void NavigationPages_DoNotReloadAgainFromIsVisibleChanged()
     {
         var pages = new[]

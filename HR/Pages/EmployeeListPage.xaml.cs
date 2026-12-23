@@ -37,6 +37,8 @@ namespace HR.Pages
         private string _searchTerm = string.Empty;
         private string _statusFilter = "همه";
         private bool _isLoading;
+        private bool _rosterReady;
+        private bool _reloadOnReturn;
         private readonly HR.Services.SearchDebounce _searchDebounce = new();
 
         public int FromIndex { get; private set; }
@@ -80,7 +82,13 @@ namespace HR.Pages
             Unloaded += OnUnloaded;
             if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true)
                 BtnAddEmployee.Visibility = Visibility.Collapsed;
-            Loaded += async (_, _) => await LoadEmployeesAsync();
+            Loaded += async (_, _) =>
+            {
+                if (_rosterReady && !_reloadOnReturn)
+                    return;
+                _reloadOnReturn = false;
+                await LoadEmployeesAsync();
+            };
         }
 
         // ==================== چرخه عمر ====================
@@ -102,7 +110,11 @@ namespace HR.Pages
         private async void OnListRefreshRequested()
             => await LoadEmployeesAsync();
 
-        private void OnRowNavigationRequested(Page page) => NavigationRequested?.Invoke(page);
+        private void OnRowNavigationRequested(Page page)
+        {
+            _reloadOnReturn = true;
+            NavigationRequested?.Invoke(page);
+        }
 
         // ==================== خواندن از پایگاه داده ====================
 
@@ -115,7 +127,7 @@ namespace HR.Pages
             {
                 // اگر عبارت جستجو دارید از SearchAsync استفاده می‌کنیم؛ وگرنه همه
                 using var service = new EmployeeService(_dbContextFactory);
-                var employees = await service.GetAllAsync(includeDeleted: true);
+                var employees = await service.GetRosterAsync(includeDeleted: true);
 
                 _all.Clear();
 
@@ -127,6 +139,7 @@ namespace HR.Pages
                 await ApplyRosterMetricsAsync(_all, _dbContextFactory);
 
                 ApplyFilter(resetPage: true);
+                _rosterReady = true;
             }
             catch (Exception ex)
             {
@@ -348,7 +361,10 @@ namespace HR.Pages
         private void SummaryCardControl_Loaded(object sender, RoutedEventArgs e) { }
 
         private void BtnAddEmployee_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new AddEmployeePage(_dbContextFactory));
+        {
+            _reloadOnReturn = true;
+            NavigationRequested?.Invoke(new AddEmployeePage(_dbContextFactory));
+        }
 
         /// <summary>بارگذاری مجدد لیست از پایگاه داده (مثلاً بعد از ثبت کارمند جدید).</summary>
         public Task RefreshAsync() => LoadEmployeesAsync();

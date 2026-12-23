@@ -23,6 +23,8 @@ namespace HR.Pages
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public ObservableCollection<DepartmentModel> Departments { get; set; } = new();
+        private bool _loadedOnce;
+        private bool _reloadOnReturn;
 
         public DepartmentsPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -31,7 +33,13 @@ namespace HR.Pages
             DepartmentItems.ItemsSource = Departments;
             if (PermissionRuntime.Has(PermissionKeys.DepartmentsWrite) != true)
                 BtnAddDepartment.Visibility = Visibility.Collapsed;
-            Loaded += async (_, _) => await LoadDepartmentsAsync();
+            Loaded += async (_, _) =>
+            {
+                if (_loadedOnce && !_reloadOnReturn)
+                    return;
+                _reloadOnReturn = false;
+                await LoadDepartmentsAsync();
+            };
         }
 
         private async Task LoadDepartmentsAsync()
@@ -43,7 +51,7 @@ namespace HR.Pages
                 var list = await service.GetAllAsync();
                 var counts = await service.CountMembersAsync();
 
-                Departments.Clear();
+                var next = new List<DepartmentModel>();
 
                 // رنگ‌ها و آیکون‌ها را بر اساس نام یا به صورت چرخشی اختصاص می‌دهیم
                 var styles = new[]
@@ -62,7 +70,7 @@ namespace HR.Pages
                     var style = styles[i % styles.Length];
                     i++;
 
-                    Departments.Add(new DepartmentModel
+                    next.Add(new DepartmentModel
                     {
                         Id = d.DepartmentId,
                         Name = d.Title,
@@ -81,12 +89,34 @@ namespace HR.Pages
                     });
                 }
 
-                UpdateSideCards();
+                if (!SameDepartments(next))
+                {
+                    Departments.Clear();
+                    foreach (var item in next)
+                        Departments.Add(item);
+                    UpdateSideCards();
+                }
+                _loadedOnce = true;
             }
             catch (Exception ex)
             {
                 MessageBox.Show("خطا در بارگذاری دپارتمان‌ها:\n" + ex.Message, "خطا", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        private bool SameDepartments(List<DepartmentModel> next)
+        {
+            if (Departments.Count != next.Count)
+                return false;
+            for (var i = 0; i < next.Count; i++)
+            {
+                var left = Departments[i];
+                var right = next[i];
+                if (left.Id != right.Id || left.Name != right.Name || left.Manager != right.Manager
+                    || left.MembersCount != right.MembersCount || left.Status != right.Status || left.LogoPath != right.LogoPath)
+                    return false;
+            }
+            return true;
         }
 
         private void UpdateSideCards()
@@ -109,11 +139,15 @@ namespace HR.Pages
             var model = element.DataContext as DepartmentModel;
             if (model == null) return;
 
+            _reloadOnReturn = true;
             NavigationRequested?.Invoke(new DepartmentDetailPage(_dbContextFactory, model));
         }
 
         private void BtnAddDepartment_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new AddDepartmentPage(_dbContextFactory));
+        {
+            _reloadOnReturn = true;
+            NavigationRequested?.Invoke(new AddDepartmentPage(_dbContextFactory));
+        }
 
         private void OrgChart_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new OrgChartPage(_dbContextFactory));
