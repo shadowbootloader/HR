@@ -8,6 +8,7 @@ using System.Windows.Media;
 using HR.Controls;
 using HR.Controls.Assessment;
 using HR.Data;
+using HR.Data.Entities;
 using HR.Models;
 using HR.Services;
 using HR.Services.Assessments;
@@ -37,6 +38,8 @@ namespace HR.Pages
         private int _pickerPage = 1;
         private const int PickerPageSize = 8;
         private bool _loadingPeople;
+        private Guid? _recordingChoicesEmployeeId;
+        private int _recordingLoadGeneration;
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public EmployeeAssessmentCenterPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
@@ -51,6 +54,7 @@ namespace HR.Pages
             {
                 BtnNewTest.Visibility = Visibility.Collapsed;
                 AssignPanel.Visibility = Visibility.Collapsed;
+                RecordingPanel.Visibility = Visibility.Collapsed;
             }
             AssignDue.SelectedDate = DateTime.Today.AddDays(30);
             Loaded += async (_, _) => await LoadPeopleAsync();
@@ -84,6 +88,7 @@ namespace HR.Pages
                     ? currentDepartment
                     : "همه";
                 _selected = keep == null ? null : _roster.FirstOrDefault(person => person.Id == keep);
+                ApplyRecordingDefaultsIfPersonChanged();
             }
             catch (Exception ex)
             {
@@ -177,6 +182,7 @@ namespace HR.Pages
         private async void SelectPerson(EmployeeModel person)
         {
             _selected = person;
+            ApplyRecordingDefaultsIfPersonChanged();
             PickerPanel.Visibility = Visibility.Collapsed;
             BindSelectedPerson(person);
             Hero.EmployeeName = person.FullName;
@@ -187,6 +193,7 @@ namespace HR.Pages
         private void ShowNoSelection()
         {
             _selected = null;
+            ApplyRecordingDefaultsIfPersonChanged();
             _definitions = new();
             _history = new();
             _pending = new();
@@ -233,6 +240,7 @@ namespace HR.Pages
             Hero.EmployeeName = person.FullName;
             Hero.Role = AuthSession.Current?.RoleLabel ?? "";
             AssignTest.ItemsSource = _definitions.ToList();
+            await BindRecordingChoicesAsync();
             BindRows();
             BindChart(_history);
             BindSide(_history);
@@ -376,6 +384,31 @@ namespace HR.Pages
             }
 
             var definition = AssessmentDefinitionMapper.ToDefinition(record);
+            var cycleId = SelectedRecordingCycleId();
+            var evaluationType = SelectedRecordingEvaluationType();
+            var evaluatorId = evaluationType == EvaluationTypes.Self
+                ? null
+                : AuthSession.Current?.EmployeeId;
+            try
+            {
+                using var gate = new AssessmentService(_dbContextFactory);
+                await gate.EnsureRecordingAllowedAsync(person.Id, definition.Id, cycleId, evaluationType, evaluatorId);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (evaluationType != EvaluationTypes.Self && evaluatorId == null)
+            {
+                MessageBox.Show(
+                    "حساب شما به کارمند وصل نیست؛ ارزیاب این ارزیابی ثبت نمی‌شود.",
+                    "ثبت ارزیابی",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+
             var session = new AssessmentSession
             {
                 DefinitionId = definition.Id,
@@ -383,7 +416,7 @@ namespace HR.Pages
                 Status = AssessmentStatus.NotStarted
             };
             var shell = new AssessmentTestShellPage(definition, session);
-            shell.Submitted += async (_, submitted) =>
+            shell.Submitted += async submitted =>
             {
                 var result = submitted.Result ?? AssessmentScoringEngine.Compute(definition, submitted);
                 using var assessments = new AssessmentService(_dbContextFactory);
@@ -396,6 +429,9 @@ namespace HR.Pages
                     TotalScore = result.TotalScore,
                     LevelLabel = result.LevelLabel,
                     Summary = result.Summary,
+                    EvaluationCycleId = cycleId,
+                    EvaluationType = evaluationType,
+                    EvaluatorEmployeeId = evaluatorId,
                     Answers = submitted.Answers.Select(pair => new AnswerSave
                     {
                         QuestionCode = pair.Key,
@@ -534,6 +570,122 @@ namespace HR.Pages
             RefreshList();
         }
 
+        private void ApplyRecordingDefaultsIfPersonChanged()
+        {
+            if (_selected?.Id == _recordingChoicesEmployeeId)
+                return;
+
+            _recordingLoadGeneration++;
+            _recordingChoicesEmployeeId = _selected?.Id;
+            SelectRecordingCycle(null);
+            SelectEvaluationType(AssessmentRecordingChoices.DefaultEvaluationType(
+                _selected?.Id, AuthSession.Current?.EmployeeId));
+            UpdateRecordingCycleHint(OpenRecordingCycleCount());
+        }
+
+        private async System.Threading.Tasks.Task BindRecordingChoicesAsync()
+        {
+            if (RecordingCycle == null || RecordingEvalType == null)
+                return;
+
+            var generation = ++_recordingLoadGeneration;
+            var employeeId = _selected?.Id;
+            var openCycles = new List<RecordingCycleOption>
+            {
+                new() { Id = Guid.Empty, Title = "بدون چرخه" }
+            };
+            string? loadError = null;
+            try
+            {
+                var cycles = new EvaluationCycleService(_dbContextFactory);
+                foreach (var cycle in await cycles.ListCyclesAsync(EvaluationCycleStatuses.Active))
+                {
+                    if (!cycle.IsActive || cycle.EndDate.Date < DateTime.Today)
+                        continue;
+                    openCycles.Add(new RecordingCycleOption
+                    {
+                        Id = cycle.Id,
+                        Title = string.IsNullOrWhiteSpace(cycle.Title) ? cycle.Code : cycle.Title
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                loadError = ex.Message;
+            }
+
+            if (!AssessmentRecordingChoices.ShouldApplyLoad(
+                    generation, _recordingLoadGeneration, employeeId, _selected?.Id))
+                return;
+
+            if (loadError != null)
+                MessageBox.Show(loadError, "چرخه ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+            var currentCycle = SelectedRecordingCycleId();
+            RecordingCycle.ItemsSource = openCycles;
+            var restore = AssessmentRecordingChoices.CycleToRestore(
+                currentCycle, openCycles.Where(item => item.Id != Guid.Empty).Select(item => item.Id).ToList());
+            SelectRecordingCycle(restore);
+            UpdateRecordingCycleHint(openCycles.Count - 1);
+
+            if (RecordingEvalType.SelectedItem == null)
+            {
+                SelectEvaluationType(AssessmentRecordingChoices.DefaultEvaluationType(
+                    _selected?.Id, AuthSession.Current?.EmployeeId));
+            }
+        }
+
+        private void RecordingCycle_SelectionChanged(object sender, SelectionChangedEventArgs e)
+            => UpdateRecordingCycleHint(OpenRecordingCycleCount());
+
+        private void UpdateRecordingCycleHint(int openCount)
+        {
+            if (RecordingCycleHint == null) return;
+            RecordingCycleHint.Visibility = AssessmentRecordingChoices.ShouldShowCycleHint(
+                openCount, SelectedRecordingCycleId())
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        private int OpenRecordingCycleCount()
+            => RecordingCycle?.Items.Count > 0 ? RecordingCycle.Items.Count - 1 : 0;
+
+        private void SelectRecordingCycle(Guid? cycleId)
+        {
+            if (RecordingCycle == null) return;
+            foreach (var item in RecordingCycle.Items)
+            {
+                if (item is RecordingCycleOption cycle && cycle.Id == (cycleId ?? Guid.Empty))
+                {
+                    RecordingCycle.SelectedItem = cycle;
+                    return;
+                }
+            }
+        }
+
+        private void SelectEvaluationType(string evaluationType)
+        {
+            if (RecordingEvalType == null) return;
+            foreach (ComboBoxItem item in RecordingEvalType.Items)
+            {
+                if (item.Tag as string == evaluationType)
+                {
+                    RecordingEvalType.SelectedItem = item;
+                    return;
+                }
+            }
+        }
+
+        private Guid? SelectedRecordingCycleId()
+        {
+            if (RecordingCycle?.SelectedItem is RecordingCycleOption cycle && cycle.Id != Guid.Empty)
+                return cycle.Id;
+            return null;
+        }
+
+        private string SelectedRecordingEvaluationType()
+            => (RecordingEvalType?.SelectedItem as ComboBoxItem)?.Tag as string ?? EvaluationTypes.Self;
+
         private void BindSelectedPerson(EmployeeModel? person)
         {
             if (person == null)
@@ -623,6 +775,12 @@ namespace HR.Pages
     public class AssessmentActivityItem
     {
         public string Time { get; set; } = "";
+        public string Title { get; set; } = "";
+    }
+
+    public sealed class RecordingCycleOption
+    {
+        public Guid Id { get; set; }
         public string Title { get; set; } = "";
     }
 
