@@ -322,6 +322,7 @@ namespace HR.Services.Assessments
                 .GroupBy(item => item.AppealId!.Value)
                 .ToDictionary(group => group.Key, group => (IReadOnlyList<ScoreAdjustmentAuditDto>)group.ToList());
             var reviewers = await new AssessmentEvidenceService(_factory).LoadReviewerCatalogAsync();
+            var scorers = await LoadOriginalScorerIdsAsync(filtered);
 
             return new AppealsCalibrationSnapshot
             {
@@ -333,7 +334,7 @@ namespace HR.Services.Assessments
                     OpenAppealCount = catalog.Count(item => !AppealStatuses.IsResolved(item.Status)),
                     CalibrationCount = history.Count(item => item.IsCalibrationAdjustment)
                 },
-                Appeals = filtered.Select(item => ToAppealRow(item, canManage, historyByAppeal, reviewers)).ToList(),
+                Appeals = filtered.Select(item => ToAppealRow(item, canManage, historyByAppeal, reviewers, scorers)).ToList(),
                 History = history.Select(item => ToHistoryRow(item, lookups.Attempts)).ToList(),
                 Employees = lookups.Employees,
                 Attempts = lookups.Attempts,
@@ -677,22 +678,41 @@ namespace HR.Services.Assessments
             };
         }
 
+        private async Task<IReadOnlyDictionary<Guid, Guid?>> LoadOriginalScorerIdsAsync(
+            IReadOnlyList<AssessmentAppealDto> appeals)
+        {
+            if (appeals.Count == 0)
+                return new Dictionary<Guid, Guid?>();
+
+            var attemptIds = appeals.Select(item => item.AttemptId).Distinct().ToArray();
+            await using var db = await _factory.CreateDbContextAsync();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            var attempts = await db.AssessmentAttempts.AsNoTracking()
+                .Where(item => attemptIds.Contains(item.AttemptId))
+                .ToListAsync();
+            return attempts.ToDictionary(
+                item => item.AttemptId,
+                item => GovernanceAndIdpService.ResolveOriginalScorerEmployeeIdForReview(item));
+        }
+
         private static AppealListRow ToAppealRow(
             AssessmentAppealDto item,
             bool canManage,
             IReadOnlyDictionary<int, IReadOnlyList<ScoreAdjustmentAuditDto>> historyByAppeal,
-            EvidenceReviewerCatalog reviewers)
+            EvidenceReviewerCatalog reviewers,
+            IReadOnlyDictionary<Guid, Guid?> scorers)
         {
             var tone = CareerDevelopmentUiLabels.AppealStatusTone(item.Status);
             var resolved = AppealStatuses.IsResolved(item.Status);
             historyByAppeal.TryGetValue(item.Id, out var history);
             var currentEmployeeId = AuthSession.Current?.EmployeeId;
+            scorers.TryGetValue(item.AttemptId, out var originalScorerId);
             var isAppellant = currentEmployeeId == item.EmployeeId;
             var isScorer = currentEmployeeId.HasValue
-                && item.OriginalScorerEmployeeId.HasValue
-                && currentEmployeeId.Value == item.OriginalScorerEmployeeId.Value;
+                && originalScorerId.HasValue
+                && currentEmployeeId.Value == originalScorerId.Value;
             var conflict = isAppellant || isScorer;
-            var another = reviewers.HasAnotherAppealReviewer(item.EmployeeId, item.OriginalScorerEmployeeId);
+            var another = reviewers.HasAnotherAppealReviewer(item.EmployeeId, originalScorerId);
             var blocked = canManage && !resolved && conflict && another;
             var sole = canManage && !resolved && conflict && !another;
             var blockedReason = string.Empty;
@@ -726,6 +746,8 @@ namespace HR.Services.Assessments
                     ? CareerDevelopmentUiLabels.Unassigned
                     : item.ReviewerEmployeeName,
                 ScorerStatusLabel = item.ScorerStatusLabel,
+                AssessorIdentityConfidential = item.AssessorIdentityConfidential,
+                AssessorIdentityLabel = item.AssessorIdentityLabel,
                 ReviewNotes = item.ReviewNotes,
                 ResolutionDecision = item.ResolutionDecision,
                 ResolvedLabel = CareerDevelopmentUiLabels.FormatDate(item.ResolvedAt),

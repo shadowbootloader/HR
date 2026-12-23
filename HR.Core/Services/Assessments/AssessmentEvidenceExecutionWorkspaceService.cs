@@ -525,7 +525,7 @@ namespace HR.Services.Assessments
 
             assignment.Status = normalized;
             await db.SaveChangesAsync();
-            return assignment;
+            return AssessmentAssessorRules.DetachAndMaskAssignment(db, assignment);
         }
 
         public Task<int> ExpireOverdueAssignmentsAsync(DateTime? now = null)

@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -38,7 +39,7 @@ namespace HR.Services.Assessments
 
             var assignment = await AssignCoreAsync(db, request);
             await db.SaveChangesAsync();
-            return assignment;
+            return AssessmentAssessorRules.DetachAndMaskAssignment(db, assignment);
         }
 
         public async Task<IReadOnlyList<AssessmentAssignment>> AssignProjectEvaluationsAsync(ProjectEvaluationAssignRequest request)
@@ -84,6 +85,8 @@ namespace HR.Services.Assessments
 
                 await db.SaveChangesAsync();
                 await transaction.CommitAsync();
+                foreach (var assignment in created)
+                    AssessmentAssessorRules.DetachAndMaskAssignment(db, assignment);
                 return created;
             }
             catch
@@ -93,7 +96,15 @@ namespace HR.Services.Assessments
             }
         }
 
-        public async Task<Guid> SubmitAttemptWithContextAsync(ContextualAttemptSave save)
+        public Task<Guid> SubmitAttemptWithContextAsync(ContextualAttemptSave save)
+            => EncryptedAudit.WatchAsync(
+                "Assessments.Attempt",
+                "SubmitAttemptWithContext",
+                "AssessmentAttempt",
+                () => SubmitAttemptWithContextCoreAsync(save),
+                save?.Attempt?.EmployeeId.ToString());
+
+        private async Task<Guid> SubmitAttemptWithContextCoreAsync(ContextualAttemptSave save)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             ArgumentNullException.ThrowIfNull(save);
@@ -113,6 +124,7 @@ namespace HR.Services.Assessments
 
             await AssessmentAttemptPersistence.ValidateContextAsync(
                 db, context, save.Attempt.EmployeeId, requireActiveProjectMembership: context.ProjectId != null, forRecording: true);
+            context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(db, save.Attempt.EmployeeId, context);
 
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(db, save.Attempt.AssessmentCode);
             var submittedAt = save.Attempt.SubmittedAt == default ? DateTime.UtcNow : save.Attempt.SubmittedAt;
@@ -179,7 +191,7 @@ namespace HR.Services.Assessments
 
             assignment.Status = AssignmentStatuses.Cancelled;
             await db.SaveChangesAsync();
-            return assignment;
+            return AssessmentAssessorRules.DetachAndMaskAssignment(db, assignment);
         }
 
         public async Task<ProjectAssessmentSnapshot> GetProjectAssessmentsAsync(int projectId)
@@ -225,6 +237,11 @@ namespace HR.Services.Assessments
                 .OrderByDescending(item => item.SubmittedAt)
                 .ThenBy(item => item.AttemptId)
                 .ToListAsync();
+
+            foreach (var assignment in assignments)
+                AssessmentAssessorRules.MaskAssignment(assignment);
+            foreach (var attempt in attempts)
+                AssessmentAssessorRules.MaskAttempt(attempt);
 
             return new ProjectAssessmentSnapshot
             {
