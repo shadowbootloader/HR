@@ -88,11 +88,13 @@ public class TalentResultBasisTests : IAsyncLifetime
         Assert.Contains(placement.Basis.CountedAttempts, item => item.AttemptId == potentialAttempt);
         Assert.Contains("دوره مبنا", placement.Basis.CountedAttempts.Select(item => item.CycleLabel));
         Assert.Contains(placement.Basis.CountedAttempts, item => item.CycleLabel == TalentResultBasis.MissingCycleLabel);
-        Assert.Equal("ارزیابی همتا", placement.Basis.AssessorTypeLabel);
+        Assert.Contains("ارزیابی همتا", placement.Basis.AssessorTypeLabel, StringComparison.Ordinal);
         Assert.Contains("چرخه ارزیابی", placement.Basis.MissingInputs);
         Assert.DoesNotContain(NineBoxTalentService.InsufficientPerformanceReason, placement.Basis.MissingInputs);
-        Assert.False(string.IsNullOrWhiteSpace(placement.Basis.SummaryLabel));
-        Assert.Contains("تلاش معتبر", placement.Basis.SummaryLabel, StringComparison.Ordinal);
+        Assert.Contains("عملکرد:", placement.Basis.SummaryLabel, StringComparison.Ordinal);
+        Assert.Contains("استعداد:", placement.Basis.SummaryLabel, StringComparison.Ordinal);
+        Assert.Contains("چرخه لحاظ‌شده", placement.Basis.CardSummaryLabel, StringComparison.Ordinal);
+        Assert.DoesNotContain(counted.ToString("N")[..8], placement.Basis.CardSummaryLabel, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -157,9 +159,10 @@ public class TalentResultBasisTests : IAsyncLifetime
         Assert.Equal(3, placement.PerformanceView.ValidAttemptCount);
         Assert.Equal(9, placement.BoxNumber);
         Assert.True(placement.Basis.HasUncountedAttempts);
-        Assert.Equal(TalentResultBasis.UncountedAttemptsNotice, placement.Basis.UncountedAttemptsNotice);
+        Assert.Contains("دوره یک", placement.Basis.UncountedAttemptsNotice, StringComparison.Ordinal);
+        Assert.Contains("لحاظ نشده‌اند", placement.Basis.UncountedAttemptsNotice, StringComparison.Ordinal);
         Assert.Contains(placement.Basis.CountedAttempts, item => item.AttemptId == latest);
-        Assert.DoesNotContain(placement.PerformanceView.AttemptIds, id => id == latest && placement.PerformanceScore == 40);
+        Assert.DoesNotContain(placement.Basis.CountedAttempts, item => item.Score == 40 && item.Axis == EvaluationAxes.Performance);
     }
 
     [Fact]
@@ -270,7 +273,10 @@ public class TalentResultBasisTests : IAsyncLifetime
         Assert.Equal(placement.BoxNumber, org.Placements.Single(item => item.EmployeeId == empId).BoxNumber);
         Assert.Equal(placement.PerformanceScore, card.PerformanceView.Score);
         Assert.Equal(placement.PotentialScore, card.PotentialView.Score);
-        Assert.Contains("تلاش:", card.BasisLabel, StringComparison.Ordinal);
+        Assert.Contains("عملکرد:", card.BasisLabel, StringComparison.Ordinal);
+        Assert.Contains("چرخه لحاظ‌شده", card.BasisLabel, StringComparison.Ordinal);
+        Assert.Contains("عملکرد:", (await _workspace.GetThreeViewsAsync(empId)).ResultBasisLabel, StringComparison.Ordinal);
+        Assert.Contains("استعداد:", (await _workspace.GetThreeViewsAsync(empId)).ResultBasisLabel, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -322,6 +328,87 @@ public class TalentResultBasisTests : IAsyncLifetime
         Assert.Equal(TalentResultBasis.UnknownAssessorTypeLabel, row.ReadinessBasis.AssessorTypeLabel);
         Assert.Equal(0, row.ReadinessBasis.ValidAttemptCount);
         Assert.Equal(TalentResultBasis.MissingAttemptLabel + " · سطح دستی", row.ReadinessBasis.AttemptLabel);
+        Assert.Contains(TalentResultBasis.MissingPromotionAttemptIndependentLabel, row.ReadinessBasis.MissingInputs);
+        Assert.NotEqual(TalentResultBasis.NoMissingInputsLabel, row.ReadinessBasis.MissingInputsLabel);
+    }
+
+    [Fact]
+    public async Task NineBoxBasis_ListsEveryCountedPerformanceAndPotentialInput_IncludingContributingGeneral()
+    {
+        var empId = await SeedEmployeeAsync("ورودی", "کامل");
+        var cycleA = await SeedEvaluationCycleAsync("CYC-IN-A", "دوره ورودی الف");
+        var cycleB = await SeedEvaluationCycleAsync("CYC-IN-B", "دوره ورودی ب");
+        var performanceId = await SeedAssessmentAsync("perf-inputs", EvaluationAxes.Performance);
+        var potentialId = await SeedAssessmentAsync("pot-inputs", EvaluationAxes.Potential);
+        var generalCountedId = await SeedAssessmentAsync("gen-inputs", EvaluationAxes.General);
+        var generalIgnoredId = await SeedAssessmentAsync("gen-skip", EvaluationAxes.General);
+        var perfA = await SeedSubmittedAttemptAsync(performanceId, empId, 81, CycleAt(1), cycleA, EvaluationTypes.Manager);
+        var perfB = await SeedSubmittedAttemptAsync(performanceId, empId, 83, CycleAt(2), cycleB, EvaluationTypes.Self);
+        var potentialAttempt = await SeedSubmittedAttemptAsync(potentialId, empId, 70, CycleAt(3), cycleA, EvaluationTypes.Peer);
+        var competencyId = await SeedCompetencyAsync("learn-basis", "چابکی");
+        var contributing = await SeedSubmittedAttemptAsync(generalCountedId, empId, 50, CycleAt(4), cycleB, EvaluationTypes.Manager);
+        await SeedDimensionScoreAsync(contributing, competencyId, "learn", 88);
+        var ignored = await SeedSubmittedAttemptAsync(generalIgnoredId, empId, 10, CycleAt(5), cycleB, EvaluationTypes.Self);
+
+        var placement = await _talent.EvaluateNineBoxAsync(empId);
+        var views = await _workspace.GetThreeViewsAsync(empId);
+
+        Assert.Equal(PlacementStatus.Placed, placement.PlacementStatus);
+        Assert.Equal(82, placement.PerformanceScore);
+        Assert.Equal(79, placement.PotentialScore);
+        Assert.Equal(2, placement.PerformanceView.ValidCycleCount);
+        Assert.Contains(placement.Basis.CountedAttempts, item => item.AttemptId == perfA && item.Axis == EvaluationAxes.Performance);
+        Assert.Contains(placement.Basis.CountedAttempts, item => item.AttemptId == perfB && item.Axis == EvaluationAxes.Performance);
+        Assert.Contains(placement.Basis.CountedAttempts, item => item.AttemptId == potentialAttempt && item.Axis == EvaluationAxes.Potential);
+        Assert.Contains(placement.Basis.CountedAttempts, item => item.AttemptId == contributing && item.Axis == EvaluationAxes.General);
+        Assert.DoesNotContain(placement.Basis.CountedAttempts, item => item.AttemptId == ignored);
+        Assert.Contains("دوره ورودی الف", placement.Basis.SummaryLabel, StringComparison.Ordinal);
+        Assert.Contains("دوره ورودی ب", placement.Basis.SummaryLabel, StringComparison.Ordinal);
+        Assert.Contains("عملکرد:", views.ResultBasisLabel, StringComparison.Ordinal);
+        Assert.Contains("استعداد:", views.ResultBasisLabel, StringComparison.Ordinal);
+        Assert.Contains("شایستگی", views.ResultBasisLabel, StringComparison.Ordinal);
+        Assert.DoesNotContain(ignored.ToString("N")[..8], views.ResultBasisLabel, StringComparison.Ordinal);
+        var card = (await _workspace.LoadNineBoxAsync()).Boxes.SelectMany(item => item.Employees).Single(item => item.EmployeeId == empId);
+        Assert.Contains("۲ چرخه لحاظ‌شده", card.BasisLabel, StringComparison.Ordinal);
+        Assert.DoesNotContain(perfA.ToString("N")[..8], card.BasisLabel, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ViewerAndSelfScoped_DoNotReceiveReadinessAttemptDetails_ManagerDoes()
+    {
+        var empId = await SeedEmployeeAsync("محدود", "دسترسی");
+        var cycleId = await SeedEvaluationCycleAsync("CYC-SEC", "دوره محرمانه");
+        var assessmentId = await SeedAssessmentAsync(TalentResultBasis.PromotionSuccessionCode, EvaluationAxes.Potential);
+        await SeedSubmittedAttemptAsync(assessmentId, empId, 40, CycleAt(1), cycleId, EvaluationTypes.Self);
+        await SeedSubmittedAttemptAsync(assessmentId, empId, 90, CycleAt(2), cycleId, EvaluationTypes.Manager);
+        await _workspace.CreateIdpAsync(new IdpFormDraft
+        {
+            EmployeeId = empId,
+            EvaluationCycleId = cycleId,
+            TargetRoleTitle = "نقش محرمانه",
+            ReadinessLevel = ReadinessLevels.Developing
+        });
+
+        SignIn(AppRoles.Viewer);
+        AssertRestrictedReadiness(Assert.Single((await _workspace.LoadIdpsAsync()).Plans), cycleId);
+
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "self-idp",
+            DisplayName = "کارمند",
+            EmployeeId = empId,
+            Roles = new[] { AppRoles.Employee }
+        });
+        AssertRestrictedReadiness(Assert.Single((await _workspace.LoadIdpsAsync()).Plans), cycleId);
+
+        SignIn(AppRoles.Hr);
+        var managerRow = Assert.Single((await _workspace.LoadIdpsAsync()).Plans);
+        Assert.Equal(2, managerRow.ReadinessBasis.ValidAttemptCount);
+        Assert.NotEmpty(managerRow.ReadinessBasis.CountedAttempts);
+        Assert.Contains("۹۰", managerRow.ReadinessBasisLabel, StringComparison.Ordinal);
+        Assert.True(managerRow.ReadinessBasis.HasSelfManagerDifference);
+        Assert.Contains("مدیر:", managerRow.SelfManagerDifferenceWarning, StringComparison.Ordinal);
+        Assert.DoesNotContain(TalentResultBasis.RestrictedAssessmentDetailsLabel, managerRow.ReadinessBasisLabel, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -377,6 +464,10 @@ public class TalentResultBasisTests : IAsyncLifetime
         var own = await _workspace.LoadIdpsAsync();
         Assert.Equal("نقش خود", Assert.Single(own.Plans).TargetRoleTitle);
         Assert.Contains(TalentResultBasis.ManualReadinessNote, own.Plans[0].ReadinessBasisLabel, StringComparison.Ordinal);
+        Assert.Contains(TalentResultBasis.RestrictedAssessmentDetailsLabel, own.Plans[0].ReadinessBasisLabel, StringComparison.Ordinal);
+        Assert.Empty(own.Plans[0].ReadinessBasis.CountedAttempts);
+        Assert.Null(own.Plans[0].SelfManagerDifferenceWarning);
+        Assert.Null(own.Plans[0].UncountedAttemptsNotice);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             _workspace.LoadIdpsAsync(new IdpListFilter { EmployeeId = otherId }));
@@ -396,6 +487,24 @@ public class TalentResultBasisTests : IAsyncLifetime
         await SeedSubmittedAttemptAsync(performanceId, empId, manager, CycleAt(3), await SeedEvaluationCycleAsync("CYC-" + lastName, "دوره " + lastName), EvaluationTypes.Manager);
         await SeedSubmittedAttemptAsync(potentialId, empId, 90, CycleAt(4), cycleId, EvaluationTypes.Manager);
         return empId;
+    }
+
+    private static void AssertRestrictedReadiness(IdpListRow row, Guid cycleId)
+    {
+        Assert.Equal(ReadinessLevels.Developing, row.ReadinessLevel);
+        Assert.Equal(cycleId, row.ReadinessBasis.EvaluationCycleId);
+        Assert.Equal("دوره محرمانه", row.ReadinessBasis.CycleLabel);
+        Assert.Contains(TalentResultBasis.ManualReadinessNote, row.ReadinessBasisLabel, StringComparison.Ordinal);
+        Assert.Contains(TalentResultBasis.RestrictedAssessmentDetailsLabel, row.ReadinessBasisLabel, StringComparison.Ordinal);
+        Assert.Equal(0, row.ReadinessBasis.ValidAttemptCount);
+        Assert.Empty(row.ReadinessBasis.CountedAttempts);
+        Assert.Null(row.ReadinessBasis.AttemptId);
+        Assert.Null(row.UncountedAttemptsNotice);
+        Assert.Null(row.SelfManagerDifferenceWarning);
+        Assert.DoesNotContain("۹۰", row.ReadinessBasisLabel, StringComparison.Ordinal);
+        Assert.DoesNotContain("۴۰", row.ReadinessBasisLabel, StringComparison.Ordinal);
+        Assert.False(row.ReadinessBasis.HasUncountedAttempts);
+        Assert.False(row.ReadinessBasis.HasSelfManagerDifference);
     }
 
     private async Task SeedReadyAxesAsync(Guid employeeId)
@@ -477,6 +586,39 @@ public class TalentResultBasisTests : IAsyncLifetime
         });
         await db.SaveChangesAsync();
         return attemptId;
+    }
+
+    private async Task SeedDimensionScoreAsync(Guid attemptId, Guid competencyId, string dimensionKey, double score)
+    {
+        await using var db = _store.Open();
+        db.AttemptDimensionScores.Add(new AttemptDimensionScore
+        {
+            Id = Guid.NewGuid(),
+            AttemptId = attemptId,
+            DimensionKey = dimensionKey,
+            CompetencyId = competencyId,
+            RawScore = score,
+            MaxScore = 100,
+            NormalizedScore = score
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<Guid> SeedCompetencyAsync(string code, string title)
+    {
+        await using var db = _store.Open();
+        var competency = new Competency
+        {
+            Id = Guid.NewGuid(),
+            Code = code,
+            Title = title,
+            Category = "عمومی",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.Competencies.Add(competency);
+        await db.SaveChangesAsync();
+        return competency.Id;
     }
 
     private async Task<Guid> SeedEvaluationCycleAsync(string code, string title)

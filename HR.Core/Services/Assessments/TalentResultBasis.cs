@@ -25,6 +25,10 @@ namespace HR.Services.Assessments
             "اختلاف زیاد بین نمره خودارزیابی و ارزیابی مدیر.";
         public const string NoMissingInputsLabel = "ندارد";
         public const string PromotionSuccessionCode = "promotion-succession";
+        public const string RestrictedAssessmentDetailsLabel =
+            "جزئیات ارزیابی محدود است و فقط برای نقش دارای مجوز توسعه شغلی نمایش داده می‌شود.";
+        public const string MissingPromotionAttemptIndependentLabel =
+            "تلاش آزمون جانشینی ثبت نشده؛ سطح دستی به آن وابسته نیست.";
 
         public static string AssessorTypeLabel(string? stored)
         {
@@ -104,59 +108,63 @@ namespace HR.Services.Assessments
             int validCycleCount,
             double? performanceScore,
             double? potentialScore,
-            int potentialEvidenceCount)
+            int potentialEvidenceCount,
+            IReadOnlySet<Guid>? competencyLinkedAttemptIds = null)
         {
-            var performanceAttempts = attempts
-                .Where(item => item.EmployeeId == employeeId
-                    && EvaluationAxes.Normalize(item.Axis) == EvaluationAxes.Performance)
+            competencyLinkedAttemptIds ??= new HashSet<Guid>();
+            var employeeAttempts = attempts.Where(item => item.EmployeeId == employeeId).ToList();
+
+            var performanceAttempts = employeeAttempts
+                .Where(item => EvaluationAxes.Normalize(item.Axis) == EvaluationAxes.Performance)
                 .OrderBy(item => item.SubmittedAt)
                 .ThenBy(item => item.AttemptId)
                 .ToList();
 
-            var counted = performanceAttempts
+            var countedPerformance = performanceAttempts
                 .GroupBy(item => item.EvaluationCycleId ?? item.AttemptId)
                 .Select(group => group.OrderByDescending(item => item.SubmittedAt).ThenByDescending(item => item.AttemptId).First())
                 .ToList();
 
-            var potentialAttempts = attempts
-                .Where(item => item.EmployeeId == employeeId
-                    && EvaluationAxes.Normalize(item.Axis) == EvaluationAxes.Potential)
+            var potentialAttempts = employeeAttempts
+                .Where(item => EvaluationAxes.Normalize(item.Axis) == EvaluationAxes.Potential)
                 .ToList();
 
-            var validAttemptCount = attempts.Count(item => item.EmployeeId == employeeId
-                && (EvaluationAxes.Normalize(item.Axis) == EvaluationAxes.Performance
-                    || EvaluationAxes.Normalize(item.Axis) == EvaluationAxes.Potential
-                    || EvaluationAxes.Normalize(item.Axis) == EvaluationAxes.General));
+            var contributingGeneral = employeeAttempts
+                .Where(item => EvaluationAxes.Normalize(item.Axis) == EvaluationAxes.General
+                    && competencyLinkedAttemptIds.Contains(item.AttemptId))
+                .ToList();
 
-            var countedRows = counted
+            var countedRows = countedPerformance
                 .Concat(potentialAttempts)
+                .Concat(contributingGeneral)
                 .GroupBy(item => item.AttemptId)
                 .Select(group => group.First())
                 .Select(item => ToCounted(item, cycleTitles))
                 .ToList();
-
-            var latest = counted
-                .Concat(potentialAttempts)
-                .OrderByDescending(item => item.SubmittedAt)
-                .ThenByDescending(item => item.AttemptId)
-                .FirstOrDefault();
 
             var missing = new List<string>();
             if (validCycleCount < options.MinValidCycles || !performanceScore.HasValue)
                 missing.Add(NineBoxTalentService.InsufficientPerformanceReason);
             if (!potentialScore.HasValue || potentialEvidenceCount <= 0)
                 missing.Add(NineBoxTalentService.InsufficientPotentialReason);
-            if (counted.Any(item => item.EvaluationCycleId == null) || potentialAttempts.Any(item => item.EvaluationCycleId == null))
+            if (countedPerformance.Any(item => item.EvaluationCycleId == null)
+                || potentialAttempts.Any(item => item.EvaluationCycleId == null)
+                || contributingGeneral.Any(item => item.EvaluationCycleId == null))
                 missing.Add("چرخه ارزیابی");
-            if (latest == null)
+            if (countedRows.Count == 0)
                 missing.Add("تلاش ارزیابی");
 
-            var hasUncounted = performanceAttempts
+            var uncountedCycles = performanceAttempts
                 .GroupBy(item => item.EvaluationCycleId ?? item.AttemptId)
-                .Any(group => group.Count() > 1);
+                .Where(group => group.Count() > 1)
+                .Select(group => CycleLabel(group.First().EvaluationCycleId, cycleTitles))
+                .Distinct()
+                .ToList();
+            var uncountedNotice = uncountedCycles.Count == 0
+                ? null
+                : "تلاش‌های معتبر دیگری در چرخه «" + string.Join("»، «", uncountedCycles) + "» در محاسبه لحاظ نشده‌اند.";
 
-            var comparable = attempts
-                .Where(item => item.EmployeeId == employeeId)
+            var comparable = employeeAttempts
                 .Select(item => new ComparableTalentScore
                 {
                     EmployeeId = item.EmployeeId,
@@ -172,14 +180,52 @@ namespace HR.Services.Assessments
                 .ToList();
             var hasDifference = TryFindSelfManagerDifference(comparable, employeeId, out var differenceWarning);
 
-            return Complete(
-                latest,
-                cycleTitles,
-                validAttemptCount,
-                missing,
-                hasUncounted,
-                hasDifference ? differenceWarning : null,
-                countedRows);
+            var missingLabel = missing.Count == 0 ? NoMissingInputsLabel : string.Join(" · ", missing);
+            var cycleLabels = countedRows.Select(item => item.CycleLabel).Distinct().ToList();
+            var cardSummary = "عملکرد: " + CareerDevelopmentUiLabels.ToPersianDigits(countedPerformance.Count) + " چرخه لحاظ‌شده"
+                + " · استعداد: " + CareerDevelopmentUiLabels.ToPersianDigits(potentialAttempts.Count) + " آزمون"
+                + " · شایستگی: " + CareerDevelopmentUiLabels.ToPersianDigits(
+                    potentialAttempts.Count(item => competencyLinkedAttemptIds.Contains(item.AttemptId)) + contributingGeneral.Count)
+                + (cycleLabels.Count == 0 ? string.Empty : " · چرخه‌ها: " + string.Join("، ", cycleLabels));
+
+            var detail = new List<string> { "عملکرد:" };
+            if (countedPerformance.Count == 0)
+                detail.Add("تلاش ثبت نشده");
+            else
+                detail.AddRange(countedPerformance.Select(item => FormatAttemptLine(item, cycleTitles)));
+            detail.Add("استعداد:");
+            if (potentialAttempts.Count == 0 && contributingGeneral.Count == 0)
+                detail.Add("تلاش ثبت نشده");
+            else
+            {
+                detail.AddRange(potentialAttempts.Select(item => FormatAttemptLine(item, cycleTitles)));
+                detail.AddRange(contributingGeneral.Select(item => "شایستگی · " + FormatAttemptLine(item, cycleTitles)));
+            }
+
+            detail.Add("تلاش معتبر: " + CareerDevelopmentUiLabels.ToPersianDigits(countedRows.Count));
+            detail.Add("ناقص: " + missingLabel);
+
+            return new TalentResultBasisSnapshot
+            {
+                AttemptId = null,
+                AttemptLabel = countedRows.Count == 0 ? MissingAttemptLabel : CareerDevelopmentUiLabels.ToPersianDigits(countedRows.Count) + " تلاش لحاظ‌شده",
+                EvaluationCycleId = null,
+                CycleLabel = cycleLabels.Count == 0 ? MissingCycleLabel : string.Join("، ", cycleLabels),
+                AssessorType = null,
+                AssessorTypeLabel = countedRows.Count == 0
+                    ? UnknownAssessorTypeLabel
+                    : string.Join("، ", countedRows.Select(item => item.AssessorTypeLabel).Distinct()),
+                ValidAttemptCount = countedRows.Count,
+                MissingInputs = missing,
+                MissingInputsLabel = missingLabel,
+                HasUncountedAttempts = uncountedNotice != null,
+                UncountedAttemptsNotice = uncountedNotice,
+                HasSelfManagerDifference = hasDifference,
+                SelfManagerDifferenceWarning = hasDifference ? differenceWarning : null,
+                SummaryLabel = string.Join(" · ", detail),
+                CardSummaryLabel = cardSummary,
+                CountedAttempts = countedRows
+            };
         }
 
         public static TalentResultBasisSnapshot BuildReadinessBasis(
@@ -205,6 +251,8 @@ namespace HR.Services.Assessments
                 missing.Add("سطح آمادگی ارزیابی‌نشده");
             if (!planCycleId.HasValue)
                 missing.Add("چرخه ارزیابی");
+            if (scoped.Count == 0)
+                missing.Add(MissingPromotionAttemptIndependentLabel);
 
             var hasUncounted = scoped
                 .Where(item => item.EvaluationCycleId.HasValue)
@@ -258,7 +306,45 @@ namespace HR.Services.Assessments
                 HasSelfManagerDifference = snapshot.HasSelfManagerDifference,
                 SelfManagerDifferenceWarning = snapshot.SelfManagerDifferenceWarning,
                 SummaryLabel = ManualReadinessNote + " " + snapshot.SummaryLabel,
+                CardSummaryLabel = ManualReadinessNote + " چرخه: " + cycleLabel,
                 CountedAttempts = snapshot.CountedAttempts
+            };
+        }
+
+        public static TalentResultBasisSnapshot BuildRestrictedReadinessBasis(
+            Guid? planCycleId,
+            string? planCycleTitle,
+            string readinessLevel)
+        {
+            var missing = new List<string>();
+            if (string.Equals(ReadinessLevels.Normalize(readinessLevel), ReadinessLevels.NotYetAssessed, StringComparison.Ordinal))
+                missing.Add("سطح آمادگی ارزیابی‌نشده");
+            if (!planCycleId.HasValue)
+                missing.Add("چرخه ارزیابی");
+
+            var cycleLabel = planCycleId.HasValue
+                ? (string.IsNullOrWhiteSpace(planCycleTitle) ? planCycleId.Value.ToString("N")[..8] : planCycleTitle)
+                : MissingCycleLabel;
+            var missingLabel = missing.Count == 0 ? NoMissingInputsLabel : string.Join(" · ", missing);
+
+            return new TalentResultBasisSnapshot
+            {
+                AttemptId = null,
+                AttemptLabel = RestrictedAssessmentDetailsLabel,
+                EvaluationCycleId = planCycleId,
+                CycleLabel = cycleLabel,
+                AssessorType = null,
+                AssessorTypeLabel = RestrictedAssessmentDetailsLabel,
+                ValidAttemptCount = 0,
+                MissingInputs = missing,
+                MissingInputsLabel = missingLabel,
+                HasUncountedAttempts = false,
+                UncountedAttemptsNotice = null,
+                HasSelfManagerDifference = false,
+                SelfManagerDifferenceWarning = null,
+                SummaryLabel = ManualReadinessNote + " چرخه: " + cycleLabel + " · " + RestrictedAssessmentDetailsLabel,
+                CardSummaryLabel = ManualReadinessNote + " چرخه: " + cycleLabel,
+                CountedAttempts = Array.Empty<TalentCountedAttempt>()
             };
         }
 
@@ -288,6 +374,12 @@ namespace HR.Services.Assessments
                 .OrderByDescending(item => item.SubmittedAt)
                 .ThenByDescending(item => item.AttemptId)
                 .FirstOrDefault();
+
+        private static string FormatAttemptLine(TalentBasisAttempt item, IReadOnlyDictionary<Guid, string> cycleTitles)
+            => item.AttemptId.ToString("N")[..8]
+                + " · " + CycleLabel(item.EvaluationCycleId, cycleTitles)
+                + " · " + AssessorTypeLabel(item.EvaluationType)
+                + " · " + FormatScoreOrMissing(item.TotalScore);
 
         private static TalentCountedAttempt ToCounted(TalentBasisAttempt item, IReadOnlyDictionary<Guid, string> cycleTitles)
             => new()
@@ -341,6 +433,7 @@ namespace HR.Services.Assessments
                 HasSelfManagerDifference = differenceWarning != null,
                 SelfManagerDifferenceWarning = differenceWarning,
                 SummaryLabel = summary,
+                CardSummaryLabel = summary,
                 CountedAttempts = counted
             };
         }
@@ -385,6 +478,7 @@ namespace HR.Services.Assessments
         public bool HasSelfManagerDifference { get; init; }
         public string? SelfManagerDifferenceWarning { get; init; }
         public string SummaryLabel { get; init; } = string.Empty;
+        public string CardSummaryLabel { get; init; } = string.Empty;
         public IReadOnlyList<TalentCountedAttempt> CountedAttempts { get; init; } = Array.Empty<TalentCountedAttempt>();
     }
 

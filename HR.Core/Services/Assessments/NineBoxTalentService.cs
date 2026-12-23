@@ -106,7 +106,7 @@ namespace HR.Services.Assessments
 
             var employee = await RequireLiveEmployeeAsync(db, employeeId);
             var snapshot = await LoadTalentSnapshotAsync(db, new[] { employeeId });
-            return BuildThreeViews(employee, snapshot, NineBoxOptionsDefaults.Value, BuildPlacement(employee, snapshot, NineBoxOptionsDefaults.Value).Basis);
+            return BuildThreeViews(employee, snapshot, NineBoxOptionsDefaults.Value);
         }
 
         public async Task<NineBoxPlacement> EvaluateNineBoxAsync(Guid employeeId, NineBoxOptions? options = null)
@@ -253,7 +253,12 @@ namespace HR.Services.Assessments
                     .Where(item => cycleIds.Contains(item.Id))
                     .ToDictionaryAsync(item => item.Id, item => item.Title);
 
-            return new TalentSnapshot(attempts, dimensionScores, criticality, cycleTitles);
+            var attemptsByEmployee = attempts
+                .GroupBy(item => item.EmployeeId)
+                .ToDictionary(group => group.Key, group => (IReadOnlyList<AttemptRow>)group.ToList());
+            var competencyAttemptIds = dimensionScores.Select(item => item.AttemptId).ToHashSet();
+
+            return new TalentSnapshot(attempts, dimensionScores, criticality, cycleTitles, attemptsByEmployee, competencyAttemptIds);
         }
 
         private static EmployeeThreeViewsResult BuildThreeViews(
@@ -350,7 +355,10 @@ namespace HR.Services.Assessments
             PerformanceView performance,
             PotentialView potential)
         {
-            var attempts = snapshot.Attempts.Select(item => new TalentBasisAttempt
+            var rows = snapshot.AttemptsByEmployee.TryGetValue(employeeId, out var employeeAttempts)
+                ? employeeAttempts
+                : Array.Empty<AttemptRow>();
+            var attempts = rows.Select(item => new TalentBasisAttempt
             {
                 AttemptId = item.AttemptId,
                 EmployeeId = item.EmployeeId,
@@ -372,7 +380,8 @@ namespace HR.Services.Assessments
                 performance.ValidCycleCount,
                 performance.Score,
                 potential.Score,
-                potential.EvidenceCount);
+                potential.EvidenceCount,
+                snapshot.CompetencyAttemptIds);
         }
 
         private static PerformanceView BuildPerformanceView(
@@ -552,24 +561,32 @@ namespace HR.Services.Assessments
                 Array.Empty<AttemptRow>(),
                 Array.Empty<DimensionRow>(),
                 Array.Empty<EmployeeCriticalityAssessment>(),
-                new Dictionary<Guid, string>());
+                new Dictionary<Guid, string>(),
+                new Dictionary<Guid, IReadOnlyList<AttemptRow>>(),
+                new HashSet<Guid>());
 
             public TalentSnapshot(
                 IReadOnlyList<AttemptRow> attempts,
                 IReadOnlyList<DimensionRow> dimensionScores,
                 IReadOnlyList<EmployeeCriticalityAssessment> criticality,
-                IReadOnlyDictionary<Guid, string> cycleTitles)
+                IReadOnlyDictionary<Guid, string> cycleTitles,
+                IReadOnlyDictionary<Guid, IReadOnlyList<AttemptRow>> attemptsByEmployee,
+                IReadOnlySet<Guid> competencyAttemptIds)
             {
                 Attempts = attempts;
                 DimensionScores = dimensionScores;
                 Criticality = criticality;
                 CycleTitles = cycleTitles;
+                AttemptsByEmployee = attemptsByEmployee;
+                CompetencyAttemptIds = competencyAttemptIds;
             }
 
             public IReadOnlyList<AttemptRow> Attempts { get; }
             public IReadOnlyList<DimensionRow> DimensionScores { get; }
             public IReadOnlyList<EmployeeCriticalityAssessment> Criticality { get; }
             public IReadOnlyDictionary<Guid, string> CycleTitles { get; }
+            public IReadOnlyDictionary<Guid, IReadOnlyList<AttemptRow>> AttemptsByEmployee { get; }
+            public IReadOnlySet<Guid> CompetencyAttemptIds { get; }
         }
 
         private static class NineBoxOptionsDefaults

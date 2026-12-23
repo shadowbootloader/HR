@@ -533,7 +533,7 @@ namespace HR.Services.Assessments
                 PerformanceView = placement.PerformanceView,
                 PotentialView = placement.PotentialView,
                 CriticalityView = placement.CriticalityView,
-                BasisLabel = placement.Basis.SummaryLabel,
+                BasisLabel = placement.Basis.CardSummaryLabel,
                 UncountedAttemptsNotice = placement.Basis.UncountedAttemptsNotice,
                 SelfManagerDifferenceWarning = placement.Basis.SelfManagerDifferenceWarning,
                 Basis = placement.Basis
@@ -570,6 +570,16 @@ namespace HR.Services.Assessments
                 var selfId = AuthSession.Current?.EmployeeId;
                 if (!selfId.HasValue || employeeIds.Any(id => id != selfId.Value))
                     throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+            }
+
+            if (!PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite))
+            {
+                return plans.ToDictionary(
+                    item => item.Id,
+                    item => TalentResultBasis.BuildRestrictedReadinessBasis(
+                        item.EvaluationCycleId,
+                        item.EvaluationCycleTitle,
+                        item.ReadinessLevel));
             }
 
             await using var db = await _factory.CreateDbContextAsync();
@@ -609,6 +619,10 @@ namespace HR.Services.Assessments
                     .Where(item => cycleIds.Contains(item.Id))
                     .ToDictionaryAsync(item => item.Id, item => item.Title);
 
+            var attemptsByEmployee = attempts
+                .GroupBy(item => item.EmployeeId)
+                .ToDictionary(group => group.Key, group => (IReadOnlyList<TalentBasisAttempt>)group.ToList());
+
             return plans.ToDictionary(
                 item => item.Id,
                 item => TalentResultBasis.BuildReadinessBasis(
@@ -616,7 +630,9 @@ namespace HR.Services.Assessments
                     item.EvaluationCycleId,
                     item.EvaluationCycleTitle,
                     item.ReadinessLevel,
-                    attempts,
+                    attemptsByEmployee.TryGetValue(item.EmployeeId, out var employeeAttempts)
+                        ? employeeAttempts
+                        : Array.Empty<TalentBasisAttempt>(),
                     cycleTitles));
         }
 
