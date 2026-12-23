@@ -199,8 +199,7 @@ namespace HR.Pages
         {
             await using var db = _dbContextFactory.CreateDbContext();
             using var reader = new ProfileCompletenessReader(db);
-            var reports = await reader.ReadAllAsync();
-            return reports.TryGetValue(employeeId, out var report) ? report : null;
+            return await reader.ReadAsync(employeeId);
         }
 
         private void PlayInterview_Click(object sender, RoutedEventArgs e)

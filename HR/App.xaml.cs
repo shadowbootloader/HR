@@ -48,6 +48,7 @@ namespace HR
             Services = provider;
             EncryptedAudit.Info("HR.App", "Startup", "application starting");
             _logger.LogInformation("HR application starting");
+            WarmDatabase(_dbContextFactory);
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
@@ -82,6 +83,22 @@ namespace HR
         private static IDbContextFactory<PersonnelDbContext> ResolveDbContextFactory(IServiceProvider provider)
             => provider.GetRequiredService<IDbContextFactory<PersonnelDbContext>>();
 
+        private static void WarmDatabase(IDbContextFactory<PersonnelDbContext> factory)
+        {
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    using var db = factory.CreateDbContext();
+                    db.Database.CanConnect();
+                }
+                catch (Exception)
+                {
+                    // پنجره ورود خطای اتصال را نشان می‌دهد.
+                }
+            });
+        }
+
         private async void ShowLogin()
         {
             var factory = _dbContextFactory
@@ -111,6 +128,7 @@ namespace HR
                     MessageBoxImage.Warning);
             }
 
+            _ = HR.Services.Data.LookupCache.GetAsync();
             var main = new MainWindow(factory);
             MainWindow = main;
             main.Closed += (_, _) =>

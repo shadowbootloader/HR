@@ -545,6 +545,49 @@ namespace HR.Services.Assessments
             return record;
         }
 
+        public async Task<IReadOnlyDictionary<Guid, EmployeeJobAssignmentRecord>> GetActiveJobProfilesAsync(
+            IReadOnlyCollection<Guid> employeeIds,
+            DateTime? asOf = null,
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequireAuthenticated();
+            ArgumentNullException.ThrowIfNull(employeeIds);
+            var ids = employeeIds.Where(id => id != Guid.Empty).Distinct().ToList();
+            var result = new Dictionary<Guid, EmployeeJobAssignmentRecord>();
+            if (ids.Count == 0)
+                return result;
+
+            await using var db = await _factory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            var when = asOf ?? DateTime.UtcNow;
+            var assignments = await db.EmployeeJobAssignments.AsNoTracking()
+                .Include(item => item.JobProfile)
+                    .ThenInclude(item => item.Kpis)
+                .Include(item => item.JobProfile)
+                    .ThenInclude(item => item.CompetencyRequirements)
+                        .ThenInclude(item => item.Competency)
+                .Where(item => ids.Contains(item.EmployeeId)
+                    && item.IsPrimary
+                    && item.EffectiveFrom <= when
+                    && (item.EffectiveTo == null || item.EffectiveTo > when)
+                    && item.JobProfile.IsActive)
+                .OrderByDescending(item => item.EffectiveFrom)
+                .ThenByDescending(item => item.Id)
+                .ToListAsync(ct);
+
+            foreach (var assignment in assignments)
+            {
+                if (result.ContainsKey(assignment.EmployeeId))
+                    continue;
+                var record = ToAssignmentRecord(assignment);
+                record.JobProfile = ToRecord(assignment.JobProfile, includeChildren: true);
+                result[assignment.EmployeeId] = record;
+            }
+
+            return result;
+        }
+
         public async Task<JobProfileCoverageStats> GetJobProfileCoverageAsync(CancellationToken ct = default)
         {
             AccessGuard.RequireAuthenticated();

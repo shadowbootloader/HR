@@ -93,7 +93,7 @@
           RenderTransformOrigin="0.5,0.5">
             <Path.RenderTransform>
                 <TransformGroup>
-                    <ScaleTransform ScaleX="0" ScaleY="0"/>
+                    <ScaleTransform ScaleX="1" ScaleY="1"/>
                     <ScaleTransform ScaleX="5.2" ScaleY="5.2"/>
                     <TranslateTransform X="42" Y="28"/>
                 </TransformGroup>
@@ -107,7 +107,7 @@
           RenderTransformOrigin="0.5,0.5">
             <Path.RenderTransform>
                 <TransformGroup>
-                    <ScaleTransform ScaleX="0" ScaleY="0"/>
+                    <ScaleTransform ScaleX="1" ScaleY="1"/>
                     <ScaleTransform ScaleX="4.0" ScaleY="4.0"/>
                     <TranslateTransform X="28" Y="44"/>
                 </TransformGroup>
@@ -121,7 +121,7 @@
           RenderTransformOrigin="0.5,0.5">
             <Path.RenderTransform>
                 <TransformGroup>
-                    <ScaleTransform ScaleX="0" ScaleY="0"/>
+                    <ScaleTransform ScaleX="1" ScaleY="1"/>
                     <ScaleTransform ScaleX="3.6" ScaleY="3.6"/>
                     <TranslateTransform X="15" Y="10"/>
                 </TransformGroup>

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using HR.Data;
 using HR.Data.Entities;
+using HR.Services;
 using HR.Services.Assessments;
 using Microsoft.EntityFrameworkCore;
 
@@ -45,6 +46,8 @@ namespace HR.Pages
         private AssessmentEvidenceExecutionSnapshot? _snapshot;
         private string _selectedExecStatus = EvidenceExecutionUiLabels.AllFilter;
         private bool _suppressFilters;
+        private readonly SearchDebounce _searchDebounce = new();
+        private int _reloadVersion;
 
         public AssessmentEvidenceExecutionPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -62,16 +65,22 @@ namespace HR.Pages
 
         private async Task ReloadAsync()
         {
+            var version = ++_reloadVersion;
             try
             {
                 StatusText.Text = string.Empty;
                 var execFilter = BuildExecutionFilter();
                 var evFilter = BuildEvidenceFilter();
-                _snapshot = await _workspace.LoadSnapshotAsync(execFilter, evFilter);
+                var snapshot = await _workspace.LoadSnapshotAsync(execFilter, evFilter);
+                if (version != _reloadVersion)
+                    return;
+                _snapshot = snapshot;
                 ApplySnapshot(_snapshot);
             }
             catch (Exception ex)
             {
+                if (version != _reloadVersion)
+                    return;
                 StatusText.Text = ex.Message;
             }
         }
@@ -259,10 +268,10 @@ namespace HR.Pages
                 await ReloadAsync();
         }
 
-        private async void ExecSearch_TextChanged(object sender, TextChangedEventArgs e)
+        private void ExecSearch_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (!_suppressFilters)
-                await ReloadAsync();
+                _searchDebounce.Schedule(ReloadAsync);
         }
 
         private async void ExecStatusPill_Click(object sender, RoutedEventArgs e)
@@ -362,10 +371,10 @@ namespace HR.Pages
                 await ReloadAsync();
         }
 
-        private async void EvSearch_TextChanged(object sender, TextChangedEventArgs e)
+        private void EvSearch_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (!_suppressFilters)
-                await ReloadAsync();
+                _searchDebounce.Schedule(ReloadAsync);
         }
 
         private async void SaveEvidence_Click(object sender, RoutedEventArgs e)

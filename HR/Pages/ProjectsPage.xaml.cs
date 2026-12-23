@@ -20,6 +20,8 @@ namespace HR.Pages
         private int? _editingId;
         private bool _suppressFilter;
         private bool _lookupsBound;
+        private readonly SearchDebounce _searchDebounce = new();
+        private int _reloadVersion;
 
         public ProjectsPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -34,19 +36,18 @@ namespace HR.Pages
             }
 
             Loaded += async (_, _) => await ReloadAsync();
-            IsVisibleChanged += async (_, _) =>
-            {
-                if (IsVisible && IsLoaded)
-                    await ReloadAsync();
-            };
         }
 
         public async Task ReloadAsync()
         {
+            var version = ++_reloadVersion;
             try
             {
                 StatusText.Text = string.Empty;
-                _snapshot = await _workspace.LoadListAsync(ReadFilter());
+                var snapshot = await _workspace.LoadListAsync(ReadFilter());
+                if (version != _reloadVersion)
+                    return;
+                _snapshot = snapshot;
                 BindLookups(_snapshot);
                 BindMetrics(_snapshot.Metrics);
                 ProjectItems.ItemsSource = _snapshot.Projects;
@@ -55,6 +56,8 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
+                if (version != _reloadVersion)
+                    return;
                 StatusText.Text = ex.Message;
             }
         }
@@ -143,7 +146,7 @@ namespace HR.Pages
         {
             if (_suppressFilter || !IsLoaded)
                 return;
-            await ReloadAsync();
+            _searchDebounce.Schedule(ReloadAsync);
         }
 
         private async void Filter_Click(object sender, RoutedEventArgs e) => await ReloadAsync();

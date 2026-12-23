@@ -24,11 +24,6 @@ namespace HR.Pages
             InitializeComponent();
 
             Loaded += async (_, _) => await ReloadAsync();
-            IsVisibleChanged += async (_, _) =>
-            {
-                if (IsVisible && IsLoaded)
-                    await ReloadAsync();
-            };
         }
 
         public async Task ReloadAsync()

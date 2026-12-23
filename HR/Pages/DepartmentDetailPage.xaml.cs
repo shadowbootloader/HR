@@ -419,9 +419,9 @@ namespace HR.Pages
                 return;
             }
             using var people = new EmployeeService(_dbContextFactory);
-            var rows = await people.GetAllAsync(includeDeleted: true);
+            var rows = await people.GetByDepartmentAsync(_department.Id, includeDeleted: true);
             _staff.Clear();
-            foreach (var employee in rows.Where(item => item.Supplement?.DepartmentId == _department.Id))
+            foreach (var employee in rows)
                 _staff.Add(EmployeeListPage.MapToModel(employee));
             await EmployeeListPage.ApplyRosterMetricsAsync(_staff, _dbContextFactory);
             _staffLoaded = true;

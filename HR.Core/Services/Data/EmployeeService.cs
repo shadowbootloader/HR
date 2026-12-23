@@ -87,7 +87,6 @@ namespace HR.Services.Data
                 .Include(e => e.MaritalStatus)
                 .Include(e => e.Supplement)
                     .ThenInclude(s => s!.Department)
-                .Include(e => e.SelfAssessment)
                 .Include(e => e.Leaves)
                 .Include(e => e.PersonFiles)
                     .ThenInclude(file => file.FileType)
@@ -100,6 +99,52 @@ namespace HR.Services.Data
                 .OrderBy(e => e.LastName)
                 .ThenBy(e => e.FirstName)
                 .AsNoTracking()
+                .AsSplitQuery()
+                .ToListAsync();
+            var visible = EmployeeReadAccess.RestrictToVisibleEmployees(rows).ToList();
+            EmployeeReadAccess.Apply(visible);
+            return visible;
+        }
+
+        public async Task<List<Employee>> GetDashboardRosterAsync()
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var rows = await Db.Employees
+                .Include(e => e.Supplement)
+                .Where(e => !e.IsDeleted)
+                .AsNoTracking()
+                .ToListAsync();
+            var visible = EmployeeReadAccess.RestrictToVisibleEmployees(rows).ToList();
+            EmployeeReadAccess.Apply(visible);
+            return visible;
+        }
+
+        public async Task<List<Employee>> GetByDepartmentAsync(short departmentId, bool includeDeleted = false)
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            includeDeleted = EmployeeReadAccess.AllowIncludeDeleted(includeDeleted);
+            var query = Db.Employees
+                .Include(e => e.Gender)
+                .Include(e => e.MaritalStatus)
+                .Include(e => e.Supplement)
+                    .ThenInclude(s => s!.Department)
+                .Include(e => e.Leaves)
+                .Include(e => e.PersonFiles)
+                    .ThenInclude(file => file.FileType)
+                .Where(e => e.Supplement != null && e.Supplement.DepartmentId == departmentId);
+
+            if (!includeDeleted)
+                query = query.Where(e => !e.IsDeleted);
+
+            var rows = await query
+                .OrderBy(e => e.LastName)
+                .ThenBy(e => e.FirstName)
+                .AsNoTracking()
+                .AsSplitQuery()
                 .ToListAsync();
             var visible = EmployeeReadAccess.RestrictToVisibleEmployees(rows).ToList();
             EmployeeReadAccess.Apply(visible);

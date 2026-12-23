@@ -51,6 +51,34 @@ namespace HR.Services.Assessments
             return profiles[employee.EmployeeId];
         }
 
+        public async Task<IReadOnlyDictionary<Guid, EmployeeCompetencyProfile>> GetEmployeeCompetencyProfilesAsync(
+            IReadOnlyCollection<Guid> employeeIds,
+            CancellationToken ct = default)
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            ArgumentNullException.ThrowIfNull(employeeIds);
+            var ids = employeeIds.Where(id => id != Guid.Empty).Distinct().ToList();
+            if (ids.Count == 0)
+                return new Dictionary<Guid, EmployeeCompetencyProfile>();
+
+            await using var db = await _factory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            var employees = await db.Employees.AsNoTracking()
+                .Where(item => ids.Contains(item.EmployeeId) && !item.IsDeleted)
+                .Select(item => new EmployeeSnapshot(
+                    item.EmployeeId,
+                    item.FirstName,
+                    item.LastName,
+                    item.Supplement != null ? item.Supplement.DepartmentId : null,
+                    item.Supplement != null && item.Supplement.Department != null
+                        ? item.Supplement.Department.Title
+                        : null))
+                .ToListAsync(ct);
+
+            return await BuildProfilesAsync(db, employees, ct);
+        }
+
         public async Task<IReadOnlyList<RoleCandidateMatch>> MatchCandidatesForProjectRoleAsync(
             int projectId,
             string roleTitle,

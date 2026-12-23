@@ -96,6 +96,7 @@ namespace HR.Services.Org
                 .Include(department => department.Deputy)
                 .Include(department => department.CashCustodian)
                 .AsNoTracking()
+                .AsSplitQuery()
                 .ToListAsync();
 
             var people = await Db.EmployeeSupplements
@@ -130,6 +131,7 @@ namespace HR.Services.Org
                 .Include(item => item.DirectManager)
                     .ThenInclude(manager => manager!.Supplement)
                 .AsNoTracking()
+                .AsSplitQuery()
                 .ToListAsync();
 
             foreach (var person in people)
@@ -142,6 +144,7 @@ namespace HR.Services.Org
                         .ThenInclude(file => file.FileType)
                 .Where(item => item.IsActive)
                 .AsNoTracking()
+                .AsSplitQuery()
                 .ToListAsync();
 
             return new OrgChartRedactedGraphs
