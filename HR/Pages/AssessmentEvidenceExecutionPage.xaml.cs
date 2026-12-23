@@ -47,6 +47,7 @@ namespace HR.Pages
         private string _selectedExecStatus = EvidenceExecutionUiLabels.AllFilter;
         private bool _suppressFilters;
         private readonly SearchDebounce _searchDebounce = new();
+        private int _reloadVersion;
 
         public AssessmentEvidenceExecutionPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -64,16 +65,22 @@ namespace HR.Pages
 
         private async Task ReloadAsync()
         {
+            var version = ++_reloadVersion;
             try
             {
                 StatusText.Text = string.Empty;
                 var execFilter = BuildExecutionFilter();
                 var evFilter = BuildEvidenceFilter();
-                _snapshot = await _workspace.LoadSnapshotAsync(execFilter, evFilter);
+                var snapshot = await _workspace.LoadSnapshotAsync(execFilter, evFilter);
+                if (version != _reloadVersion)
+                    return;
+                _snapshot = snapshot;
                 ApplySnapshot(_snapshot);
             }
             catch (Exception ex)
             {
+                if (version != _reloadVersion)
+                    return;
                 StatusText.Text = ex.Message;
             }
         }

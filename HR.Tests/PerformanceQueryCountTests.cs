@@ -173,6 +173,39 @@ public class PerformanceQueryCountTests
     }
 
     [Fact]
+    public void EmployeeListHeartbeat_IsFullyDrawnWithoutDashGap()
+    {
+        var xaml = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Pages", "EmployeeListPage.xaml"));
+        var start = xaml.IndexOf("Title=\"فعال\"", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        var slice = xaml.Substring(start, Math.Min(900, xaml.Length - start));
+        Assert.Contains("M0,30 L20,30 L28,10 L40,50 L52,20 L60,30 L100,30", slice, StringComparison.Ordinal);
+        Assert.DoesNotContain("StrokeDashArray", slice, StringComparison.Ordinal);
+        Assert.DoesNotContain("StrokeDashOffset", slice, StringComparison.Ordinal);
+        Assert.DoesNotContain("Path.Triggers", slice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ShiningStars_AreVisibleWithoutTheStoppedScaleAnimation()
+    {
+        var xaml = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Controls", "ShiningStarsControl.xaml"));
+        Assert.DoesNotContain("ScaleX=\"0\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ScaleY=\"0\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("ScaleX=\"1\" ScaleY=\"1\"", xaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DebouncedReloads_IgnoreStaleResultsOnProjectsAndEvidenceExecution()
+    {
+        foreach (var page in new[] { "ProjectsPage.xaml.cs", "AssessmentEvidenceExecutionPage.xaml.cs" })
+        {
+            var code = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Pages", page));
+            Assert.Contains("_reloadVersion", code, StringComparison.Ordinal);
+            Assert.Contains("if (version != _reloadVersion)", code, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void NavigationPages_DoNotReloadAgainFromIsVisibleChanged()
     {
         var pages = new[]
