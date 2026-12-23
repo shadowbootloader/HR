@@ -866,6 +866,10 @@ internal static class SqlFixtureSafety
             !ContainsNonDatabaseSetupStatement(compact))
             return true;
 
+        if (Regex.IsMatch(compact, @"^IF\s+DB_ID\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) &&
+            !ContainsNonDatabaseSetupStatement(compact))
+            return true;
+
         if (compact.Contains("sp_fulltext_database", StringComparison.OrdinalIgnoreCase) ||
             compact.Contains("sp_db_vardecimal_storage_format", StringComparison.OrdinalIgnoreCase) ||
             compact.Contains("QUERY_STORE", StringComparison.OrdinalIgnoreCase) ||
