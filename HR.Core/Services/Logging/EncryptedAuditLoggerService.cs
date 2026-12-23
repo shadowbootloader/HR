@@ -27,6 +27,12 @@ namespace HR.Services.Logging
         private DateTime _currentDayUtc;
         private bool _disposed;
 
+        /// <summary>
+        /// مسیر نوشتن خط لاگ. پیش‌فرض <see cref="File.AppendAllText(string, string)"/> است.
+        /// تست‌ها می‌توانند آن را موقتاً عوض کنند تا کارگر را متوقف یا ناموفق کنند.
+        /// </summary>
+        internal Action<string, string> AppendLogLine { get; set; } = File.AppendAllText;
+
         public EncryptedAuditLoggerService(EncryptedLogStore? store = null)
         {
             _store = store ?? new EncryptedLogStore();
@@ -280,7 +286,7 @@ namespace HR.Services.Logging
             var envelope = EncryptedLogCrypto.Encrypt(payload, rsa, keyId, seq, bucket);
             var line = EncryptedLogCrypto.SerializeEnvelope(envelope) + Environment.NewLine;
             var path = ResolveCurrentFile(now, line.Length);
-            File.AppendAllText(path, line);
+            AppendLogLine(path, line);
             Interlocked.Increment(ref _written);
             ApplyRetention();
             return true;

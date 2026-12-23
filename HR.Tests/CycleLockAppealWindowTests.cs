@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
 using HR.Data.Entities;
 using HR.Services.Assessments;
@@ -320,14 +319,21 @@ public class CycleLockAppealWindowTests : IAsyncLifetime
             RetentionDays = 30
         });
         using var logger = new EncryptedAuditLoggerService(store);
-        var fifo = Path.Combine(store.LogDirectory, $"audit-{DateTime.UtcNow:yyyyMMdd}.elog.jsonl");
-        Directory.CreateDirectory(store.LogDirectory);
-        Assert.Equal(0, StartMkfifo(fifo));
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        logger.AppendLogLine = (path, contents) =>
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("audit worker was not released");
+            File.AppendAllText(path, contents);
+        };
 
         EncryptedAudit.Current = logger;
         try
         {
-            Assert.True(SpinUntilQueued(logger, () => logger.Write(SampleWrite("stall")), expectedQueuedAtLeast: 1));
+            logger.Write(SampleWrite("stall"));
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)), "worker should block on the append gate");
             for (var i = 0; i < 16; i++)
                 logger.Write(SampleWrite("fill-" + i));
             Assert.True(logger.GetStatus().QueuedCount >= 16);
@@ -340,8 +346,9 @@ public class CycleLockAppealWindowTests : IAsyncLifetime
         }
         finally
         {
-            TryUnblockFifo(fifo);
+            release.Set();
             EncryptedAudit.ResetForTests();
+            logger.Dispose();
             try { Directory.Delete(root, recursive: true); } catch (Exception) { }
         }
     }
@@ -381,6 +388,7 @@ public class CycleLockAppealWindowTests : IAsyncLifetime
         finally
         {
             EncryptedAudit.ResetForTests();
+            logger.Dispose();
             try { Directory.Delete(root, recursive: true); } catch (Exception) { }
         }
     }
@@ -402,14 +410,14 @@ public class CycleLockAppealWindowTests : IAsyncLifetime
         });
         using var logger = new EncryptedAuditLoggerService(store);
         Directory.CreateDirectory(store.LogDirectory);
+        var utcDay = DateTime.UtcNow.Date;
+        Directory.CreateDirectory(Path.Combine(store.LogDirectory, $"audit-{utcDay:yyyyMMdd}.elog.jsonl"));
+        Directory.CreateDirectory(Path.Combine(store.LogDirectory, $"audit-{utcDay.AddDays(1):yyyyMMdd}.elog.jsonl"));
         EncryptedAudit.Current = logger;
         SignInScorer(setup.EvaluatorId);
 
         try
         {
-            Directory.Delete(store.LogDirectory, recursive: true);
-            File.WriteAllText(store.LogDirectory, "not-a-directory");
-
             var assigned = await _service.AssignReviewerAsync(setup.AppealId, setup.EvaluatorId, note: "یادداشت ارجاع");
             Assert.Equal(AppealStatuses.UnderReview, assigned.Status);
             Assert.Equal(GovernanceAndIdpService.AppealSelfReviewAssignAuditWarning, assigned.AuditWarning);
@@ -420,6 +428,7 @@ public class CycleLockAppealWindowTests : IAsyncLifetime
         finally
         {
             EncryptedAudit.ResetForTests();
+            logger.Dispose();
             try { Directory.Delete(root, recursive: true); } catch (Exception) { }
         }
     }
@@ -523,6 +532,7 @@ public class CycleLockAppealWindowTests : IAsyncLifetime
         finally
         {
             EncryptedAudit.ResetForTests();
+            logger.Dispose();
             try { Directory.Delete(root, recursive: true); } catch (Exception) { }
         }
     }
@@ -681,49 +691,6 @@ public class CycleLockAppealWindowTests : IAsyncLifetime
         Operation = operation,
         Message = operation
     };
-
-    private static bool SpinUntilQueued(EncryptedAuditLoggerService logger, Action write, int expectedQueuedAtLeast)
-    {
-        write();
-        var deadline = DateTime.UtcNow.AddSeconds(3);
-        while (DateTime.UtcNow < deadline)
-        {
-            if (logger.GetStatus().QueuedCount >= expectedQueuedAtLeast)
-                return true;
-            Thread.Sleep(10);
-        }
-
-        return logger.GetStatus().QueuedCount >= expectedQueuedAtLeast;
-    }
-
-    private static int StartMkfifo(string path)
-    {
-        var start = new ProcessStartInfo
-        {
-            FileName = "mkfifo",
-            ArgumentList = { path },
-            RedirectStandardError = true,
-            RedirectStandardOutput = true
-        };
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("mkfifo failed to start");
-        process.WaitForExit(5000);
-        return process.ExitCode;
-    }
-
-    private static void TryUnblockFifo(string path)
-    {
-        try
-        {
-            using var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var buffer = new byte[4096];
-            while (reader.Read(buffer, 0, buffer.Length) > 0)
-            {
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
 
     private static void SignInHr()
     {

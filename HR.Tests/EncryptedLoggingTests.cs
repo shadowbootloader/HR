@@ -265,22 +265,20 @@ public class EncryptedLoggingTests : IDisposable
             RetentionDays = 30
         });
         using var logger = new EncryptedAuditLoggerService(store);
-        Directory.CreateDirectory(store.LogDirectory);
-        var fifo = Path.Combine(store.LogDirectory, $"audit-{DateTime.UtcNow:yyyyMMdd}.elog.jsonl");
-        var start = new System.Diagnostics.ProcessStartInfo
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        logger.AppendLogLine = (path, contents) =>
         {
-            FileName = "mkfifo",
-            ArgumentList = { fifo }
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("audit worker was not released");
+            File.AppendAllText(path, contents);
         };
-        using (var process = System.Diagnostics.Process.Start(start)!)
-            process.WaitForExit(5000);
 
         try
         {
             logger.Write(new EncryptedAuditWrite { Category = "HR.Tests", Operation = "Stall", Message = "stall" });
-            var deadline = DateTime.UtcNow.AddSeconds(3);
-            while (logger.GetStatus().QueuedCount < 1 && DateTime.UtcNow < deadline)
-                Thread.Sleep(10);
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)), "worker should block on the append gate");
 
             for (var i = 0; i < 32; i++)
             {
@@ -296,13 +294,7 @@ public class EncryptedLoggingTests : IDisposable
         }
         finally
         {
-            try
-            {
-                using var reader = new FileStream(fifo, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            }
-            catch (Exception)
-            {
-            }
+            release.Set();
         }
     }
 
