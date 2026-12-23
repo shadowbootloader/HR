@@ -18,6 +18,7 @@ namespace HR.Controls
         private ApprovedChartLayoutResult? _layout;
         private Guid? _selected;
         private bool _readOnly;
+        private short? _departmentId;
         private Point _panStart;
         private bool _panning;
         private Guid? _dragSeat;
@@ -30,6 +31,7 @@ namespace HR.Controls
         public ApprovedChartCanvas()
         {
             FlowDirection = FlowDirection.LeftToRight;
+            FontFamily = OrgChartCardChrome.ChartFont;
             ClipToBounds = true;
             Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x11, 0x20));
             var group = new TransformGroup();
@@ -67,10 +69,14 @@ namespace HR.Controls
         }
 
         public void Show(ApprovedChartTree tree, Guid? selected, bool readOnly)
+            => Show(tree, selected, readOnly, departmentId: null);
+
+        public void Show(ApprovedChartTree tree, Guid? selected, bool readOnly, short? departmentId)
         {
             _tree = tree;
             _selected = selected;
             _readOnly = readOnly;
+            _departmentId = departmentId;
             _layout = ApprovedChartLayoutEngine.Arrange(tree);
             Redraw();
         }
@@ -91,6 +97,7 @@ namespace HR.Controls
 
             _canvas.Width = Math.Max(_layout.Width, 400);
             _canvas.Height = Math.Max(_layout.Height, 300);
+            var accent = OrgChartVisuals.AccentFor(_departmentId);
 
             foreach (var node in _layout.Nodes)
             {
@@ -105,7 +112,7 @@ namespace HR.Controls
                     Y1 = parent.Y + parent.Height,
                     X2 = node.X + node.Width / 2,
                     Y2 = node.Y,
-                    Stroke = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)),
+                    Stroke = OrgChartCardChrome.Connector(accent),
                     StrokeThickness = 2
                 });
             }
@@ -115,21 +122,35 @@ namespace HR.Controls
                 var seat = _tree.Find(node.SeatId);
                 if (seat == null)
                     continue;
-                var card = BuildCard(seat, node);
+                var card = BuildCard(seat, node, accent);
                 _cards[seat.SeatId] = card;
                 _canvas.Children.Add(card);
             }
         }
 
-        private Border BuildCard(ApprovedChartSeatDraft seat, ApprovedChartNodeLayout node)
+        private Border BuildCard(ApprovedChartSeatDraft seat, ApprovedChartNodeLayout node, OrgChartAccent accent)
         {
             var vacant = seat.IsVacant;
             var selected = _selected == seat.SeatId;
-            var text = new StackPanel { FlowDirection = FlowDirection.RightToLeft };
+            var displayName = vacant
+                ? seat.Title
+                : (string.IsNullOrWhiteSpace(seat.OccupantName) ? seat.Title : seat.OccupantName.Trim());
+            var mark = OrgChartCardChrome.Portrait(
+                vacant ? null : seat.OccupantPhotoPath,
+                displayName,
+                vacant ? "vacant" : "position",
+                accent,
+                vacant,
+                42);
+            mark.Margin = new Thickness(0, 0, 8, 0);
+            mark.VerticalAlignment = VerticalAlignment.Center;
+
+            var text = new StackPanel { FlowDirection = FlowDirection.RightToLeft, VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(new TextBlock
             {
                 Text = seat.Title,
                 Foreground = Brushes.White,
+                FontFamily = OrgChartCardChrome.ChartFont,
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 14,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -137,7 +158,8 @@ namespace HR.Controls
             text.Children.Add(new TextBlock
             {
                 Text = ApprovedChartVacancy.SeatCaption(seat),
-                Foreground = new SolidColorBrush(vacant ? Color.FromRgb(0xFB, 0xBF, 0x24) : Color.FromRgb(0x94, 0xA3, 0xB8)),
+                Foreground = new SolidColorBrush(vacant ? Color.FromRgb(0xFB, 0xBF, 0x24) : Color.FromRgb(0xCB, 0xD5, 0xE1)),
+                FontFamily = OrgChartCardChrome.ChartFont,
                 FontSize = 12,
                 FontWeight = vacant ? FontWeights.Bold : FontWeights.Normal
             });
@@ -146,32 +168,35 @@ namespace HR.Controls
                 text.Children.Add(new TextBlock
                 {
                     Text = seat.JobProfileTitle,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x67, 0xE8, 0xF9)),
-                    FontSize = 11
+                    Foreground = OrgChartCardChrome.Brush(accent),
+                    FontFamily = OrgChartCardChrome.ChartFont,
+                    FontSize = 11,
+                    TextTrimming = TextTrimming.CharacterEllipsis
                 });
             }
+
+            var row = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(mark, Dock.Left);
+            row.Children.Add(mark);
+            row.Children.Add(text);
 
             var card = new Border
             {
                 Width = node.Width,
                 Height = node.Height,
-                Child = text,
+                Child = row,
                 Padding = new Thickness(10, 8, 10, 8),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(12),
                 Background = vacant
-                    ? new SolidColorBrush(Color.FromRgb(0x1C, 0x19, 0x17))
+                    ? OrgChartCardChrome.VacantFill()
                     : new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)),
-                BorderBrush = new SolidColorBrush(selected
-                    ? Color.FromRgb(0x22, 0xD3, 0xEE)
-                    : vacant ? Color.FromRgb(0xF9, 0x73, 0x16) : Color.FromRgb(0xF5, 0xB9, 0x42)),
-                BorderThickness = new Thickness(selected || vacant ? 2 : 1),
+                BorderBrush = selected
+                    ? new SolidColorBrush(Color.FromRgb(0x22, 0xD3, 0xEE))
+                    : vacant ? OrgChartCardChrome.VacantBorder() : OrgChartCardChrome.Brush(accent),
+                BorderThickness = new Thickness(selected || vacant ? 2 : 1.5),
                 Cursor = Cursors.Hand,
                 Tag = seat.SeatId
             };
-            if (vacant)
-            {
-                card.BorderBrush = new SolidColorBrush(Color.FromRgb(0xF9, 0x73, 0x16));
-            }
 
             Canvas.SetLeft(card, node.X);
             Canvas.SetTop(card, node.Y);

@@ -232,6 +232,10 @@ namespace HR.Pages
                     detail.NavigationRequested -= OnChildNavigation;
                     detail.NavigationRequested += OnChildNavigation;
                     break;
+                case EmployeOverview overview:
+                    overview.NavigationRequested -= OnChildNavigation;
+                    overview.NavigationRequested += OnChildNavigation;
+                    break;
                 case EmployeeAssessmentCenterPage assessment:
                     assessment.NavigationRequested -= OnChildNavigation;
                     assessment.NavigationRequested += OnChildNavigation;

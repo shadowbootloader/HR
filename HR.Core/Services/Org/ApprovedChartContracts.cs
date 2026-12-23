@@ -21,6 +21,8 @@ namespace HR.Services.Org
         /// <summary>متصدی زنده از OrgPosition؛ فقط خواندنی است و در ذخیرهٔ پیش‌نویس نادیده گرفته می‌شود.</summary>
         public Guid? OccupantEmployeeId { get; init; }
         public string? OccupantName { get; init; }
+        /// <summary>مسیر عکس متصدی فقط برای نمایش است و در ذخیره پیش‌نویس نادیده گرفته می‌شود.</summary>
+        public string? OccupantPhotoPath { get; init; }
         public bool IsVacant => OccupantEmployeeId == null;
     }
 

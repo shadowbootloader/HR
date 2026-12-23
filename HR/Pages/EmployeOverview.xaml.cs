@@ -6,6 +6,7 @@ using HR.Data;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Data;
+using HR.Services.Projects;
 using MaterialDesignThemes.Wpf;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,6 +14,8 @@ namespace HR.Pages
 {
     public partial class EmployeOverview : Page
     {
+        public event Action<Page>? NavigationRequested;
+
         /// <summary>کارمندی که این صفحه نمایش می‌دهد (ممکن است null باشد).</summary>
         public EmployeeModel? Employee { get; }
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
@@ -41,6 +44,7 @@ namespace HR.Pages
                 CompletenessCard.Show(null);
                 Insights.ShowFacts(("پرونده", "از فهرست کارکنان یک نفر را باز کنید."));
                 ShowAttempts(Array.Empty<AttemptSummary>());
+                ShowProjectsState("از فهرست کارکنان یک نفر را باز کنید.");
                 return;
             }
 
@@ -118,6 +122,7 @@ namespace HR.Pages
                 ShowAttempts(history);
                 Insights.ShowFacts(OverviewFacts.Build(entity, history, DateTime.Today));
                 CompletenessCard.Show(entity == null ? null : await ReadCompletenessAsync(entity.EmployeeId));
+                await BindProjectsAsync(Employee.Id);
 
                 using (var interviews = new HR.Services.Files.InterviewService(_dbContextFactory))
                 {
@@ -146,6 +151,47 @@ namespace HR.Pages
             {
                 Evaluations.ClearItems();
                 Evaluations.AddItem("آزمون‌ها", ex.Message, PackIconKind.Alert, Brushes.Transparent, "");
+                ShowProjectsState(ex.Message);
+            }
+        }
+
+        private async System.Threading.Tasks.Task BindProjectsAsync(Guid employeeId)
+        {
+            try
+            {
+                var snapshot = await new EmployeeProjectsService(_dbContextFactory).LoadAsync(employeeId);
+                if (snapshot.Projects.Count == 0)
+                {
+                    ShowProjectsState("این کارمند هنوز در پروژه‌ای عضو نبوده و مدیر پروژه‌ای هم نیست.");
+                    return;
+                }
+
+                ProjectsStateText.Visibility = Visibility.Collapsed;
+                ProjectsList.ItemsSource = snapshot.Projects.Select(EmployeeProjectCard.From).ToList();
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                ShowProjectsState(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                ShowProjectsState(ex.Message);
+            }
+        }
+
+        private void ShowProjectsState(string message)
+        {
+            ProjectsList.ItemsSource = null;
+            ProjectsStateText.Text = message;
+            ProjectsStateText.Visibility = Visibility.Visible;
+        }
+
+        private void ProjectRow_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (sender is FrameworkElement element && element.Tag is int projectId
+                && PermissionRuntime.Has(PermissionKeys.ProjectsRead))
+            {
+                NavigationRequested?.Invoke(new ProjectDetailPage(_dbContextFactory, projectId));
             }
         }
 
@@ -218,6 +264,60 @@ namespace HR.Pages
                         score + " · " + (attempt.LevelLabel ?? ""));
                 }
             }
+        }
+    }
+
+    internal sealed class EmployeeProjectCard
+    {
+        public int ProjectId { get; init; }
+        public string Code { get; init; } = string.Empty;
+        public string Title { get; init; } = string.Empty;
+        public string StatusLabel { get; init; } = string.Empty;
+        public Brush StatusBrush { get; init; } = Brushes.SlateGray;
+        public string MembershipLabel { get; init; } = string.Empty;
+        public string RoleTitle { get; init; } = string.Empty;
+        public string AllocationLabel { get; init; } = string.Empty;
+        public int ProgressPercent { get; init; }
+        public string ProgressLabel { get; init; } = string.Empty;
+        public string StartDateLabel { get; init; } = string.Empty;
+        public string PlannedEndLabel { get; init; } = string.Empty;
+        public string JoinedLabel { get; init; } = string.Empty;
+        public string LeftLabel { get; init; } = string.Empty;
+
+        public static EmployeeProjectCard From(EmployeeProjectRow row)
+            => new()
+            {
+                ProjectId = row.ProjectId,
+                Code = row.Code,
+                Title = row.Title,
+                StatusLabel = row.StatusLabel,
+                StatusBrush = StatusBrushFor(row.Status),
+                MembershipLabel = row.MembershipLabel,
+                RoleTitle = row.RoleTitle,
+                AllocationLabel = row.AllocationLabel,
+                ProgressPercent = row.ProgressPercent,
+                ProgressLabel = row.ProgressLabel,
+                StartDateLabel = row.StartDateLabel,
+                PlannedEndLabel = row.PlannedEndLabel,
+                JoinedLabel = row.JoinedLabel,
+                LeftLabel = row.LeftLabel
+            };
+
+        private static Brush StatusBrushFor(string? status) => status switch
+        {
+            "Active" => Freeze(0x05, 0x96, 0x69),
+            "Planned" => Freeze(0x25, 0x63, 0xEB),
+            "OnHold" => Freeze(0xD9, 0x77, 0x06),
+            "Completed" => Freeze(0x0E, 0x74, 0x90),
+            "Cancelled" => Freeze(0xBE, 0x12, 0x3C),
+            _ => Freeze(0x47, 0x55, 0x69)
+        };
+
+        private static Brush Freeze(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
         }
     }
 }

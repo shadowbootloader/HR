@@ -33,21 +33,44 @@ namespace HR.Services
 
         /// <summary>BitmapImage از مسیر نسبی ذخیره‌شده. فایل نامعتبر تصویر خالی برمی‌گرداند تا فهرست نشکند.</summary>
         public static BitmapImage? Load(string? storedName)
+            => Load(storedName, decodePixelWidth: 0);
+
+        /// <summary>بارگذاری بدون قفل ماندن فایل. decodePixelWidth صفر یعنی اندازه اصلی.</summary>
+        public static BitmapImage? Load(string? storedName, int decodePixelWidth)
         {
-            var fullPath = FileStorageService.Load().FullPath(storedName);
-            if (fullPath.Length == 0 || !File.Exists(fullPath))
-                return null;
-            if (FileContentDetector.IsPdf(fullPath) || FileContentDetector.HasPdfExtension(fullPath))
-                return null;
-            if (!FileContentDetector.IsRasterImage(fullPath) && !FileContentDetector.HasImageExtension(fullPath))
+            var resolved = HR.Services.Org.OrgChartImagePaths.Resolve(storedName);
+            if (!resolved.CanLoad || resolved.FullPath == null)
                 return null;
 
             try
             {
+                byte[] bytes;
+                using (var stream = new FileStream(resolved.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (stream.Length <= 0)
+                        return null;
+                    bytes = new byte[stream.Length];
+                    var offset = 0;
+                    while (offset < bytes.Length)
+                    {
+                        var read = stream.Read(bytes, offset, bytes.Length - offset);
+                        if (read == 0)
+                            break;
+                        offset += read;
+                    }
+
+                    if (offset != bytes.Length)
+                        return null;
+                }
+
+                using var memory = new MemoryStream(bytes, writable: false);
                 var bitmap = new BitmapImage();
                 bitmap.BeginInit();
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.UriSource = new Uri(fullPath, UriKind.Absolute);
+                bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                if (decodePixelWidth > 0)
+                    bitmap.DecodePixelWidth = decodePixelWidth;
+                bitmap.StreamSource = memory;
                 bitmap.EndInit();
                 bitmap.Freeze();
                 return bitmap;

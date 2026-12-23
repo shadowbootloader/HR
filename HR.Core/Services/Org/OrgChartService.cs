@@ -233,10 +233,7 @@ namespace HR.Services.Org
         }
 
         private static string? PortraitPath(Employee employee)
-            => employee.PersonFiles
-                .Where(file => file.FileType?.Title.Contains("عکس", StringComparison.Ordinal) == true)
-                .Select(file => file.FileAddress)
-                .FirstOrDefault();
+            => EmployeePhotos.PortraitPath(employee.PersonFiles);
 
         private OperationScope Enter()
         {
