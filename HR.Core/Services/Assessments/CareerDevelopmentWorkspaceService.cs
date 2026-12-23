@@ -164,7 +164,10 @@ namespace HR.Services.Assessments
                 AutomaticPromotion = placement.AutomaticPromotion,
                 AutomaticTermination = placement.AutomaticTermination,
                 Views = views,
-                Placement = placement
+                Placement = placement,
+                ResultBasisLabel = placement.Basis.SummaryLabel,
+                UncountedAttemptsNotice = placement.Basis.UncountedAttemptsNotice,
+                SelfManagerDifferenceWarning = placement.Basis.SelfManagerDifferenceWarning
             };
         }
 
@@ -194,6 +197,7 @@ namespace HR.Services.Assessments
             var filtered = ApplyIdpSearch(scoped.ToList(), filter.SearchText).ToList();
             var lookups = await LoadLookupsAsync();
             var canManage = CanManage;
+            var readinessBasis = await LoadReadinessBasisAsync(filtered);
 
             return new IdpListSnapshot
             {
@@ -204,7 +208,7 @@ namespace HR.Services.Assessments
                     IdpCount = catalog.Count,
                     ActiveIdpCount = catalog.Count(item => item.Status == IdpStatuses.Active)
                 },
-                Plans = filtered.Select(item => ToIdpRow(item, canManage)).ToList(),
+                Plans = filtered.Select(item => ToIdpRow(item, canManage, readinessBasis)).ToList(),
                 Employees = lookups.Employees,
                 Cycles = lookups.Cycles,
                 Statuses = IdpStatusOptions(),
@@ -528,7 +532,11 @@ namespace HR.Services.Assessments
                 AutomaticTermination = placement.AutomaticTermination,
                 PerformanceView = placement.PerformanceView,
                 PotentialView = placement.PotentialView,
-                CriticalityView = placement.CriticalityView
+                CriticalityView = placement.CriticalityView,
+                BasisLabel = placement.Basis.CardSummaryLabel,
+                UncountedAttemptsNotice = placement.Basis.UncountedAttemptsNotice,
+                SelfManagerDifferenceWarning = placement.Basis.SelfManagerDifferenceWarning,
+                Basis = placement.Basis
             };
         }
 
@@ -549,9 +557,93 @@ namespace HR.Services.Assessments
             };
         }
 
-        private static IdpListRow ToIdpRow(IndividualDevelopmentPlanDto item, bool canManage)
+        private async Task<IReadOnlyDictionary<int, TalentResultBasisSnapshot>> LoadReadinessBasisAsync(
+            IReadOnlyList<IndividualDevelopmentPlanDto> plans)
+        {
+            AccessGuard.RequireAuthenticated();
+            if (plans.Count == 0)
+                return new Dictionary<int, TalentResultBasisSnapshot>();
+
+            var employeeIds = plans.Select(item => item.EmployeeId).Distinct().ToArray();
+            if (EmployeeReadAccess.IsSelfScoped)
+            {
+                var selfId = AuthSession.Current?.EmployeeId;
+                if (!selfId.HasValue || employeeIds.Any(id => id != selfId.Value))
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+            }
+
+            if (!PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite))
+            {
+                return plans.ToDictionary(
+                    item => item.Id,
+                    item => TalentResultBasis.BuildRestrictedReadinessBasis(
+                        item.EvaluationCycleId,
+                        item.EvaluationCycleTitle,
+                        item.ReadinessLevel));
+            }
+
+            await using var db = await _factory.CreateDbContextAsync();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            var now = DateTime.UtcNow;
+            var attempts = await db.AssessmentAttempts.AsNoTracking()
+                .Where(item => employeeIds.Contains(item.EmployeeId)
+                    && item.Assessment.Code == TalentResultBasis.PromotionSuccessionCode
+                    && item.SubmittedAt != null
+                    && item.TotalScore != null
+                    && (item.ValidUntil == null || item.ValidUntil >= now))
+                .Select(item => new TalentBasisAttempt
+                {
+                    AttemptId = item.AttemptId,
+                    EmployeeId = item.EmployeeId,
+                    AssessmentId = item.AssessmentId,
+                    EvaluationCycleId = item.EvaluationCycleId,
+                    SubmittedAt = item.SubmittedAt!.Value,
+                    TotalScore = item.TotalScore!.Value,
+                    Axis = item.Assessment.EvaluationAxis,
+                    EvaluationType = item.EvaluationType,
+                    NormalizeTo100 = item.Assessment.NormalizeTo100,
+                    AssessmentCode = item.Assessment.Code
+                })
+                .ToListAsync();
+
+            var cycleIds = attempts
+                .Where(item => item.EvaluationCycleId.HasValue)
+                .Select(item => item.EvaluationCycleId!.Value)
+                .Concat(plans.Where(item => item.EvaluationCycleId.HasValue).Select(item => item.EvaluationCycleId!.Value))
+                .Distinct()
+                .ToArray();
+            var cycleTitles = cycleIds.Length == 0
+                ? new Dictionary<Guid, string>()
+                : await db.EvaluationCycles.AsNoTracking()
+                    .Where(item => cycleIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.Title);
+
+            var attemptsByEmployee = attempts
+                .GroupBy(item => item.EmployeeId)
+                .ToDictionary(group => group.Key, group => (IReadOnlyList<TalentBasisAttempt>)group.ToList());
+
+            return plans.ToDictionary(
+                item => item.Id,
+                item => TalentResultBasis.BuildReadinessBasis(
+                    item.EmployeeId,
+                    item.EvaluationCycleId,
+                    item.EvaluationCycleTitle,
+                    item.ReadinessLevel,
+                    attemptsByEmployee.TryGetValue(item.EmployeeId, out var employeeAttempts)
+                        ? employeeAttempts
+                        : Array.Empty<TalentBasisAttempt>(),
+                    cycleTitles));
+        }
+
+        private static IdpListRow ToIdpRow(
+            IndividualDevelopmentPlanDto item,
+            bool canManage,
+            IReadOnlyDictionary<int, TalentResultBasisSnapshot> readinessBasis)
         {
             var tone = CareerDevelopmentUiLabels.IdpStatusTone(item.Status);
+            readinessBasis.TryGetValue(item.Id, out var basis);
+            basis ??= new TalentResultBasisSnapshot();
             return new IdpListRow
             {
                 Id = item.Id,
@@ -576,7 +668,11 @@ namespace HR.Services.Assessments
                 ActionItemCount = item.ActionItems.Count,
                 ActionSummary = CareerDevelopmentUiLabels.ToPersianDigits(item.ActionItems.Count) + " اقدام توسعه‌ای",
                 CanManage = canManage,
-                ActionItems = item.ActionItems
+                ActionItems = item.ActionItems,
+                ReadinessBasisLabel = basis.SummaryLabel,
+                UncountedAttemptsNotice = basis.UncountedAttemptsNotice,
+                SelfManagerDifferenceWarning = basis.SelfManagerDifferenceWarning,
+                ReadinessBasis = basis
             };
         }
 
