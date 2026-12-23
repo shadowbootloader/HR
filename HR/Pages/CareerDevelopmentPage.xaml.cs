@@ -22,8 +22,9 @@ namespace HR.Pages
         private string _appealStatusFilter = CareerDevelopmentUiLabels.AllFilter;
         private int? _editingIdpId;
         private int? _selectedAppealId;
-        private Guid? _selectedGapCompetencyId;
+        private readonly IdpGapFormState _gapForm = new();
         private bool _suppressGapFill;
+        private bool _suppressEmployeeChange;
         private bool _suppressFilter;
         private bool _busy;
         private bool _reloadQueued;
@@ -103,7 +104,18 @@ namespace HR.Pages
                 {
                     BindCombo(CycleFilterCombo, _nineBox.Cycles, (CycleFilterCombo.SelectedItem as CareerLookupOption)?.Id);
                     BindDepartmentCombo();
-                    IdpEmployeeCombo.ItemsSource = _nineBox.Employees;
+                    _suppressEmployeeChange = true;
+                    try
+                    {
+                        var selectedEmployeeId = (IdpEmployeeCombo.SelectedItem as CareerEmployeeOption)?.EmployeeId;
+                        IdpEmployeeCombo.ItemsSource = _nineBox.Employees;
+                        if (selectedEmployeeId.HasValue)
+                            IdpEmployeeCombo.SelectedItem = _nineBox.Employees.FirstOrDefault(item => item.EmployeeId == selectedEmployeeId.Value);
+                    }
+                    finally
+                    {
+                        _suppressEmployeeChange = false;
+                    }
                     ReviewerCombo.ItemsSource = _nineBox.Employees;
                 }
 
@@ -366,22 +378,20 @@ namespace HR.Pages
             ActivateIdpButton.Visibility = Visibility.Collapsed;
             IdpActionItems.ItemsSource = null;
             IdpEmployeeCombo.IsEnabled = true;
-            ClearGapSelection();
+            _gapForm.Reset();
+            ApplyGapFormToUi();
         }
 
-        private void ClearGapSelection()
+        private void IdpEmployee_Changed(object sender, SelectionChangedEventArgs e)
         {
-            _selectedGapCompetencyId = null;
-            _suppressGapFill = true;
-            try
-            {
-                IdpGapCombo.ItemsSource = null;
-                IdpGapCombo.SelectedItem = null;
-            }
-            finally
-            {
-                _suppressGapFill = false;
-            }
+            if (_suppressEmployeeChange)
+                return;
+            var employeeId = (IdpEmployeeCombo.SelectedItem as CareerEmployeeOption)?.EmployeeId ?? Guid.Empty;
+            _gapForm.ActionText = IdpActionBox.Text;
+            _gapForm.CurrentLevelText = IdpCurrentLevelBox.Text;
+            _gapForm.TargetLevelText = IdpTargetLevelBox.Text;
+            _gapForm.EmployeeChanged(employeeId);
+            ApplyGapFormToUi();
         }
 
         private async void LoadIdpGaps_Click(object sender, RoutedEventArgs e)
@@ -396,19 +406,13 @@ namespace HR.Pages
             try
             {
                 IdpFormErrorText.Text = string.Empty;
+                SyncGapFormFromUi();
+                var generation = _gapForm.BeginGapLoad(employee.EmployeeId, _editingIdpId);
                 var gaps = await _workspace.LoadEmployeeCompetencyGapsAsync(employee.EmployeeId);
-                _suppressGapFill = true;
-                try
-                {
-                    IdpGapCombo.ItemsSource = gaps;
-                    IdpGapCombo.SelectedItem = null;
-                    _selectedGapCompetencyId = null;
-                }
-                finally
-                {
-                    _suppressGapFill = false;
-                }
+                if (!_gapForm.TryApplyGapLoad(generation, employee.EmployeeId, _editingIdpId, gaps))
+                    return;
 
+                ApplyGapFormToUi();
                 if (gaps.Count == 0)
                     IdpFormErrorText.Text = "شکاف ارزیابی‌شده‌ای برای این کارمند پیدا نشد.";
             }
@@ -422,16 +426,53 @@ namespace HR.Pages
         {
             if (_suppressGapFill)
                 return;
+            SyncGapFormFromUi();
             if (IdpGapCombo.SelectedItem is not EmployeeCompetencyGapRow gap)
             {
-                _selectedGapCompetencyId = null;
+                _gapForm.ClearPick();
+                ApplyGapFormToUi();
                 return;
             }
 
-            _selectedGapCompetencyId = gap.CompetencyId;
-            IdpActionBox.Text = CareerDevelopmentWorkspaceService.BuildGapActionDescription(gap);
-            IdpCurrentLevelBox.Text = string.Empty;
-            IdpTargetLevelBox.Text = string.Empty;
+            _gapForm.Pick(gap);
+            ApplyGapFormToUi();
+        }
+
+        private void SyncGapFormFromUi()
+        {
+            _gapForm.ActionText = IdpActionBox.Text;
+            _gapForm.CurrentLevelText = IdpCurrentLevelBox.Text;
+            _gapForm.TargetLevelText = IdpTargetLevelBox.Text;
+            _gapForm.SetFormEmployee((IdpEmployeeCombo.SelectedItem as CareerEmployeeOption)?.EmployeeId ?? Guid.Empty);
+        }
+
+        private void ApplyGapFormToUi()
+        {
+            IdpActionBox.Text = _gapForm.ActionText;
+            IdpCurrentLevelBox.Text = _gapForm.CurrentLevelText;
+            IdpTargetLevelBox.Text = _gapForm.TargetLevelText;
+            _suppressGapFill = true;
+            try
+            {
+                IdpGapCombo.ItemsSource = _gapForm.Gaps;
+                IdpGapCombo.SelectedItem = _gapForm.SelectedCompetencyId is Guid selected
+                    ? _gapForm.Gaps.FirstOrDefault(item => item.CompetencyId == selected)
+                    : null;
+            }
+            finally
+            {
+                _suppressGapFill = false;
+            }
+        }
+
+        private void EnterIdpEditState(IndividualDevelopmentPlanDto saved)
+        {
+            _editingIdpId = saved.Id;
+            _gapForm.AfterPlanCreated(saved.Id, saved.EmployeeId);
+            IdpFormTitle.Text = _gapForm.FormTitle;
+            SaveIdpButton.Content = _gapForm.SaveButtonText;
+            IdpEmployeeCombo.IsEnabled = !_gapForm.EmployeeLocked;
+            ActivateIdpButton.Visibility = saved.Status == IdpStatuses.Draft ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void IdpRow_Click(object sender, MouseButtonEventArgs e)
@@ -455,7 +496,15 @@ namespace HR.Pages
 
             _editingIdpId = row.Id;
             IdpFormTitle.Text = "ویرایش برنامه توسعه فردی";
-            IdpEmployeeCombo.SelectedItem = _nineBox?.Employees.FirstOrDefault(item => item.EmployeeId == row.EmployeeId);
+            _suppressEmployeeChange = true;
+            try
+            {
+                IdpEmployeeCombo.SelectedItem = _nineBox?.Employees.FirstOrDefault(item => item.EmployeeId == row.EmployeeId);
+            }
+            finally
+            {
+                _suppressEmployeeChange = false;
+            }
             IdpEmployeeCombo.IsEnabled = false;
             IdpCycleCombo.SelectedItem = _idps?.Cycles.FirstOrDefault(item => item.Id == row.EvaluationCycleId)
                 ?? _idps?.Cycles.FirstOrDefault();
@@ -465,7 +514,9 @@ namespace HR.Pages
             IdpStatusCombo.SelectedValue = row.Status;
             IdpReviewDatePicker.SelectedDate = row.NextReviewDate;
             IdpActionItems.ItemsSource = row.ActionItems;
-            ClearGapSelection();
+            SyncGapFormFromUi();
+            _gapForm.BeginEditPlan(row.Id, row.EmployeeId);
+            ApplyGapFormToUi();
             IdpFormErrorText.Text = string.Empty;
             SaveIdpButton.Content = "ذخیره تغییرات";
             ActivateIdpButton.Visibility = row.Status == IdpStatuses.Draft ? Visibility.Visible : Visibility.Collapsed;
@@ -484,7 +535,15 @@ namespace HR.Pages
             try
             {
                 IdpFormErrorText.Text = string.Empty;
-                var savingFromGap = _selectedGapCompetencyId.HasValue && !string.IsNullOrWhiteSpace(IdpActionBox.Text);
+                SyncGapFormFromUi();
+                var gapEmployeeError = _gapForm.ValidateGapSave(draft.EmployeeId);
+                if (gapEmployeeError != null)
+                {
+                    IdpFormErrorText.Text = gapEmployeeError;
+                    return;
+                }
+
+                var savingFromGap = _gapForm.ShouldSaveFromGap;
                 var currentLevel = 0;
                 var targetLevel = 0;
                 if (savingFromGap &&
@@ -496,9 +555,11 @@ namespace HR.Pages
                 }
 
                 IndividualDevelopmentPlanDto saved;
-                if (_editingIdpId == null)
+                var createdNow = _editingIdpId == null;
+                if (createdNow)
                 {
                     saved = await _workspace.CreateIdpAsync(draft);
+                    EnterIdpEditState(saved);
                     NotificationService.Success("برنامه ثبت شد", saved.TargetRoleTitle);
                 }
                 else
@@ -509,13 +570,13 @@ namespace HR.Pages
 
                 if (!string.IsNullOrWhiteSpace(IdpActionBox.Text))
                 {
-                    if (_selectedGapCompetencyId.HasValue)
+                    if (_gapForm.ShouldSaveFromGap)
                     {
                         var gapInput = new IdpActionItemInput
                         {
                             PlanId = saved.Id,
-                            EmployeeId = saved.EmployeeId,
-                            CompetencyId = _selectedGapCompetencyId,
+                            EmployeeId = _gapForm.EmployeeIdForGapSave(),
+                            CompetencyId = _gapForm.SelectedCompetencyId,
                             CurrentLevel = currentLevel,
                             TargetLevel = targetLevel,
                             ActionType = IdpActionTypeCombo.SelectedValue as string ?? IdpActionTypes.Training,
@@ -532,8 +593,8 @@ namespace HR.Pages
                                 MessageBoxImage.Warning);
                             if (answer != MessageBoxResult.Yes)
                             {
-                                _editingIdpId = saved.Id;
-                                IdpFormErrorText.Text = gapResult.DuplicateWarningMessage ?? "ذخیره اقدام انجام نشد.";
+                                IdpFormErrorText.Text = IdpGapFormState.PlanSavedActionNotSavedMessage
+                                    + " " + (gapResult.DuplicateWarningMessage ?? string.Empty);
                                 return;
                             }
 
@@ -541,9 +602,15 @@ namespace HR.Pages
                             gapResult = await _workspace.SaveActionItemFromGapAsync(gapInput);
                             if (gapResult.DuplicateWarning || gapResult.Saved == null)
                             {
-                                IdpFormErrorText.Text = gapResult.DuplicateWarningMessage ?? "ذخیره اقدام انجام نشد.";
+                                IdpFormErrorText.Text = IdpGapFormState.PlanSavedActionNotSavedMessage
+                                    + " " + (gapResult.DuplicateWarningMessage ?? "ذخیره اقدام انجام نشد.");
                                 return;
                             }
+                        }
+                        else if (gapResult.Saved == null)
+                        {
+                            IdpFormErrorText.Text = IdpGapFormState.PlanSavedActionNotSavedMessage;
+                            return;
                         }
                     }
                     else
@@ -564,7 +631,9 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                IdpFormErrorText.Text = ex.Message;
+                IdpFormErrorText.Text = _editingIdpId != null
+                    ? IdpGapFormState.PlanSavedActionNotSavedMessage + " " + ex.Message
+                    : ex.Message;
             }
         }
 

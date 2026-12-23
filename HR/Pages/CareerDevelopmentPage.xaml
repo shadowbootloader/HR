@@ -595,7 +595,8 @@
                                        Foreground="#64748B" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"/>
                             <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="IdpEmployeeCombo" Height="38" Margin="0,0,0,10" DisplayMemberPath="DisplayLabel"
-                                      Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                                      Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
+                                      SelectionChanged="IdpEmployee_Changed"/>
                             <TextBlock Text="چرخه ارزیابی" Style="{StaticResource FormLabel}"/>
                             <ComboBox x:Name="IdpCycleCombo" Height="38" Margin="0,0,0,10" DisplayMemberPath="DisplayLabel"
                                       Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
