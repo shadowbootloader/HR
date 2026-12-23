@@ -25,6 +25,7 @@ namespace HR.Pages
         private bool _loading;
         private bool _allowClose;
         private bool _canApproveThisChart;
+        private IReadOnlyDictionary<Guid, string?> _occupantPhotos = new Dictionary<Guid, string?>();
 
         public ApprovedChartEditorPage(
             IDbContextFactory<PersonnelDbContext> dbContextFactory,
@@ -77,6 +78,7 @@ namespace HR.Pages
                         ?? throw new InvalidOperationException("چارت مصوبی برای این واحد ثبت نشده است.");
 
                 _session.Load(document, readOnly: !canDraft || document.Version.Status != OrgChartVersionStatus.Draft);
+                await BindVisualsAsync();
                 await BindVersionsAsync();
                 await RefreshApproveScopeAsync();
                 Render();
@@ -121,9 +123,26 @@ namespace HR.Pages
             VersionList.DisplayMemberPath = nameof(VersionPick.Label);
         }
 
+        private async Task BindVisualsAsync()
+        {
+            try
+            {
+                using var orgChart = new OrgChartService(_dbContextFactory);
+                var snapshot = await orgChart.LoadAsync();
+                _occupantPhotos = ApprovedChartVisualBinder.PhotosByEmployee(snapshot);
+                ImagePicker.Preview(DepartmentLogoImage, ApprovedChartVisualBinder.DepartmentLogo(snapshot, _departmentId));
+            }
+            catch (Exception)
+            {
+                _occupantPhotos = new Dictionary<Guid, string?>();
+                DepartmentLogoImage.Source = null;
+            }
+        }
+
         private void Render()
         {
-            CanvasHost.Show(_session.Tree, _session.SelectedSeatId, _session.ReadOnly);
+            ApprovedChartVisualBinder.AttachOccupantPhotos(_session.Tree.Seats, _occupantPhotos);
+            CanvasHost.Show(_session.Tree, _session.SelectedSeatId, _session.ReadOnly, _departmentId);
             BindSelectedSeat();
             BindMeta();
             ApplyPermissions();

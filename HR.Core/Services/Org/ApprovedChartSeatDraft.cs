@@ -12,6 +12,7 @@ namespace HR.Services.Org
         public int SortOrder { get; set; }
         public Guid? OccupantEmployeeId { get; set; }
         public string? OccupantName { get; set; }
+        public string? OccupantPhotoPath { get; set; }
 
         public bool IsVacant => OccupantEmployeeId == null;
 
@@ -25,7 +26,8 @@ namespace HR.Services.Org
             Description = Description,
             SortOrder = SortOrder,
             OccupantEmployeeId = OccupantEmployeeId,
-            OccupantName = OccupantName
+            OccupantName = OccupantName,
+            OccupantPhotoPath = OccupantPhotoPath
         };
 
         public OrgChartSeat ToContract() => new()
@@ -38,7 +40,8 @@ namespace HR.Services.Org
             Description = Description,
             SortOrder = SortOrder,
             OccupantEmployeeId = OccupantEmployeeId,
-            OccupantName = OccupantName
+            OccupantName = OccupantName,
+            OccupantPhotoPath = OccupantPhotoPath
         };
 
         public static ApprovedChartSeatDraft From(OrgChartSeat seat) => new()
@@ -51,7 +54,8 @@ namespace HR.Services.Org
             Description = seat.Description,
             SortOrder = seat.SortOrder,
             OccupantEmployeeId = seat.OccupantEmployeeId,
-            OccupantName = seat.OccupantName
+            OccupantName = seat.OccupantName,
+            OccupantPhotoPath = seat.OccupantPhotoPath
         };
 
         public static List<ApprovedChartSeatDraft> CloneAll(IEnumerable<ApprovedChartSeatDraft> seats)

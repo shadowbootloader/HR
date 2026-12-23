@@ -168,6 +168,9 @@
             var manager = department.ManagerId is Guid managerId
                 ? staff.FirstOrDefault(person => person.EmployeeId == managerId)
                 : null;
+            var managerPhoto = department.ManagerId is Guid photoManagerId
+                ? people.FirstOrDefault(person => person.EmployeeId == photoManagerId)?.PhotoPath
+                : null;
 
             var showPeople = viewMode != OrgChartViewMode.Positions || seats.Count == 0;
             var showPositions = viewMode != OrgChartViewMode.People && seats.Count > 0;
@@ -177,7 +180,13 @@
                 if (manager != null)
                     node.Children.Add(PersonBox(manager, "مدیر"));
                 else if (!string.IsNullOrWhiteSpace(department.ManagerName))
-                    node.Children.Add(new OrgBox { Title = department.ManagerName.Trim(), Subtitle = "مدیر", Kind = "person" });
+                    node.Children.Add(new OrgBox
+                    {
+                        Title = department.ManagerName.Trim(),
+                        Subtitle = "مدیر",
+                        Kind = "person",
+                        LogoPath = managerPhoto
+                    });
             }
 
             var occupied = new HashSet<Guid>();
@@ -258,7 +267,7 @@
                 Title = seat.Title,
                 Subtitle = subtitle,
                 Kind = seat.IsVacant ? "vacant" : "position",
-                LogoPath = seat.OccupantPhotoPath,
+                LogoPath = seat.IsVacant ? null : seat.OccupantPhotoPath,
                 EmployeeId = seat.OccupantEmployeeId,
                 PositionId = seat.Id
             };

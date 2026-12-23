@@ -11,7 +11,13 @@
             <DockPanel Margin="0,0,0,8">
                 <Button DockPanel.Dock="Left" Content="بازگشت" Height="34" Padding="12,0"
                         Background="#1E293B" Foreground="White" BorderThickness="0" Click="Back_Click"/>
-                <TextBlock x:Name="TitleText" Text="چارت مصوب" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border x:Name="DepartmentLogoHost" Width="36" Height="36" CornerRadius="8" Margin="0,0,8,0"
+                            BorderBrush="#334155" BorderThickness="1" Background="#1E293B">
+                        <Image x:Name="DepartmentLogoImage" Stretch="UniformToFill"/>
+                    </Border>
+                    <TextBlock x:Name="TitleText" Text="چارت مصوب" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
+                </StackPanel>
             </DockPanel>
             <WrapPanel Margin="0,0,0,8">
                 <TextBlock x:Name="MetaText" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,12,8"/>

@@ -20,8 +20,8 @@ namespace HR.Services.Org
     /// <summary>چیدمان مرتب بالا به پایین؛ والد در میانهٔ فرزندان قرار می‌گیرد.</summary>
     public static class ApprovedChartLayoutEngine
     {
-        public const double NodeWidth = 188;
-        public const double NodeHeight = 78;
+        public const double NodeWidth = 220;
+        public const double NodeHeight = 96;
         public const double HorizontalGap = 28;
         public const double VerticalGap = 56;
         public const double Margin = 24;
