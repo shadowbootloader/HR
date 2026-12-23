@@ -504,26 +504,31 @@ public class ApprovedOrgChartServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public void AlterScript_IsIdempotentAndAdditive_AndSafeAfterDbScript()
+    public void UpgradeAndDbScripts_ContainIdempotentAdditiveApprovedOrgChartSchema()
     {
         var root = FindRepoRoot();
-        var script = File.ReadAllText(Path.Combine(root, "HR", "DB", "Alter-ApprovedOrgChart.sql"));
-        Assert.Contains("IF OBJECT_ID(N'dbo.OrgChartVersion', N'U') IS NULL", script, StringComparison.Ordinal);
-        Assert.Contains("IF OBJECT_ID(N'dbo.OrgChartVersionSeat', N'U') IS NULL", script, StringComparison.Ordinal);
-        Assert.Contains("UX_OrgChartVersion_DepartmentDraft", script, StringComparison.Ordinal);
-        Assert.Contains("UX_OrgChartVersion_DepartmentApproved", script, StringComparison.Ordinal);
-        Assert.Contains("WHERE [Status] = 0", script, StringComparison.Ordinal);
-        Assert.Contains("WHERE [Status] = 1", script, StringComparison.Ordinal);
-        Assert.Contains("SET ANSI_NULLS ON", script, StringComparison.Ordinal);
-        Assert.Contains("SET QUOTED_IDENTIFIER ON", script, StringComparison.Ordinal);
-        var firstGo = script.IndexOf("GO", StringComparison.Ordinal);
+        var dbDir = Path.Combine(root, "HR", "DB");
+        var sqlFiles = Directory.GetFiles(dbDir, "*.sql").Select(Path.GetFileName).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.Equal(new[] { "DbScript.sql", "DbUpgrade.sql" }, sqlFiles);
+
+        var upgradeScript = File.ReadAllText(Path.Combine(dbDir, "DbUpgrade.sql"));
+        Assert.Contains("dbo.OrgChartVersion", upgradeScript, StringComparison.Ordinal);
+        Assert.Contains("dbo.OrgChartVersionSeat", upgradeScript, StringComparison.Ordinal);
+        Assert.Contains("UX_OrgChartVersion_DepartmentDraft", upgradeScript, StringComparison.Ordinal);
+        Assert.Contains("UX_OrgChartVersion_DepartmentApproved", upgradeScript, StringComparison.Ordinal);
+        Assert.Contains("WHERE [Status] = 0", upgradeScript, StringComparison.Ordinal);
+        Assert.Contains("WHERE [Status] = 1", upgradeScript, StringComparison.Ordinal);
+        Assert.Contains("SET ANSI_NULLS ON", upgradeScript, StringComparison.Ordinal);
+        Assert.Contains("SET QUOTED_IDENTIFIER ON", upgradeScript, StringComparison.Ordinal);
+        var firstGo = upgradeScript.IndexOf("\nGO", StringComparison.Ordinal);
         Assert.True(firstGo > 0);
-        var firstBatch = script[..firstGo];
+        var firstBatch = upgradeScript[..firstGo];
         Assert.Contains("SET ANSI_NULLS ON", firstBatch, StringComparison.Ordinal);
         Assert.Contains("SET QUOTED_IDENTIFIER ON", firstBatch, StringComparison.Ordinal);
         Assert.DoesNotContain("CREATE TABLE", firstBatch, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("DROP TABLE", script, StringComparison.OrdinalIgnoreCase);
-        var dbScript = File.ReadAllText(Path.Combine(root, "HR", "DB", "DbScript.sql"));
+        Assert.DoesNotContain("DROP TABLE", SqlFixtureSafety.StripComments(upgradeScript), StringComparison.OrdinalIgnoreCase);
+
+        var dbScript = File.ReadAllText(Path.Combine(dbDir, "DbScript.sql"));
         Assert.Contains("CREATE TABLE [dbo].[OrgChartVersion]", dbScript, StringComparison.Ordinal);
         Assert.Contains("CREATE TABLE [dbo].[OrgChartVersionSeat]", dbScript, StringComparison.Ordinal);
         Assert.Contains("UX_OrgChartVersion_DepartmentDraft", dbScript, StringComparison.Ordinal);

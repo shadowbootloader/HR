@@ -105,6 +105,99 @@ public class SqlUpgradeAndCompensationRegressionTests
     }
 
     [Fact]
+    public void DbScript_GuardsAgainstSecondRun_AndStaysSafeForTestFixtures()
+    {
+        var script = ReadDbScript();
+        var topGuardIndex = script.IndexOf("IF DB_ID(N'Personnel') IS NOT NULL", StringComparison.Ordinal);
+        var createDbIndex = script.IndexOf("CREATE DATABASE [Personnel]", StringComparison.Ordinal);
+        var sysDbGuardIndex = script.IndexOf("IF DB_NAME() IN (N'master', N'model', N'msdb', N'tempdb')", StringComparison.Ordinal);
+        var schemaGuardIndex = script.IndexOf("SCHEMA_ID(N'world') IS NOT NULL", StringComparison.Ordinal);
+        var createSchemaIndex = script.IndexOf("CREATE SCHEMA [world]", StringComparison.Ordinal);
+
+        Assert.True(topGuardIndex > 0 && topGuardIndex < createDbIndex, "Top-level DB_ID guard must precede CREATE DATABASE.");
+        Assert.True(sysDbGuardIndex > createDbIndex && sysDbGuardIndex < createSchemaIndex, "System-database guard must precede CREATE SCHEMA [world].");
+        Assert.True(schemaGuardIndex > sysDbGuardIndex && schemaGuardIndex < createSchemaIndex, "Existing-schema guard must precede CREATE SCHEMA [world].");
+        Assert.DoesNotContain("SET NOEXEC OFF;", script[topGuardIndex..createSchemaIndex], StringComparison.Ordinal);
+        Assert.Contains("SET NOEXEC ON;", script[topGuardIndex..createDbIndex], StringComparison.Ordinal);
+        Assert.Contains("SET NOEXEC ON;", script[sysDbGuardIndex..createSchemaIndex], StringComparison.Ordinal);
+        Assert.Contains("SET NOEXEC OFF;", script[createSchemaIndex..], StringComparison.Ordinal);
+
+        var batches = SqlFixtureSafety.PrepareExecutableSchemaBatches(script);
+        Assert.NotEmpty(batches);
+        Assert.DoesNotContain(batches, b => b.Contains("IF DB_ID(N'Personnel')", StringComparison.Ordinal));
+        Assert.Contains(batches, b => b.Contains("IF DB_NAME() IN (N'master', N'model', N'msdb', N'tempdb')", StringComparison.Ordinal));
+        foreach (var batch in batches)
+            SqlFixtureSafety.AssertSchemaSqlIsSafe(batch);
+    }
+
+    [Fact]
+    public void DbUpgradeScript_CoversEveryEfTableAndColumn_HasGuards_AndIsAtomic()
+    {
+        var root = FindRepoRoot();
+        var dbDir = Path.Combine(root, "HR", "DB");
+        var sqlFiles = Directory.GetFiles(dbDir, "*.sql").Select(Path.GetFileName).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+        Assert.Equal(new[] { "DbScript.sql", "DbUpgrade.sql" }, sqlFiles);
+
+        var upgradePath = Path.Combine(dbDir, "DbUpgrade.sql");
+        var script = File.ReadAllText(upgradePath);
+
+        var violations = new List<string>();
+        var line = 1;
+        foreach (var raw in script.Split('\n'))
+        {
+            var text = raw.TrimEnd('\r');
+            foreach (Match match in LengthPattern.Matches(text))
+            {
+                var kind = match.Groups["kind"].Value;
+                var lenText = match.Groups["len"].Value;
+                if (lenText.Equals("max", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var length = int.Parse(lenText);
+                var limit = kind.StartsWith("n", StringComparison.OrdinalIgnoreCase) ? 4000 : 8000;
+                if (length > limit)
+                    violations.Add($"line {line}: {kind}({length}) exceeds {limit}");
+            }
+            line++;
+        }
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+
+        Assert.Contains("TAKE A FULL DATABASE BACKUP", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("5a2935d3f88074a3aec1db6c53547ee6931620d3", script, StringComparison.Ordinal);
+        Assert.Contains("N'master', N'model', N'msdb', N'tempdb'", script, StringComparison.Ordinal);
+        Assert.Contains("CK_Department_NotSelfParent", script, StringComparison.Ordinal);
+        Assert.Contains("SET XACT_ABORT ON;", script, StringComparison.Ordinal);
+        Assert.Contains("BEGIN TRANSACTION;", script, StringComparison.Ordinal);
+        Assert.Contains("COMMIT TRANSACTION;", script, StringComparison.Ordinal);
+        Assert.Contains("ROLLBACK TRANSACTION;", script, StringComparison.Ordinal);
+        Assert.Contains("THROW;", script, StringComparison.Ordinal);
+        Assert.Contains("VALUES (1, 1, 0)", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("FeatureEnabled = 1", script, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("FeatureEnabled] = 1", script, StringComparison.OrdinalIgnoreCase);
+
+        var txStart = script.IndexOf("BEGIN TRANSACTION;", StringComparison.Ordinal);
+        var txEnd = script.IndexOf("END CATCH;", txStart, StringComparison.Ordinal);
+        Assert.True(txStart > 0 && txEnd > txStart);
+        var txBody = script[txStart..txEnd];
+        Assert.DoesNotMatch(@"^\s*GO\s*$", txBody);
+
+        using var db = CreateModelContext();
+        var ef = ReadEfSchema(db);
+        var unescaped = script.Replace("''", "'");
+        var upgraded = CloneSchema(OriginalCreateColumns);
+        MergeSchema(upgraded, ParseCreateTables(unescaped));
+        foreach (var added in ParseAddedColumns(unescaped))
+        {
+            if (!upgraded.TryGetValue(added.Table, out var cols))
+            {
+                cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                upgraded[added.Table] = cols;
+            }
+            cols.Add(added.Column);
+        }
+        AssertCoversEf(ef, upgraded, "old schema plus DbUpgrade.sql");
+    }
+
+    [Fact]
     public void GeoLevel_MapsIntClrToSqlSmallInt()
     {
         using var db = CreateModelContext();
