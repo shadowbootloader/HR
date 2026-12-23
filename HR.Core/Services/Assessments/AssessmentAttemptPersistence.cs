@@ -16,6 +16,12 @@ namespace HR.Services.Assessments
         public const string MissingEvaluatorMessage = "ارزیاب یافت نشد.";
         public const string ClosedCycleMessage = "چرخه ارزیابی بسته‌شده قابل استفاده نیست.";
         public const string MissingCycleMessage = "چرخه ارزیابی یافت نشد.";
+        public const string CycleEndedMessage = "ثبت ارزیابی پس از تاریخ پایان چرخه ارزیابی ممکن نیست.";
+        public const string DuplicateAttemptMessage = "نتیجه این آزمون قبلاً ثبت شده است.";
+        public const string FinalizedResultMessage = "نتیجه این ارزیابی نهایی شده و ثبت دوباره ممکن نیست.";
+
+        public static string OutOfRangeAnswerMessage(string questionCode)
+            => $"پاسخ سؤال «{questionCode}» خارج از محدوده مجاز است.";
 
         public static async Task<AssessmentAttempt> BuildAttemptAsync(
             PersonnelDbContext db,
@@ -24,7 +30,8 @@ namespace HR.Services.Assessments
             AttemptExecutionContext context,
             DateTime submittedAt)
         {
-            await EnforceAttemptRulesAsync(db, assessment, save.EmployeeId, context, submittedAt);
+            await EnforceAttemptRulesAsync(db, assessment, save.EmployeeId, context, submittedAt, save.StartedAt);
+            RequireAnswersInRange(assessment, save.Answers);
 
             var scored = AssessmentAttemptScorer.Score(assessment, save.Answers);
             var attemptNumber = await NextAttemptNumberAsync(db, assessment.AssessmentId, save.EmployeeId, context);
@@ -84,7 +91,8 @@ namespace HR.Services.Assessments
 
         public static async Task CompleteMatchingAssignmentAsync(
             PersonnelDbContext db,
-            AssessmentAttempt attempt)
+            AssessmentAttempt attempt,
+            bool completeLegacySelfAssignmentForAnyType = false)
         {
             var assignments = await db.AssessmentAssignments
                 .Where(item => item.EmployeeId == attempt.EmployeeId && item.AssessmentId == attempt.AssessmentId)
@@ -93,6 +101,18 @@ namespace HR.Services.Assessments
             var match = assignments.FirstOrDefault(item =>
                 AssignmentStatuses.IsOpen(item.Status)
                 && SameContext(item, attempt));
+            if (match == null
+                && (completeLegacySelfAssignmentForAnyType
+                    || EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self))
+            {
+                match = assignments.FirstOrDefault(item =>
+                    AssignmentStatuses.IsOpen(item.Status)
+                    && EvaluationTypes.Normalize(item.EvaluationType) == EvaluationTypes.Self
+                    && item.EvaluationCycleId == null
+                    && item.EvaluatorEmployeeId == null
+                    && item.ProjectId == null);
+            }
+
             if (match == null)
                 return;
 
@@ -132,7 +152,8 @@ namespace HR.Services.Assessments
             PersonnelDbContext db,
             AttemptExecutionContext context,
             Guid employeeId,
-            bool requireActiveProjectMembership)
+            bool requireActiveProjectMembership,
+            bool forRecording = false)
         {
             if (!EvaluationTypes.IsDefined(context.EvaluationType))
                 throw new InvalidOperationException(InvalidEvaluationTypeMessage);
@@ -144,7 +165,11 @@ namespace HR.Services.Assessments
             }
 
             if (context.EvaluationCycleId is Guid cycleId)
+            {
                 await RequireUsableCycleAsync(db, cycleId);
+                if (forRecording)
+                    await RequireCycleOpenForRecordingAsync(db, cycleId);
+            }
 
             if (context.ProjectId is int projectId)
                 await RequireActiveProjectMembershipAsync(db, projectId, employeeId, requireActiveProjectMembership);
@@ -156,6 +181,16 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingCycleMessage);
             if (EvaluationCycleStatuses.IsClosed(cycle.Status) || !cycle.IsActive)
                 throw new InvalidOperationException(ClosedCycleMessage);
+        }
+
+        public static async Task RequireCycleOpenForRecordingAsync(PersonnelDbContext db, Guid cycleId)
+        {
+            var cycle = await db.EvaluationCycles.AsNoTracking().FirstOrDefaultAsync(item => item.Id == cycleId)
+                ?? throw new InvalidOperationException(MissingCycleMessage);
+            if (EvaluationCycleStatuses.IsClosed(cycle.Status) || !cycle.IsActive)
+                throw new InvalidOperationException(ClosedCycleMessage);
+            if (DateTime.Today > cycle.EndDate.Date)
+                throw new InvalidOperationException(CycleEndedMessage);
         }
 
         public static async Task RequireActiveProjectMembershipAsync(
@@ -203,12 +238,22 @@ namespace HR.Services.Assessments
                 attemptEntry.State = EntityState.Detached;
         }
 
+        public static Task EnsureAttemptAllowedAsync(
+            PersonnelDbContext db,
+            Assessment assessment,
+            Guid employeeId,
+            AttemptExecutionContext context,
+            DateTime submittedAt,
+            DateTime startedAt = default)
+            => EnforceAttemptRulesAsync(db, assessment, employeeId, context, submittedAt, startedAt);
+
         private static async Task EnforceAttemptRulesAsync(
             PersonnelDbContext db,
             Assessment assessment,
             Guid employeeId,
             AttemptExecutionContext context,
-            DateTime submittedAt)
+            DateTime submittedAt,
+            DateTime startedAt)
         {
             var prior = await ContextAttempts(db, assessment.AssessmentId, employeeId, context)
                 .Where(item => item.SubmittedAt != null)
@@ -224,6 +269,85 @@ namespace HR.Services.Assessments
                 if (latest.AddDays(cooldown) > submittedAt)
                     throw new InvalidOperationException(RetakeCooldownMessage);
             }
+
+            if (context.EvaluationCycleId != null && prior.Count > 0)
+            {
+                var priorIds = prior.Select(item => item.AttemptId).ToList();
+                var finalized = await db.AssessmentAppeals.AsNoTracking().AnyAsync(appeal =>
+                    priorIds.Contains(appeal.AttemptId)
+                    && (appeal.Status == AppealStatuses.Upheld
+                        || appeal.Status == AppealStatuses.Adjusted
+                        || appeal.Status == AppealStatuses.Rejected));
+                if (finalized)
+                    throw new InvalidOperationException(FinalizedResultMessage);
+            }
+
+            if (startedAt != default
+                && !string.Equals(assessment.Code, SelfAssessmentCatalog.Code, StringComparison.OrdinalIgnoreCase)
+                && prior.Any(item => item.StartedAt == startedAt))
+                throw new InvalidOperationException(DuplicateAttemptMessage);
+        }
+
+        private static void RequireAnswersInRange(Assessment assessment, IReadOnlyList<AnswerSave>? answers)
+        {
+            if (answers == null)
+                return;
+
+            var byCode = new Dictionary<string, AssessmentQuestion>(StringComparer.OrdinalIgnoreCase);
+            foreach (var question in assessment.Questions)
+            {
+                if (!string.IsNullOrWhiteSpace(question.Code))
+                    byCode.TryAdd(question.Code, question);
+            }
+
+            foreach (var answer in answers)
+            {
+                if (answer?.NumericValue is not double value)
+                    continue;
+                if (string.IsNullOrWhiteSpace(answer.QuestionCode))
+                    continue;
+                if (!byCode.TryGetValue(answer.QuestionCode, out var question))
+                    continue;
+
+                var type = question.QuestionType?.Trim() ?? string.Empty;
+                if (!IsRangedQuestion(type))
+                    continue;
+                if (double.IsNaN(value) || double.IsInfinity(value))
+                    throw new InvalidOperationException(OutOfRangeAnswerMessage(question.Code));
+
+                if (IsRankOrMatrix(type))
+                {
+                    if (question.MinValue is int rankMin && value < rankMin)
+                        throw new InvalidOperationException(OutOfRangeAnswerMessage(question.Code));
+                    if (question.MaxValue is int rankMax && value > rankMax)
+                        throw new InvalidOperationException(OutOfRangeAnswerMessage(question.Code));
+                    continue;
+                }
+
+                var min = question.MinValue ?? DefaultMin(type);
+                var max = question.MaxValue ?? DefaultMax(type);
+                if (value < min || value > max)
+                    throw new InvalidOperationException(OutOfRangeAnswerMessage(question.Code));
+            }
+        }
+
+        private static bool IsRangedQuestion(string type)
+            => type.Equals("Likert", StringComparison.OrdinalIgnoreCase)
+                || type.Equals("Scale", StringComparison.OrdinalIgnoreCase)
+                || IsRankOrMatrix(type);
+
+        private static bool IsRankOrMatrix(string type)
+            => type.Equals("Ranking", StringComparison.OrdinalIgnoreCase)
+                || type.Equals("Matrix", StringComparison.OrdinalIgnoreCase);
+
+        private static int DefaultMin(string type)
+            => type.Equals("Likert", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+
+        private static int DefaultMax(string type)
+        {
+            if (type.Equals("Likert", StringComparison.OrdinalIgnoreCase)) return 5;
+            if (type.Equals("Scale", StringComparison.OrdinalIgnoreCase)) return 10;
+            return 0;
         }
 
         private static async Task<int> NextAttemptNumberAsync(
@@ -251,9 +375,13 @@ namespace HR.Services.Assessments
                 ? query.Where(item => item.EvaluationCycleId == cycleId)
                 : query.Where(item => item.EvaluationCycleId == null);
             query = query.Where(item => item.EvaluationType == context.EvaluationType);
-            query = context.EvaluatorEmployeeId is Guid evaluatorId
-                ? query.Where(item => item.EvaluatorEmployeeId == evaluatorId)
-                : query.Where(item => item.EvaluatorEmployeeId == null);
+            if (EvaluationTypes.Normalize(context.EvaluationType) != EvaluationTypes.Self)
+            {
+                query = context.EvaluatorEmployeeId is Guid evaluatorId
+                    ? query.Where(item => item.EvaluatorEmployeeId == evaluatorId)
+                    : query.Where(item => item.EvaluatorEmployeeId == null);
+            }
+
             return query;
         }
 
