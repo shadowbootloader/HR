@@ -267,7 +267,7 @@ namespace HR.Services.Files
 
             if (id == null)
                 throw new InvalidOperationException(
-                    $"نوع سند «{title}» در جدول DocumentType نیست. بلوک ارتقای LastPersonnel.sql را اجرا کنید.");
+                    $"نوع سند «{title}» در جدول DocumentType نیست. بخش ارتقای افزایشی HR/DB/DbScript.sql را اجرا کنید.");
 
             return id.Value;
         }

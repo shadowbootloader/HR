@@ -30,7 +30,7 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                ErrorText.Text = "اتصال به پایگاه برقرار نشد. بلوک ارتقای LastPersonnel.sql را اجرا کنید."
+                ErrorText.Text = "اتصال به پایگاه برقرار نشد. بخش ارتقای افزایشی HR/DB/DbScript.sql را اجرا کنید."
                     + Environment.NewLine + ex.GetBaseException().Message;
                 SubmitButton.IsEnabled = false;
                 return;

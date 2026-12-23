@@ -352,7 +352,9 @@ namespace HR.Data
                 entity.HasKey(e => e.GeoId);
                 entity.Property(e => e.Node).IsRequired();
                 entity.HasIndex(e => e.Node).IsUnique();
-                entity.Property(e => e.Level).HasComputedColumnSql("[Node].[GetLevel]()", stored: true);
+                entity.Property(e => e.Level)
+                    .HasColumnType("smallint")
+                    .HasComputedColumnSql("[Node].[GetLevel]()", stored: true);
             });
 
             // ==================== Education ====================
@@ -1433,7 +1435,7 @@ namespace HR.Data
                 entity.Property(e => e.BaseSalary).HasColumnType("decimal(18,0)");
                 entity.Property(e => e.TotalPackage).HasColumnType("decimal(18,0)");
                 entity.Property(e => e.PreviousTotal).HasColumnType("decimal(18,0)");
-                entity.Property(e => e.BreakdownJson).HasMaxLength(8000).IsRequired();
+                entity.Property(e => e.BreakdownJson).IsRequired();
                 entity.Property(e => e.StateFingerprint).HasMaxLength(64).IsRequired();
                 entity.Property(e => e.LastTriggerReason).HasMaxLength(80).IsRequired();
                 entity.Property(e => e.CalculatedAt).HasColumnType("datetime2").IsRequired();
@@ -1454,8 +1456,8 @@ namespace HR.Data
                 entity.Property(e => e.Delta).HasColumnType("decimal(18,0)");
                 entity.Property(e => e.PreviousSalary).HasColumnType("decimal(18,0)");
                 entity.Property(e => e.NewSalary).HasColumnType("decimal(18,0)");
-                entity.Property(e => e.PreviousBreakdownJson).HasMaxLength(8000).IsRequired();
-                entity.Property(e => e.NewBreakdownJson).HasMaxLength(8000).IsRequired();
+                entity.Property(e => e.PreviousBreakdownJson).IsRequired();
+                entity.Property(e => e.NewBreakdownJson).IsRequired();
                 entity.Property(e => e.Explanation).HasMaxLength(4000);
                 entity.Property(e => e.OccurredAt).HasColumnType("datetime2").IsRequired();
                 entity.Property(e => e.Actor).HasMaxLength(100).IsRequired();
