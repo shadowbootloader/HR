@@ -7,6 +7,7 @@ using HR.Data.Entities;
 using HR.Services;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
@@ -56,7 +57,7 @@ namespace HR.Pages
                 _idps = await _workspace.LoadIdpsAsync(ReadIdpFilter());
                 _appeals = await _workspace.LoadAppealsAsync(ReadAppealFilter());
                 ApplyManageVisibility(_idps.CanManage);
-                var key = CareerKey();
+                var key = DisplayedPageComparison.CareerKey(_tab, _idpStatusFilter, _appealStatusFilter, _nineBox, _idps, _appeals);
                 if (key == _shownKey)
                     return;
                 _shownKey = key;
@@ -69,6 +70,16 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
+                if (ex is UnauthorizedAccessException)
+                {
+                    _nineBox = null;
+                    _idps = null;
+                    _appeals = null;
+                    _shownKey = null;
+                    BindKpis();
+                    ClearDeniedCareerView();
+                }
+
                 StatusText.Text = ex.Message;
             }
             finally
@@ -82,20 +93,6 @@ namespace HR.Pages
                 _reloadQueued = false;
                 await ReloadAsync();
             }
-        }
-
-        private string CareerKey()
-        {
-            var boxes = _nineBox == null
-                ? ""
-                : string.Join(";", _nineBox.Boxes.SelectMany(box => box.Employees.Select(card => card.EmployeeId + ":" + box.BoxNumber)));
-            var plans = _idps == null
-                ? ""
-                : string.Join(";", _idps.Plans.Select(plan => plan.Id + ":" + plan.Status + ":" + plan.TargetRoleTitle));
-            var appeals = _appeals == null
-                ? ""
-                : string.Join(";", _appeals.Appeals.Select(appeal => appeal.Id + ":" + appeal.Status));
-            return _tab + "|" + _idpStatusFilter + "|" + _appealStatusFilter + "|" + boxes + "|" + plans + "|" + appeals;
         }
 
         private void ApplyManageVisibility(bool canManage)
@@ -182,6 +179,14 @@ namespace HR.Pages
                 : CareerDevelopmentUiLabels.ToPersianDigits(0);
             KpiActiveIdp.Text = _idps?.Metrics.ActiveIdpCountLabel ?? CareerDevelopmentUiLabels.ToPersianDigits(0);
             KpiOpenAppeals.Text = _appeals?.Metrics.OpenAppealCountLabel ?? CareerDevelopmentUiLabels.ToPersianDigits(0);
+        }
+
+        private void ClearDeniedCareerView()
+        {
+            foreach (var items in new[] { Box1Items, Box2Items, Box3Items, Box4Items, Box5Items, Box6Items, Box7Items, Box8Items, Box9Items, InsufficientItems, IdpItems, AppealItems, CalibrationHistoryItems })
+                items.ItemsSource = null;
+            TalentDeniedState.Visibility = Visibility.Visible;
+            TalentDeniedText.Text = CareerDevelopmentUiLabels.ConfidentialTalentMessage;
         }
 
         private void BindNineBox()

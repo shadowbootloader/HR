@@ -195,6 +195,25 @@ public class PerformanceQueryCountTests
     }
 
     [Fact]
+    public void EmployeeAndAssessmentPages_ReloadOnReturnAndIgnoreStaleLoads()
+    {
+        foreach (var page in new[] { "EmployeeListPage.xaml.cs", "EmployeeAssessmentCenterPage.xaml.cs", "DepartmentsPage.xaml.cs" })
+        {
+            var code = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Pages", page));
+            Assert.DoesNotContain("_reloadOnReturn", code, StringComparison.Ordinal);
+        }
+
+        var employees = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Pages", "EmployeeListPage.xaml.cs"));
+        Assert.Contains("_reloadVersion", employees, StringComparison.Ordinal);
+        var departments = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Pages", "DepartmentsPage.xaml.cs"));
+        Assert.Contains("_reloadVersion", departments, StringComparison.Ordinal);
+        var assessments = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Pages", "EmployeeAssessmentCenterPage.xaml.cs"));
+        Assert.Contains("_peopleLoadVersion", assessments, StringComparison.Ordinal);
+        Assert.Contains("AssessmentCenterPersonLoad.ShouldApply", assessments, StringComparison.Ordinal);
+        Assert.Contains("ClearSelectedPersonRows", assessments, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void DebouncedReloads_IgnoreStaleResultsOnProjectsAndEvidenceExecution()
     {
         foreach (var page in new[] { "ProjectsPage.xaml.cs", "AssessmentEvidenceExecutionPage.xaml.cs" })

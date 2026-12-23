@@ -23,8 +23,8 @@ namespace HR.Pages
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public ObservableCollection<DepartmentModel> Departments { get; set; } = new();
-        private bool _loadedOnce;
-        private bool _reloadOnReturn;
+        private int _reloadVersion;
+        private string? _shownKey;
 
         public DepartmentsPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -33,23 +33,20 @@ namespace HR.Pages
             DepartmentItems.ItemsSource = Departments;
             if (PermissionRuntime.Has(PermissionKeys.DepartmentsWrite) != true)
                 BtnAddDepartment.Visibility = Visibility.Collapsed;
-            Loaded += async (_, _) =>
-            {
-                if (_loadedOnce && !_reloadOnReturn)
-                    return;
-                _reloadOnReturn = false;
-                await LoadDepartmentsAsync();
-            };
+            Loaded += async (_, _) => await LoadDepartmentsAsync();
         }
 
         private async Task LoadDepartmentsAsync()
         {
+            var version = ++_reloadVersion;
             try
             {
                 // صفحه کش می‌شود؛ پس سرویس برای هر بارگذاری جداگانه ساخته و بسته می‌شود.
                 using var service = new DepartmentService(_dbContextFactory);
                 var list = await service.GetAllAsync();
                 var counts = await service.CountMembersAsync();
+                if (version != _reloadVersion)
+                    return;
 
                 var next = new List<DepartmentModel>();
 
@@ -89,35 +86,52 @@ namespace HR.Pages
                     });
                 }
 
-                if (!SameDepartments(next))
-                {
-                    Departments.Clear();
-                    foreach (var item in next)
-                        Departments.Add(item);
-                    UpdateSideCards();
-                }
-                _loadedOnce = true;
+                var canAdd = PermissionRuntime.Has(PermissionKeys.DepartmentsWrite) == true;
+                BtnAddDepartment.Visibility = canAdd ? Visibility.Visible : Visibility.Collapsed;
+                var key = DisplayedPageComparison.DepartmentsKey(next.Select(ToCardValues).ToList(), canAdd);
+                if (key == _shownKey)
+                    return;
+
+                _shownKey = key;
+                Departments.Clear();
+                foreach (var item in next)
+                    Departments.Add(item);
+                UpdateSideCards();
             }
             catch (Exception ex)
             {
+                if (version != _reloadVersion)
+                    return;
+                if (ex is UnauthorizedAccessException)
+                {
+                    Departments.Clear();
+                    _shownKey = null;
+                    UpdateSideCards();
+                }
+
                 MessageBox.Show("خطا در بارگذاری دپارتمان‌ها:\n" + ex.Message, "خطا", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
-        private bool SameDepartments(List<DepartmentModel> next)
-        {
-            if (Departments.Count != next.Count)
-                return false;
-            for (var i = 0; i < next.Count; i++)
-            {
-                var left = Departments[i];
-                var right = next[i];
-                if (left.Id != right.Id || left.Name != right.Name || left.Manager != right.Manager
-                    || left.MembersCount != right.MembersCount || left.Status != right.Status || left.LogoPath != right.LogoPath)
-                    return false;
-            }
-            return true;
-        }
+        private static DepartmentCardValues ToCardValues(DepartmentModel item)
+            => new(
+                item.Id,
+                item.Name,
+                item.Manager,
+                item.MembersCount,
+                item.ProjectsCount,
+                item.Performance,
+                item.EvaluationProgress,
+                item.ProjectProgress,
+                item.Status,
+                item.LogoPath ?? string.Empty,
+                item.IconKind.ToString(),
+                item.StatusCircle.ToString(),
+                BrushKey(item.StatusBackground),
+                BrushKey(item.StatusForeground));
+
+        private static string BrushKey(Brush brush)
+            => brush is SolidColorBrush solid ? solid.Color.ToString() : brush.ToString() ?? string.Empty;
 
         private void UpdateSideCards()
         {
@@ -139,13 +153,11 @@ namespace HR.Pages
             var model = element.DataContext as DepartmentModel;
             if (model == null) return;
 
-            _reloadOnReturn = true;
             NavigationRequested?.Invoke(new DepartmentDetailPage(_dbContextFactory, model));
         }
 
         private void BtnAddDepartment_Click(object sender, RoutedEventArgs e)
         {
-            _reloadOnReturn = true;
             NavigationRequested?.Invoke(new AddDepartmentPage(_dbContextFactory));
         }
 

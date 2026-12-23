@@ -36,9 +36,8 @@ namespace HR.Pages
         private int _totalPages = 1;
         private string _searchTerm = string.Empty;
         private string _statusFilter = "همه";
-        private bool _isLoading;
-        private bool _rosterReady;
-        private bool _reloadOnReturn;
+        private int _reloadVersion;
+        private bool _canWrite;
         private readonly HR.Services.SearchDebounce _searchDebounce = new();
 
         public int FromIndex { get; private set; }
@@ -80,15 +79,8 @@ namespace HR.Pages
 
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
-            if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true)
-                BtnAddEmployee.Visibility = Visibility.Collapsed;
-            Loaded += async (_, _) =>
-            {
-                if (_rosterReady && !_reloadOnReturn)
-                    return;
-                _reloadOnReturn = false;
-                await LoadEmployeesAsync();
-            };
+            ApplyWritePermission();
+            Loaded += async (_, _) => await LoadEmployeesAsync();
         }
 
         // ==================== چرخه عمر ====================
@@ -111,45 +103,91 @@ namespace HR.Pages
             => await LoadEmployeesAsync();
 
         private void OnRowNavigationRequested(Page page)
-        {
-            _reloadOnReturn = true;
-            NavigationRequested?.Invoke(page);
-        }
+            => NavigationRequested?.Invoke(page);
 
         // ==================== خواندن از پایگاه داده ====================
 
         private async Task LoadEmployeesAsync()
         {
-            if (_isLoading) return;
-            _isLoading = true;
+            var version = ++_reloadVersion;
+            var hadRows = _all.Count > 0;
+            var horizontal = TableHScroll?.HorizontalOffset ?? 0;
+            var vertical = TableVScroll?.VerticalOffset ?? 0;
 
             try
             {
-                // اگر عبارت جستجو دارید از SearchAsync استفاده می‌کنیم؛ وگرنه همه
                 using var service = new EmployeeService(_dbContextFactory);
                 var employees = await service.GetRosterAsync(includeDeleted: true);
+                if (version != _reloadVersion)
+                    return;
 
-                _all.Clear();
+                var next = employees.Select(MapToModel).ToList();
+                await ApplyRosterMetricsAsync(next, _dbContextFactory);
+                if (version != _reloadVersion)
+                    return;
 
-                foreach (var e in employees)
-                {
-                    _all.Add(MapToModel(e));
-                }
-
-                await ApplyRosterMetricsAsync(_all, _dbContextFactory);
-
-                ApplyFilter(resetPage: true);
-                _rosterReady = true;
+                MergeRoster(next);
+                ApplyWritePermission();
+                ApplyFilter(resetPage: !hadRows);
+                TableHScroll?.ScrollToHorizontalOffset(horizontal);
+                TableVScroll?.ScrollToVerticalOffset(vertical);
             }
             catch (Exception ex)
             {
+                if (version != _reloadVersion)
+                    return;
+                if (ex is UnauthorizedAccessException)
+                {
+                    _all.Clear();
+                    _visible.Clear();
+                    ApplyFilter(resetPage: true);
+                }
+
                 MessageBox.Show("خطا در بارگذاری لیست کارکنان:\n" + ex.Message, "خطا",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
-            finally
+        }
+
+        private void MergeRoster(List<EmployeeModel> next)
+        {
+            var previous = _all.ToDictionary(item => item.Id);
+            var permissionChanged = _canWrite != (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) == true);
+            _all.Clear();
+            foreach (var incoming in next)
             {
-                _isLoading = false;
+                if (!permissionChanged
+                    && previous.TryGetValue(incoming.Id, out var existing)
+                    && SameDisplayed(existing, incoming))
+                    _all.Add(existing);
+                else
+                    _all.Add(incoming);
             }
+        }
+
+        private static bool SameDisplayed(EmployeeModel left, EmployeeModel right)
+            => left.FullName == right.FullName
+               && left.Email == right.Email
+               && left.NationalCode == right.NationalCode
+               && left.PersonnelCode == right.PersonnelCode
+               && left.Position == right.Position
+               && left.Department == right.Department
+               && left.DepartmentIcon == right.DepartmentIcon
+               && left.DepartmentLogoPath == right.DepartmentLogoPath
+               && left.Status == right.Status
+               && left.IsDeleted == right.IsDeleted
+               && left.Gender == right.Gender
+               && left.PerformanceValue == right.PerformanceValue
+               && left.PerformanceLabel == right.PerformanceLabel
+               && left.CompletenessPercent == right.CompletenessPercent
+               && left.CompletenessLabel == right.CompletenessLabel
+               && left.PhotoPath == right.PhotoPath
+               && left.HireDate == right.HireDate;
+
+        private void ApplyWritePermission()
+        {
+            _canWrite = PermissionRuntime.Has(PermissionKeys.EmployeesWrite) == true;
+            if (BtnAddEmployee != null)
+                BtnAddEmployee.Visibility = _canWrite ? Visibility.Visible : Visibility.Collapsed;
         }
 
         public static async Task ApplyRosterMetricsAsync(
@@ -254,9 +292,7 @@ namespace HR.Pages
             _totalPages = Math.Max(1, (int)Math.Ceiling(filtered.Count / (double)PageSize));
             if (_currentPage > _totalPages) _currentPage = _totalPages;
 
-            _visible.Clear();
-            foreach (var item in filtered.Skip((_currentPage - 1) * PageSize).Take(PageSize))
-                _visible.Add(item);
+            SyncVisible(filtered.Skip((_currentPage - 1) * PageSize).Take(PageSize).ToList());
 
             TotalCount = filtered.Count;
             FromIndex = TotalCount == 0 ? 0 : (_currentPage - 1) * PageSize + 1;
@@ -269,6 +305,46 @@ namespace HR.Pages
             OnPropertyChanged(nameof(PaginationText));
 
             UpdatePaginationUI();
+        }
+
+        private void SyncVisible(List<EmployeeModel> page)
+        {
+            for (var i = _visible.Count - 1; i >= 0; i--)
+            {
+                if (page.All(item => item.Id != _visible[i].Id))
+                    _visible.RemoveAt(i);
+            }
+
+            for (var i = 0; i < page.Count; i++)
+            {
+                if (i < _visible.Count && _visible[i].Id == page[i].Id)
+                {
+                    if (!ReferenceEquals(_visible[i], page[i]))
+                        _visible[i] = page[i];
+                    continue;
+                }
+
+                var existing = -1;
+                for (var j = i; j < _visible.Count; j++)
+                {
+                    if (_visible[j].Id == page[i].Id)
+                    {
+                        existing = j;
+                        break;
+                    }
+                }
+
+                if (existing >= 0)
+                    _visible.Move(existing, i);
+                else
+                    _visible.Insert(i, page[i]);
+
+                if (!ReferenceEquals(_visible[i], page[i]))
+                    _visible[i] = page[i];
+            }
+
+            while (_visible.Count > page.Count)
+                _visible.RemoveAt(_visible.Count - 1);
         }
 
         private void UpdateSummary()
@@ -361,10 +437,7 @@ namespace HR.Pages
         private void SummaryCardControl_Loaded(object sender, RoutedEventArgs e) { }
 
         private void BtnAddEmployee_Click(object sender, RoutedEventArgs e)
-        {
-            _reloadOnReturn = true;
-            NavigationRequested?.Invoke(new AddEmployeePage(_dbContextFactory));
-        }
+            => NavigationRequested?.Invoke(new AddEmployeePage(_dbContextFactory));
 
         /// <summary>بارگذاری مجدد لیست از پایگاه داده (مثلاً بعد از ثبت کارمند جدید).</summary>
         public Task RefreshAsync() => LoadEmployeesAsync();

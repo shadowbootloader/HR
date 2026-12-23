@@ -2,6 +2,7 @@
 using System.Windows.Controls;
 using HR.Data;
 using HR.Services;
+using HR.Services.Data;
 using HR.Services.Org;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Win32;
@@ -38,18 +39,19 @@ namespace HR.Pages
             {
                 using var orgChart = new OrgChartService(_dbContextFactory);
                 var snapshot = await orgChart.LoadAsync(ensureHeadquarters: true);
-                var key = SnapshotKey(snapshot) + "|" + CurrentViewMode() + "|" + (VacantOnly.IsChecked == true);
                 _snapshot = snapshot;
+                var vacancyKey = await BindVacanciesAsync();
+                var key = DisplayedPageComparison.OrgChartKey(
+                    snapshot,
+                    CurrentViewMode().ToString(),
+                    VacantOnly.IsChecked == true,
+                    vacancyKey);
                 if (key == _shownKey)
-                {
-                    await BindVacanciesAsync();
                     return;
-                }
 
                 _shownKey = key;
                 BindDepartments(snapshot);
                 ShowTree();
-                await BindVacanciesAsync();
                 if (_focusSeatId is Guid focus)
                     Board.Highlight(focus);
             }
@@ -91,7 +93,7 @@ namespace HR.Pages
                 DepartmentPick.SelectedIndex = 0;
         }
 
-        private async Task BindVacanciesAsync()
+        private async Task<string> BindVacanciesAsync()
         {
             try
             {
@@ -105,6 +107,9 @@ namespace HR.Pages
                 DepartmentVacancyList.DisplayMemberPath = nameof(DeptVacancyPick.Label);
                 VacancyList.ItemsSource = board.Vacancies.Select(item => new VacancyPick(item)).ToList();
                 VacancyList.DisplayMemberPath = nameof(VacancyPick.Label);
+                return board.OrganizationLabel + "#" +
+                       string.Join(";", board.Departments.Select(item => item.DepartmentId + ":" + item.DepartmentTitle + ":" + item.CountLabel)) + "#" +
+                       string.Join(";", board.Vacancies.Select(item => item.SeatId + ":" + item.DepartmentTitle + ":" + item.Title + ":" + item.ReportsToTitle));
             }
             catch (Exception ex)
             {
@@ -112,6 +117,7 @@ namespace HR.Pages
                 VacancyStatus.Text = ex.Message;
                 DepartmentVacancyList.ItemsSource = null;
                 VacancyList.ItemsSource = null;
+                return "error:" + ex.Message;
             }
         }
 
@@ -130,17 +136,6 @@ namespace HR.Pages
         {
             if (!IsLoaded) return;
             ShowTree();
-        }
-
-        private static string SnapshotKey(OrgChartSnapshot snapshot)
-        {
-            var departments = string.Join(";", snapshot.Departments.Select(item =>
-                item.Id + ":" + item.Title + ":" + item.ParentId + ":" + item.ManagerId + ":" + item.ManagerName + ":" + item.LogoPath));
-            var people = string.Join(";", snapshot.People.Select(item =>
-                item.EmployeeId + ":" + item.DepartmentId + ":" + item.Name + ":" + item.Position + ":" + item.IsDeleted + ":" + item.PhotoPath));
-            var positions = string.Join(";", snapshot.Positions.Select(item =>
-                item.Id + ":" + item.DepartmentId + ":" + item.Title + ":" + item.OccupantEmployeeId + ":" + item.OccupantName + ":" + item.OccupantPhotoPath));
-            return departments + "#" + people + "#" + positions;
         }
 
         private OrgChartViewMode CurrentViewMode()

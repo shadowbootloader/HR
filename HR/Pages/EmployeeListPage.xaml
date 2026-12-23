@@ -201,7 +201,7 @@
                     </Grid>
                 </Border>
                 <!-- لیست ردیف‌ها -->
-                <ScrollViewer VerticalScrollBarVisibility="Auto" FlowDirection="RightToLeft" materialDesign:ScrollViewerAssist.IsAutoHideEnabled="True"  MinHeight="200" Grid.Row="1" Margin="0,0,0,5">
+                <ScrollViewer x:Name="TableVScroll" VerticalScrollBarVisibility="Auto" FlowDirection="RightToLeft" materialDesign:ScrollViewerAssist.IsAutoHideEnabled="True"  MinHeight="200" Grid.Row="1" Margin="0,0,0,5">
                     <ScrollViewer.Resources>
 
                         <Style TargetType="ScrollBar"

@@ -167,8 +167,94 @@ namespace HR.Services.Assessments
                 }
             }
 
+            return await HasSeededGraphAsync(db, byCode.ToDictionary(pair => pair.Key, pair => pair.Value.AssessmentId, StringComparer.OrdinalIgnoreCase));
+        }
+
+        private static async Task<bool> HasSeededGraphAsync(
+            PersonnelDbContext db,
+            IReadOnlyDictionary<string, Guid> assessmentIds)
+        {
+            var ids = assessmentIds.Values.ToList();
+            var dimensions = await db.AssessmentDimensions.AsNoTracking()
+                .Where(item => ids.Contains(item.AssessmentId))
+                .Select(item => new { item.AssessmentId, item.Key })
+                .ToListAsync();
+            var levels = await db.AssessmentLevels.AsNoTracking()
+                .Where(item => ids.Contains(item.AssessmentId))
+                .Select(item => new { item.AssessmentId, item.Label })
+                .ToListAsync();
+            var questions = await db.AssessmentQuestions.AsNoTracking()
+                .Where(item => ids.Contains(item.AssessmentId))
+                .Select(item => new { item.QuestionId, item.AssessmentId, item.Code, item.MinValue, item.MaxValue })
+                .ToListAsync();
+            var questionIds = questions.Select(item => item.QuestionId).ToList();
+            var options = await db.AssessmentOptions.AsNoTracking()
+                .Where(item => questionIds.Contains(item.QuestionId))
+                .Select(item => new { item.QuestionId, item.Code })
+                .ToListAsync();
+
+            foreach (var definition in SeededDefinitions())
+            {
+                if (!assessmentIds.TryGetValue(definition.Code, out var assessmentId))
+                    return false;
+
+                foreach (var dimension in definition.Dimensions)
+                {
+                    if (!dimensions.Any(item => item.AssessmentId == assessmentId
+                        && string.Equals(item.Key, dimension.Key, StringComparison.OrdinalIgnoreCase)))
+                        return false;
+                }
+
+                foreach (var level in definition.Levels)
+                {
+                    if (!levels.Any(item => item.AssessmentId == assessmentId
+                        && string.Equals(item.Label, level.Label, StringComparison.Ordinal)))
+                        return false;
+                }
+
+                var order = 1;
+                foreach (var question in definition.Questions.OrderBy(item => item.SortOrder))
+                {
+                    var code = QuestionCode(question, order);
+                    var stored = questions.FirstOrDefault(item => item.AssessmentId == assessmentId
+                        && string.Equals(item.Code, code, StringComparison.OrdinalIgnoreCase));
+                    if (stored == null)
+                        return false;
+                    if (question.MinValue != null && stored.MinValue == null)
+                        return false;
+                    if (question.MaxValue != null && stored.MaxValue == null)
+                        return false;
+
+                    var optionOrder = 1;
+                    foreach (var option in question.Options)
+                    {
+                        var optionCode = OptionCode(option, optionOrder);
+                        if (!options.Any(item => item.QuestionId == stored.QuestionId
+                            && string.Equals(item.Code, optionCode, StringComparison.OrdinalIgnoreCase)))
+                            return false;
+                        optionOrder++;
+                    }
+
+                    order++;
+                }
+            }
+
             return true;
         }
+
+        private static List<AssessmentRecord> SeededDefinitions()
+        {
+            var definitions = new List<AssessmentRecord> { ManagerAssessmentSeed.Create(), SelfAssessmentCatalog.Create() };
+            definitions.AddRange(PersonalityAssessmentCatalog.All());
+            definitions.AddRange(DefaultAssessmentsCatalog.All());
+            return definitions;
+        }
+
+        private static string QuestionCode(QuestionRecord question, int order)
+            => string.IsNullOrWhiteSpace(question.Code) ? "q" + order : question.Code;
+
+        private static string OptionCode(OptionRecord option, int order)
+            => string.IsNullOrWhiteSpace(option.Code) ? order.ToString() : option.Code;
 
         private async Task SeedCatalogCoreAsync()
         {
@@ -215,6 +301,7 @@ namespace HR.Services.Assessments
             }
 
             await AlignDefaultCatalogMetadataAsync(competencyIds);
+            await RestoreMissingSeededGraphAsync(competencyIds);
 
             var unversioned = await Db.Assessments.Where(item => item.Version < 1).ToListAsync();
             foreach (var row in unversioned)
@@ -277,6 +364,119 @@ namespace HR.Services.Assessments
             foreach (var local in Db.Competencies.Local)
                 map[local.Code] = local.Id;
             return map;
+        }
+
+        private async Task RestoreMissingSeededGraphAsync(IReadOnlyDictionary<string, Guid> competencyIds)
+        {
+            var definitions = SeededDefinitions();
+            foreach (var definition in definitions)
+            {
+                if (DefaultAssessmentsCatalog.All().Any(item =>
+                        string.Equals(item.Code, definition.Code, StringComparison.OrdinalIgnoreCase)))
+                    DefaultAssessmentsCatalog.ResolveCompetencyLinks(definition, competencyIds);
+            }
+
+            var codes = definitions.Select(item => item.Code).ToArray();
+            var rows = await Db.Assessments
+                .Include(item => item.Dimensions)
+                .Include(item => item.Levels)
+                .Include(item => item.Questions).ThenInclude(question => question.Options)
+                .Where(item => codes.Contains(item.Code))
+                .ToListAsync();
+
+            foreach (var definition in definitions)
+            {
+                var row = rows.Concat(Db.Assessments.Local)
+                    .FirstOrDefault(item => string.Equals(item.Code, definition.Code, StringComparison.OrdinalIgnoreCase));
+                if (row == null)
+                    continue;
+
+                foreach (var dimension in definition.Dimensions)
+                {
+                    if (row.Dimensions.Any(item => string.Equals(item.Key, dimension.Key, StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    row.Dimensions.Add(new AssessmentDimension
+                    {
+                        DimensionId = Guid.NewGuid(),
+                        Key = dimension.Key,
+                        Title = dimension.Title,
+                        Weight = dimension.Weight,
+                        CompetencyId = dimension.CompetencyId
+                    });
+                }
+
+                foreach (var level in definition.Levels)
+                {
+                    if (row.Levels.Any(item => string.Equals(item.Label, level.Label, StringComparison.Ordinal)))
+                        continue;
+                    row.Levels.Add(new AssessmentLevel
+                    {
+                        MinScore = level.MinScore,
+                        MaxScore = level.MaxScore,
+                        MinInclusive = level.MinInclusive,
+                        MaxInclusive = level.MaxInclusive,
+                        Label = level.Label,
+                        ColorHex = level.ColorHex
+                    });
+                }
+
+                var order = 1;
+                foreach (var question in definition.Questions.OrderBy(item => item.SortOrder))
+                {
+                    var code = QuestionCode(question, order);
+                    var stored = row.Questions.FirstOrDefault(item =>
+                        string.Equals(item.Code, code, StringComparison.OrdinalIgnoreCase));
+                    if (stored == null)
+                    {
+                        stored = new AssessmentQuestion
+                        {
+                            QuestionId = Guid.NewGuid(),
+                            Code = code,
+                            SortOrder = question.SortOrder == 0 ? order : question.SortOrder,
+                            QuestionType = question.QuestionType,
+                            Text = question.Text.Trim(),
+                            HelpText = question.HelpText,
+                            IsRequired = question.IsRequired,
+                            CountsTowardTotal = question.CountsTowardTotal,
+                            Weight = question.Weight <= 0 ? 1 : question.Weight,
+                            DimensionKey = question.DimensionKey,
+                            MinValue = question.MinValue,
+                            MaxValue = question.MaxValue,
+                            MinLabel = question.MinLabel,
+                            MaxLabel = question.MaxLabel
+                        };
+                        row.Questions.Add(stored);
+                    }
+                    else
+                    {
+                        if (question.MinValue != null && stored.MinValue == null)
+                            stored.MinValue = question.MinValue;
+                        if (question.MaxValue != null && stored.MaxValue == null)
+                            stored.MaxValue = question.MaxValue;
+                    }
+
+                    var optionOrder = 1;
+                    foreach (var option in question.Options)
+                    {
+                        var optionCode = OptionCode(option, optionOrder);
+                        if (!stored.Options.Any(item => string.Equals(item.Code, optionCode, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            stored.Options.Add(new AssessmentOption
+                            {
+                                OptionId = Guid.NewGuid(),
+                                Code = optionCode,
+                                Text = option.Text.Trim(),
+                                Score = option.Score,
+                                SortOrder = option.SortOrder == 0 ? optionOrder : option.SortOrder
+                            });
+                        }
+
+                        optionOrder++;
+                    }
+
+                    order++;
+                }
+            }
         }
 
         private async Task AlignDefaultCatalogMetadataAsync(IReadOnlyDictionary<string, Guid> competencyIds)

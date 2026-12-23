@@ -37,8 +37,8 @@ namespace HR.Pages
         private int _pickerPage = 1;
         private const int PickerPageSize = 8;
         private bool _loadingPeople;
-        private bool _rosterReady;
-        private bool _reloadOnReturn;
+        private int _peopleLoadVersion;
+        private int _assessmentLoadGeneration;
         private LiveChartsCore.SkiaSharpView.WPF.CartesianChart? _scoreChart;
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
@@ -56,26 +56,28 @@ namespace HR.Pages
                 AssignPanel.Visibility = Visibility.Collapsed;
             }
             AssignDue.SelectedDate = DateTime.Today.AddDays(30);
-            Loaded += async (_, _) =>
-            {
-                if (_rosterReady && !_reloadOnReturn)
-                    return;
-                _reloadOnReturn = false;
-                await LoadPeopleAsync();
-            };
+            Loaded += async (_, _) => await LoadPeopleAsync();
         }
 
         private async System.Threading.Tasks.Task LoadPeopleAsync()
         {
+            var version = ++_peopleLoadVersion;
+            var pickerScroll = PickerScroll?.VerticalOffset ?? 0;
             _loadingPeople = true;
             try
             {
                 using var employees = new EmployeeService(_dbContextFactory);
                 var rows = await employees.GetRosterAsync();
+                if (version != _peopleLoadVersion)
+                    return;
+
+                var next = rows.Select(EmployeeListPage.MapToModel).ToList();
+                await EmployeeListPage.ApplyRosterMetricsAsync(next, _dbContextFactory);
+                if (version != _peopleLoadVersion)
+                    return;
+
                 _roster.Clear();
-                foreach (var employee in rows)
-                    _roster.Add(EmployeeListPage.MapToModel(employee));
-                await EmployeeListPage.ApplyRosterMetricsAsync(_roster, _dbContextFactory);
+                _roster.AddRange(next);
 
                 var keep = _selected?.Id;
                 var currentDepartment = PickerDepartment.SelectedItem as string;
@@ -93,29 +95,46 @@ namespace HR.Pages
                     ? currentDepartment
                     : "همه";
                 _selected = keep == null ? null : _roster.FirstOrDefault(person => person.Id == keep);
-                _rosterReady = true;
+                ApplyManageVisibility();
             }
             catch (Exception ex)
             {
+                if (version != _peopleLoadVersion)
+                    return;
+                if (ex is UnauthorizedAccessException)
+                {
+                    _roster.Clear();
+                    _selected = null;
+                }
+
                 MessageBox.Show(ex.Message, "فهرست پرسنل", MessageBoxButton.OK, MessageBoxImage.Warning);
-                _rosterReady = false;
             }
             finally
             {
-                _loadingPeople = false;
-                if (_roster.Count > 0 || _selected != null)
-                    _rosterReady = true;
+                if (version == _peopleLoadVersion)
+                    _loadingPeople = false;
             }
+
+            if (version != _peopleLoadVersion)
+                return;
 
             if (_selected == null)
             {
                 ShowNoSelection();
+                PickerScroll?.ScrollToVerticalOffset(pickerScroll);
                 return;
             }
 
             PickerPanel.Visibility = Visibility.Collapsed;
             BindSelectedPerson(_selected);
             await ReloadAssessmentsAsync();
+        }
+
+        private void ApplyManageVisibility()
+        {
+            var canManage = AssessmentAccess.CanManageAssessments;
+            BtnNewTest.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+            AssignPanel.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void PickerSearch_TextChanged(object sender, TextChangedEventArgs e)
@@ -189,12 +208,28 @@ namespace HR.Pages
 
         private async void SelectPerson(EmployeeModel person)
         {
+            var changed = _selected?.Id != person.Id;
             _selected = person;
+            if (changed)
+                ClearSelectedPersonRows();
             PickerPanel.Visibility = Visibility.Collapsed;
             BindSelectedPerson(person);
             Hero.EmployeeName = person.FullName;
             Hero.Department = person.Department;
             await ReloadAssessmentsAsync();
+        }
+
+        private void ClearSelectedPersonRows()
+        {
+            _definitions = new();
+            _history = new();
+            _pending = new();
+            _allRows.Clear();
+            RefreshList();
+            if (_scoreChart != null)
+                _scoreChart.Series = Array.Empty<ISeries>();
+            BindSide(Array.Empty<AttemptSummary>());
+            UpdateFooterStats();
         }
 
         private void ShowNoSelection()
@@ -218,23 +253,36 @@ namespace HR.Pages
 
         private async System.Threading.Tasks.Task ReloadAssessmentsAsync()
         {
+            var generation = ++_assessmentLoadGeneration;
+            var employeeId = _selected?.Id;
+            List<AssessmentRecord> definitions;
+            List<AttemptSummary> history;
+            List<AttemptSummary> pending;
             using var assessments = new AssessmentService(_dbContextFactory);
             try
             {
-                _definitions = (await assessments.ListAsync()).ToList();
-                var selected = _selected;
-                _history = selected == null
+                definitions = (await assessments.ListAsync()).ToList();
+                history = employeeId == null
                     ? new List<AttemptSummary>()
-                    : (await assessments.HistoryAsync(selected.Id)).ToList();
-                _pending = selected == null
+                    : (await assessments.HistoryAsync(employeeId.Value)).ToList();
+                pending = employeeId == null
                     ? new List<AttemptSummary>()
-                    : (await assessments.PendingAsync(selected.Id)).ToList();
+                    : (await assessments.PendingAsync(employeeId.Value)).ToList();
             }
             catch (Exception ex)
             {
+                if (!AssessmentCenterPersonLoad.ShouldApply(generation, _assessmentLoadGeneration, employeeId, _selected?.Id))
+                    return;
                 MessageBox.Show(ex.Message, "آزمون‌ها", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+
+            if (!AssessmentCenterPersonLoad.ShouldApply(generation, _assessmentLoadGeneration, employeeId, _selected?.Id))
+                return;
+
+            _definitions = definitions;
+            _history = history;
+            _pending = pending;
 
             var person = _selected;
             if (person == null)
@@ -443,7 +491,6 @@ namespace HR.Pages
                     }).ToList()
                 });
             };
-            _reloadOnReturn = true;
             NavigationService?.Navigate(shell);
         }
 
@@ -631,19 +678,16 @@ namespace HR.Pages
 
         private void BtnCompetencies_Click(object sender, RoutedEventArgs e)
         {
-            _reloadOnReturn = true;
             NavigationRequested?.Invoke(new CompetenciesPage(_dbContextFactory));
         }
 
         private void BtnEvaluationCycles_Click(object sender, RoutedEventArgs e)
         {
-            _reloadOnReturn = true;
             NavigationRequested?.Invoke(new EvaluationCyclesPage(_dbContextFactory));
         }
 
         private void BtnEvidenceExecution_Click(object sender, RoutedEventArgs e)
         {
-            _reloadOnReturn = true;
             NavigationRequested?.Invoke(new AssessmentEvidenceExecutionPage(_dbContextFactory));
         }
 
@@ -655,7 +699,6 @@ namespace HR.Pages
                 return;
             }
 
-            _reloadOnReturn = true;
             NavigationService?.Navigate(new AssessmentEditorPage(_dbContextFactory));
         }
 
