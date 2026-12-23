@@ -211,21 +211,96 @@ BEGIN
 END
 ';
 
-    -- Section 1b: ForeignCooperation belongs to either an employee or a related person.
-    -- The application writes one of EmployeeId / RelatedPersonId as NULL.
+    -- Section 1b: ForeignCooperation.EmployeeId / RelatedPersonId must be nullable.
+    -- CK_ForeignCooperation and the two foreign keys block ALTER COLUMN, so they are
+    -- dropped and recreated only while either column is still NOT NULL.
+    -- A trusted enabled CK_ForeignCooperation cannot coexist with NOT NULL columns
+    -- and rows, because the check requires exactly one of the two IDs to be NULL.
     EXEC sp_executesql N'
 IF OBJECT_ID(N''dbo.ForeignCooperation'', N''U'') IS NOT NULL
+   AND EXISTS (
+        SELECT 1
+        FROM sys.columns
+        WHERE object_id = OBJECT_ID(N''dbo.ForeignCooperation'')
+          AND name IN (N''EmployeeId'', N''RelatedPersonId'')
+          AND is_nullable = 0
+   )
 BEGIN
+    DECLARE @RowCount int = (SELECT COUNT(*) FROM [dbo].[ForeignCooperation]);
+    IF @RowCount > 0
+    BEGIN
+        DECLARE @Db sysname = DB_NAME();
+        DECLARE @Msg nvarchar(500) = N''Upgrade stopped on ['' + @Db + N'']: [dbo].[ForeignCooperation] still has NOT NULL EmployeeId/RelatedPersonId and '' + CONVERT(nvarchar(20), @RowCount) + N'' row(s). CK_ForeignCooperation requires exactly one of those columns to be NULL, so the upgrade will not delete or rewrite those rows. Fix the table, then rerun HR/DB/DbUpgrade.sql.'';
+        THROW 50001, @Msg, 1;
+    END
+
+    DECLARE @Unexpected nvarchar(4000) = N'''';
+    SELECT @Unexpected = @Unexpected + CASE WHEN @Unexpected = N'''' THEN N'''' ELSE N'', '' END + d.obj
+    FROM (
+        SELECT N''index '' + i.name AS obj
+        FROM sys.indexes AS i
+        INNER JOIN sys.index_columns AS ic
+            ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+        INNER JOIN sys.columns AS c
+            ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+        WHERE i.object_id = OBJECT_ID(N''dbo.ForeignCooperation'')
+          AND c.name IN (N''EmployeeId'', N''RelatedPersonId'')
+          AND i.is_primary_key = 0
+        UNION
+        SELECT N''statistics '' + s.name
+        FROM sys.stats AS s
+        INNER JOIN sys.stats_columns AS sc
+            ON sc.object_id = s.object_id AND sc.stats_id = s.stats_id
+        INNER JOIN sys.columns AS c
+            ON c.object_id = sc.object_id AND c.column_id = sc.column_id
+        WHERE s.object_id = OBJECT_ID(N''dbo.ForeignCooperation'')
+          AND c.name IN (N''EmployeeId'', N''RelatedPersonId'')
+          AND s.user_created = 1
+        UNION
+        SELECT N''check '' + cc.name
+        FROM sys.check_constraints AS cc
+        WHERE cc.parent_object_id = OBJECT_ID(N''dbo.ForeignCooperation'')
+          AND cc.name <> N''CK_ForeignCooperation''
+          AND (
+                cc.definition LIKE N''%EmployeeId%''
+             OR cc.definition LIKE N''%RelatedPersonId%''
+          )
+        UNION
+        SELECT N''foreign key '' + fk.name
+        FROM sys.foreign_keys AS fk
+        INNER JOIN sys.foreign_key_columns AS fkc
+            ON fkc.constraint_object_id = fk.object_id
+        INNER JOIN sys.columns AS c
+            ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
+        WHERE fk.parent_object_id = OBJECT_ID(N''dbo.ForeignCooperation'')
+          AND c.name IN (N''EmployeeId'', N''RelatedPersonId'')
+          AND fk.name NOT IN (N''FK_ForeignCooperation_Employee'', N''FK_ForeignCooperation_RelatedPerson'')
+    ) AS d;
+
+    IF @Unexpected <> N''''
+    BEGIN
+        DECLARE @Db2 sysname = DB_NAME();
+        DECLARE @Msg2 nvarchar(4000) = N''Upgrade stopped on ['' + @Db2 + N'']: [dbo].[ForeignCooperation] has unexpected objects on EmployeeId/RelatedPersonId ('' + @Unexpected + N''). The upgrade will not drop unknown objects. Remove or rename them, then rerun HR/DB/DbUpgrade.sql.'';
+        THROW 50002, @Msg2, 1;
+    END
+
+    IF OBJECT_ID(N''dbo.CK_ForeignCooperation'', N''C'') IS NOT NULL
+        ALTER TABLE [dbo].[ForeignCooperation] DROP CONSTRAINT [CK_ForeignCooperation];
+
+    IF OBJECT_ID(N''dbo.FK_ForeignCooperation_Employee'', N''F'') IS NOT NULL
+        ALTER TABLE [dbo].[ForeignCooperation] DROP CONSTRAINT [FK_ForeignCooperation_Employee];
+
+    IF OBJECT_ID(N''dbo.FK_ForeignCooperation_RelatedPerson'', N''F'') IS NOT NULL
+        ALTER TABLE [dbo].[ForeignCooperation] DROP CONSTRAINT [FK_ForeignCooperation_RelatedPerson];
+
     IF EXISTS (
         SELECT 1 FROM sys.columns
         WHERE object_id = OBJECT_ID(N''dbo.ForeignCooperation'')
           AND name = N''EmployeeId''
           AND is_nullable = 0
     )
-    BEGIN
         ALTER TABLE [dbo].[ForeignCooperation]
             ALTER COLUMN [EmployeeId] [uniqueidentifier] NULL;
-    END
 
     IF EXISTS (
         SELECT 1 FROM sys.columns
@@ -233,9 +308,30 @@ BEGIN
           AND name = N''RelatedPersonId''
           AND is_nullable = 0
     )
-    BEGIN
         ALTER TABLE [dbo].[ForeignCooperation]
             ALTER COLUMN [RelatedPersonId] [uniqueidentifier] NULL;
+
+    IF OBJECT_ID(N''dbo.FK_ForeignCooperation_Employee'', N''F'') IS NULL
+    BEGIN
+        ALTER TABLE [dbo].[ForeignCooperation] WITH CHECK
+            ADD CONSTRAINT [FK_ForeignCooperation_Employee] FOREIGN KEY([EmployeeId])
+            REFERENCES [dbo].[Employee] ([EmployeeId]);
+        ALTER TABLE [dbo].[ForeignCooperation] CHECK CONSTRAINT [FK_ForeignCooperation_Employee];
+    END
+
+    IF OBJECT_ID(N''dbo.FK_ForeignCooperation_RelatedPerson'', N''F'') IS NULL
+    BEGIN
+        ALTER TABLE [dbo].[ForeignCooperation] WITH CHECK
+            ADD CONSTRAINT [FK_ForeignCooperation_RelatedPerson] FOREIGN KEY([RelatedPersonId])
+            REFERENCES [dbo].[RelatedPerson] ([RelatedPersonId]);
+        ALTER TABLE [dbo].[ForeignCooperation] CHECK CONSTRAINT [FK_ForeignCooperation_RelatedPerson];
+    END
+
+    IF OBJECT_ID(N''dbo.CK_ForeignCooperation'', N''C'') IS NULL
+    BEGIN
+        ALTER TABLE [dbo].[ForeignCooperation] WITH CHECK
+            ADD CONSTRAINT [CK_ForeignCooperation] CHECK (([EmployeeId] IS NOT NULL AND [RelatedPersonId] IS NULL OR [EmployeeId] IS NULL AND [RelatedPersonId] IS NOT NULL));
+        ALTER TABLE [dbo].[ForeignCooperation] CHECK CONSTRAINT [CK_ForeignCooperation];
     END
 END
 ';
