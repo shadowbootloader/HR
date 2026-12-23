@@ -78,6 +78,9 @@ namespace HR.Services.Assessments
         public string? LevelLabel { get; set; }
         public string? Summary { get; set; }
         public List<AnswerSave> Answers { get; set; } = new();
+        public Guid? EvaluationCycleId { get; set; }
+        public string? EvaluationType { get; set; }
+        public Guid? EvaluatorEmployeeId { get; set; }
     }
 
     public sealed class AnswerSave

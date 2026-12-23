@@ -15,11 +15,12 @@ namespace HR.Pages
         private readonly AssessmentSession _session;
         private readonly List<QuestionDefinition> _questions;
         private readonly List<QuestionSlot> _slots = new();
+        private bool _saving;
 
         private int PageSize => _def.QuestionsPerPage <= 0 ? 1 : _def.QuestionsPerPage;
         private int PageCount => Math.Max(1, (int)Math.Ceiling(_questions.Count / (double)PageSize));
 
-        public event EventHandler<AssessmentSession>? Submitted;
+        public event Func<AssessmentSession, Task>? Submitted;
 
         public AssessmentTestShellPage(AssessmentDefinition definition, AssessmentSession session)
         {
@@ -119,24 +120,41 @@ namespace HR.Pages
 
         private void BtnPrev_Click(object sender, RoutedEventArgs e)
         {
-            if (!AssessmentAccess.CanStartAttempt) return;
+            if (!AssessmentAccess.CanStartAttempt || _saving) return;
             SaveCurrentPage();
             ShowPage(_session.CurrentIndex - 1);
         }
 
-        private void BtnNext_Click(object sender, RoutedEventArgs e)
+        private async void BtnNext_Click(object sender, RoutedEventArgs e)
         {
-            if (!AssessmentAccess.CanStartAttempt) return;
+            if (!AssessmentAccess.CanStartAttempt || _saving) return;
             if (!SaveCurrentPage()) return;
             if (_session.CurrentIndex >= PageCount - 1)
             {
+                _saving = true;
+                BtnPrev.IsEnabled = false;
+                BtnNext.IsEnabled = false;
                 _session.Status = AssessmentStatus.Completed;
                 _session.CompletedAt = DateTime.Now;
 
                 // موتور امتیاز — قوانین داخل خود تعریف آزمون
                 var result = AssessmentScoringEngine.Compute(_def, _session);
 
-                Submitted?.Invoke(this, _session);
+                try
+                {
+                    if (Submitted != null)
+                        await Submitted(_session);
+                }
+                catch (Exception ex)
+                {
+                    _session.Status = AssessmentStatus.InProgress;
+                    _session.CompletedAt = null;
+                    _saving = false;
+                    BtnPrev.IsEnabled = _session.CurrentIndex > 0;
+                    BtnNext.IsEnabled = true;
+                    MessageBox.Show(ex.Message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
 
                 MessageBox.Show(
                     result.Summary + Environment.NewLine + Environment.NewLine +

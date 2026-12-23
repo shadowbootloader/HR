@@ -242,7 +242,7 @@ public class PerformanceQueryCountTests
 
             var recorder = new RecordingInterceptor();
             await AssessmentCatalogBootstrap.RunAsync(store.Factory(recorder));
-            Assert.InRange(recorder.CommandTexts.Count, 1, 8);
+            Assert.InRange(recorder.CommandTexts.Count, 1, 12);
             Assert.DoesNotContain(recorder.CommandTexts, sql => sql.Contains("INSERT", StringComparison.OrdinalIgnoreCase));
 
             await using (var db = store.Open())

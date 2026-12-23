@@ -397,7 +397,6 @@ namespace HR.Services.Assessments
                         continue;
                     row.Dimensions.Add(new AssessmentDimension
                     {
-                        DimensionId = Guid.NewGuid(),
                         Key = dimension.Key,
                         Title = dimension.Title,
                         Weight = dimension.Weight,
@@ -420,6 +419,9 @@ namespace HR.Services.Assessments
                     });
                 }
 
+                if (!CanRestoreCatalogQuestions(row, definition))
+                    continue;
+
                 var order = 1;
                 foreach (var question in definition.Questions.OrderBy(item => item.SortOrder))
                 {
@@ -430,7 +432,6 @@ namespace HR.Services.Assessments
                     {
                         stored = new AssessmentQuestion
                         {
-                            QuestionId = Guid.NewGuid(),
                             Code = code,
                             SortOrder = question.SortOrder == 0 ? order : question.SortOrder,
                             QuestionType = question.QuestionType,
@@ -463,7 +464,6 @@ namespace HR.Services.Assessments
                         {
                             stored.Options.Add(new AssessmentOption
                             {
-                                OptionId = Guid.NewGuid(),
                                 Code = optionCode,
                                 Text = option.Text.Trim(),
                                 Score = option.Score,
@@ -477,6 +477,35 @@ namespace HR.Services.Assessments
                     order++;
                 }
             }
+        }
+
+        /// <summary>
+        /// سؤال کاتالوگ فقط وقتی برمی‌گردد که تعریف موجود هنوز همان متن کاتالوگ را دارد یا هیچ سؤالی ندارد.
+        /// ردیف DbScript خودارزیابی با متن جدا باید همان یک سؤال را نگه دارد.
+        /// </summary>
+        private static bool CanRestoreCatalogQuestions(Assessment row, AssessmentRecord definition)
+        {
+            if (row.Questions.Count == 0)
+                return true;
+
+            var order = 1;
+            var catalog = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var question in definition.Questions.OrderBy(item => item.SortOrder))
+            {
+                catalog[QuestionCode(question, order)] = question.Text.Trim();
+                order++;
+            }
+
+            foreach (var stored in row.Questions)
+            {
+                if (!catalog.TryGetValue(stored.Code, out var text))
+                    return false;
+                if (!string.Equals(stored.Text.Trim(), text, StringComparison.Ordinal))
+                    return false;
+            }
+
+            // یک سؤالِ جامانده برمی‌گردد. ردیف ناقص DbScript با فقط یک سؤال دست نمی‌خورد.
+            return row.Questions.Count >= definition.Questions.Count - 1;
         }
 
         private async Task AlignDefaultCatalogMetadataAsync(IReadOnlyDictionary<string, Guid> competencyIds)
@@ -926,6 +955,36 @@ namespace HR.Services.Assessments
             return cloned!;
         }
 
+        public async Task EnsureRecordingAllowedAsync(
+            Guid employeeId,
+            string assessmentCode,
+            Guid? evaluationCycleId,
+            string? evaluationType,
+            Guid? evaluatorEmployeeId)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            if (employeeId == Guid.Empty)
+                throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
+
+            await using var operation = Enter();
+            if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == employeeId && !employee.IsDeleted))
+                throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
+
+            var context = new AttemptExecutionContext
+            {
+                EvaluatorEmployeeId = evaluatorEmployeeId,
+                EvaluationType = EvaluationTypes.Normalize(evaluationType),
+                EvaluationCycleId = evaluationCycleId
+            };
+            AssessmentAccess.RequireRecordAttempt(employeeId, context.EvaluationType);
+            await AssessmentAttemptPersistence.ValidateContextAsync(
+                Db, context, employeeId, requireActiveProjectMembership: false, forRecording: true);
+
+            var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, assessmentCode);
+            await AssessmentAttemptPersistence.EnsureAttemptAllowedAsync(
+                Db, assessment, employeeId, context, DateTime.UtcNow);
+        }
+
         public Task<Guid> SaveAttemptAsync(AttemptSave save)
             => EncryptedAudit.WatchAsync("Assessments.Attempt", "SaveAttempt", "AssessmentAttempt", () => SaveAttemptCoreAsync(save), save?.EmployeeId.ToString());
 
@@ -939,17 +998,28 @@ namespace HR.Services.Assessments
             if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
+            var context = new AttemptExecutionContext
+            {
+                EvaluatorEmployeeId = save.EvaluatorEmployeeId,
+                EvaluationType = EvaluationTypes.Normalize(save.EvaluationType),
+                EvaluationCycleId = save.EvaluationCycleId
+            };
+            AssessmentAccess.RequireRecordAttempt(save.EmployeeId, context.EvaluationType);
+            await AssessmentAttemptPersistence.ValidateContextAsync(
+                Db, context, save.EmployeeId, requireActiveProjectMembership: false, forRecording: true);
+
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, save.AssessmentCode);
             var submittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt;
             var attempt = await AssessmentAttemptPersistence.BuildAttemptAsync(
-                Db, assessment, save, AttemptExecutionContext.Default, submittedAt);
+                Db, assessment, save, context, submittedAt);
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
             await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
             try
             {
                 Db.AssessmentAttempts.Add(attempt);
-                await AssessmentAttemptPersistence.CompleteMatchingAssignmentAsync(Db, attempt);
+                await AssessmentAttemptPersistence.CompleteMatchingAssignmentAsync(
+                    Db, attempt, completeLegacySelfAssignmentForAnyType: true);
                 await Db.SaveChangesAsync();
                 if (transaction != null) await transaction.CommitAsync();
             }
