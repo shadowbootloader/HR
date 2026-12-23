@@ -36,12 +36,15 @@ namespace HR.Services.Auth
             new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
             {
                 [AppRoles.Admin] = new HashSet<string>(PermissionKeys.All, StringComparer.Ordinal),
-                [AppRoles.Hr] = new HashSet<string>(PermissionKeys.All.Where(key => key != PermissionKeys.UsersAndAccessManage), StringComparer.Ordinal),
+                [AppRoles.Hr] = new HashSet<string>(PermissionKeys.All.Where(key =>
+                    key != PermissionKeys.UsersAndAccessManage
+                    && key != PermissionKeys.DepartmentsApproveChart), StringComparer.Ordinal),
                 [AppRoles.DepartmentManager] = new HashSet<string>(StringComparer.Ordinal)
                 {
                     PermissionKeys.DashboardExecutive,
                     PermissionKeys.EmployeesRead,
                     PermissionKeys.DepartmentsRead,
+                    PermissionKeys.DepartmentsApproveChart,
                     PermissionKeys.ProjectsRead,
                     PermissionKeys.AssessmentsRead,
                     PermissionKeys.AssessmentsWrite,
@@ -120,7 +123,8 @@ namespace HR.Services.Auth
         public static bool IsWriteKey(string key)
             => key.EndsWith(".Write", StringComparison.Ordinal)
                || key is PermissionKeys.AiWorkspaceConfigure
-                   or PermissionKeys.UsersAndAccessManage;
+                   or PermissionKeys.UsersAndAccessManage
+                   or PermissionKeys.DepartmentsApproveChart;
 
         private static HashSet<string> ViewerReads() => new(StringComparer.Ordinal)
         {

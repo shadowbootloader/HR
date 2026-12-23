@@ -183,6 +183,13 @@ namespace HR.Services.Org
             if (entity.OccupantEmployeeId != null)
                 throw new InvalidOperationException(OccupiedDeleteMessage);
 
+            var onApprovedChart = await db.OrgChartVersionSeats
+                .AnyAsync(seat => seat.SeatId == entity.Id
+                    && seat.Version.DepartmentId == entity.DepartmentId
+                    && seat.Version.Status == (byte)OrgChartVersionStatus.Approved, ct);
+            if (onApprovedChart)
+                throw new InvalidOperationException(ApprovedOrgChartService.ApprovedSeatDeleteMessage);
+
             foreach (var report in entity.DirectReports)
                 report.ReportsToPositionId = entity.ReportsToPositionId;
 
