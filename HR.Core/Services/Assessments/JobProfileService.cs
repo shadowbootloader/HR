@@ -117,8 +117,14 @@ namespace HR.Services.Assessments
             entity.DepartmentId = prepared.DepartmentId;
             entity.IsActive = prepared.IsActive;
             StampUpdated(entity);
-            await db.SaveChangesAsync(ct);
-            await CompensationAutoRecalc.AfterJobProfileChangeAsync(_factory, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
+            var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                await db.SaveChangesAsync(ct);
+                if (compensationReady)
+                    await CompensationAutoRecalc.AfterJobProfileChangeAsync(db, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
+                await tx.CommitAsync(ct);
+            }
             return ToRecord(entity);
         }
 
@@ -139,8 +145,14 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingProfileMessage);
             entity.IsActive = isActive;
             StampUpdated(entity);
-            await db.SaveChangesAsync(ct);
-            await CompensationAutoRecalc.AfterJobProfileChangeAsync(_factory, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
+            var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                await db.SaveChangesAsync(ct);
+                if (compensationReady)
+                    await CompensationAutoRecalc.AfterJobProfileChangeAsync(db, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
+                await tx.CommitAsync(ct);
+            }
             return ToRecord(entity);
         }
 
@@ -450,6 +462,7 @@ namespace HR.Services.Assessments
             if (!profile.IsActive)
                 throw new InvalidOperationException(InactiveProfileMessage);
 
+            var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             EmployeeJobAssignment created;
             try
@@ -479,6 +492,8 @@ namespace HR.Services.Assessments
                 };
                 db.EmployeeJobAssignments.Add(created);
                 await db.SaveChangesAsync(ct);
+                if (compensationReady)
+                    await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, employeeId, CompensationTriggerReasons.JobProfileAssigned, ct);
                 await transaction.CommitAsync(ct);
             }
             catch
@@ -487,7 +502,6 @@ namespace HR.Services.Assessments
                 throw;
             }
 
-            await CompensationAutoRecalc.AfterEmployeeChangeAsync(_factory, employeeId, CompensationTriggerReasons.JobProfileAssigned, ct);
             return ToAssignmentRecord(created);
         }
 
