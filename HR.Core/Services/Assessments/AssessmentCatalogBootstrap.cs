@@ -27,8 +27,13 @@ namespace HR.Services.Assessments
             Depth.Value++;
             try
             {
-                using var service = new AssessmentService(factory);
-                await service.SeedCatalogAsync();
+                // از SynchronizationContext فراخوان جدا می‌شود تا اگر رشتهٔ UI مسدود بماند، ادامه‌ی awaitها قفل نشوند.
+                // ExecutionContext همچنان جریان دارد؛ Depth و AuthSession.ActorName برای SeedCatalogAsync دیده می‌شوند.
+                await Task.Run(async () =>
+                {
+                    using var service = new AssessmentService(factory);
+                    await service.SeedCatalogAsync().ConfigureAwait(false);
+                }).ConfigureAwait(false);
             }
             finally
             {

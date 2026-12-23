@@ -66,9 +66,10 @@ namespace HR.Services.Assessments
                 var matches = assessment.Levels.Where(item => item.Label == level.Label).ToList();
                 if (matches.Count == 0)
                 {
+                    // کلید را خالی می‌گذاریم تا EF ردیف تازه را Added ببیند. Guid ازپیش‌ساخته روی والد ردیابی‌شده
+                    // با قرارداد ValueGeneratedOnAdd به‌صورت Modified علامت می‌خورد و UPDATE صفرردیفی می‌سازد.
                     assessment.Levels.Add(new AssessmentLevel
                     {
-                        LevelId = Guid.NewGuid(),
                         MinScore = level.MinScore,
                         MaxScore = level.MaxScore,
                         MinInclusive = level.MinInclusive,
