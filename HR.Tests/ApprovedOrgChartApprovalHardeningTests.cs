@@ -169,6 +169,52 @@ public class ApprovedOrgChartApprovalHardeningTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Approve_WithoutCompensationTables_SucceedsAndLeavesDraftApproved()
+    {
+        var department = await CreateDepartmentAsync("بدون حقوق");
+        var employeeId = await SeedEmployeeAsync("مینا", "کاظمی", department.DepartmentId);
+        var firstProfile = await SeedJobProfileAsync("قدیم");
+        var secondProfile = await SeedJobProfileAsync("جدید");
+        var positions = new OrgPositionService(_store.Factory());
+        var seat = await positions.CreateAsync(new OrgPositionRecord
+        {
+            DepartmentId = department.DepartmentId,
+            Title = "کارشناس",
+            JobProfileId = firstProfile,
+            IsActive = true
+        });
+        await positions.AssignAsync(seat.Id, employeeId);
+
+        var service = Charts();
+        var draft = await service.OpenDraftAsync(department.DepartmentId);
+        draft = await service.SaveDraftAsync(draft.Version.VersionId, draft.Version.ConcurrencyToken, new[]
+        {
+            new OrgChartSeat { SeatId = seat.Id, Title = "کارشناس", JobProfileId = firstProfile }
+        });
+        await service.ApproveAsync(draft.Version.VersionId, draft.Version.ConcurrencyToken, null);
+
+        var next = await service.OpenDraftAsync(department.DepartmentId);
+        next = await service.SaveDraftAsync(next.Version.VersionId, next.Version.ConcurrencyToken, new[]
+        {
+            new OrgChartSeat { SeatId = seat.Id, Title = "کارشناس", JobProfileId = secondProfile }
+        });
+
+        await using (var db = _store.Open())
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS CompensationAdjustmentLog");
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS EmployeeCompensationSnapshot");
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS CompensationPolicyRule");
+            Assert.False(await CompensationAutoRecalc.IsSchemaReadyAsync(db));
+        }
+
+        var approved = await service.ApproveAsync(next.Version.VersionId, next.Version.ConcurrencyToken, "بدون جدول حقوق");
+        Assert.Equal(OrgChartVersionStatus.Approved, approved.Version.Status);
+        Assert.Null(await service.GetDraftAsync(department.DepartmentId));
+        await using var check = _store.Open();
+        Assert.Equal(secondProfile, (await check.OrgPositions.SingleAsync(item => item.Id == seat.Id)).JobProfileId);
+    }
+
+    [Fact]
     public async Task Approve_CompensationFailure_LeavesDraftUnapproved()
     {
         var department = await CreateDepartmentAsync("شکست");

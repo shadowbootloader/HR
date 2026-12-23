@@ -311,6 +311,7 @@ namespace HR.Services.Org
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.DepartmentsApproveChart);
+            var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var version = await LoadDraftForWriteAsync(db, versionId, concurrencyToken, ct);
@@ -384,16 +385,14 @@ namespace HR.Services.Org
 
             await SaveOrStaleAsync(db, ct);
 
-            if (occupantsToRecalculate.Count > 0)
+            if (compensationReady && occupantsToRecalculate.Count > 0)
             {
-                var compensation = new CompensationPolicyService(db);
                 foreach (var employeeId in occupantsToRecalculate)
                 {
-                    await compensation.RecalculateEmployeeOnContextAsync(
+                    await CompensationAutoRecalc.AfterEmployeeChangeAsync(
                         db,
                         employeeId,
                         CompensationTriggerReasons.PositionUpdated,
-                        forceLog: false,
                         ct);
                 }
             }

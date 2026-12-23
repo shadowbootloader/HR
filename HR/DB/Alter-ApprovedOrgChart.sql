@@ -1,7 +1,8 @@
 /*
     Approved org chart (چارت مصوب).
     Idempotent and additive. Safe to run repeatedly on an existing database.
-    Does not modify HR/DB/DbScript.sql.
+    Safe to run after HR/DB/DbScript.sql. Fresh create and the upgrade tail
+    of DbScript.sql also create these tables.
 
     Adds:
       dbo.OrgChartVersion

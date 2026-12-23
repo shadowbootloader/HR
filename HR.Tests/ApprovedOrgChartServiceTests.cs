@@ -504,7 +504,7 @@ public class ApprovedOrgChartServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public void AlterScript_IsIdempotentAndAdditive_AndDbScriptWasNotRequiredToChange()
+    public void AlterScript_IsIdempotentAndAdditive_AndSafeAfterDbScript()
     {
         var root = FindRepoRoot();
         var script = File.ReadAllText(Path.Combine(root, "HR", "DB", "Alter-ApprovedOrgChart.sql"));
@@ -523,6 +523,11 @@ public class ApprovedOrgChartServiceTests : IAsyncLifetime
         Assert.Contains("SET QUOTED_IDENTIFIER ON", firstBatch, StringComparison.Ordinal);
         Assert.DoesNotContain("CREATE TABLE", firstBatch, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("DROP TABLE", script, StringComparison.OrdinalIgnoreCase);
+        var dbScript = File.ReadAllText(Path.Combine(root, "HR", "DB", "DbScript.sql"));
+        Assert.Contains("CREATE TABLE [dbo].[OrgChartVersion]", dbScript, StringComparison.Ordinal);
+        Assert.Contains("CREATE TABLE [dbo].[OrgChartVersionSeat]", dbScript, StringComparison.Ordinal);
+        Assert.Contains("UX_OrgChartVersion_DepartmentDraft", dbScript, StringComparison.Ordinal);
+        Assert.Contains("UX_OrgChartVersion_DepartmentApproved", dbScript, StringComparison.Ordinal);
         Assert.Contains("interface IApprovedOrgChartService", File.ReadAllText(Path.Combine(root, "HR.Core", "Services", "Org", "ApprovedChartContracts.cs")));
     }
 
