@@ -321,6 +321,7 @@ namespace HR.Services.Assessments
                 .Where(item => item.AppealId.HasValue)
                 .GroupBy(item => item.AppealId!.Value)
                 .ToDictionary(group => group.Key, group => (IReadOnlyList<ScoreAdjustmentAuditDto>)group.ToList());
+            var reviewers = await new AssessmentEvidenceService(_factory).LoadReviewerCatalogAsync();
 
             return new AppealsCalibrationSnapshot
             {
@@ -332,7 +333,7 @@ namespace HR.Services.Assessments
                     OpenAppealCount = catalog.Count(item => !AppealStatuses.IsResolved(item.Status)),
                     CalibrationCount = history.Count(item => item.IsCalibrationAdjustment)
                 },
-                Appeals = filtered.Select(item => ToAppealRow(item, canManage, historyByAppeal)).ToList(),
+                Appeals = filtered.Select(item => ToAppealRow(item, canManage, historyByAppeal, reviewers)).ToList(),
                 History = history.Select(item => ToHistoryRow(item, lookups.Attempts)).ToList(),
                 Employees = lookups.Employees,
                 Attempts = lookups.Attempts,
@@ -351,11 +352,11 @@ namespace HR.Services.Assessments
             return await governance.SubmitAppealAsync(request);
         }
 
-        public async Task<AssessmentAppealDto> AssignReviewerAsync(int appealId, Guid reviewerEmployeeId)
+        public async Task<AssessmentAppealDto> AssignReviewerAsync(int appealId, Guid reviewerEmployeeId, string? note = null)
         {
             AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
             var governance = new GovernanceAndIdpService(_factory);
-            return await governance.AssignReviewerAsync(appealId, reviewerEmployeeId);
+            return await governance.AssignReviewerAsync(appealId, reviewerEmployeeId, note: note);
         }
 
         public async Task<AssessmentAppealDto> ResolveAppealAsync(ResolveAppealRequest request)
@@ -679,11 +680,31 @@ namespace HR.Services.Assessments
         private static AppealListRow ToAppealRow(
             AssessmentAppealDto item,
             bool canManage,
-            IReadOnlyDictionary<int, IReadOnlyList<ScoreAdjustmentAuditDto>> historyByAppeal)
+            IReadOnlyDictionary<int, IReadOnlyList<ScoreAdjustmentAuditDto>> historyByAppeal,
+            EvidenceReviewerCatalog reviewers)
         {
             var tone = CareerDevelopmentUiLabels.AppealStatusTone(item.Status);
             var resolved = AppealStatuses.IsResolved(item.Status);
             historyByAppeal.TryGetValue(item.Id, out var history);
+            var currentEmployeeId = AuthSession.Current?.EmployeeId;
+            var isAppellant = currentEmployeeId == item.EmployeeId;
+            var isScorer = currentEmployeeId.HasValue
+                && item.OriginalScorerEmployeeId.HasValue
+                && currentEmployeeId.Value == item.OriginalScorerEmployeeId.Value;
+            var conflict = isAppellant || isScorer;
+            var another = reviewers.HasAnotherAppealReviewer(item.EmployeeId, item.OriginalScorerEmployeeId);
+            var blocked = canManage && !resolved && conflict && another;
+            var sole = canManage && !resolved && conflict && !another;
+            var blockedReason = string.Empty;
+            if (blocked)
+            {
+                blockedReason = isScorer && isAppellant
+                    ? GovernanceAndIdpService.ScorerAndAppellantCannotReviewAppealMessage
+                    : isScorer
+                        ? GovernanceAndIdpService.OriginalScorerCannotReviewAppealMessage
+                        : GovernanceAndIdpService.AppellantCannotReviewAppealMessage;
+            }
+
             return new AppealListRow
             {
                 Id = item.Id,
@@ -704,12 +725,15 @@ namespace HR.Services.Assessments
                 ReviewerLabel = string.IsNullOrWhiteSpace(item.ReviewerEmployeeName)
                     ? CareerDevelopmentUiLabels.Unassigned
                     : item.ReviewerEmployeeName,
+                ScorerStatusLabel = item.ScorerStatusLabel,
                 ReviewNotes = item.ReviewNotes,
                 ResolutionDecision = item.ResolutionDecision,
                 ResolvedLabel = CareerDevelopmentUiLabels.FormatDate(item.ResolvedAt),
                 CanManage = canManage,
-                CanAssignReviewer = canManage && !resolved,
-                CanResolve = canManage && !resolved,
+                CanAssignReviewer = canManage && !resolved && !blocked,
+                CanResolve = canManage && !resolved && !blocked,
+                ReviewBlockedReason = blockedReason,
+                SelfReviewHint = sole ? GovernanceAndIdpService.AppealSelfReviewHintMessage : string.Empty,
                 History = history ?? Array.Empty<ScoreAdjustmentAuditDto>()
             };
         }

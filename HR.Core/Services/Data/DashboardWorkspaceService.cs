@@ -24,7 +24,8 @@ namespace HR.Services.Data
         }
 
         public static bool CanViewGovernance
-            => AuthSession.Current != null;
+            => AuthSession.Current != null
+                && (PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead) || EmployeeReadAccess.IsSelfScoped);
 
         public async Task<DashboardWorkspaceSnapshot> LoadWorkspaceAsync(DateTime? today = null)
         {

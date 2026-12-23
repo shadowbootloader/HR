@@ -319,9 +319,14 @@ namespace HR.Services.Assessments
             if (selfScoped && !selfEmployeeId.HasValue)
                 rawEvidence = new List<AssessmentEvidence>();
 
+            var now = DateTime.UtcNow;
+            var currentActor = AuthSession.ActorName;
+            var currentUsername = AuthSession.Current?.Username;
+            var reviewers = await _evidence.LoadReviewerCatalogAsync();
             var filteredEvidence = ApplyEvidenceSearch(rawEvidence, evidenceFilter.SearchText, employeeNames)
-                .Select(e => ToEvidenceRow(e, canManage, employeeNames))
+                .Select(e => ToEvidenceRow(e, canManage, employeeNames, now, currentActor, currentUsername, reviewers))
                 .ToList();
+            var criterionGroups = await BuildCriterionEvidenceGroupsAsync(db, rawEvidence, now);
 
             // 3. Barriers & external factors
             List<PerformanceBarrierFactor> rawBarriers;
@@ -419,7 +424,8 @@ namespace HR.Services.Assessments
                     DocumentTypeLabel = EvidenceExecutionUiLabels.EvidenceType(ev.EvidenceType),
                     SizeText = "—",
                     CreatedAtText = EvidenceExecutionUiLabels.FormatDate(ev.RecordedAt),
-                    VerificationStatusLabel = EvidenceExecutionUiLabels.VerificationStatus(ev.VerificationStatus),
+                    VerificationStatusLabel = EvidenceExecutionUiLabels.VerificationStatus(
+                        EvidenceVerificationStatuses.EffectiveStatus(ev.VerificationStatus, ev.ValidUntil, now)),
                     CanRemove = canManage
                 });
             }
@@ -437,9 +443,14 @@ namespace HR.Services.Assessments
             var evidenceMetrics = new EvidenceBarrierMetrics
             {
                 TotalEvidence = rawEvidence.Count,
-                PendingEvidence = rawEvidence.Count(e => e.VerificationStatus == EvidenceVerificationStatuses.Pending),
-                VerifiedEvidence = rawEvidence.Count(e => e.VerificationStatus == EvidenceVerificationStatuses.Verified),
-                RejectedEvidence = rawEvidence.Count(e => e.VerificationStatus == EvidenceVerificationStatuses.Rejected),
+                PendingEvidence = rawEvidence.Count(e =>
+                    EvidenceVerificationStatuses.EffectiveStatus(e.VerificationStatus, e.ValidUntil, now) == EvidenceVerificationStatuses.Pending),
+                VerifiedEvidence = rawEvidence.Count(e =>
+                    EvidenceVerificationStatuses.EffectiveStatus(e.VerificationStatus, e.ValidUntil, now) == EvidenceVerificationStatuses.Verified),
+                RejectedEvidence = rawEvidence.Count(e =>
+                    EvidenceVerificationStatuses.EffectiveStatus(e.VerificationStatus, e.ValidUntil, now) == EvidenceVerificationStatuses.Rejected),
+                ExpiredEvidence = rawEvidence.Count(e =>
+                    EvidenceVerificationStatuses.EffectiveStatus(e.VerificationStatus, e.ValidUntil, now) == EvidenceVerificationStatuses.Expired),
                 ActiveExternalBarriers = rawBarriers.Count(b => b.ResolvedAt == null && BarrierFactorCategories.IsExternalSystemic(b.Category)),
                 ActiveIndividualBarriers = rawBarriers.Count(b => b.ResolvedAt == null && !BarrierFactorCategories.IsExternalSystemic(b.Category)),
                 ResolvedBarriers = rawBarriers.Count(b => b.ResolvedAt != null),
@@ -462,6 +473,7 @@ namespace HR.Services.Assessments
                 Assignments = filteredAssignments,
                 EvidenceMetrics = evidenceMetrics,
                 EvidenceItems = filteredEvidence,
+                CriterionEvidenceGroups = criterionGroups,
                 BarrierFactors = filteredBarriers,
                 BarrierSummary = barrierSummary,
                 DocumentLinks = docRows
@@ -538,8 +550,17 @@ namespace HR.Services.Assessments
                 validUntil: draft.ValidUntil);
         }
 
-        public Task<AssessmentEvidence> ReviewEvidenceAsync(int evidenceId, string verificationStatus)
-            => _evidence.VerifyEvidenceAsync(evidenceId, verificationStatus);
+        public async Task<AssessmentEvidence> ReviewEvidenceAsync(
+            int evidenceId,
+            string verificationStatus,
+            string? rejectReason = null)
+        {
+            var evidence = await _evidence.VerifyEvidenceAsync(evidenceId, verificationStatus, rejectReason: rejectReason);
+            NoteWasUsed = _evidence.NoteWasUsed;
+            return evidence;
+        }
+
+        public bool NoteWasUsed { get; private set; }
 
         public async Task<PerformanceBarrierFactor> RecordBarrierFactorAsync(BarrierFactorFormDraft draft)
         {
@@ -832,10 +853,20 @@ namespace HR.Services.Assessments
         private static EvidenceRowItem ToEvidenceRow(
             AssessmentEvidence item,
             bool canManage,
-            IReadOnlyDictionary<Guid, string> employeeNames)
+            IReadOnlyDictionary<Guid, string> employeeNames,
+            DateTime now,
+            string currentActor,
+            string? currentUsername,
+            EvidenceReviewerCatalog reviewers)
         {
-            var (fg, bg) = EvidenceExecutionUiLabels.VerificationStatusColors(item.VerificationStatus);
-            var isPending = item.VerificationStatus == EvidenceVerificationStatuses.Pending;
+            var effective = EvidenceVerificationStatuses.EffectiveStatus(
+                item.VerificationStatus, item.ValidUntil, now);
+            var (fg, bg) = EvidenceExecutionUiLabels.VerificationStatusColors(effective);
+            var isPending = effective == EvidenceVerificationStatuses.Pending;
+            var submittedByCurrentUser = IsCurrentSubmitter(item.RecordedBy, currentActor, currentUsername);
+            var anotherReviewer = reviewers.HasAnotherReviewer(item.EmployeeId, item.RecordedBy);
+            var blocked = canManage && isPending && submittedByCurrentUser && anotherReviewer;
+            var selfReview = canManage && isPending && submittedByCurrentUser && !anotherReviewer;
 
             return new EvidenceRowItem
             {
@@ -847,15 +878,91 @@ namespace HR.Services.Assessments
                 Title = item.Title,
                 DescriptionPreview = EvidenceExecutionUiLabels.Preview(item.Description),
                 ReferencePathOrUrl = item.ReferencePathOrUrl,
-                VerificationStatus = item.VerificationStatus,
-                StatusLabel = EvidenceExecutionUiLabels.VerificationStatus(item.VerificationStatus),
+                VerificationStatus = effective,
+                StatusLabel = EvidenceExecutionUiLabels.VerificationStatus(effective),
                 StatusForeground = fg,
                 StatusBackground = bg,
                 RecordedAtText = EvidenceExecutionUiLabels.FormatDate(item.RecordedAt),
                 RecordedBy = item.RecordedBy ?? "—",
                 VerifiedBy = item.VerifiedBy ?? "—",
-                CanVerify = canManage && isPending,
-                CanReject = canManage && isPending
+                CanVerify = canManage && isPending && !blocked,
+                CanReject = canManage && isPending && !blocked,
+                ReviewBlockedReason = blocked ? AssessmentEvidenceService.SubmitterCannotReviewMessage : string.Empty,
+                SelfReviewHint = selfReview ? AssessmentEvidenceService.SelfReviewHintMessage : string.Empty
+            };
+        }
+
+        private static bool IsCurrentSubmitter(string? recordedBy, string currentActor, string? currentUsername)
+        {
+            if (string.IsNullOrWhiteSpace(recordedBy))
+                return false;
+            var submitter = recordedBy.Trim();
+            return string.Equals(submitter, currentActor, StringComparison.Ordinal)
+                || (!string.IsNullOrWhiteSpace(currentUsername)
+                    && string.Equals(submitter, currentUsername, StringComparison.Ordinal));
+        }
+
+        private static async Task<IReadOnlyList<CriterionEvidenceGroupRow>> BuildCriterionEvidenceGroupsAsync(
+            PersonnelDbContext db,
+            IReadOnlyList<AssessmentEvidence> evidence,
+            DateTime now)
+        {
+            var competencyIds = evidence
+                .Where(item => item.CompetencyId.HasValue)
+                .Select(item => item.CompetencyId!.Value)
+                .Distinct()
+                .ToArray();
+
+            var titles = competencyIds.Length == 0
+                ? new Dictionary<Guid, string>()
+                : await db.Competencies.AsNoTracking()
+                    .Where(item => competencyIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.Title);
+
+            var rows = evidence
+                .GroupBy(item => item.CompetencyId)
+                .OrderBy(group => group.Key.HasValue ? 0 : 1)
+                .ThenBy(group => group.Key is Guid id && titles.TryGetValue(id, out var title) ? title : AssessmentEvidenceService.UnlinkedCriterionTitle)
+                .Select(group => ToCriterionGroup(
+                    group.Key,
+                    group.Key is Guid id && titles.TryGetValue(id, out var title)
+                        ? title
+                        : AssessmentEvidenceService.UnlinkedCriterionTitle,
+                    group.ToList(),
+                    now))
+                .ToList();
+
+            return rows;
+        }
+
+        private static CriterionEvidenceGroupRow ToCriterionGroup(
+            Guid? competencyId,
+            string title,
+            IReadOnlyList<AssessmentEvidence>? items,
+            DateTime now)
+        {
+            var lines = (items ?? Array.Empty<AssessmentEvidence>())
+                .Select(item =>
+                {
+                    var effective = EvidenceVerificationStatuses.EffectiveStatus(
+                        item.VerificationStatus, item.ValidUntil, now);
+                    var (fg, bg) = EvidenceExecutionUiLabels.VerificationStatusColors(effective);
+                    return new CriterionEvidenceLine
+                    {
+                        EvidenceId = item.Id,
+                        Title = item.Title,
+                        StatusLabel = EvidenceExecutionUiLabels.VerificationStatus(effective),
+                        StatusForeground = fg,
+                        StatusBackground = bg
+                    };
+                })
+                .ToList();
+
+            return new CriterionEvidenceGroupRow
+            {
+                CompetencyId = competencyId,
+                CriterionTitle = title,
+                Evidence = lines
             };
         }
 
