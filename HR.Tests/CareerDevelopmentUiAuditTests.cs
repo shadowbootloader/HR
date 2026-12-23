@@ -37,6 +37,9 @@ public class CareerDevelopmentUiAuditTests
         Assert.Contains("عملکرد / Performance", xaml);
         Assert.Contains("استعداد / Potential", xaml);
         Assert.Contains("بحرانیت / Criticality", xaml);
+        Assert.Contains("مبنای نتیجه", xaml);
+        Assert.Contains("BasisLabel", xaml);
+        Assert.Contains("ReadinessBasisLabel", xaml);
         Assert.Contains("#0B1120", xaml);
         Assert.Contains("#0F172A", xaml);
         Assert.Contains("#3B82F6", xaml);

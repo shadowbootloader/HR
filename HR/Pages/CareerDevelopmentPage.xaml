@@ -192,6 +192,9 @@
                     <TextBlock Foreground="#94A3B8" FontSize="11">
                         <Run Text="ا: "/><Run Text="{Binding PotentialLabel}"/>
                     </TextBlock>
+                    <TextBlock Text="{Binding BasisLabel}" Foreground="#64748B" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <TextBlock Text="{Binding UncountedAttemptsNotice}" Foreground="#FBBF24" FontSize="11" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding SelfManagerDifferenceWarning}" Foreground="#FCA5A5" FontSize="11" TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -481,6 +484,10 @@
                                 </StackPanel>
                             </Border>
                             <TextBlock x:Name="SelectedGuidanceText" Foreground="#FDE68A" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <TextBlock Text="مبنای نتیجه" FontWeight="SemiBold" Foreground="#93C5FD" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="ResultBasisText" Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                            <TextBlock x:Name="UncountedAttemptsText" Foreground="#FBBF24" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                            <TextBlock x:Name="SelfManagerDifferenceText" Foreground="#FCA5A5" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
                             <TextBlock Text="این سه نما به یک نمره ترکیبی تبدیل نمی‌شوند." Foreground="#64748B" FontSize="12" TextWrapping="Wrap"/>
                         </StackPanel>
                     </ScrollViewer>
@@ -550,6 +557,9 @@
                                                         </Border>
                                                     </StackPanel>
                                                     <TextBlock Text="{Binding ActionSummary}" Margin="0,8,0,0" Foreground="#94A3B8"/>
+                                                    <TextBlock Text="{Binding ReadinessBasisLabel}" Margin="0,6,0,0" Foreground="#64748B" FontSize="11" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding UncountedAttemptsNotice}" Foreground="#FBBF24" FontSize="11" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding SelfManagerDifferenceWarning}" Foreground="#FCA5A5" FontSize="11" TextWrapping="Wrap"/>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                                                     <StackPanel.Style>
