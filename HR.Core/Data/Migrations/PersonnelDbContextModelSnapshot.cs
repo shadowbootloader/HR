@@ -153,13 +153,15 @@ namespace HR.Data.Migrations
                     b.Property<DateTime?>("LockoutEndUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("PasswordEncoded")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
                     b.Property<byte[]>("PasswordHash")
-                        .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("varbinary(64)");
 
                     b.Property<byte[]>("PasswordSalt")
-                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("varbinary(32)");
 

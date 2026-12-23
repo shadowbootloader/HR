@@ -96,7 +96,7 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
         var auth = new AuthService(db);
 
         var trackerBefore = db.ChangeTracker.Entries<AppUser>().Count();
-        var result = await auth.LoginAsync("login-admin", "AdminPass1");
+        var result = await auth.LoginAsync("login-admin", "AdminPass123");
         Assert.Equal(LoginOutcome.Success, result.Outcome);
         Assert.Contains(AppRoles.Admin, result.User!.Roles);
         Assert.Equal(admin.UserId, result.User.UserId);
@@ -141,7 +141,7 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
         }
 
         var auth = new AuthService(db);
-        var result = await auth.LoginAsync("borrow-admin", "AdminPass1");
+        var result = await auth.LoginAsync("borrow-admin", "AdminPass123");
         Assert.Equal(LoginOutcome.Success, result.Outcome);
         Assert.Contains(AppRoles.Hr, result.User!.Roles);
         Assert.Equal(EntityState.Modified, db.Entry(pending).State);
@@ -407,6 +407,7 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
             AppUserId = Guid.NewGuid(),
             Username = "pending-linked",
             DisplayName = "pending-linked",
+            PasswordEncoded = template.PasswordEncoded,
             PasswordHash = template.PasswordHash,
             PasswordSalt = template.PasswordSalt,
             Iterations = template.Iterations,
@@ -440,7 +441,7 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
 
         var auth = new AuthService(db);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => auth.LoginAsync("nest-user", "AdminPass1"));
+            () => auth.LoginAsync("nest-user", "AdminPass123"));
         Assert.Equal(AuthConcurrency.LockOrderViolationMessage, error.Message);
         Assert.Same(tx, db.Database.CurrentTransaction);
     }
@@ -469,8 +470,8 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
     public async Task ConcurrentCreateInitialAdmin_OnEmptyTable_InsertsExactlyOneAdmin()
     {
         var factory = new OfflineFactory(_databasePath);
-        var left = Task.Run(() => new AuthService(factory).CreateInitialAdminAsync("boot-one", "AdminPass1", "boot-one"));
-        var right = Task.Run(() => new AuthService(factory).CreateInitialAdminAsync("boot-two", "AdminPass1", "boot-two"));
+        var left = Task.Run(() => new AuthService(factory).CreateInitialAdminAsync("boot-one", "AdminPass123", "boot-one"));
+        var right = Task.Run(() => new AuthService(factory).CreateInitialAdminAsync("boot-two", "AdminPass123", "boot-two"));
         var outcomes = await Task.WhenAll(Wrap(left), Wrap(right));
 
         Assert.Equal(1, outcomes.Count(item => item == null));
@@ -510,7 +511,7 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
 
         if (!await db.AppUsers.AnyAsync())
         {
-            var created = await auth.CreateInitialAdminAsync(username, "AdminPass1", username);
+            var created = await auth.CreateInitialAdminAsync(username, "AdminPass123", username);
             if (role != AppRoles.Admin)
                 throw new InvalidOperationException("اولین کاربر باید مدیر فعال باشد.");
             return created;
@@ -519,7 +520,7 @@ public class P0_6ConcurrencyProtocolTests : IAsyncLifetime
         SignInAdminActor((await db.AppUsers.FirstAsync(user => user.IsActive &&
             user.Roles.Any(link => link.Role.Name == AppRoles.Admin))).AppUserId);
 
-        var user = await auth.CreateUserAsync(username, "AdminPass1", username, new[] { role }, null);
+        var user = await auth.CreateUserAsync(username, "AdminPass123", username, new[] { role }, null);
         return AuthService.ToCurrent(user);
     }
 

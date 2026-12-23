@@ -296,10 +296,10 @@ public class LastAdminTrackerIsolationTests : IAsyncLifetime
                 await auth.UpdateDisplayNameAsync(fixture.Second.UserId, "نام نمایشی");
                 break;
             case "ResetPassword":
-                await auth.ResetPasswordAsync(fixture.Second.UserId, "ResetPass1");
+                await auth.ResetPasswordAsync(fixture.Second.UserId, "ResetPass123");
                 break;
             case "CreateUser":
-                await auth.CreateUserAsync("created-user", "AdminPass1", "created-user", new[] { AppRoles.Viewer }, null);
+                await auth.CreateUserAsync("created-user", "AdminPass123", "created-user", new[] { AppRoles.Viewer }, null);
                 break;
             default:
                 throw new InvalidOperationException("Unknown mutation: " + mutation);
@@ -331,7 +331,7 @@ public class LastAdminTrackerIsolationTests : IAsyncLifetime
                 Assert.Equal("نام نمایشی", await GetDisplayNameAsync(fixture.Second.UserId));
                 break;
             case "ResetPassword":
-                Assert.True(await PasswordMatchesAsync(fixture.Second.UserId, "ResetPass1"));
+                Assert.True(await PasswordMatchesAsync(fixture.Second.UserId, "ResetPass123"));
                 break;
             case "CreateUser":
                 Assert.True(await UsernameExistsAsync("created-user"));
@@ -349,6 +349,7 @@ public class LastAdminTrackerIsolationTests : IAsyncLifetime
                 AppUserId = Guid.NewGuid(),
                 Username = "pending-added",
                 DisplayName = "pending-added",
+                PasswordEncoded = template.PasswordEncoded,
                 PasswordHash = template.PasswordHash,
                 PasswordSalt = template.PasswordSalt,
                 Iterations = template.Iterations,
@@ -440,7 +441,7 @@ public class LastAdminTrackerIsolationTests : IAsyncLifetime
 
         if (!await db.AppUsers.AnyAsync())
         {
-            var created = await auth.CreateInitialAdminAsync(username, "AdminPass1", username);
+            var created = await auth.CreateInitialAdminAsync(username, "AdminPass123", username);
             if (role != AppRoles.Admin || !isActive)
                 throw new InvalidOperationException("اولین کاربر باید مدیر فعال باشد.");
             return created;
@@ -449,7 +450,7 @@ public class LastAdminTrackerIsolationTests : IAsyncLifetime
         SignInAdminActor((await db.AppUsers.FirstAsync(user => user.IsActive &&
             user.Roles.Any(link => link.Role.Name == AppRoles.Admin))).AppUserId);
 
-        var user = await auth.CreateUserAsync(username, "AdminPass1", username, new[] { role }, null);
+        var user = await auth.CreateUserAsync(username, "AdminPass123", username, new[] { role }, null);
         if (!isActive)
         {
             var tracked = await db.AppUsers.FirstAsync(item => item.AppUserId == user.AppUserId);
@@ -510,7 +511,8 @@ public class LastAdminTrackerIsolationTests : IAsyncLifetime
     {
         await using var db = Open();
         var user = await db.AppUsers.SingleAsync(item => item.AppUserId == userId);
-        return PasswordHasher.Verify(password, user.PasswordHash, user.PasswordSalt, user.Iterations);
+        var result = PasswordHasher.Verify(password, user.PasswordEncoded, user.PasswordHash, user.PasswordSalt, user.Iterations);
+        return result is PasswordVerifyResult.Success or PasswordVerifyResult.SuccessNeedsRehash;
     }
 
     private static void SignIn(CurrentUser user) => AuthSession.SignIn(user);
