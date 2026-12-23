@@ -513,6 +513,12 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         var shell = File.ReadAllText(Path.Combine(root, "HR", "Pages", "AssessmentTestShellPage.xaml.cs"));
         Assert.Contains("await Submitted(_session)", shell);
         Assert.Contains("ثبت ارزیابی", shell);
+        Assert.Contains("if (!AssessmentAccess.CanStartAttempt || _saving) return;", shell);
+        Assert.Contains("_saving = true;", shell);
+        Assert.Contains("BtnPrev.IsEnabled = false;", shell);
+        Assert.Contains("BtnNext.IsEnabled = false;", shell);
+        Assert.Contains("_saving = false;", shell);
+        Assert.Contains("BtnNext.IsEnabled = true;", shell);
     }
 
     private async Task<Guid> SeedEmployeeAsync()
