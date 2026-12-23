@@ -173,6 +173,7 @@ namespace HR.Pages
 
                 EvidenceList.ItemsSource = snapshot.EvidenceItems;
                 EvidenceEmptyText.Visibility = snapshot.EvidenceItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                CriterionEvidenceList.ItemsSource = snapshot.CriterionEvidenceGroups;
 
                 BarriersList.ItemsSource = snapshot.BarrierFactors;
                 BarriersEmptyText.Visibility = snapshot.BarrierFactors.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -420,7 +421,12 @@ namespace HR.Pages
 
             try
             {
-                await _workspace.ReviewEvidenceAsync(evidenceId, status);
+                var rejectReason = status == EvidenceVerificationStatuses.Rejected
+                    ? EvidenceRejectReasonBox.Text
+                    : null;
+                await _workspace.ReviewEvidenceAsync(evidenceId, status, rejectReason);
+                if (status == EvidenceVerificationStatuses.Rejected)
+                    EvidenceRejectReasonBox.Text = string.Empty;
                 StatusText.Text = $"وضعیت شاهد به «{EvidenceExecutionUiLabels.VerificationStatus(status)}» تغییر یافت.";
                 await ReloadAsync();
             }

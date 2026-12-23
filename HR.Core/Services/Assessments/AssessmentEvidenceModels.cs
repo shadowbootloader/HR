@@ -7,6 +7,7 @@ namespace HR.Services.Assessments
         public int PendingCount { get; init; }
         public int VerifiedCount { get; init; }
         public int RejectedCount { get; init; }
+        public int ExpiredCount { get; init; }
         public int ActiveVerifiedCount { get; init; }
         public int MinimumRequired { get; init; }
         public bool IsRequirementMet { get; init; }
@@ -19,6 +20,22 @@ namespace HR.Services.Assessments
         public int ResolvedCount { get; init; }
         public int MaxSeverity { get; init; }
         public double AverageSeverity { get; init; }
+    }
+
+    public sealed class CriterionEvidenceItem
+    {
+        public int EvidenceId { get; init; }
+        public string Title { get; init; } = string.Empty;
+        public string StoredStatus { get; init; } = string.Empty;
+        public string EffectiveStatus { get; init; } = string.Empty;
+        public DateTime? ValidUntil { get; init; }
+    }
+
+    public sealed class CriterionEvidenceGroup
+    {
+        public Guid? CompetencyId { get; init; }
+        public string CriterionTitle { get; init; } = string.Empty;
+        public IReadOnlyList<CriterionEvidenceItem> Evidence { get; init; } = Array.Empty<CriterionEvidenceItem>();
     }
 
     public sealed class ExternalBarrierSummary

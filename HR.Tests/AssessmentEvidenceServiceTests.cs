@@ -144,13 +144,14 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
         var pending = await _service.RecordEvidenceAsync(employee, EvidenceTypes.Approval, "تأییدیه");
         var other = await _service.RecordEvidenceAsync(employee, EvidenceTypes.MeetingMinutes, "صورتجلسه");
 
+        SignInReviewer();
         var verified = await _service.VerifyEvidenceAsync(pending.Id, EvidenceVerificationStatuses.Verified, "  بازبین  ");
         Assert.Equal(EvidenceVerificationStatuses.Verified, verified.VerificationStatus);
-        Assert.Equal("بازبین", verified.VerifiedBy);
+        Assert.Equal("بازبین مدارک", verified.VerifiedBy);
         Assert.NotNull(verified.VerifiedAt);
         Assert.Equal(DateTimeKind.Utc, verified.VerifiedAt!.Value.Kind);
 
-        var rejected = await _service.VerifyEvidenceAsync(other.Id, EvidenceVerificationStatuses.Rejected);
+        var rejected = await _service.VerifyEvidenceAsync(other.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "ناقص است");
         Assert.Equal(EvidenceVerificationStatuses.Rejected, rejected.VerificationStatus);
         Assert.False(string.IsNullOrWhiteSpace(rejected.VerifiedBy));
         Assert.NotNull(rejected.VerifiedAt);
@@ -183,7 +184,8 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
             employee, EvidenceTypes.WorkSample, "در انتظار", attemptId);
         var rejected = await _service.RecordEvidenceAsync(
             employee, EvidenceTypes.Document, "رد شده", attemptId);
-        await _service.VerifyEvidenceAsync(rejected.Id, EvidenceVerificationStatuses.Rejected);
+        SignInReviewer();
+        await _service.VerifyEvidenceAsync(rejected.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "مدرک ناقص");
 
         var afterReject = await _service.CheckEvidenceCoverageAsync(attemptId);
         Assert.Equal(2, afterReject.TotalCount);
@@ -193,8 +195,10 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
         Assert.Equal(0, afterReject.ActiveVerifiedCount);
         Assert.False(afterReject.IsRequirementMet);
 
+        SignInHr();
         var verified = await _service.RecordEvidenceAsync(
             employee, EvidenceTypes.ProjectDeliverable, "تحویل", attemptId);
+        SignInReviewer();
         await _service.VerifyEvidenceAsync(verified.Id, EvidenceVerificationStatuses.Verified);
 
         await SeedExpiredVerifiedEvidenceAsync(employee, attemptId);
@@ -202,8 +206,9 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
         var coverage = await _service.CheckEvidenceCoverageAsync(attemptId);
         Assert.Equal(4, coverage.TotalCount);
         Assert.Equal(1, coverage.PendingCount);
-        Assert.Equal(2, coverage.VerifiedCount);
+        Assert.Equal(1, coverage.VerifiedCount);
         Assert.Equal(1, coverage.RejectedCount);
+        Assert.Equal(1, coverage.ExpiredCount);
         Assert.Equal(1, coverage.ActiveVerifiedCount);
         Assert.True(coverage.IsRequirementMet);
 
@@ -558,6 +563,16 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
         {
             Username = "evidence-hr",
             DisplayName = "مدارک منابع انسانی",
+            Roles = new[] { AppRoles.Hr }
+        });
+    }
+
+    private static void SignInReviewer()
+    {
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "evidence-reviewer",
+            DisplayName = "بازبین مدارک",
             Roles = new[] { AppRoles.Hr }
         });
     }

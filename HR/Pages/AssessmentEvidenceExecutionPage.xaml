@@ -436,6 +436,7 @@
                                             <ComboBoxItem Content="در انتظار بررسی" Tag="Pending"/>
                                             <ComboBoxItem Content="تأییدشده" Tag="Verified"/>
                                             <ComboBoxItem Content="ردشده" Tag="Rejected"/>
+                                            <ComboBoxItem Content="منقضی" Tag="Expired"/>
                                         </ComboBox>
                                     </StackPanel>
                                     <StackPanel Grid.Column="4">
@@ -456,7 +457,35 @@
 
                             <ScrollViewer VerticalScrollBarVisibility="Auto">
                                 <StackPanel>
+                                    <TextBlock Text="شواهد کنار هر معیار" FontSize="16" FontWeight="Bold" Foreground="#22D3EE" Margin="0,0,0,8"/>
+                                    <ItemsControl x:Name="CriterionEvidenceList" Margin="0,0,0,12">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#111827" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding CriterionTitle}" FontWeight="SemiBold" Foreground="#E8F4FF" Margin="0,0,0,6"/>
+                                                        <TextBlock Text="{Binding EmptyLabel}" Foreground="#64748B" FontSize="12"/>
+                                                        <ItemsControl ItemsSource="{Binding Evidence}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <WrapPanel Margin="0,0,0,4">
+                                                                        <TextBlock Text="{Binding Title}" Foreground="#CBD5E1" Margin="0,0,8,0"/>
+                                                                        <Border Background="{Binding StatusBackground}" CornerRadius="10" Padding="8,2">
+                                                                            <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding StatusForeground}" FontSize="12" FontWeight="SemiBold"/>
+                                                                        </Border>
+                                                                    </WrapPanel>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
                                     <TextBlock Text="شواهد رفتاری و عملکردی" FontSize="16" FontWeight="Bold" Foreground="#22D3EE" Margin="0,0,0,8"/>
+                                    <TextBlock Text="دلیل رد" Style="{StaticResource FormLabel}"/>
+                                    <TextBox x:Name="EvidenceRejectReasonBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                                     <TextBlock x:Name="EvidenceEmptyText" Text="شاهدی ثبت نشده است." Foreground="#64748B" Margin="0,0,0,12" Visibility="Collapsed"/>
                                     <ItemsControl x:Name="EvidenceList">
                                         <ItemsControl.ItemTemplate>

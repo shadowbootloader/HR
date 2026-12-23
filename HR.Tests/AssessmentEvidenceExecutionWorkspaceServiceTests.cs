@@ -324,8 +324,9 @@ public class AssessmentEvidenceExecutionWorkspaceServiceTests : IAsyncLifetime
             Title = "گزارش تحلیل داده"
         });
 
+        SignInReviewer();
         await _workspace.ReviewEvidenceAsync(ev1.Id, EvidenceVerificationStatuses.Verified);
-        await _workspace.ReviewEvidenceAsync(ev2.Id, EvidenceVerificationStatuses.Rejected);
+        await _workspace.ReviewEvidenceAsync(ev2.Id, EvidenceVerificationStatuses.Rejected, "نمونه کار ناقص است");
 
         var extBarrier = await _workspace.RecordBarrierFactorAsync(new BarrierFactorFormDraft
         {
@@ -612,6 +613,16 @@ public class AssessmentEvidenceExecutionWorkspaceServiceTests : IAsyncLifetime
         {
             Username = "evexec-hr",
             DisplayName = "مدیر منابع انسانی",
+            Roles = new[] { AppRoles.Hr }
+        });
+    }
+
+    private static void SignInReviewer()
+    {
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "evexec-reviewer",
+            DisplayName = "بازبین شواهد",
             Roles = new[] { AppRoles.Hr }
         });
     }

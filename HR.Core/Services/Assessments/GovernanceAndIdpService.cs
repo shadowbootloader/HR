@@ -32,9 +32,10 @@ namespace HR.Services.Assessments
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
 
-            AccessGuard.RequireAuthenticated();
+            RequireAppealView();
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            RequireAppealView();
 
             if (request.EmployeeId == Guid.Empty)
                 throw new ArgumentException("شناسه کارمند نامعتبر است.", nameof(request));
@@ -103,11 +104,13 @@ namespace HR.Services.Assessments
                 .FirstOrDefaultAsync(e => e.EmployeeId == reviewerEmployeeId && !e.IsDeleted, ct)
                 ?? throw new InvalidOperationException("کارمند بازبین یافت نشد.");
 
-            if (appeal.Attempt.EvaluatorEmployeeId.HasValue &&
-                appeal.Attempt.EvaluatorEmployeeId.Value == reviewerEmployeeId)
+            EnsureOriginalScorerIsKnown(appeal.Attempt);
+            if (IsOriginalScorer(appeal.Attempt, reviewerEmployeeId))
             {
                 throw new InvalidOperationException("ارزیاب اصلی آزمون نمی‌تواند به‌عنوان بازبین مستقل اعتراض تعیین شود.");
             }
+
+            EnsureCurrentUserIsNotOriginalScorer(appeal.Attempt);
 
             if (appeal.EmployeeId == reviewerEmployeeId)
                 throw new InvalidOperationException("کارمند معترض نمی‌تواند بازبین پرونده خودش باشد.");
@@ -159,6 +162,9 @@ namespace HR.Services.Assessments
 
             if (AppealStatuses.IsResolved(appeal.Status))
                 throw new InvalidOperationException("این درخواست اعتراض قبلاً تعیین تکلیف شده است.");
+
+            EnsureOriginalScorerIsKnown(appeal.Attempt);
+            EnsureCurrentUserIsNotOriginalScorer(appeal.Attempt);
 
             var now = DateTime.UtcNow;
 
@@ -269,9 +275,10 @@ namespace HR.Services.Assessments
             Guid? attemptId = null,
             CancellationToken ct = default)
         {
-            AccessGuard.RequireAuthenticated();
+            RequireAppealView();
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            RequireAppealView();
 
             if (EmployeeReadAccess.IsSelfScoped)
             {
@@ -826,6 +833,72 @@ namespace HR.Services.Assessments
             Status = entity.Status,
             EffectivenessNote = entity.EffectivenessNote
         };
+
+        public const string OriginalScorerCannotReviewAppealMessage =
+            "کسی که نمره اصلی را داده نمی‌تواند اعتراض مربوط به همان نمره را بررسی کند.";
+        public const string MissingOriginalScorerMessage =
+            "نمره‌دهنده اصلی این ارزیابی مشخص نیست؛ بررسی اعتراض ممکن نیست.";
+
+        private static void RequireAppealView()
+        {
+            AccessGuard.RequireAuthenticated();
+            if (PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead) || EmployeeReadAccess.IsSelfScoped)
+                return;
+
+            throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+        }
+
+        /// <summary>
+        /// نمره مورد اعتراض همان <see cref="AssessmentAttempt.TotalScore"/> است.
+        /// اگر <see cref="AssessmentAttempt.EvaluatorEmployeeId"/> پر باشد همان ارزیاب نمره‌دهنده است.
+        /// در خودارزیابی بدون ارزیاب، خود کارمند نمره را داده است.
+        /// آزمون تخصصی بدون ارزیاب توسط سامانه نمره می‌گیرد و نمره‌دهنده انسانی ندارد.
+        /// تعدیل یا کالیبراسیون بعدی فقط نام عامل را در ممیزی نگه می‌دارد و شناسه کارمند ندارد.
+        /// </summary>
+        private static Guid? ResolveOriginalScorerEmployeeId(AssessmentAttempt attempt, out bool missing)
+        {
+            if (attempt.EvaluatorEmployeeId is Guid evaluator && evaluator != Guid.Empty)
+            {
+                missing = false;
+                return evaluator;
+            }
+
+            var evaluationType = EvaluationTypes.Normalize(attempt.EvaluationType);
+            if (evaluationType == EvaluationTypes.Self)
+            {
+                missing = attempt.EmployeeId == Guid.Empty;
+                return missing ? null : attempt.EmployeeId;
+            }
+
+            if (evaluationType == EvaluationTypes.TechnicalExam)
+            {
+                missing = false;
+                return null;
+            }
+
+            missing = true;
+            return null;
+        }
+
+        private static void EnsureOriginalScorerIsKnown(AssessmentAttempt attempt)
+        {
+            ResolveOriginalScorerEmployeeId(attempt, out var missing);
+            if (missing)
+                throw new InvalidOperationException(MissingOriginalScorerMessage);
+        }
+
+        private static bool IsOriginalScorer(AssessmentAttempt attempt, Guid employeeId)
+        {
+            var scorer = ResolveOriginalScorerEmployeeId(attempt, out var missing);
+            return !missing && scorer.HasValue && scorer.Value == employeeId;
+        }
+
+        private static void EnsureCurrentUserIsNotOriginalScorer(AssessmentAttempt attempt)
+        {
+            var currentEmployeeId = AuthSession.Current?.EmployeeId;
+            if (currentEmployeeId is Guid employeeId && IsOriginalScorer(attempt, employeeId))
+                throw new InvalidOperationException(OriginalScorerCannotReviewAppealMessage);
+        }
 
         private static decimal RoundScore(double? score)
             => Math.Round((decimal)(score ?? 0d), 2, MidpointRounding.AwayFromZero);

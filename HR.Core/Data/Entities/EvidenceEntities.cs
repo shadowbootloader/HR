@@ -37,14 +37,32 @@ namespace HR.Data.Entities
         public const string Pending = "Pending";
         public const string Verified = "Verified";
         public const string Rejected = "Rejected";
+        public const string Expired = "Expired";
 
         public static readonly string[] All = { Pending, Verified, Rejected };
 
         public static bool IsDefined(string? value)
             => value is Pending or Verified or Rejected;
 
+        public static bool IsFilterDefined(string? value)
+            => IsDefined(value) || value is Expired;
+
         public static bool IsReviewOutcome(string? value)
             => value is Verified or Rejected;
+
+        /// <summary>
+        /// وضعیت مؤثر مدرک. تاریخ اعتبار به‌صورت UTC مقایسه می‌شود و خود لحظه
+        /// <paramref name="validUntil"/> هنوز معتبر است (<c>ValidUntil &gt;= now</c>)،
+        /// مطابق پوشش مدارک و اعتبار تلاش ارزیابی. ردشده حتی پس از انقضا ردشده می‌ماند.
+        /// مقدار <see cref="Expired"/> فقط نمایشی است و در پایگاه ذخیره نمی‌شود.
+        /// </summary>
+        public static string EffectiveStatus(string? storedStatus, DateTime? validUntil, DateTime utcNow)
+        {
+            var stored = string.IsNullOrWhiteSpace(storedStatus) ? Pending : storedStatus.Trim();
+            if (stored != Rejected && validUntil is DateTime until && until < utcNow)
+                return Expired;
+            return stored;
+        }
     }
 
     /// <summary>
