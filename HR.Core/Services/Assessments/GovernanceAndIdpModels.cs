@@ -93,6 +93,8 @@ namespace HR.Services.Assessments
         public string? ReviewNotes { get; set; }
         public DateTime? ResolvedAt { get; set; }
         public string? ResolutionDecision { get; set; }
+        public bool OriginalScorerRecorded { get; set; } = true;
+        public string ScorerStatusLabel { get; set; } = string.Empty;
     }
 
     public sealed class ScoreAdjustmentAuditDto

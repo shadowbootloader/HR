@@ -418,6 +418,8 @@ namespace HR.Services.Assessments
         public string SubmittedLabel { get; init; } = CareerDevelopmentUiLabels.Unassigned;
         public Guid? ReviewerEmployeeId { get; init; }
         public string ReviewerLabel { get; init; } = CareerDevelopmentUiLabels.Unassigned;
+        public string ScorerStatusLabel { get; init; } = string.Empty;
+        public bool HasScorerStatus => !string.IsNullOrWhiteSpace(ScorerStatusLabel);
         public string? ReviewNotes { get; init; }
         public string? ResolutionDecision { get; init; }
         public string ResolvedLabel { get; init; } = CareerDevelopmentUiLabels.Unassigned;

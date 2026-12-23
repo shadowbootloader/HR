@@ -322,8 +322,9 @@ namespace HR.Services.Assessments
             var now = DateTime.UtcNow;
             var currentActor = AuthSession.ActorName;
             var currentUsername = AuthSession.Current?.Username;
+            var reviewers = await _evidence.LoadReviewerCatalogAsync();
             var filteredEvidence = ApplyEvidenceSearch(rawEvidence, evidenceFilter.SearchText, employeeNames)
-                .Select(e => ToEvidenceRow(e, canManage, employeeNames, now, currentActor, currentUsername))
+                .Select(e => ToEvidenceRow(e, canManage, employeeNames, now, currentActor, currentUsername, reviewers))
                 .ToList();
             var criterionGroups = await BuildCriterionEvidenceGroupsAsync(db, rawEvidence, now);
 
@@ -849,13 +850,17 @@ namespace HR.Services.Assessments
             IReadOnlyDictionary<Guid, string> employeeNames,
             DateTime now,
             string currentActor,
-            string? currentUsername)
+            string? currentUsername,
+            EvidenceReviewerCatalog reviewers)
         {
             var effective = EvidenceVerificationStatuses.EffectiveStatus(
                 item.VerificationStatus, item.ValidUntil, now);
             var (fg, bg) = EvidenceExecutionUiLabels.VerificationStatusColors(effective);
             var isPending = effective == EvidenceVerificationStatuses.Pending;
             var submittedByCurrentUser = IsCurrentSubmitter(item.RecordedBy, currentActor, currentUsername);
+            var anotherReviewer = reviewers.HasAnotherReviewer(item.EmployeeId, item.RecordedBy);
+            var blocked = canManage && isPending && submittedByCurrentUser && anotherReviewer;
+            var selfReview = canManage && isPending && submittedByCurrentUser && !anotherReviewer;
 
             return new EvidenceRowItem
             {
@@ -874,8 +879,10 @@ namespace HR.Services.Assessments
                 RecordedAtText = EvidenceExecutionUiLabels.FormatDate(item.RecordedAt),
                 RecordedBy = item.RecordedBy ?? "—",
                 VerifiedBy = item.VerifiedBy ?? "—",
-                CanVerify = canManage && isPending && !submittedByCurrentUser && !string.IsNullOrWhiteSpace(item.RecordedBy),
-                CanReject = canManage && isPending && !submittedByCurrentUser && !string.IsNullOrWhiteSpace(item.RecordedBy)
+                CanVerify = canManage && isPending && !blocked,
+                CanReject = canManage && isPending && !blocked,
+                ReviewBlockedReason = blocked ? AssessmentEvidenceService.SubmitterCannotReviewMessage : string.Empty,
+                SelfReviewHint = selfReview ? AssessmentEvidenceService.SelfReviewHintMessage : string.Empty
             };
         }
 

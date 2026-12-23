@@ -421,12 +421,8 @@ namespace HR.Pages
 
             try
             {
-                var rejectReason = status == EvidenceVerificationStatuses.Rejected
-                    ? EvidenceRejectReasonBox.Text
-                    : null;
-                await _workspace.ReviewEvidenceAsync(evidenceId, status, rejectReason);
-                if (status == EvidenceVerificationStatuses.Rejected)
-                    EvidenceRejectReasonBox.Text = string.Empty;
+                await _workspace.ReviewEvidenceAsync(evidenceId, status, EvidenceRejectReasonBox.Text);
+                EvidenceRejectReasonBox.Text = string.Empty;
                 StatusText.Text = $"وضعیت شاهد به «{EvidenceExecutionUiLabels.VerificationStatus(status)}» تغییر یافت.";
                 await ReloadAsync();
             }

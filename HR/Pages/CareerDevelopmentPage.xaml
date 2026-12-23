@@ -675,6 +675,7 @@
                                                             <Run Text=" · بازبین: "/><Run Text="{Binding ReviewerLabel}"/>
                                                             <Run Text=" · ثبت: "/><Run Text="{Binding SubmittedLabel}"/>
                                                         </TextBlock>
+                                                        <TextBlock Text="{Binding ScorerStatusLabel}" Foreground="#FBBF24" FontSize="12" Margin="0,4,0,0"/>
                                                     </StackPanel>
                                                 </Border>
                                             </DataTemplate>

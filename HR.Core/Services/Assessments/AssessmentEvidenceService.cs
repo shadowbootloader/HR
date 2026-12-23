@@ -31,6 +31,8 @@ namespace HR.Services.Assessments
         public const string SubmitterCannotReviewMessage = "ثبت‌کننده مدرک نمی‌تواند همان مدرک را تأیید یا رد کند.";
         public const string MissingSubmitterMessage = "ثبت‌کننده این مدرک مشخص نیست؛ راستی‌آزمایی ممکن نیست.";
         public const string MissingRejectReasonMessage = "برای رد مدرک، ذکر دلیل الزامی است.";
+        public const string MissingSelfReviewNoteMessage = "برای بازبینی مدرک خود، ذکر یادداشت الزامی است.";
+        public const string SelfReviewHintMessage = "بازبین دیگری وجود ندارد؛ برای تأیید یا رد، یادداشت الزامی است.";
         public const string UnlinkedCriterionTitle = "بدون معیار";
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
@@ -117,14 +119,36 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingEvidenceMessage);
 
             EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
-            EnsureReviewerIsNotSubmitter(evidence.RecordedBy);
+            var selfReview = await EnsureReviewAllowedAsync(db, evidence, rejectReason);
 
             var oldStatus = evidence.VerificationStatus;
             evidence.VerificationStatus = status;
             evidence.VerifiedBy = AuthSession.ActorName;
             evidence.VerifiedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
-            if (status == EvidenceVerificationStatuses.Rejected)
+            if (selfReview)
+            {
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Level = "Information",
+                    Category = "Assessments.Evidence",
+                    Operation = "SelfReview",
+                    EntityType = "AssessmentEvidence",
+                    EntityId = evidence.Id.ToString(),
+                    Outcome = "success",
+                    ActorUser = AuthSession.Current?.Username,
+                    ActorRole = AuthSession.Current?.RoleLabel,
+                    Context = new Dictionary<string, string>
+                    {
+                        ["oldStatus"] = oldStatus,
+                        ["newStatus"] = status,
+                        ["note"] = rejectReason!.Trim(),
+                        ["selfReview"] = "true",
+                        ["noOtherReviewer"] = "true"
+                    }
+                });
+            }
+            else if (status == EvidenceVerificationStatuses.Rejected)
             {
                 EncryptedAudit.Write(new EncryptedAuditWrite
                 {
@@ -146,6 +170,12 @@ namespace HR.Services.Assessments
             }
 
             return evidence;
+        }
+
+        public async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync()
+        {
+            await using var db = _factory.CreateDbContext();
+            return await LoadReviewerCatalogAsync(db);
         }
 
         public async Task<List<AssessmentEvidence>> ListEvidenceAsync(
@@ -468,23 +498,79 @@ namespace HR.Services.Assessments
             throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
         }
 
-        private static void EnsureReviewerIsNotSubmitter(string? recordedBy)
+        private static async Task<bool> EnsureReviewAllowedAsync(
+            PersonnelDbContext db,
+            AssessmentEvidence evidence,
+            string? note)
+        {
+            if (string.IsNullOrWhiteSpace(evidence.RecordedBy) || !IsCurrentSubmitter(evidence.RecordedBy))
+                return false;
+
+            var catalog = await LoadReviewerCatalogAsync(db);
+            if (catalog.HasAnotherReviewer(evidence.EmployeeId, evidence.RecordedBy))
+                throw new InvalidOperationException(SubmitterCannotReviewMessage);
+
+            if (string.IsNullOrWhiteSpace(note))
+                throw new InvalidOperationException(MissingSelfReviewNoteMessage);
+
+            return true;
+        }
+
+        internal static bool IsCurrentSubmitter(string? recordedBy)
         {
             if (string.IsNullOrWhiteSpace(recordedBy))
-                throw new InvalidOperationException(MissingSubmitterMessage);
+                return false;
 
             var submitter = recordedBy.Trim();
             var current = AuthSession.Current;
             if (current == null)
-                return;
+                return false;
 
-            if (string.Equals(submitter, AuthSession.ActorName, StringComparison.Ordinal)
+            return string.Equals(submitter, AuthSession.ActorName, StringComparison.Ordinal)
                 || string.Equals(submitter, current.Username, StringComparison.Ordinal)
                 || (!string.IsNullOrWhiteSpace(current.DisplayName)
-                    && string.Equals(submitter, current.DisplayName.Trim(), StringComparison.Ordinal)))
+                    && string.Equals(submitter, current.DisplayName.Trim(), StringComparison.Ordinal));
+        }
+
+        private static async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync(PersonnelDbContext db)
+        {
+            var users = await db.AppUsers.AsNoTracking()
+                .Include(item => item.Roles).ThenInclude(link => link.Role)
+                .Where(item => item.IsActive)
+                .ToListAsync();
+
+            List<RolePermissionRule> rules;
+            List<UserPermissionOverride> overrides;
+            try
             {
-                throw new InvalidOperationException(SubmitterCannotReviewMessage);
+                rules = await db.RolePermissionRules.AsNoTracking().ToListAsync();
+                overrides = await db.UserPermissionOverrides.AsNoTracking().ToListAsync();
             }
+            catch (Exception)
+            {
+                rules = new List<RolePermissionRule>();
+                overrides = new List<UserPermissionOverride>();
+            }
+
+            var candidates = new List<EvidenceReviewCandidate>(users.Count);
+            foreach (var user in users)
+            {
+                var roles = user.Roles.Select(link => link.Role.Name).Where(name => !string.IsNullOrWhiteSpace(name)).ToArray();
+                var userOverrides = overrides.Where(item => item.AppUserId == user.AppUserId).ToList();
+                candidates.Add(new EvidenceReviewCandidate
+                {
+                    UserId = user.AppUserId,
+                    Username = user.Username,
+                    DisplayName = string.IsNullOrWhiteSpace(user.DisplayName) ? user.Username : user.DisplayName.Trim(),
+                    EmployeeId = user.EmployeeId,
+                    CanWrite = PermissionService.ResolveOne(
+                        PermissionKeys.AssessmentsWrite, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
+                    CanReadDirectory = PermissionService.ResolveOne(
+                        PermissionKeys.EmployeesRead, roles, rules, userOverrides, lastAdminSafety: false).Allowed
+                });
+            }
+
+            return new EvidenceReviewerCatalog(candidates);
         }
 
         private static async Task EnsureEmployeeAsync(PersonnelDbContext db, Guid employeeId)

@@ -22,6 +22,63 @@ namespace HR.Services.Assessments
         public double AverageSeverity { get; init; }
     }
 
+    public sealed class EvidenceReviewCandidate
+    {
+        public Guid UserId { get; init; }
+        public string Username { get; init; } = string.Empty;
+        public string DisplayName { get; init; } = string.Empty;
+        public Guid? EmployeeId { get; init; }
+        public bool CanWrite { get; init; }
+        public bool CanReadDirectory { get; init; }
+    }
+
+    public sealed class EvidenceReviewerCatalog
+    {
+        private readonly IReadOnlyList<EvidenceReviewCandidate> _candidates;
+
+        public EvidenceReviewerCatalog(IReadOnlyList<EvidenceReviewCandidate> candidates)
+        {
+            _candidates = candidates;
+        }
+
+        public bool HasAnotherReviewer(Guid employeeId, string? recordedBy)
+        {
+            var current = HR.Services.Auth.AuthSession.Current;
+            foreach (var candidate in _candidates)
+            {
+                if (IsCurrentAccount(candidate, current))
+                    continue;
+                if (!candidate.CanWrite)
+                    continue;
+                if (!candidate.CanReadDirectory && candidate.EmployeeId != employeeId)
+                    continue;
+                if (MatchesSubmitter(recordedBy, candidate))
+                    continue;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsCurrentAccount(EvidenceReviewCandidate candidate, HR.Services.Auth.CurrentUser? current)
+        {
+            if (current == null)
+                return false;
+            if (current.UserId != Guid.Empty && candidate.UserId == current.UserId)
+                return true;
+            return string.Equals(candidate.Username, current.Username, StringComparison.Ordinal);
+        }
+
+        private static bool MatchesSubmitter(string? recordedBy, EvidenceReviewCandidate candidate)
+        {
+            if (string.IsNullOrWhiteSpace(recordedBy))
+                return false;
+            var submitter = recordedBy.Trim();
+            return string.Equals(submitter, candidate.DisplayName, StringComparison.Ordinal)
+                || string.Equals(submitter, candidate.Username, StringComparison.Ordinal);
+        }
+    }
+
     public sealed class CriterionEvidenceItem
     {
         public int EvidenceId { get; init; }

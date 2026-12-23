@@ -37,6 +37,7 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
     public async Task Submitter_CannotVerifyOrRejectOwnEvidence()
     {
         var employee = await SeedEmployeeAsync();
+        await SeedReviewerAccountsAsync(includeSecondWriter: true);
         var evidence = await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "مدرک خود");
 
         var verify = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -110,20 +111,24 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MissingSubmitter_BlocksVerifyAndReject()
+    public async Task MissingSubmitter_AllowsAnyPermittedReviewer()
     {
         var employee = await SeedEmployeeAsync();
         var evidenceId = await SeedEvidenceWithoutSubmitterAsync(employee);
         SignInReviewer();
 
-        var verify = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => _evidence.VerifyEvidenceAsync(evidenceId, EvidenceVerificationStatuses.Verified));
-        Assert.Equal(AssessmentEvidenceService.MissingSubmitterMessage, verify.Message);
+        var verified = await _evidence.VerifyEvidenceAsync(evidenceId, EvidenceVerificationStatuses.Verified);
+        Assert.Equal(EvidenceVerificationStatuses.Verified, verified.VerificationStatus);
 
-        var reject = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => _evidence.VerifyEvidenceAsync(
-                evidenceId, EvidenceVerificationStatuses.Rejected, rejectReason: "دلیل"));
-        Assert.Equal(AssessmentEvidenceService.MissingSubmitterMessage, reject.Message);
+        var otherId = await SeedEvidenceWithoutSubmitterAsync(employee);
+        var rejected = await _evidence.VerifyEvidenceAsync(
+            otherId, EvidenceVerificationStatuses.Rejected, rejectReason: "دلیل");
+        Assert.Equal(EvidenceVerificationStatuses.Rejected, rejected.VerificationStatus);
+
+        SignInWithoutEvidencePermissions();
+        var blockedId = await SeedEvidenceWithoutSubmitterAsync(employee);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _evidence.VerifyEvidenceAsync(blockedId, EvidenceVerificationStatuses.Verified));
     }
 
     [Fact]
@@ -331,30 +336,142 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
     [Fact]
     public async Task MissingOriginalScorer_BlocksAppealReview()
     {
+        await UnknownScorer_AllowsPermittedReviewerAndBlocksAppellant(EvaluationTypes.Manager);
+    }
+
+    [Theory]
+    [InlineData(EvaluationTypes.Manager)]
+    [InlineData(EvaluationTypes.Peer)]
+    [InlineData(EvaluationTypes.ThreeSixty)]
+    public async Task UnknownScorer_AllowsPermittedReviewerAndBlocksAppellant(string evaluationType)
+    {
         var employeeId = await SeedEmployeeAsync();
         var reviewerId = await SeedEmployeeAsync();
-        var assessmentId = await SeedAssessmentAsync();
         var attemptId = await SeedAttemptAsync(
-            employeeId, totalScore: 60, evaluatorId: null, evaluationType: EvaluationTypes.Manager);
+            employeeId, totalScore: 60, evaluatorId: null, evaluationType: evaluationType);
         var appeal = await _governance.SubmitAppealAsync(new SubmitAppealRequest
         {
             EmployeeId = employeeId,
             AttemptId = attemptId,
             Reason = "اعتراض بدون ارزیاب"
         });
+        Assert.False(appeal.OriginalScorerRecorded);
+        Assert.Equal(GovernanceAndIdpService.UnknownOriginalScorerLabel, appeal.ScorerStatusLabel);
 
-        SignInIndependentReviewer(reviewerId);
-        var assign = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => _governance.AssignReviewerAsync(appeal.Id, reviewerId));
-        Assert.Equal(GovernanceAndIdpService.MissingOriginalScorerMessage, assign.Message);
-        var resolve = await Assert.ThrowsAsync<InvalidOperationException>(
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        SignInScorer(employeeId);
+        var appellant = await Assert.ThrowsAsync<InvalidOperationException>(
             () => _governance.ResolveAppealAsync(new ResolveAppealRequest
             {
                 AppealId = appeal.Id,
                 Status = AppealStatuses.Upheld,
-                ReviewNotes = "بدون نمره‌دهنده"
+                ReviewNotes = "خود معترض"
             }));
-        Assert.Equal(GovernanceAndIdpService.MissingOriginalScorerMessage, resolve.Message);
+        Assert.Equal(GovernanceAndIdpService.AppellantCannotReviewUnknownScorerMessage, appellant.Message);
+        Assert.DoesNotContain(audit.Entries, item => item.Outcome == "success" && item.Context != null && item.Context.ContainsKey("scorerRecorded"));
+
+        SignInIndependentReviewer(reviewerId);
+        var assigned = await _governance.AssignReviewerAsync(appeal.Id, reviewerId);
+        Assert.Equal(AppealStatuses.UnderReview, assigned.Status);
+        var resolved = await _governance.ResolveAppealAsync(new ResolveAppealRequest
+        {
+            AppealId = appeal.Id,
+            Status = AppealStatuses.Upheld,
+            ReviewNotes = "بازبین مجاز"
+        });
+        Assert.Equal(AppealStatuses.Upheld, resolved.Status);
+
+        var entries = audit.Entries.Where(item => item.Outcome == "success" && item.Context != null && item.Context["scorerRecorded"] == "false").ToList();
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, item =>
+        {
+            Assert.Equal(appeal.Id.ToString(), item.Context!["appealId"]);
+            Assert.Equal(attemptId.ToString(), item.Context["attemptId"]);
+            Assert.Equal(GovernanceAndIdpService.UnknownOriginalScorerLabel, item.Message);
+        });
+        Assert.Equal(AppealStatuses.Submitted, entries[0].Context!["oldStatus"]);
+        Assert.Equal(AppealStatuses.UnderReview, entries[0].Context!["newStatus"]);
+        Assert.Equal(AppealStatuses.UnderReview, entries[1].Context!["oldStatus"]);
+        Assert.Equal(AppealStatuses.Upheld, entries[1].Context!["newStatus"]);
+    }
+
+    [Fact]
+    public async Task SingleAdmin_SelfReviewRequiresNote_AndWritesAudit()
+    {
+        var employee = await SeedEmployeeAsync();
+        await SeedReviewerAccountsAsync(includeSecondWriter: false);
+        var verifyItem = await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "تأیید خود");
+        var rejectItem = await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.WorkSample, "رد خود");
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        var missingVerify = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _evidence.VerifyEvidenceAsync(verifyItem.Id, EvidenceVerificationStatuses.Verified));
+        Assert.Equal(AssessmentEvidenceService.MissingSelfReviewNoteMessage, missingVerify.Message);
+        var missingReject = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _evidence.VerifyEvidenceAsync(rejectItem.Id, EvidenceVerificationStatuses.Rejected));
+        Assert.Equal(AssessmentEvidenceService.MissingRejectReasonMessage, missingReject.Message);
+        Assert.DoesNotContain(audit.Entries, item => item.Outcome == "success" && item.Operation == "SelfReview");
+
+        var verified = await _evidence.VerifyEvidenceAsync(
+            verifyItem.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت تأیید");
+        var rejected = await _evidence.VerifyEvidenceAsync(
+            rejectItem.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "یادداشت رد");
+        Assert.Equal(EvidenceVerificationStatuses.Verified, verified.VerificationStatus);
+        Assert.Equal(EvidenceVerificationStatuses.Rejected, rejected.VerificationStatus);
+
+        var entries = audit.Entries.Where(item => item.Operation == "SelfReview" && item.Outcome == "success").ToList();
+        Assert.Equal(2, entries.Count);
+        Assert.Equal("یادداشت تأیید", entries[0].Context!["note"]);
+        Assert.Equal("true", entries[0].Context!["noOtherReviewer"]);
+        Assert.Equal(EvidenceVerificationStatuses.Verified, entries[0].Context!["newStatus"]);
+        Assert.Equal("یادداشت رد", entries[1].Context!["note"]);
+        Assert.Equal(EvidenceVerificationStatuses.Rejected, entries[1].Context!["newStatus"]);
+    }
+
+    [Fact]
+    public async Task SecondReviewer_InactiveOrWithoutWrite_DoesNotCount_CustomGrantDoes()
+    {
+        var employee = await SeedEmployeeAsync();
+        await SeedReviewerAccountsAsync(includeSecondWriter: false);
+        await SeedAccountAsync("inactive-hr", "غیرفعال", AppRoles.Hr, isActive: false);
+        await SeedAccountAsync("viewer-only", "بیننده", AppRoles.Viewer, isActive: true);
+        var evidence = await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "فقط یک بازبین");
+
+        var allowed = await _evidence.VerifyEvidenceAsync(
+            evidence.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت");
+        Assert.Equal(EvidenceVerificationStatuses.Verified, allowed.VerificationStatus);
+
+        var grantedId = await SeedAccountAsync("granted-writer", "نویسنده سفارشی", AppRoles.Employee, isActive: true);
+        await SeedWriteGrantAsync(grantedId);
+        SignInSubmitter();
+        var second = await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "بازبین سفارشی");
+        var blocked = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _evidence.VerifyEvidenceAsync(second.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت"));
+        Assert.Equal(AssessmentEvidenceService.SubmitterCannotReviewMessage, blocked.Message);
+    }
+
+    [Fact]
+    public async Task WorkspaceRow_ShowsBlockedReasonOrSelfReviewHint()
+    {
+        var employee = await SeedEmployeeAsync();
+        await SeedReviewerAccountsAsync(includeSecondWriter: false);
+        await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "ردیف خودبازبینی");
+
+        var solo = await _workspace.LoadSnapshotAsync(evidenceFilter: new EvidenceBarrierFilter { EmployeeId = employee });
+        var soloRow = Assert.Single(solo.EvidenceItems);
+        Assert.True(soloRow.CanVerify);
+        Assert.Equal(AssessmentEvidenceService.SelfReviewHintMessage, soloRow.SelfReviewHint);
+        Assert.True(string.IsNullOrEmpty(soloRow.ReviewBlockedReason));
+
+        await SeedAccountAsync("rules-reviewer", "بازبین قواعد", AppRoles.Hr, isActive: true);
+        var blocked = await _workspace.LoadSnapshotAsync(evidenceFilter: new EvidenceBarrierFilter { EmployeeId = employee });
+        var blockedRow = Assert.Single(blocked.EvidenceItems);
+        Assert.False(blockedRow.CanVerify);
+        Assert.Equal(AssessmentEvidenceService.SubmitterCannotReviewMessage, blockedRow.ReviewBlockedReason);
+        Assert.True(string.IsNullOrEmpty(blockedRow.SelfReviewHint));
     }
 
     [Fact]
@@ -398,6 +515,66 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
         SignInSubmitter();
         return await _evidence.RecordEvidenceAsync(
             employeeId, EvidenceTypes.WorkSample, "ردشونده", attemptId);
+    }
+
+    private async Task SeedReviewerAccountsAsync(bool includeSecondWriter)
+    {
+        await SeedAccountAsync("rules-submitter", "ثبت‌کننده قواعد", AppRoles.Hr, isActive: true);
+        if (includeSecondWriter)
+            await SeedAccountAsync("rules-reviewer", "بازبین قواعد", AppRoles.Hr, isActive: true);
+    }
+
+    private async Task<Guid> SeedAccountAsync(string username, string displayName, string roleName, bool isActive)
+    {
+        await using var db = _store.Open();
+        if (!await db.Roles.AnyAsync())
+        {
+            db.Roles.AddRange(
+                new Role { RoleId = 1, Name = AppRoles.Admin },
+                new Role { RoleId = 2, Name = AppRoles.Hr },
+                new Role { RoleId = 3, Name = AppRoles.Viewer },
+                new Role { RoleId = 4, Name = AppRoles.DepartmentManager },
+                new Role { RoleId = 5, Name = AppRoles.Employee });
+            await db.SaveChangesAsync();
+        }
+
+        var roleId = await db.Roles.Where(item => item.Name == roleName).Select(item => item.RoleId).SingleAsync();
+        var userId = Guid.NewGuid();
+        db.AppUsers.Add(new AppUser
+        {
+            AppUserId = userId,
+            Username = username,
+            DisplayName = displayName,
+            IsActive = isActive,
+            CreatedAt = DateTime.UtcNow,
+            PasswordHash = new byte[32],
+            PasswordSalt = new byte[16]
+        });
+        db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = roleId });
+        await db.SaveChangesAsync();
+        return userId;
+    }
+
+    private async Task SeedWriteGrantAsync(Guid userId)
+    {
+        await using var db = _store.Open();
+        db.UserPermissionOverrides.Add(new UserPermissionOverride
+        {
+            Id = Guid.NewGuid(),
+            AppUserId = userId,
+            PermissionKey = PermissionKeys.AssessmentsWrite,
+            Effect = PermissionOverrideEffects.Allow,
+            UpdatedAt = DateTime.UtcNow
+        });
+        db.UserPermissionOverrides.Add(new UserPermissionOverride
+        {
+            Id = Guid.NewGuid(),
+            AppUserId = userId,
+            PermissionKey = PermissionKeys.EmployeesRead,
+            Effect = PermissionOverrideEffects.Allow,
+            UpdatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
     }
 
     private async Task<Guid> SeedEmployeeAsync()

@@ -73,7 +73,7 @@ namespace HR.Services.Assessments
             db.AssessmentAppeals.Add(entity);
             await db.SaveChangesAsync(ct);
 
-            return MapAppeal(entity, FormatEmployeeName(employee), null, attempt.TotalScore);
+            return MapAppeal(entity, FormatEmployeeName(employee), null, attempt.TotalScore, attempt);
         }
 
         public async Task<AssessmentAppealDto> AssignReviewerAsync(
@@ -104,13 +104,17 @@ namespace HR.Services.Assessments
                 .FirstOrDefaultAsync(e => e.EmployeeId == reviewerEmployeeId && !e.IsDeleted, ct)
                 ?? throw new InvalidOperationException("کارمند بازبین یافت نشد.");
 
-            EnsureOriginalScorerIsKnown(appeal.Attempt);
-            if (IsOriginalScorer(appeal.Attempt, reviewerEmployeeId))
+            var scorerUnknown = IsOriginalScorerUnknown(appeal.Attempt);
+            var oldStatus = appeal.Status;
+            if (!scorerUnknown && IsOriginalScorer(appeal.Attempt, reviewerEmployeeId))
             {
                 throw new InvalidOperationException("ارزیاب اصلی آزمون نمی‌تواند به‌عنوان بازبین مستقل اعتراض تعیین شود.");
             }
 
-            EnsureCurrentUserIsNotOriginalScorer(appeal.Attempt);
+            if (!scorerUnknown)
+                EnsureCurrentUserIsNotOriginalScorer(appeal.Attempt);
+            else
+                EnsureAppellantIsNotReviewingUnknownScorer(appeal);
 
             if (appeal.EmployeeId == reviewerEmployeeId)
                 throw new InvalidOperationException("کارمند معترض نمی‌تواند بازبین پرونده خودش باشد.");
@@ -119,12 +123,15 @@ namespace HR.Services.Assessments
             appeal.Status = AppealStatuses.UnderReview;
 
             await db.SaveChangesAsync(ct);
+            if (scorerUnknown)
+                WriteUnknownScorerAudit(appeal, oldStatus, appeal.Status, "Assign");
 
             return MapAppeal(
                 appeal,
                 FormatEmployeeName(appeal.Employee),
                 FormatEmployeeName(reviewer),
-                appeal.Attempt.TotalScore);
+                appeal.Attempt.TotalScore,
+                appeal.Attempt);
         }
 
         public Task<AssessmentAppealDto> ResolveAppealAsync(
@@ -163,8 +170,12 @@ namespace HR.Services.Assessments
             if (AppealStatuses.IsResolved(appeal.Status))
                 throw new InvalidOperationException("این درخواست اعتراض قبلاً تعیین تکلیف شده است.");
 
-            EnsureOriginalScorerIsKnown(appeal.Attempt);
-            EnsureCurrentUserIsNotOriginalScorer(appeal.Attempt);
+            var scorerUnknown = IsOriginalScorerUnknown(appeal.Attempt);
+            var oldStatus = appeal.Status;
+            if (!scorerUnknown)
+                EnsureCurrentUserIsNotOriginalScorer(appeal.Attempt);
+            else
+                EnsureAppellantIsNotReviewingUnknownScorer(appeal);
 
             var now = DateTime.UtcNow;
 
@@ -212,11 +223,15 @@ namespace HR.Services.Assessments
                 await db.SaveChangesAsync(ct);
             }
 
+            if (scorerUnknown)
+                WriteUnknownScorerAudit(appeal, oldStatus, appeal.Status, "Resolve");
+
             return MapAppeal(
                 appeal,
                 FormatEmployeeName(appeal.Employee),
                 appeal.ReviewerEmployee == null ? null : FormatEmployeeName(appeal.ReviewerEmployee),
-                appeal.Attempt.TotalScore);
+                appeal.Attempt.TotalScore,
+                appeal.Attempt);
         }
 
         public async Task<ScoreAdjustmentAuditDto> RecordCalibrationAdjustmentAsync(
@@ -320,7 +335,8 @@ namespace HR.Services.Assessments
                     a,
                     FormatEmployeeName(a.Employee),
                     a.ReviewerEmployee == null ? null : FormatEmployeeName(a.ReviewerEmployee),
-                    a.Attempt.TotalScore))
+                    a.Attempt.TotalScore,
+                    a.Attempt))
                 .ToList();
         }
 
@@ -760,7 +776,8 @@ namespace HR.Services.Assessments
             AssessmentAppeal entity,
             string employeeName,
             string? reviewerName,
-            double? attemptTotalScore) => new()
+            double? attemptTotalScore,
+            AssessmentAttempt? attempt = null) => new()
         {
             Id = entity.Id,
             EmployeeId = entity.EmployeeId,
@@ -775,7 +792,11 @@ namespace HR.Services.Assessments
             ReviewerEmployeeName = reviewerName,
             ReviewNotes = entity.ReviewNotes,
             ResolvedAt = entity.ResolvedAt,
-            ResolutionDecision = entity.ResolutionDecision
+            ResolutionDecision = entity.ResolutionDecision,
+            OriginalScorerRecorded = attempt == null || !IsOriginalScorerUnknown(attempt),
+            ScorerStatusLabel = attempt != null && IsOriginalScorerUnknown(attempt)
+                ? UnknownOriginalScorerLabel
+                : string.Empty
         };
 
         private static ScoreAdjustmentAuditDto MapAudit(ScoreAdjustmentAudit entity) => new()
@@ -838,6 +859,9 @@ namespace HR.Services.Assessments
             "کسی که نمره اصلی را داده نمی‌تواند اعتراض مربوط به همان نمره را بررسی کند.";
         public const string MissingOriginalScorerMessage =
             "نمره‌دهنده اصلی این ارزیابی مشخص نیست؛ بررسی اعتراض ممکن نیست.";
+        public const string UnknownOriginalScorerLabel = "نمره‌دهنده اصلی ثبت نشده است.";
+        public const string AppellantCannotReviewUnknownScorerMessage =
+            "کارمند معترض نمی‌تواند اعتراض خودش را وقتی نمره‌دهنده ثبت نشده بررسی کند.";
 
         private static void RequireAppealView()
         {
@@ -880,11 +904,44 @@ namespace HR.Services.Assessments
             return null;
         }
 
-        private static void EnsureOriginalScorerIsKnown(AssessmentAttempt attempt)
+        private static bool IsOriginalScorerUnknown(AssessmentAttempt attempt)
         {
             ResolveOriginalScorerEmployeeId(attempt, out var missing);
-            if (missing)
-                throw new InvalidOperationException(MissingOriginalScorerMessage);
+            return missing;
+        }
+
+        private static void EnsureAppellantIsNotReviewingUnknownScorer(AssessmentAppeal appeal)
+        {
+            if (AuthSession.Current?.EmployeeId == appeal.EmployeeId)
+                throw new InvalidOperationException(AppellantCannotReviewUnknownScorerMessage);
+        }
+
+        private static void WriteUnknownScorerAudit(
+            AssessmentAppeal appeal,
+            string oldStatus,
+            string newStatus,
+            string operation)
+        {
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Level = "Information",
+                Category = "Assessments.Appeal",
+                Operation = operation,
+                EntityType = "AssessmentAppeal",
+                EntityId = appeal.Id.ToString(),
+                Outcome = "success",
+                ActorUser = AuthSession.Current?.Username,
+                ActorRole = AuthSession.Current?.RoleLabel,
+                Message = UnknownOriginalScorerLabel,
+                Context = new Dictionary<string, string>
+                {
+                    ["appealId"] = appeal.Id.ToString(),
+                    ["attemptId"] = appeal.AttemptId.ToString(),
+                    ["oldStatus"] = oldStatus,
+                    ["newStatus"] = newStatus,
+                    ["scorerRecorded"] = "false"
+                }
+            });
         }
 
         private static bool IsOriginalScorer(AssessmentAttempt attempt, Guid employeeId)

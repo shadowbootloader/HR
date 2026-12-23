@@ -608,6 +608,7 @@ namespace HR.Services.Assessments
                 ReviewerLabel = string.IsNullOrWhiteSpace(item.ReviewerEmployeeName)
                     ? CareerDevelopmentUiLabels.Unassigned
                     : item.ReviewerEmployeeName,
+                ScorerStatusLabel = item.ScorerStatusLabel,
                 ReviewNotes = item.ReviewNotes,
                 ResolutionDecision = item.ResolutionDecision,
                 ResolvedLabel = CareerDevelopmentUiLabels.FormatDate(item.ResolvedAt),

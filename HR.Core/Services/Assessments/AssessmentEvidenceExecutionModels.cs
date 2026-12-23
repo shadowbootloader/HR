@@ -196,6 +196,10 @@ namespace HR.Services.Assessments
         public string VerifiedBy { get; init; } = string.Empty;
         public bool CanVerify { get; init; }
         public bool CanReject { get; init; }
+        public string ReviewBlockedReason { get; init; } = string.Empty;
+        public string SelfReviewHint { get; init; } = string.Empty;
+        public bool HasReviewBlockedReason => !string.IsNullOrWhiteSpace(ReviewBlockedReason);
+        public bool HasSelfReviewHint => !string.IsNullOrWhiteSpace(SelfReviewHint);
     }
 
     public sealed class CriterionEvidenceLine

@@ -484,7 +484,7 @@
                                     </ItemsControl>
 
                                     <TextBlock Text="شواهد رفتاری و عملکردی" FontSize="16" FontWeight="Bold" Foreground="#22D3EE" Margin="0,0,0,8"/>
-                                    <TextBlock Text="دلیل رد" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Text="دلیل رد یا یادداشت بازبینی" Style="{StaticResource FormLabel}"/>
                                     <TextBox x:Name="EvidenceRejectReasonBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                                     <TextBlock x:Name="EvidenceEmptyText" Text="شاهدی ثبت نشده است." Foreground="#64748B" Margin="0,0,0,12" Visibility="Collapsed"/>
                                     <ItemsControl x:Name="EvidenceList">
@@ -518,6 +518,10 @@
                                                                 <Run Text="  |  ثبت: "/><Run Text="{Binding RecordedAtText}"/>
                                                                 <Run Text="  |  ثبت‌کننده: "/><Run Text="{Binding RecordedBy}"/>
                                                             </TextBlock>
+                                                            <TextBlock Text="{Binding ReviewBlockedReason}" Foreground="#FBBF24" FontSize="12" TextWrapping="Wrap"
+                                                                       Visibility="{Binding HasReviewBlockedReason, Converter={StaticResource BoolToVis}}"/>
+                                                            <TextBlock Text="{Binding SelfReviewHint}" Foreground="#FBBF24" FontSize="12" TextWrapping="Wrap"
+                                                                       Visibility="{Binding HasSelfReviewHint, Converter={StaticResource BoolToVis}}"/>
                                                         </StackPanel>
                                                     </DockPanel>
                                                 </Border>
