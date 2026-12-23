@@ -56,7 +56,7 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ManagerAttempt_DoesNotCompleteALegacySelfAssignment()
+    public async Task SaveAttemptAsync_ManagerAttempt_CompletesTheLegacySelfAssignment()
     {
         var employeeId = await SeedEmployeeAsync();
         await SeedScaleAssessmentAsync("record-mgr-assign");
@@ -65,8 +65,31 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         await using var db = _store.Open();
         var service = new AssessmentService(db);
         await service.AssignAsync(employeeId, "record-mgr-assign", DateTime.Today.AddDays(3));
-        await service.SaveAttemptAsync(ScaleAttempt(
+        var attemptId = await service.SaveAttemptAsync(ScaleAttempt(
             employeeId, "record-mgr-assign", 6, EvaluationTypes.Manager, cycle.Id, evaluatorId: null));
+
+        await using var fresh = _store.Open();
+        var assignment = await fresh.AssessmentAssignments.SingleAsync();
+        Assert.Equal(AssignmentStatuses.Submitted, assignment.Status);
+        Assert.Equal(attemptId, assignment.CompletedAttemptId);
+    }
+
+    [Fact]
+    public async Task SubmitAttemptWithContextAsync_ManagerAttempt_DoesNotCompleteALegacySelfAssignment()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-ctx-assign");
+        var cycle = await _cycles.CreateCycleAsync(Cycle("ASN-CTX"));
+
+        await using (var db = _store.Open())
+            await new AssessmentService(db).AssignAsync(employeeId, "record-ctx-assign", DateTime.Today.AddDays(3));
+
+        await new AssessmentExecutionService(_store.Factory()).SubmitAttemptWithContextAsync(new ContextualAttemptSave
+        {
+            EvaluationCycleId = cycle.Id,
+            EvaluationType = EvaluationTypes.Manager,
+            Attempt = ScaleAttempt(employeeId, "record-ctx-assign", 6, EvaluationTypes.Manager, cycle.Id, null)
+        });
 
         await using var fresh = _store.Open();
         var assignment = await fresh.AssessmentAssignments.SingleAsync();
@@ -127,7 +150,7 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SelfAttempt_TwoHrUsersInOneCycle_AreDuplicates()
+    public async Task SelfAttempt_TwoHrUsersInOneCycle_AreRetakesWhenMaxAttemptsIsNull()
     {
         var employeeId = await SeedEmployeeAsync();
         var firstHr = await SeedEmployeeAsync();
@@ -139,11 +162,77 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         var service = new AssessmentService(db);
         await service.SaveAttemptAsync(ScaleAttempt(
             employeeId, "record-self-dup", 5, EvaluationTypes.Self, cycle.Id, firstHr));
+        await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-self-dup", 7, EvaluationTypes.Self, cycle.Id, secondHr));
+        Assert.Equal(2, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task SaveAttemptAsync_ResolvedAppealWithoutACycle_DoesNotBlockALaterRecording()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-appeal-open");
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        var attemptId = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-appeal-open", 5, EvaluationTypes.Self, cycleId: null, evaluatorId: null));
+        db.AssessmentAppeals.Add(new AssessmentAppeal
+        {
+            EmployeeId = employeeId,
+            AttemptId = attemptId,
+            Reason = "نتیجه بررسی شد",
+            Status = AppealStatuses.Upheld,
+            SubmittedAt = DateTime.UtcNow,
+            ResolvedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var second = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-appeal-open", 6, EvaluationTypes.Self, cycleId: null, evaluatorId: null));
+        Assert.NotEqual(attemptId, second);
+        Assert.Equal(2, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task EnsureRecordingAllowedAsync_RefusesUsedUpMaxAttempts_AndWritesNoRows()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-precheck", maxAttempts: 1);
+        var cycle = await _cycles.CreateCycleAsync(Cycle("PRE-1"));
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-precheck", 5, EvaluationTypes.Manager, cycle.Id, evaluatorId: null));
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.EnsureRecordingAllowedAsync(
+                employeeId, "record-precheck", cycle.Id, EvaluationTypes.Manager, evaluatorEmployeeId: null));
+        Assert.Equal(AssessmentAttemptPersistence.MaxAttemptsReachedMessage, error.Message);
+        Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
+        Assert.Equal(1, await db.AssessmentAnswers.CountAsync());
+    }
+
+    [Theory]
+    [InlineData("Ranking")]
+    [InlineData("Matrix")]
+    public async Task SaveAttemptAsync_RankingAndMatrix_EnforceOnlyBoundsThatAreSet(string questionType)
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedNumericAssessmentAsync("record-open-" + questionType, questionType, min: null, max: null);
+        await SeedNumericAssessmentAsync("record-bound-" + questionType, questionType, min: 1, max: 5);
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        var accepted = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-open-" + questionType, 4, EvaluationTypes.Self, cycleId: null, evaluatorId: null));
+        Assert.NotEqual(Guid.Empty, accepted);
+
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.SaveAttemptAsync(ScaleAttempt(
-                employeeId, "record-self-dup", 7, EvaluationTypes.Self, cycle.Id, secondHr)));
-        Assert.Equal(AssessmentAttemptPersistence.DuplicateAttemptMessage, error.Message);
+                employeeId, "record-bound-" + questionType, 6, EvaluationTypes.Self, cycleId: null, evaluatorId: null)));
+        Assert.Equal(AssessmentAttemptPersistence.OutOfRangeAnswerMessage("q1"), rejected.Message);
         Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
     }
 
@@ -260,7 +349,7 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SaveAttemptAsync_RejectsDuplicateCycleSubmission_ForTheSameAssessor()
+    public async Task SaveAttemptAsync_AllowsCycleRetakes_WhenMaxAttemptsIsNull()
     {
         var employeeId = await SeedEmployeeAsync();
         var evaluatorId = await SeedEmployeeAsync();
@@ -269,12 +358,36 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
 
         await using var db = _store.Open();
         var service = new AssessmentService(db);
-        await service.SaveAttemptAsync(ScaleAttempt(
+        var first = await service.SaveAttemptAsync(ScaleAttempt(
             employeeId, "record-dup", 5, EvaluationTypes.Manager, cycle.Id, evaluatorId));
+        var second = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-dup", 7, EvaluationTypes.Manager, cycle.Id, evaluatorId));
+        var third = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-dup", 8, EvaluationTypes.Manager, cycle.Id, evaluatorId));
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.SaveAttemptAsync(ScaleAttempt(
-                employeeId, "record-dup", 7, EvaluationTypes.Manager, cycle.Id, evaluatorId)));
+        Assert.NotEqual(first, second);
+        Assert.NotEqual(second, third);
+        Assert.Equal(3, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task SaveAttemptAsync_RejectsAResendOfTheSameStartedAt()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-resend");
+        var cycle = await _cycles.CreateCycleAsync(Cycle("RSN-1"));
+        var startedAt = new DateTime(2026, 6, 1, 9, 0, 0, DateTimeKind.Utc);
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        var first = ScaleAttempt(employeeId, "record-resend", 5, EvaluationTypes.Manager, cycle.Id, evaluatorId);
+        first.StartedAt = startedAt;
+        await service.SaveAttemptAsync(first);
+
+        var again = ScaleAttempt(employeeId, "record-resend", 7, EvaluationTypes.Manager, cycle.Id, evaluatorId);
+        again.StartedAt = startedAt;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveAttemptAsync(again));
         Assert.Equal(AssessmentAttemptPersistence.DuplicateAttemptMessage, error.Message);
         Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
     }
@@ -472,14 +585,13 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
             Attempt = ScaleAttempt(employeeId, "record-exec", 5, EvaluationTypes.TechnicalExam, cycle.Id, null)
         });
 
-        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            execution.SubmitAttemptWithContextAsync(new ContextualAttemptSave
-            {
-                EvaluationCycleId = cycle.Id,
-                EvaluationType = EvaluationTypes.TechnicalExam,
-                Attempt = ScaleAttempt(employeeId, "record-exec", 6, EvaluationTypes.TechnicalExam, cycle.Id, null)
-            }));
-        Assert.Equal(AssessmentAttemptPersistence.DuplicateAttemptMessage, duplicate.Message);
+        var retake = await execution.SubmitAttemptWithContextAsync(new ContextualAttemptSave
+        {
+            EvaluationCycleId = cycle.Id,
+            EvaluationType = EvaluationTypes.TechnicalExam,
+            Attempt = ScaleAttempt(employeeId, "record-exec", 6, EvaluationTypes.TechnicalExam, cycle.Id, null)
+        });
+        Assert.NotEqual(Guid.Empty, retake);
 
         var range = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             execution.SubmitAttemptWithContextAsync(new ContextualAttemptSave
@@ -509,6 +621,10 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         Assert.Contains("ListCyclesAsync(EvaluationCycleStatuses.Active)", code);
         Assert.Contains("cycle.EndDate.Date < DateTime.Today", code);
         Assert.Contains("evaluationType == EvaluationTypes.Self", code);
+        Assert.Contains("EnsureRecordingAllowedAsync", code);
+        Assert.Contains("EvaluationTypes.Manager", code);
+        Assert.Contains("_recordingChoicesEmployeeId", code);
+        Assert.Contains("حساب شما به کارمند وصل نیست؛ ارزیاب این ارزیابی ثبت نمی‌شود.", code);
 
         var shell = File.ReadAllText(Path.Combine(root, "HR", "Pages", "AssessmentTestShellPage.xaml.cs"));
         Assert.Contains("await Submitted(_session)", shell);
@@ -577,6 +693,40 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         db.Assessments.Add(assessment);
         await db.SaveChangesAsync();
         return assessment.AssessmentId;
+    }
+
+    private async Task SeedNumericAssessmentAsync(string code, string questionType, int? min, int? max)
+    {
+        await using var db = _store.Open();
+        var assessment = AssessmentService.ToEntity(new AssessmentRecord
+        {
+            Code = code,
+            Title = "سؤال عددی",
+            Category = "مهارتی",
+            ScoringMode = "weightedSum",
+            NormalizeTo100 = true,
+            Levels =
+            {
+                new LevelRecord { MinScore = 0, MaxScore = 100, Label = "ثبت" }
+            },
+            Questions =
+            {
+                new QuestionRecord
+                {
+                    Code = "q1",
+                    SortOrder = 1,
+                    QuestionType = questionType,
+                    Text = "مقدار",
+                    IsRequired = true,
+                    CountsTowardTotal = true,
+                    Weight = 1,
+                    MinValue = min,
+                    MaxValue = max
+                }
+            }
+        }, "seed");
+        db.Assessments.Add(assessment);
+        await db.SaveChangesAsync();
     }
 
     private static AttemptSave ScaleAttempt(

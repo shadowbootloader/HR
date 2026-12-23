@@ -38,6 +38,7 @@ namespace HR.Pages
         private int _pickerPage = 1;
         private const int PickerPageSize = 8;
         private bool _loadingPeople;
+        private Guid? _recordingChoicesEmployeeId;
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public EmployeeAssessmentCenterPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
@@ -189,6 +190,7 @@ namespace HR.Pages
         private void ShowNoSelection()
         {
             _selected = null;
+            _recordingChoicesEmployeeId = null;
             _definitions = new();
             _history = new();
             _pending = new();
@@ -384,6 +386,26 @@ namespace HR.Pages
             var evaluatorId = evaluationType == EvaluationTypes.Self
                 ? null
                 : AuthSession.Current?.EmployeeId;
+            try
+            {
+                using var gate = new AssessmentService(_dbContextFactory);
+                await gate.EnsureRecordingAllowedAsync(person.Id, definition.Id, cycleId, evaluationType, evaluatorId);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (evaluationType != EvaluationTypes.Self && evaluatorId == null)
+            {
+                MessageBox.Show(
+                    "حساب شما به کارمند وصل نیست؛ ارزیاب این ارزیابی ثبت نمی‌شود.",
+                    "ثبت ارزیابی",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+
             var session = new AssessmentSession
             {
                 DefinitionId = definition.Id,
@@ -583,13 +605,16 @@ namespace HR.Pages
             else
                 RecordingCycle.SelectedItem = openCycles[0];
 
-            var selfId = AuthSession.Current?.EmployeeId;
-            var recordingOwn = _selected != null && selfId != null && selfId == _selected.Id;
-            if (recordingOwn || RecordingEvalType.SelectedItem == null)
+            var personChanged = _selected?.Id != _recordingChoicesEmployeeId;
+            _recordingChoicesEmployeeId = _selected?.Id;
+            if (personChanged || RecordingEvalType.SelectedItem == null)
             {
+                var selfId = AuthSession.Current?.EmployeeId;
+                var recordingOwn = _selected != null && selfId != null && selfId == _selected.Id;
+                var defaultType = recordingOwn ? EvaluationTypes.Self : EvaluationTypes.Manager;
                 foreach (ComboBoxItem item in RecordingEvalType.Items)
                 {
-                    if (item.Tag as string == EvaluationTypes.Self)
+                    if (item.Tag as string == defaultType)
                     {
                         RecordingEvalType.SelectedItem = item;
                         break;

@@ -629,6 +629,36 @@ namespace HR.Services.Assessments
             return cloned!;
         }
 
+        public async Task EnsureRecordingAllowedAsync(
+            Guid employeeId,
+            string assessmentCode,
+            Guid? evaluationCycleId,
+            string? evaluationType,
+            Guid? evaluatorEmployeeId)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            if (employeeId == Guid.Empty)
+                throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
+
+            await using var operation = Enter();
+            if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == employeeId && !employee.IsDeleted))
+                throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
+
+            var context = new AttemptExecutionContext
+            {
+                EvaluatorEmployeeId = evaluatorEmployeeId,
+                EvaluationType = EvaluationTypes.Normalize(evaluationType),
+                EvaluationCycleId = evaluationCycleId
+            };
+            AssessmentAccess.RequireRecordAttempt(employeeId, context.EvaluationType);
+            await AssessmentAttemptPersistence.ValidateContextAsync(
+                Db, context, employeeId, requireActiveProjectMembership: false, forRecording: true);
+
+            var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, assessmentCode);
+            await AssessmentAttemptPersistence.EnsureAttemptAllowedAsync(
+                Db, assessment, employeeId, context, DateTime.UtcNow);
+        }
+
         public Task<Guid> SaveAttemptAsync(AttemptSave save)
             => EncryptedAudit.WatchAsync("Assessments.Attempt", "SaveAttempt", "AssessmentAttempt", () => SaveAttemptCoreAsync(save), save?.EmployeeId.ToString());
 
@@ -662,7 +692,8 @@ namespace HR.Services.Assessments
             try
             {
                 Db.AssessmentAttempts.Add(attempt);
-                await AssessmentAttemptPersistence.CompleteMatchingAssignmentAsync(Db, attempt);
+                await AssessmentAttemptPersistence.CompleteMatchingAssignmentAsync(
+                    Db, attempt, completeLegacySelfAssignmentForAnyType: true);
                 await Db.SaveChangesAsync();
                 if (transaction != null) await transaction.CommitAsync();
             }

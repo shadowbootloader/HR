@@ -30,7 +30,7 @@ namespace HR.Services.Assessments
             AttemptExecutionContext context,
             DateTime submittedAt)
         {
-            await EnforceAttemptRulesAsync(db, assessment, save.EmployeeId, context, submittedAt);
+            await EnforceAttemptRulesAsync(db, assessment, save.EmployeeId, context, submittedAt, save.StartedAt);
             RequireAnswersInRange(assessment, save.Answers);
 
             var scored = AssessmentAttemptScorer.Score(assessment, save.Answers);
@@ -91,7 +91,8 @@ namespace HR.Services.Assessments
 
         public static async Task CompleteMatchingAssignmentAsync(
             PersonnelDbContext db,
-            AssessmentAttempt attempt)
+            AssessmentAttempt attempt,
+            bool completeLegacySelfAssignmentForAnyType = false)
         {
             var assignments = await db.AssessmentAssignments
                 .Where(item => item.EmployeeId == attempt.EmployeeId && item.AssessmentId == attempt.AssessmentId)
@@ -101,7 +102,8 @@ namespace HR.Services.Assessments
                 AssignmentStatuses.IsOpen(item.Status)
                 && SameContext(item, attempt));
             if (match == null
-                && EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self)
+                && (completeLegacySelfAssignmentForAnyType
+                    || EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self))
             {
                 match = assignments.FirstOrDefault(item =>
                     AssignmentStatuses.IsOpen(item.Status)
@@ -236,12 +238,22 @@ namespace HR.Services.Assessments
                 attemptEntry.State = EntityState.Detached;
         }
 
+        public static Task EnsureAttemptAllowedAsync(
+            PersonnelDbContext db,
+            Assessment assessment,
+            Guid employeeId,
+            AttemptExecutionContext context,
+            DateTime submittedAt,
+            DateTime startedAt = default)
+            => EnforceAttemptRulesAsync(db, assessment, employeeId, context, submittedAt, startedAt);
+
         private static async Task EnforceAttemptRulesAsync(
             PersonnelDbContext db,
             Assessment assessment,
             Guid employeeId,
             AttemptExecutionContext context,
-            DateTime submittedAt)
+            DateTime submittedAt,
+            DateTime startedAt)
         {
             var prior = await ContextAttempts(db, assessment.AssessmentId, employeeId, context)
                 .Where(item => item.SubmittedAt != null)
@@ -258,7 +270,7 @@ namespace HR.Services.Assessments
                     throw new InvalidOperationException(RetakeCooldownMessage);
             }
 
-            if (prior.Count > 0)
+            if (context.EvaluationCycleId != null && prior.Count > 0)
             {
                 var priorIds = prior.Select(item => item.AttemptId).ToList();
                 var finalized = await db.AssessmentAppeals.AsNoTracking().AnyAsync(appeal =>
@@ -270,9 +282,9 @@ namespace HR.Services.Assessments
                     throw new InvalidOperationException(FinalizedResultMessage);
             }
 
-            if (context.EvaluationCycleId != null
-                && assessment.MaxAttempts == null
-                && prior.Count > 0)
+            if (startedAt != default
+                && !string.Equals(assessment.Code, SelfAssessmentCatalog.Code, StringComparison.OrdinalIgnoreCase)
+                && prior.Any(item => item.StartedAt == startedAt))
                 throw new InvalidOperationException(DuplicateAttemptMessage);
         }
 
@@ -303,6 +315,15 @@ namespace HR.Services.Assessments
                 if (double.IsNaN(value) || double.IsInfinity(value))
                     throw new InvalidOperationException(OutOfRangeAnswerMessage(question.Code));
 
+                if (IsRankOrMatrix(type))
+                {
+                    if (question.MinValue is int rankMin && value < rankMin)
+                        throw new InvalidOperationException(OutOfRangeAnswerMessage(question.Code));
+                    if (question.MaxValue is int rankMax && value > rankMax)
+                        throw new InvalidOperationException(OutOfRangeAnswerMessage(question.Code));
+                    continue;
+                }
+
                 var min = question.MinValue ?? DefaultMin(type);
                 var max = question.MaxValue ?? DefaultMax(type);
                 if (value < min || value > max)
@@ -313,7 +334,10 @@ namespace HR.Services.Assessments
         private static bool IsRangedQuestion(string type)
             => type.Equals("Likert", StringComparison.OrdinalIgnoreCase)
                 || type.Equals("Scale", StringComparison.OrdinalIgnoreCase)
-                || type.Equals("Ranking", StringComparison.OrdinalIgnoreCase)
+                || IsRankOrMatrix(type);
+
+        private static bool IsRankOrMatrix(string type)
+            => type.Equals("Ranking", StringComparison.OrdinalIgnoreCase)
                 || type.Equals("Matrix", StringComparison.OrdinalIgnoreCase);
 
         private static int DefaultMin(string type)
