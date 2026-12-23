@@ -447,8 +447,7 @@
             </Button>
             <uc:SummaryCardControl  Title="تعداد کل"  FontFamily="pack://application:,,,/Fonts/#B Nazanin" SubTextColor="White" Value="{Binding RosterCountText}" SubText="{Binding ActiveShareText}"  IconBackground="CornflowerBlue"  Margin="0,0,0,14" Loaded="SummaryCardControl_Loaded"  >
                 <uc:SummaryCardControl.IconContent>
-                    <Image gif:ImageBehavior.AnimatedSource="pack://application:,,,/Assets/people.gif"
-
+                    <Image Source="pack://application:,,,/Assets/people.gif"
        Stretch="Uniform"/>
                 </uc:SummaryCardControl.IconContent>
             </uc:SummaryCardControl>
@@ -462,24 +461,7 @@
           StrokeStartLineCap="Round"
           StrokeEndLineCap="Round"
           StrokeLineJoin="Round"
-          Data="M0,30 L20,30 L28,10 L40,50 L52,20 L60,30 L100,30"
-          StrokeDashArray="120 120"
-          StrokeDashOffset="120">
-
-                            <Path.Triggers>
-                                <EventTrigger RoutedEvent="FrameworkElement.Loaded">
-                                    <BeginStoryboard>
-                                        <Storyboard RepeatBehavior="Forever">
-                                            <DoubleAnimation
-                            Storyboard.TargetProperty="StrokeDashOffset"
-                            From="120"
-                            To="0"
-                            Duration="0:0:3"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </EventTrigger>
-                            </Path.Triggers>
-                        </Path>
+          Data="M0,30 L20,30 L28,10 L40,50 L52,20 L60,30 L100,30"/>
                     </Grid>
 
                 </uc:SummaryCardControl.IconContent>

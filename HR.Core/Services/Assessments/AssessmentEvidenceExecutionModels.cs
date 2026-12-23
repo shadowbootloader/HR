@@ -140,6 +140,7 @@ namespace HR.Services.Assessments
         public int PendingEvidence { get; init; }
         public int VerifiedEvidence { get; init; }
         public int RejectedEvidence { get; init; }
+        public int ExpiredEvidence { get; init; }
         public int ActiveExternalBarriers { get; init; }
         public int ActiveIndividualBarriers { get; init; }
         public int ResolvedBarriers { get; init; }
@@ -195,6 +196,28 @@ namespace HR.Services.Assessments
         public string VerifiedBy { get; init; } = string.Empty;
         public bool CanVerify { get; init; }
         public bool CanReject { get; init; }
+        public string ReviewBlockedReason { get; init; } = string.Empty;
+        public string SelfReviewHint { get; init; } = string.Empty;
+        public bool HasReviewBlockedReason => !string.IsNullOrWhiteSpace(ReviewBlockedReason);
+        public bool HasSelfReviewHint => !string.IsNullOrWhiteSpace(SelfReviewHint);
+    }
+
+    public sealed class CriterionEvidenceLine
+    {
+        public int EvidenceId { get; init; }
+        public string Title { get; init; } = string.Empty;
+        public string StatusLabel { get; init; } = string.Empty;
+        public string StatusForeground { get; init; } = "#FBBF24";
+        public string StatusBackground { get; init; } = "#2A2010";
+    }
+
+    public sealed class CriterionEvidenceGroupRow
+    {
+        public Guid? CompetencyId { get; init; }
+        public string CriterionTitle { get; init; } = string.Empty;
+        public IReadOnlyList<CriterionEvidenceLine> Evidence { get; init; } = Array.Empty<CriterionEvidenceLine>();
+        public bool HasEvidence => Evidence.Count > 0;
+        public string EmptyLabel => HasEvidence ? string.Empty : "مدرکی برای این معیار ثبت نشده است.";
     }
 
     public sealed class BarrierFactorRowItem
@@ -253,6 +276,7 @@ namespace HR.Services.Assessments
         public IReadOnlyList<ExecutionAssignmentRow> Assignments { get; init; } = Array.Empty<ExecutionAssignmentRow>();
         public EvidenceBarrierMetrics EvidenceMetrics { get; init; } = new();
         public IReadOnlyList<EvidenceRowItem> EvidenceItems { get; init; } = Array.Empty<EvidenceRowItem>();
+        public IReadOnlyList<CriterionEvidenceGroupRow> CriterionEvidenceGroups { get; init; } = Array.Empty<CriterionEvidenceGroupRow>();
         public IReadOnlyList<BarrierFactorRowItem> BarrierFactors { get; init; } = Array.Empty<BarrierFactorRowItem>();
         public ExternalBarrierSummary? BarrierSummary { get; init; }
         public IReadOnlyList<DocumentLinkRowItem> DocumentLinks { get; init; } = Array.Empty<DocumentLinkRowItem>();
@@ -327,6 +351,7 @@ namespace HR.Services.Assessments
             {
                 EvidenceVerificationStatuses.Verified => "تأییدشده",
                 EvidenceVerificationStatuses.Rejected => "ردشده",
+                EvidenceVerificationStatuses.Expired => "منقضی",
                 _ => "در انتظار بررسی"
             };
 
@@ -335,6 +360,7 @@ namespace HR.Services.Assessments
             {
                 EvidenceVerificationStatuses.Verified => ("#34D399", "#0D2B22"),
                 EvidenceVerificationStatuses.Rejected => ("#F87171", "#2B1419"),
+                EvidenceVerificationStatuses.Expired => ("#94A3B8", "#1E293B"),
                 _ => ("#FBBF24", "#2A2010")
             };
 

@@ -9,16 +9,6 @@
         <Setter Property="Foreground"
             Value="#00E5D4"/>
 
-        <Setter Property="Effect">
-            <Setter.Value>
-                <DropShadowEffect
-                Color="#00E5D4"
-                BlurRadius="18"
-                ShadowDepth="0"
-                Opacity="0.9"/>
-            </Setter.Value>
-        </Setter>
-
     </Style>
     <Style x:Key="NeonScrollBar"
        TargetType="{x:Type ScrollBar}">
@@ -63,14 +53,6 @@
                                                 Background="#00E5D4"
                                                 CornerRadius="2">
 
-                                                <Border.Effect>
-                                                    <DropShadowEffect
-                                                    Color="#00E5D4"
-                                                    BlurRadius="36"
-                                                    ShadowDepth="0"
-                                                    Opacity="0.9"/>
-                                                </Border.Effect>
-
                                             </Border>
 
                                             <ControlTemplate.Triggers>
@@ -83,19 +65,6 @@
                                                         Property="Background"
                                                         Value="#7FFFF5"/>
 
-                                                    <Setter TargetName="ThumbBorder"
-                                                        Property="Effect">
-
-                                                        <Setter.Value>
-                                                            <DropShadowEffect
-                                                            Color="#00E5D4"
-                                                            BlurRadius="56"
-                                                            ShadowDepth="0"
-                                                            Opacity="1"/>
-                                                        </Setter.Value>
-
-                                                    </Setter>
-
                                                 </Trigger>
 
                                                 <!-- Drag -->
@@ -105,19 +74,6 @@
                                                     <Setter TargetName="ThumbBorder"
                                                         Property="Background"
                                                         Value="#FFFFFF"/>
-
-                                                    <Setter TargetName="ThumbBorder"
-                                                        Property="Effect">
-
-                                                        <Setter.Value>
-                                                            <DropShadowEffect
-                                                            Color="#00E5D4"
-                                                            BlurRadius="64"
-                                                            ShadowDepth="0"
-                                                            Opacity="1"/>
-                                                        </Setter.Value>
-
-                                                    </Setter>
 
                                                 </Trigger>
 
@@ -170,9 +126,6 @@
                                         <ControlTemplate TargetType="{x:Type Thumb}">
                                             <Border x:Name="ThumbBorder" Height="6" Margin="0,3"
                                                     Background="#00E5D4" CornerRadius="3">
-                                                <Border.Effect>
-                                                    <DropShadowEffect Color="#00E5D4" BlurRadius="14" ShadowDepth="0" Opacity="0.8"/>
-                                                </Border.Effect>
                                             </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">

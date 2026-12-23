@@ -310,6 +310,10 @@ namespace HR.Services.Assessments
         public PerformanceView PerformanceView { get; init; } = new();
         public PotentialView PotentialView { get; init; } = new();
         public CriticalityView CriticalityView { get; init; } = new();
+        public string BasisLabel { get; init; } = string.Empty;
+        public string? UncountedAttemptsNotice { get; init; }
+        public string? SelfManagerDifferenceWarning { get; init; }
+        public TalentResultBasisSnapshot Basis { get; init; } = new();
     }
 
     public sealed class NineBoxCellSnapshot
@@ -358,6 +362,9 @@ namespace HR.Services.Assessments
         public bool AutomaticTermination { get; init; }
         public EmployeeThreeViewsResult Views { get; init; } = new();
         public NineBoxPlacement? Placement { get; init; }
+        public string ResultBasisLabel { get; init; } = string.Empty;
+        public string? UncountedAttemptsNotice { get; init; }
+        public string? SelfManagerDifferenceWarning { get; init; }
     }
 
     public sealed class IdpListRow
@@ -383,6 +390,10 @@ namespace HR.Services.Assessments
         public int ActionItemCount { get; init; }
         public bool CanManage { get; init; }
         public IReadOnlyList<IdpActionItemDto> ActionItems { get; init; } = Array.Empty<IdpActionItemDto>();
+        public string ReadinessBasisLabel { get; init; } = string.Empty;
+        public string? UncountedAttemptsNotice { get; init; }
+        public string? SelfManagerDifferenceWarning { get; init; }
+        public TalentResultBasisSnapshot ReadinessBasis { get; init; } = new();
     }
 
     public sealed class IdpListSnapshot
@@ -418,6 +429,10 @@ namespace HR.Services.Assessments
         public string SubmittedLabel { get; init; } = CareerDevelopmentUiLabels.Unassigned;
         public Guid? ReviewerEmployeeId { get; init; }
         public string ReviewerLabel { get; init; } = CareerDevelopmentUiLabels.Unassigned;
+        public string ScorerStatusLabel { get; init; } = string.Empty;
+        public bool HasScorerStatus => !string.IsNullOrWhiteSpace(ScorerStatusLabel);
+        public string ReviewBlockedReason { get; init; } = string.Empty;
+        public string SelfReviewHint { get; init; } = string.Empty;
         public string? ReviewNotes { get; init; }
         public string? ResolutionDecision { get; init; }
         public string ResolvedLabel { get; init; } = CareerDevelopmentUiLabels.Unassigned;

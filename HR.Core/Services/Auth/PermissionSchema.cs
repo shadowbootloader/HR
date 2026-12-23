@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using HR.Data;
 using HR.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +12,8 @@ namespace HR.Services.Auth
     /// </summary>
     public static class PermissionSchema
     {
+        private static readonly ConcurrentDictionary<string, byte> Ready = new(StringComparer.Ordinal);
+
         public static async Task EnsureAsync(PersonnelDbContext db, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(db);
@@ -21,8 +25,13 @@ namespace HR.Services.Auth
                 return;
             }
 
+            var key = ReadyKey(db);
+            if (Ready.ContainsKey(key))
+                return;
+
             await db.Database.ExecuteSqlRawAsync(SqlServerEnsureSql, cancellationToken);
             await SeedDefaultsAsync(db, cancellationToken);
+            Ready[key] = 0;
         }
 
         public static async Task SeedDefaultsAsync(PersonnelDbContext db, CancellationToken cancellationToken = default)
@@ -59,6 +68,24 @@ namespace HR.Services.Auth
 
             if (added)
                 await db.SaveChangesAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// آزمون‌ها پایگاه تازه می‌سازند؛ پرچم آماده‌بودن باید بین آزمون‌ها پاک شود.
+        /// </summary>
+        internal static void ResetReadyForTests() => Ready.Clear();
+
+        private static string ReadyKey(PersonnelDbContext db)
+        {
+            var provider = db.Database.ProviderName ?? string.Empty;
+            if (!db.Database.IsRelational())
+                return provider + "#nonrelational#" + RuntimeHelpers.GetHashCode(db);
+
+            var connection = db.Database.GetDbConnection();
+            if (provider.Contains("Sqlite", StringComparison.OrdinalIgnoreCase))
+                return provider + "#" + RuntimeHelpers.GetHashCode(connection);
+
+            return provider + "#" + (connection.ConnectionString ?? string.Empty);
         }
 
         internal const string SqlServerEnsureSql = """

@@ -88,12 +88,16 @@ namespace HR.Services.Assessments
         private async Task SeedCatalogCoreAsync()
         {
             var actor = AuthSession.ActorName;
+            var existingAssessmentCodes = (await Db.Assessments.AsNoTracking()
+                    .Select(item => item.Code)
+                    .ToListAsync())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             await EnsureDefaultCompetenciesAsync(actor);
             var competencyIds = await LoadCompetencyIdsAsync();
 
-            await EnsureDefinitionAsync(ManagerAssessmentSeed.Code, ManagerAssessmentSeed.Create, actor);
+            EnsureDefinition(ManagerAssessmentSeed.Code, ManagerAssessmentSeed.Create, actor, existingAssessmentCodes);
             foreach (var definition in PersonalityAssessmentCatalog.All())
-                await EnsureDefinitionAsync(definition.Code, () => definition, actor);
+                EnsureDefinition(definition.Code, () => definition, actor, existingAssessmentCodes);
 
             var self = await Db.Assessments
                 .Include(item => item.Levels)
@@ -109,7 +113,7 @@ namespace HR.Services.Assessments
             foreach (var definition in DefaultAssessmentsCatalog.All())
             {
                 DefaultAssessmentsCatalog.ResolveCompetencyLinks(definition, competencyIds);
-                await EnsureDefinitionAsync(definition.Code, () => definition, actor);
+                EnsureDefinition(definition.Code, () => definition, actor, existingAssessmentCodes);
             }
 
             var knownCodes = CategoryByCode.Keys.ToArray();
@@ -135,9 +139,13 @@ namespace HR.Services.Assessments
                 await Db.SaveChangesAsync();
         }
 
-        private async Task EnsureDefinitionAsync(string code, Func<AssessmentRecord> create, string actor)
+        private void EnsureDefinition(
+            string code,
+            Func<AssessmentRecord> create,
+            string actor,
+            HashSet<string> existingCodes)
         {
-            if (await Db.Assessments.AnyAsync(item => item.Code == code))
+            if (!existingCodes.Add(code))
                 return;
             if (Db.Assessments.Local.Any(item => item.Code == code))
                 return;
@@ -147,9 +155,13 @@ namespace HR.Services.Assessments
         private async Task EnsureDefaultCompetenciesAsync(string actor)
         {
             var now = DateTime.UtcNow;
+            var existingCodes = (await Db.Competencies.AsNoTracking()
+                    .Select(row => row.Code)
+                    .ToListAsync())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var item in CompetencyService.DefaultCatalog)
             {
-                if (await Db.Competencies.AnyAsync(row => row.Code == item.Code))
+                if (!existingCodes.Add(item.Code))
                     continue;
                 if (Db.Competencies.Local.Any(row => row.Code == item.Code))
                     continue;

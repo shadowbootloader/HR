@@ -232,6 +232,7 @@ namespace HR.Services.Auth
             return RunAdminAsync(async db => (IReadOnlyList<AppUser>)await db.AppUsers
                 .Include(user => user.Roles).ThenInclude(link => link.Role)
                 .Include(user => user.Employee)
+                .AsNoTracking()
                 .OrderBy(user => user.Username)
                 .ToListAsync(cancellationToken), cancellationToken);
         }
@@ -496,7 +497,7 @@ namespace HR.Services.Auth
                     {
                         // نام کاربری ناموجود هم باید همان هزینهٔ محاسباتی را بپردازد،
                         // وگرنه زمان پاسخ لو می‌دهد کدام نام‌ها وجود دارند.
-                        VerifyUnknownUser(password);
+                        await VerifyUnknownUserAsync(password);
                         if (transaction != null)
                             await transaction.CommitAsync(cancellationToken);
                         BorrowedContextTracker.RebaseRestore(db, parked, discoveredId, AuthMutationKind.Login);
@@ -517,7 +518,7 @@ namespace HR.Services.Auth
                     var (user, roleNames) = await AuthConcurrency.LoadFreshLoginStateAsync(db, lockedId.Value, cancellationToken);
                     if (user == null || !string.Equals(user.Username, name, StringComparison.Ordinal))
                     {
-                        VerifyUnknownUser(password);
+                        await VerifyUnknownUserAsync(password);
                         if (transaction != null)
                             await transaction.CommitAsync(cancellationToken);
                         BorrowedContextTracker.RebaseRestore(db, parked, lockedId, AuthMutationKind.Login);
@@ -526,8 +527,8 @@ namespace HR.Services.Auth
                         return (LoginOutcome.InvalidCredentials, (CurrentUser?)null, "نام کاربری یا رمز عبور نادرست است.");
                     }
 
-                    var verify = PasswordHasher.Verify(
-                        password, user.PasswordEncoded, user.PasswordHash, user.PasswordSalt, user.Iterations);
+                    var verify = await Task.Run(() => PasswordHasher.Verify(
+                        password, user.PasswordEncoded, user.PasswordHash, user.PasswordSalt, user.Iterations), cancellationToken);
                     var matches = verify is PasswordVerifyResult.Success or PasswordVerifyResult.SuccessNeedsRehash;
                     var decision = LoginPolicy.Evaluate(
                         true,
@@ -984,6 +985,9 @@ namespace HR.Services.Auth
             PasswordHasher.BurnComparableTime(password);
             return PasswordVerifyResult.Failed;
         }
+
+        private static Task VerifyUnknownUserAsync(string? password)
+            => Task.Run(() => VerifyUnknownUser(password));
 
         private static void ValidatePassword(string? password, string? username)
         {

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using HR.Data;
 using HR.Data.Entities;
+using HR.Services;
 using HR.Services.Assessments;
 using Microsoft.EntityFrameworkCore;
 
@@ -45,6 +46,8 @@ namespace HR.Pages
         private AssessmentEvidenceExecutionSnapshot? _snapshot;
         private string _selectedExecStatus = EvidenceExecutionUiLabels.AllFilter;
         private bool _suppressFilters;
+        private readonly SearchDebounce _searchDebounce = new();
+        private int _reloadVersion;
 
         public AssessmentEvidenceExecutionPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -62,16 +65,22 @@ namespace HR.Pages
 
         private async Task ReloadAsync()
         {
+            var version = ++_reloadVersion;
             try
             {
                 StatusText.Text = string.Empty;
                 var execFilter = BuildExecutionFilter();
                 var evFilter = BuildEvidenceFilter();
-                _snapshot = await _workspace.LoadSnapshotAsync(execFilter, evFilter);
+                var snapshot = await _workspace.LoadSnapshotAsync(execFilter, evFilter);
+                if (version != _reloadVersion)
+                    return;
+                _snapshot = snapshot;
                 ApplySnapshot(_snapshot);
             }
             catch (Exception ex)
             {
+                if (version != _reloadVersion)
+                    return;
                 StatusText.Text = ex.Message;
             }
         }
@@ -173,6 +182,7 @@ namespace HR.Pages
 
                 EvidenceList.ItemsSource = snapshot.EvidenceItems;
                 EvidenceEmptyText.Visibility = snapshot.EvidenceItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                CriterionEvidenceList.ItemsSource = snapshot.CriterionEvidenceGroups;
 
                 BarriersList.ItemsSource = snapshot.BarrierFactors;
                 BarriersEmptyText.Visibility = snapshot.BarrierFactors.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -259,10 +269,10 @@ namespace HR.Pages
                 await ReloadAsync();
         }
 
-        private async void ExecSearch_TextChanged(object sender, TextChangedEventArgs e)
+        private void ExecSearch_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (!_suppressFilters)
-                await ReloadAsync();
+                _searchDebounce.Schedule(ReloadAsync);
         }
 
         private async void ExecStatusPill_Click(object sender, RoutedEventArgs e)
@@ -362,10 +372,10 @@ namespace HR.Pages
                 await ReloadAsync();
         }
 
-        private async void EvSearch_TextChanged(object sender, TextChangedEventArgs e)
+        private void EvSearch_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (!_suppressFilters)
-                await ReloadAsync();
+                _searchDebounce.Schedule(ReloadAsync);
         }
 
         private async void SaveEvidence_Click(object sender, RoutedEventArgs e)
@@ -420,9 +430,22 @@ namespace HR.Pages
 
             try
             {
-                await _workspace.ReviewEvidenceAsync(evidenceId, status);
-                StatusText.Text = $"وضعیت شاهد به «{EvidenceExecutionUiLabels.VerificationStatus(status)}» تغییر یافت.";
+                var note = EvidenceRejectReasonBox.Text;
+                await _workspace.ReviewEvidenceAsync(evidenceId, status, note);
+                var statusChanged = $"وضعیت شاهد به «{EvidenceExecutionUiLabels.VerificationStatus(status)}» تغییر یافت.";
+                string statusMessage;
+                if (_workspace.NoteWasUsed || string.IsNullOrWhiteSpace(note))
+                {
+                    EvidenceRejectReasonBox.Text = string.Empty;
+                    statusMessage = statusChanged;
+                }
+                else
+                {
+                    statusMessage = statusChanged + " " + AssessmentEvidenceService.UnusedNoteMessage;
+                }
                 await ReloadAsync();
+                if (string.IsNullOrEmpty(StatusText.Text))
+                    StatusText.Text = statusMessage;
             }
             catch (Exception ex)
             {

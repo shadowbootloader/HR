@@ -91,6 +91,7 @@ namespace HR.Services.Assessments
         public PerformanceView PerformanceView { get; init; } = new();
         public PotentialView PotentialView { get; init; } = new();
         public CriticalityView CriticalityView { get; init; } = new();
+        public TalentResultBasisSnapshot Basis { get; init; } = new();
     }
 
     public sealed class NineBoxPlacement
@@ -116,6 +117,7 @@ namespace HR.Services.Assessments
         public PerformanceView PerformanceView { get; init; } = new();
         public PotentialView PotentialView { get; init; } = new();
         public CriticalityView CriticalityView { get; init; } = new();
+        public TalentResultBasisSnapshot Basis { get; init; } = new();
     }
 
     public sealed class OrganizationNineBoxResult

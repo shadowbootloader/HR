@@ -24,7 +24,8 @@ namespace HR.Services.Data
         }
 
         public static bool CanViewGovernance
-            => AuthSession.Current != null;
+            => AuthSession.Current != null
+                && (PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead) || EmployeeReadAccess.IsSelfScoped);
 
         public async Task<DashboardWorkspaceSnapshot> LoadWorkspaceAsync(DateTime? today = null)
         {
@@ -39,7 +40,7 @@ namespace HR.Services.Data
             using var competencies = new CompetencyService(_factory);
             var governance = new GovernanceAndIdpService(_factory);
 
-            var employeeRows = await employees.GetAllAsync();
+            var employeeRows = await employees.GetDashboardRosterAsync();
             var departmentRows = await departments.GetAllAsync(onlyActive: true);
             var positionRows = await positions.ListAsync();
             var projectRows = await projects.ListAsync();

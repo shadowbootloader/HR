@@ -25,6 +25,7 @@ namespace HR.Pages
         private bool _suppressFilter;
         private bool _busy;
         private bool _reloadQueued;
+        private readonly SearchDebounce _searchDebounce = new();
 
         public CareerDevelopmentPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -35,11 +36,6 @@ namespace HR.Pages
             ResetIdpForm();
 
             Loaded += async (_, _) => await ReloadAsync();
-            IsVisibleChanged += async (_, _) =>
-            {
-                if (IsVisible && IsLoaded)
-                    await ReloadAsync();
-            };
         }
 
         public async Task ReloadAsync()
@@ -267,7 +263,7 @@ namespace HR.Pages
         {
             if (_suppressFilter || !IsLoaded)
                 return;
-            await ReloadAsync();
+            _searchDebounce.Schedule(ReloadAsync);
         }
 
         private async void Tab_Click(object sender, RoutedEventArgs e)
@@ -337,6 +333,9 @@ namespace HR.Pages
                 RetentionRiskText.Text = views.RetentionRiskLabel;
                 CriticalityDetailText.Text = views.CriticalityDetail;
                 SelectedGuidanceText.Text = views.GuidanceFa + " " + views.GovernanceDisclaimerFa;
+                ResultBasisText.Text = views.ResultBasisLabel;
+                UncountedAttemptsText.Text = views.UncountedAttemptsNotice ?? string.Empty;
+                SelfManagerDifferenceText.Text = views.SelfManagerDifferenceWarning ?? string.Empty;
             }
             catch (Exception ex)
             {
@@ -537,10 +536,19 @@ namespace HR.Pages
             var row = _appeals?.Appeals.FirstOrDefault(item => item.Id == id);
             if (row == null)
                 return;
+            var selectionChanged = _selectedAppealId != row.Id;
             _selectedAppealId = row.Id;
             SelectedAppealText.Text = row.EmployeeName + " · " + row.StatusLabel + " · " + row.ReasonPreview;
-            if (!string.IsNullOrWhiteSpace(row.ReviewNotes))
-                ReviewNotesBox.Text = row.ReviewNotes;
+            if (!string.IsNullOrWhiteSpace(row.ReviewBlockedReason))
+                SelectedAppealText.Text += " · " + row.ReviewBlockedReason;
+            else if (!string.IsNullOrWhiteSpace(row.SelfReviewHint))
+                SelectedAppealText.Text += " · " + row.SelfReviewHint;
+            AssignReviewerButton.IsEnabled = row.CanAssignReviewer;
+            ResolveAppealButton.IsEnabled = row.CanResolve;
+            if (selectionChanged)
+                ReviewNotesBox.Text = row.ReviewNotes ?? string.Empty;
+            else if (string.IsNullOrWhiteSpace(ReviewNotesBox.Text))
+                ReviewNotesBox.Text = row.ReviewNotes ?? string.Empty;
         }
 
         private async void AssignReviewer_Click(object sender, RoutedEventArgs e)
@@ -561,7 +569,7 @@ namespace HR.Pages
             try
             {
                 AppealFormErrorText.Text = string.Empty;
-                await _workspace.AssignReviewerAsync(_selectedAppealId.Value, reviewer.EmployeeId);
+                await _workspace.AssignReviewerAsync(_selectedAppealId.Value, reviewer.EmployeeId, ReviewNotesBox.Text);
                 NotificationService.Success("ارجاع شد", reviewer.Name);
                 await ReloadAsync();
             }

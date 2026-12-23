@@ -221,7 +221,10 @@ namespace HR.Services.Assessments
                     item.EvaluationCycleId,
                     item.SubmittedAt!.Value,
                     item.TotalScore!.Value,
-                    item.Assessment.EvaluationAxis))
+                    item.Assessment.EvaluationAxis,
+                    item.EvaluationType,
+                    item.Assessment.NormalizeTo100,
+                    item.Assessment.Code))
                 .ToListAsync();
 
             var attemptIds = attempts.Select(item => item.AttemptId).ToArray();
@@ -239,21 +242,41 @@ namespace HR.Services.Assessments
                 .Where(item => employeeIds.Contains(item.EmployeeId))
                 .ToListAsync();
 
-            return new TalentSnapshot(attempts, dimensionScores, criticality);
+            var cycleIds = attempts
+                .Where(item => item.EvaluationCycleId.HasValue)
+                .Select(item => item.EvaluationCycleId!.Value)
+                .Distinct()
+                .ToArray();
+            var cycleTitles = cycleIds.Length == 0
+                ? new Dictionary<Guid, string>()
+                : await db.EvaluationCycles.AsNoTracking()
+                    .Where(item => cycleIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.Title);
+
+            var attemptsByEmployee = attempts
+                .GroupBy(item => item.EmployeeId)
+                .ToDictionary(group => group.Key, group => (IReadOnlyList<AttemptRow>)group.ToList());
+            var competencyAttemptIds = dimensionScores.Select(item => item.AttemptId).ToHashSet();
+
+            return new TalentSnapshot(attempts, dimensionScores, criticality, cycleTitles, attemptsByEmployee, competencyAttemptIds);
         }
 
         private static EmployeeThreeViewsResult BuildThreeViews(
             EmployeeSnapshot employee,
             TalentSnapshot snapshot,
-            NineBoxOptions options)
+            NineBoxOptions options,
+            TalentResultBasisSnapshot? basis = null)
         {
+            var performance = BuildPerformanceView(employee.EmployeeId, snapshot, options);
+            var potential = BuildPotentialView(employee.EmployeeId, snapshot, options);
             return new EmployeeThreeViewsResult
             {
                 EmployeeId = employee.EmployeeId,
                 EmployeeName = FormatName(employee),
-                PerformanceView = BuildPerformanceView(employee.EmployeeId, snapshot, options),
-                PotentialView = BuildPotentialView(employee.EmployeeId, snapshot, options),
-                CriticalityView = BuildCriticalityView(employee.EmployeeId, snapshot)
+                PerformanceView = performance,
+                PotentialView = potential,
+                CriticalityView = BuildCriticalityView(employee.EmployeeId, snapshot),
+                Basis = basis ?? BuildBasis(employee.EmployeeId, snapshot, options, performance, potential)
             };
         }
 
@@ -266,6 +289,7 @@ namespace HR.Services.Assessments
             var performanceReady = views.PerformanceView.ValidCycleCount >= options.MinValidCycles
                 && views.PerformanceView.Score.HasValue;
             var potentialReady = views.PotentialView.Score.HasValue && views.PotentialView.EvidenceCount > 0;
+            var basis = views.Basis;
 
             if (!performanceReady || !potentialReady)
             {
@@ -290,7 +314,8 @@ namespace HR.Services.Assessments
                     AutomaticTermination = false,
                     PerformanceView = views.PerformanceView,
                     PotentialView = views.PotentialView,
-                    CriticalityView = views.CriticalityView
+                    CriticalityView = views.CriticalityView,
+                    Basis = basis
                 };
             }
 
@@ -318,8 +343,45 @@ namespace HR.Services.Assessments
                 AutomaticTermination = false,
                 PerformanceView = views.PerformanceView,
                 PotentialView = views.PotentialView,
-                CriticalityView = views.CriticalityView
+                CriticalityView = views.CriticalityView,
+                Basis = basis
             };
+        }
+
+        private static TalentResultBasisSnapshot BuildBasis(
+            Guid employeeId,
+            TalentSnapshot snapshot,
+            NineBoxOptions options,
+            PerformanceView performance,
+            PotentialView potential)
+        {
+            var rows = snapshot.AttemptsByEmployee.TryGetValue(employeeId, out var employeeAttempts)
+                ? employeeAttempts
+                : Array.Empty<AttemptRow>();
+            var attempts = rows.Select(item => new TalentBasisAttempt
+            {
+                AttemptId = item.AttemptId,
+                EmployeeId = item.EmployeeId,
+                AssessmentId = item.AssessmentId,
+                EvaluationCycleId = item.EvaluationCycleId,
+                SubmittedAt = item.SubmittedAt,
+                TotalScore = item.TotalScore,
+                Axis = item.EvaluationAxis,
+                EvaluationType = item.EvaluationType,
+                NormalizeTo100 = item.NormalizeTo100,
+                AssessmentCode = item.AssessmentCode
+            }).ToList();
+
+            return TalentResultBasis.BuildNineBoxBasis(
+                employeeId,
+                attempts,
+                snapshot.CycleTitles,
+                options,
+                performance.ValidCycleCount,
+                performance.Score,
+                potential.Score,
+                potential.EvidenceCount,
+                snapshot.CompetencyAttemptIds);
         }
 
         private static PerformanceView BuildPerformanceView(
@@ -486,7 +548,10 @@ namespace HR.Services.Assessments
             Guid? EvaluationCycleId,
             DateTime SubmittedAt,
             double TotalScore,
-            string EvaluationAxis);
+            string EvaluationAxis,
+            string EvaluationType,
+            bool NormalizeTo100,
+            string AssessmentCode);
 
         private sealed record DimensionRow(Guid AttemptId, Guid CompetencyId, double NormalizedScore);
 
@@ -495,21 +560,33 @@ namespace HR.Services.Assessments
             public static TalentSnapshot Empty { get; } = new(
                 Array.Empty<AttemptRow>(),
                 Array.Empty<DimensionRow>(),
-                Array.Empty<EmployeeCriticalityAssessment>());
+                Array.Empty<EmployeeCriticalityAssessment>(),
+                new Dictionary<Guid, string>(),
+                new Dictionary<Guid, IReadOnlyList<AttemptRow>>(),
+                new HashSet<Guid>());
 
             public TalentSnapshot(
                 IReadOnlyList<AttemptRow> attempts,
                 IReadOnlyList<DimensionRow> dimensionScores,
-                IReadOnlyList<EmployeeCriticalityAssessment> criticality)
+                IReadOnlyList<EmployeeCriticalityAssessment> criticality,
+                IReadOnlyDictionary<Guid, string> cycleTitles,
+                IReadOnlyDictionary<Guid, IReadOnlyList<AttemptRow>> attemptsByEmployee,
+                IReadOnlySet<Guid> competencyAttemptIds)
             {
                 Attempts = attempts;
                 DimensionScores = dimensionScores;
                 Criticality = criticality;
+                CycleTitles = cycleTitles;
+                AttemptsByEmployee = attemptsByEmployee;
+                CompetencyAttemptIds = competencyAttemptIds;
             }
 
             public IReadOnlyList<AttemptRow> Attempts { get; }
             public IReadOnlyList<DimensionRow> DimensionScores { get; }
             public IReadOnlyList<EmployeeCriticalityAssessment> Criticality { get; }
+            public IReadOnlyDictionary<Guid, string> CycleTitles { get; }
+            public IReadOnlyDictionary<Guid, IReadOnlyList<AttemptRow>> AttemptsByEmployee { get; }
+            public IReadOnlySet<Guid> CompetencyAttemptIds { get; }
         }
 
         private static class NineBoxOptionsDefaults

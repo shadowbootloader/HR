@@ -27,11 +27,6 @@ namespace HR.Pages
                 Board.Highlight(id);
             };
             Loaded += async (_, _) => await ReloadAsync();
-            IsVisibleChanged += async (_, _) =>
-            {
-                if (IsVisible && IsLoaded)
-                    await ReloadAsync();
-            };
         }
 
         private async Task ReloadAsync()

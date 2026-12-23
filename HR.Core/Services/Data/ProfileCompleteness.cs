@@ -154,6 +154,39 @@ namespace HR.Services.Data
             return rows.ToDictionary(row => row.Id, row => ProfileCompleteness.Score(row.Signals));
         }
 
+        public async Task<ProfileReport?> ReadAsync(Guid employeeId)
+        {
+            HR.Services.Auth.EmployeeReadAccess.RequireAuthenticated();
+            await HR.Services.Auth.EmployeeReadAccess.EnsureLiveSessionAsync(_db);
+            var row = await _db.Employees.AsNoTracking()
+                .Where(employee => employee.EmployeeId == employeeId)
+                .Select(employee => new ProfileSignalsRow
+                {
+                    Id = employee.EmployeeId,
+                    Signals = new ProfileSignals
+                    {
+                        Identity = employee.FirstName != "" && employee.LastName != "" && employee.NationalCode != "" && employee.BirthDate.Year > 1900,
+                        Phone = employee.PhoneNumbers.Any(),
+                        PostalCode = employee.Addresses.Any(address => address.PostalCode != null && address.PostalCode != ""),
+                        Photo = employee.PersonFiles.Any(file => file.FileType.Title.Contains("عکس")),
+                        Department = employee.Supplement != null && employee.Supplement.DepartmentId != null,
+                        Position = employee.Supplement != null && employee.Supplement.PositionTitle != "",
+                        DirectManager = employee.Supplement != null && employee.Supplement.DirectManagerEmployeeId != null,
+                        Education = employee.Educations.Any(),
+                        Course = employee.Courses.Any(),
+                        Language = employee.Languages.Any(),
+                        Software = employee.Softwares.Any(),
+                        Resume = employee.PersonFiles.Any(file => file.FileType.Title.Contains("رزومه")),
+                        NationalCard = employee.PersonFiles.Any(file => file.FileType.Title.Contains("کارت ملی")),
+                        SelfAssessment = employee.SelfAssessment != null,
+                        EmergencyContact = employee.PhoneNumbers.Count() > 1
+                    }
+                })
+                .FirstOrDefaultAsync();
+
+            return row == null ? null : ProfileCompleteness.Score(row.Signals);
+        }
+
         public void Dispose()
         {
             if (_owns) _db.Dispose();
