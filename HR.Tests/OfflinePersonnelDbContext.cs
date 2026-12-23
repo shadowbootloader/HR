@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace HR.Tests;
@@ -46,6 +47,15 @@ internal class OfflinePersonnelDbContext : PersonnelDbContext
             .IsUnique()
             .HasFilter("[IsActive] = 1")
             .HasDatabaseName("UX_ProjectMember_Active");
+        // Adapt() strips index filters. The draft/approved uniqueness indexes would then
+        // collapse to a single unique DepartmentId and block a second version row.
+        var chart = modelBuilder.Entity<OrgChartVersion>().Metadata;
+        foreach (var name in new[] { "UX_OrgChartVersion_DepartmentDraft", "UX_OrgChartVersion_DepartmentApproved" })
+        {
+            var index = chart.GetIndexes().FirstOrDefault(item => item.GetDatabaseName() == name);
+            if (index != null)
+                chart.RemoveIndex(index);
+        }
     }
 }
 
