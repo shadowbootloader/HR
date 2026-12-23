@@ -27,7 +27,7 @@
       that contains the [world] schema and core HR marker tables (dbo.Employee,
       dbo.Department, dbo.AppUser, dbo.Assessment, dbo.AssessmentLevel,
       dbo.AssessmentAttempt, dbo.AssessmentAssignment, dbo.AssessmentDimension,
-      world.Geo), whether at the 5a2935d3/cb2b8c8 baseline, a partially upgraded
+      dbo.Geo), whether at the 5a2935d3/cb2b8c8 baseline, a partially upgraded
       state, or already at the target version.
 
   Safety & Transaction Guarantees:
@@ -77,7 +77,7 @@ IF SCHEMA_ID(N'world') IS NULL
    OR OBJECT_ID(N'dbo.AssessmentAttempt', N'U') IS NULL
    OR OBJECT_ID(N'dbo.AssessmentAssignment', N'U') IS NULL
    OR OBJECT_ID(N'dbo.AssessmentDimension', N'U') IS NULL
-   OR OBJECT_ID(N'world.Geo', N'U') IS NULL
+   OR OBJECT_ID(N'dbo.Geo', N'U') IS NULL
 BEGIN
     RAISERROR(N'Database [%s] does not look like an HR Personnel database (missing [world] schema or required HR marker tables). Aborting without changes.', 16, 1, @TargetDb);
     RETURN;
