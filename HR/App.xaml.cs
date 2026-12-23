@@ -82,7 +82,7 @@ namespace HR
         private static IDbContextFactory<PersonnelDbContext> ResolveDbContextFactory(IServiceProvider provider)
             => provider.GetRequiredService<IDbContextFactory<PersonnelDbContext>>();
 
-        private void ShowLogin()
+        private async void ShowLogin()
         {
             var factory = _dbContextFactory
                 ?? throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
@@ -96,7 +96,9 @@ namespace HR
 
             try
             {
-                AssessmentCatalogBootstrap.RunAsync(factory).GetAwaiter().GetResult();
+                // رشتهٔ UI را مسدود نمی‌کنیم؛ کاتالوگ پیش از باز شدن MainWindow آماده می‌شود.
+                // ShutdownMode تا آن لحظه OnExplicitShutdown است تا نبود پنجره برنامه را نبندد.
+                await AssessmentCatalogBootstrap.RunAsync(factory);
             }
             catch (Exception ex)
             {
