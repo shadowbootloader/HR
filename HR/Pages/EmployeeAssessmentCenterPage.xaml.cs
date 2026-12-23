@@ -39,6 +39,7 @@ namespace HR.Pages
         private const int PickerPageSize = 8;
         private bool _loadingPeople;
         private Guid? _recordingChoicesEmployeeId;
+        private int _recordingLoadGeneration;
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public EmployeeAssessmentCenterPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
@@ -87,6 +88,7 @@ namespace HR.Pages
                     ? currentDepartment
                     : "همه";
                 _selected = keep == null ? null : _roster.FirstOrDefault(person => person.Id == keep);
+                ApplyRecordingDefaultsIfPersonChanged();
             }
             catch (Exception ex)
             {
@@ -180,6 +182,7 @@ namespace HR.Pages
         private async void SelectPerson(EmployeeModel person)
         {
             _selected = person;
+            ApplyRecordingDefaultsIfPersonChanged();
             PickerPanel.Visibility = Visibility.Collapsed;
             BindSelectedPerson(person);
             Hero.EmployeeName = person.FullName;
@@ -190,7 +193,7 @@ namespace HR.Pages
         private void ShowNoSelection()
         {
             _selected = null;
-            _recordingChoicesEmployeeId = null;
+            ApplyRecordingDefaultsIfPersonChanged();
             _definitions = new();
             _history = new();
             _pending = new();
@@ -567,16 +570,31 @@ namespace HR.Pages
             RefreshList();
         }
 
+        private void ApplyRecordingDefaultsIfPersonChanged()
+        {
+            if (_selected?.Id == _recordingChoicesEmployeeId)
+                return;
+
+            _recordingLoadGeneration++;
+            _recordingChoicesEmployeeId = _selected?.Id;
+            SelectRecordingCycle(null);
+            SelectEvaluationType(AssessmentRecordingChoices.DefaultEvaluationType(
+                _selected?.Id, AuthSession.Current?.EmployeeId));
+            UpdateRecordingCycleHint(OpenRecordingCycleCount());
+        }
+
         private async System.Threading.Tasks.Task BindRecordingChoicesAsync()
         {
             if (RecordingCycle == null || RecordingEvalType == null)
                 return;
 
-            var previousCycle = SelectedRecordingCycleId();
+            var generation = ++_recordingLoadGeneration;
+            var employeeId = _selected?.Id;
             var openCycles = new List<RecordingCycleOption>
             {
                 new() { Id = Guid.Empty, Title = "بدون چرخه" }
             };
+            string? loadError = null;
             try
             {
                 var cycles = new EvaluationCycleService(_dbContextFactory);
@@ -593,46 +611,69 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "چرخه ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                loadError = ex.Message;
             }
 
+            if (!AssessmentRecordingChoices.ShouldApplyLoad(
+                    generation, _recordingLoadGeneration, employeeId, _selected?.Id))
+                return;
+
+            if (loadError != null)
+                MessageBox.Show(loadError, "چرخه ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+            var currentCycle = SelectedRecordingCycleId();
             RecordingCycle.ItemsSource = openCycles;
-            var personChanged = _selected?.Id != _recordingChoicesEmployeeId;
-            if (!personChanged && previousCycle is Guid keep && openCycles.Any(item => item.Id == keep))
-                RecordingCycle.SelectedItem = openCycles.First(item => item.Id == keep);
-            else
-                RecordingCycle.SelectedItem = openCycles[0];
+            var restore = AssessmentRecordingChoices.CycleToRestore(
+                currentCycle, openCycles.Where(item => item.Id != Guid.Empty).Select(item => item.Id).ToList());
+            SelectRecordingCycle(restore);
             UpdateRecordingCycleHint(openCycles.Count - 1);
 
-            _recordingChoicesEmployeeId = _selected?.Id;
-            if (personChanged || RecordingEvalType.SelectedItem == null)
+            if (RecordingEvalType.SelectedItem == null)
             {
-                var selfId = AuthSession.Current?.EmployeeId;
-                var recordingOwn = _selected != null && selfId != null && selfId == _selected.Id;
-                var defaultType = recordingOwn ? EvaluationTypes.Self : EvaluationTypes.Manager;
-                foreach (ComboBoxItem item in RecordingEvalType.Items)
-                {
-                    if (item.Tag as string == defaultType)
-                    {
-                        RecordingEvalType.SelectedItem = item;
-                        break;
-                    }
-                }
+                SelectEvaluationType(AssessmentRecordingChoices.DefaultEvaluationType(
+                    _selected?.Id, AuthSession.Current?.EmployeeId));
             }
         }
 
         private void RecordingCycle_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            var openCount = RecordingCycle?.Items.Count > 0 ? RecordingCycle.Items.Count - 1 : 0;
-            UpdateRecordingCycleHint(openCount);
-        }
+            => UpdateRecordingCycleHint(OpenRecordingCycleCount());
 
         private void UpdateRecordingCycleHint(int openCount)
         {
             if (RecordingCycleHint == null) return;
-            RecordingCycleHint.Visibility = openCount > 0 && SelectedRecordingCycleId() == null
+            RecordingCycleHint.Visibility = AssessmentRecordingChoices.ShouldShowCycleHint(
+                openCount, SelectedRecordingCycleId())
                 ? Visibility.Visible
                 : Visibility.Collapsed;
+        }
+
+        private int OpenRecordingCycleCount()
+            => RecordingCycle?.Items.Count > 0 ? RecordingCycle.Items.Count - 1 : 0;
+
+        private void SelectRecordingCycle(Guid? cycleId)
+        {
+            if (RecordingCycle == null) return;
+            foreach (var item in RecordingCycle.Items)
+            {
+                if (item is RecordingCycleOption cycle && cycle.Id == (cycleId ?? Guid.Empty))
+                {
+                    RecordingCycle.SelectedItem = cycle;
+                    return;
+                }
+            }
+        }
+
+        private void SelectEvaluationType(string evaluationType)
+        {
+            if (RecordingEvalType == null) return;
+            foreach (ComboBoxItem item in RecordingEvalType.Items)
+            {
+                if (item.Tag as string == evaluationType)
+                {
+                    RecordingEvalType.SelectedItem = item;
+                    return;
+                }
+            }
         }
 
         private Guid? SelectedRecordingCycleId()

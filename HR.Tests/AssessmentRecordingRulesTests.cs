@@ -673,12 +673,10 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         Assert.Contains("cycle.EndDate.Date < DateTime.Today", code);
         Assert.Contains("evaluationType == EvaluationTypes.Self", code);
         Assert.Contains("EnsureRecordingAllowedAsync", code);
-        Assert.Contains("EvaluationTypes.Manager", code);
-        Assert.Contains("_recordingChoicesEmployeeId", code);
         Assert.Contains("حساب شما به کارمند وصل نیست؛ ارزیاب این ارزیابی ثبت نمی‌شود.", code);
-        Assert.Contains("RecordingCycle.SelectedItem = openCycles[0];", code);
-        Assert.Contains("if (!personChanged && previousCycle is Guid keep", code);
-        Assert.DoesNotContain("else if (openCount == 1)", code);
+        Assert.Contains("AssessmentRecordingChoices.ShouldApplyLoad", code);
+        Assert.Contains("AssessmentRecordingChoices.CycleToRestore", code);
+        Assert.Contains("AssessmentRecordingChoices.DefaultEvaluationType", code);
         Assert.Contains("چرخه فعالی هست و می‌توانید آن را انتخاب کنید.", xaml);
 
         var shell = File.ReadAllText(Path.Combine(root, "HR", "Pages", "AssessmentTestShellPage.xaml.cs"));
