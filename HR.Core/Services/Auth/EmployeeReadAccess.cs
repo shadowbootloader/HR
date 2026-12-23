@@ -82,7 +82,7 @@ namespace HR.Services.Auth
             AuthSession.Touch();
             try
             {
-                await PermissionService.LoadCurrentFromContextAsync(db);
+                await PermissionService.LoadCurrentFromKnownUserAsync(db, user);
             }
             catch (Exception)
             {

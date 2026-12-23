@@ -37,6 +37,7 @@ namespace HR.Pages
         private string _searchTerm = string.Empty;
         private string _statusFilter = "همه";
         private bool _isLoading;
+        private readonly HR.Services.SearchDebounce _searchDebounce = new();
 
         public int FromIndex { get; private set; }
         public int ToIndex { get; private set; }
@@ -335,7 +336,7 @@ namespace HR.Pages
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
             _searchTerm = SearchBox.Text?.Trim() ?? string.Empty;
-            ApplyFilter(resetPage: true);
+            _searchDebounce.Schedule(() => ApplyFilter(resetPage: true));
         }
 
         private void StatusFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -27,8 +27,8 @@ namespace HR.Controls
 
         private void UserControl_Loaded(object sender, RoutedEventArgs e)
         {
-            var sb = (Storyboard)FindResource("ShiningStarsStoryboard");
-            sb.Begin();
+            // ستاره‌ها ثابت می‌مانند تا انیمیشن بی‌پایان رشتهٔ UI را مشغول نکند.
+            _ = FindResource("ShiningStarsStoryboard");
         }
     }
 }

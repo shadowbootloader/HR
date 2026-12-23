@@ -203,18 +203,19 @@ namespace HR.Services.Assessments
             if (requirements.Count == 0 || visibleEmployees.Count == 0)
                 return Array.Empty<CandidateMatchRow>();
 
-            var assignedIds = new HashSet<Guid>();
-            foreach (var employee in visibleEmployees)
-            {
-                var assignment = await jobProfiles.GetEmployeeActiveJobProfileAsync(employee.EmployeeId);
-                if (assignment?.JobProfileId == profile.Id)
-                    assignedIds.Add(employee.EmployeeId);
-            }
+            var employeeIds = visibleEmployees.Select(item => item.EmployeeId).ToList();
+            var assignments = await jobProfiles.GetActiveJobProfilesAsync(employeeIds);
+            var assignedIds = assignments
+                .Where(item => item.Value.JobProfileId == profile.Id)
+                .Select(item => item.Key)
+                .ToHashSet();
+            var profiles = await analytics.GetEmployeeCompetencyProfilesAsync(employeeIds);
 
             var rows = new List<CandidateMatchRow>(visibleEmployees.Count);
             foreach (var employee in visibleEmployees)
             {
-                var competencyProfile = await analytics.GetEmployeeCompetencyProfileAsync(employee.EmployeeId);
+                if (!profiles.TryGetValue(employee.EmployeeId, out var competencyProfile))
+                    continue;
                 rows.Add(ScoreJobProfileCandidate(
                     competencyProfile,
                     profile,
@@ -382,6 +383,18 @@ namespace HR.Services.Assessments
                 : null;
 
             var employeesById = visibleEmployees.ToDictionary(item => item.EmployeeId);
+            var placementIds = nineBox.Placements
+                .Select(item => item.EmployeeId)
+                .Where(employeesById.ContainsKey)
+                .Distinct()
+                .ToList();
+            var competencyProfiles = await analytics.GetEmployeeCompetencyProfilesAsync(placementIds);
+            var assignments = await jobProfiles.GetActiveJobProfilesAsync(placementIds);
+            var allPlans = await idp.ListIdpsAsync();
+            var plansByEmployee = allPlans
+                .GroupBy(item => item.EmployeeId)
+                .ToDictionary(group => group.Key, group => (IReadOnlyList<IndividualDevelopmentPlanDto>)group.ToList());
+            var retentionByEmployee = await LoadRetentionScoresAsync(placementIds, cycle);
             var rows = new List<TalentRecommendationRow>();
 
             foreach (var placement in nineBox.Placements)
@@ -392,11 +405,13 @@ namespace HR.Services.Assessments
                     continue;
                 if (cycle != null && !IsAssessedInCycle(placement, cycle))
                     continue;
+                if (!competencyProfiles.TryGetValue(placement.EmployeeId, out var competencyProfile))
+                    continue;
 
-                var competencyProfile = await analytics.GetEmployeeCompetencyProfileAsync(placement.EmployeeId);
-                var assignment = await jobProfiles.GetEmployeeActiveJobProfileAsync(placement.EmployeeId);
-                var plans = await idp.ListEmployeeIdpsAsync(placement.EmployeeId);
-                var retentionScore = await LatestRetentionScoreAsync(analytics, placement.EmployeeId, cycle);
+                assignments.TryGetValue(placement.EmployeeId, out var assignment);
+                if (!plansByEmployee.TryGetValue(placement.EmployeeId, out var plans))
+                    plans = Array.Empty<IndividualDevelopmentPlanDto>();
+                retentionByEmployee.TryGetValue(placement.EmployeeId, out var retentionScore);
                 var breakdowns = BuildAssignmentGaps(assignment, competencyProfile);
                 var row = ToTalentRow(
                     placement,
@@ -559,24 +574,79 @@ namespace HR.Services.Assessments
             return rows;
         }
 
-        private static async Task<double?> LatestRetentionScoreAsync(
-            AssessmentAnalyticsService analytics,
-            Guid employeeId,
+        private async Task<Dictionary<Guid, double?>> LoadRetentionScoresAsync(
+            IReadOnlyCollection<Guid> employeeIds,
             EvaluationCycleRecord? cycle)
         {
-            var trend = await analytics.GetEmployeeScoreTrendAsync(
-                employeeId,
-                RecommendationUiLabels.RetentionAssessmentCode);
-            IEnumerable<EmployeeScoreTrendPoint> points = trend;
-            if (cycle != null)
+            var result = new Dictionary<Guid, double?>();
+            if (employeeIds.Count == 0)
+                return result;
+
+            await using var db = await _factory.CreateDbContextAsync();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            var code = RecommendationUiLabels.RetentionAssessmentCode;
+            var rows = await db.AssessmentAttempts.AsNoTracking()
+                .Where(item => employeeIds.Contains(item.EmployeeId) && item.SubmittedAt != null)
+                .Select(item => new
+                {
+                    item.AttemptId,
+                    item.EmployeeId,
+                    AssessmentCode = item.Assessment.Code,
+                    item.Status,
+                    SubmittedAt = item.SubmittedAt!.Value,
+                    item.TotalScore
+                })
+                .ToListAsync();
+
+            var completed = rows
+                .Where(item => string.Equals(item.Status?.Trim(), "Completed", StringComparison.OrdinalIgnoreCase))
+                .Where(item => string.Equals(item.AssessmentCode, code, StringComparison.OrdinalIgnoreCase))
+                .Where(item => cycle == null
+                    || (item.SubmittedAt.Date >= cycle.StartDate.Date && item.SubmittedAt.Date <= cycle.EndDate.Date))
+                .OrderBy(item => item.SubmittedAt)
+                .ThenBy(item => item.AttemptId)
+                .ToList();
+
+            var missingScoreIds = completed.Where(item => item.TotalScore == null).Select(item => item.AttemptId).ToList();
+            var answersByAttempt = missingScoreIds.Count == 0
+                ? new Dictionary<Guid, List<(double Score, bool CountsTowardTotal, string QuestionType)>>()
+                : (await db.AssessmentAnswers.AsNoTracking()
+                    .Where(item => missingScoreIds.Contains(item.AttemptId))
+                    .Select(item => new
+                    {
+                        item.AttemptId,
+                        item.Score,
+                        item.Question.CountsTowardTotal,
+                        item.Question.QuestionType
+                    })
+                    .ToListAsync())
+                    .GroupBy(item => item.AttemptId)
+                    .ToDictionary(
+                        group => group.Key,
+                        group => group.Select(item => (item.Score, item.CountsTowardTotal, item.QuestionType)).ToList());
+
+            foreach (var group in completed.GroupBy(item => item.EmployeeId))
             {
-                points = points.Where(item =>
-                    item.CompletedAt.Date >= cycle.StartDate.Date &&
-                    item.CompletedAt.Date <= cycle.EndDate.Date);
+                var latest = group.Last();
+                if (latest.TotalScore.HasValue)
+                {
+                    result[group.Key] = Math.Round(latest.TotalScore.Value, 2);
+                    continue;
+                }
+
+                var scored = answersByAttempt.TryGetValue(latest.AttemptId, out var answers)
+                    ? answers.Where(answer => answer.CountsTowardTotal
+                        && !string.Equals(answer.QuestionType?.Trim(), "text", StringComparison.OrdinalIgnoreCase)).ToList()
+                    : [];
+                var rawScore = scored.Count > 0
+                    ? Math.Round(scored.Sum(answer => answer.Score), 2)
+                    : 0.0;
+                var maxScore = scored.Count > 0 ? Math.Round(scored.Count * 100.0, 2) : 100.0;
+                result[group.Key] = maxScore > 0 ? Math.Round((rawScore / maxScore) * 100.0, 2) : 0.0;
             }
 
-            var latest = points.LastOrDefault();
-            return latest?.NormalizedScore;
+            return result;
         }
 
         private static bool IsAssessedInCycle(NineBoxPlacement placement, EvaluationCycleRecord cycle)

@@ -75,8 +75,34 @@ namespace HR.Services.Auth
                 return;
             }
 
-            var resolved = await ResolveUserFromContextAsync(db, current.UserId, cancellationToken);
-            var lastAdmin = await IsLastActiveAdminAsync(db, current.UserId, cancellationToken);
+            var (resolved, lastAdmin) = await ResolveUserFromContextAsync(db, current.UserId, cancellationToken);
+            PermissionRuntime.Replace(
+                current.UserId,
+                resolved.Where(item => item.Allowed).Select(item => item.PermissionKey),
+                lastAdmin);
+        }
+
+        internal static async Task LoadCurrentFromKnownUserAsync(
+            PersonnelDbContext db,
+            AppUser user,
+            CancellationToken cancellationToken = default)
+        {
+            var current = AuthSession.Current;
+            if (current == null)
+            {
+                PermissionRuntime.Clear();
+                return;
+            }
+
+            await PermissionSchema.EnsureAsync(db, cancellationToken);
+            if (current.UserId == Guid.Empty)
+            {
+                var fallback = PermissionKeys.All.Where(key => PermissionCatalog.RoleDefaultAllows(current.Roles, key)).ToArray();
+                PermissionRuntime.Replace(Guid.Empty, fallback, AppRoles.CanManageUsers(current.Roles));
+                return;
+            }
+
+            var (resolved, lastAdmin) = await ResolveKnownUserAsync(db, user, cancellationToken);
             PermissionRuntime.Replace(
                 current.UserId,
                 resolved.Where(item => item.Allowed).Select(item => item.PermissionKey),
@@ -93,10 +119,11 @@ namespace HR.Services.Auth
         {
             await using var db = await _factory.CreateDbContextAsync(cancellationToken);
             await PermissionSchema.EnsureAsync(db, cancellationToken);
-            return await ResolveUserFromContextAsync(db, userId, cancellationToken);
+            var (resolved, _) = await ResolveUserFromContextAsync(db, userId, cancellationToken);
+            return resolved;
         }
 
-        private static async Task<IReadOnlyList<EffectivePermission>> ResolveUserFromContextAsync(
+        private static async Task<(IReadOnlyList<EffectivePermission> Items, bool LastAdmin)> ResolveUserFromContextAsync(
             PersonnelDbContext db,
             Guid userId,
             CancellationToken cancellationToken)
@@ -107,14 +134,23 @@ namespace HR.Services.Auth
                 .FirstOrDefaultAsync(item => item.AppUserId == userId, cancellationToken)
                 ?? throw new InvalidOperationException(UnknownUserMessage);
 
+            return await ResolveKnownUserAsync(db, user, cancellationToken);
+        }
+
+        private static async Task<(IReadOnlyList<EffectivePermission> Items, bool LastAdmin)> ResolveKnownUserAsync(
+            PersonnelDbContext db,
+            AppUser user,
+            CancellationToken cancellationToken)
+        {
             var roles = user.Roles.Select(link => link.Role.Name).Where(name => !string.IsNullOrWhiteSpace(name)).ToArray();
             var rules = await db.RolePermissionRules.AsNoTracking().ToListAsync(cancellationToken);
             var overrides = await db.UserPermissionOverrides.AsNoTracking()
-                .Where(item => item.AppUserId == userId)
+                .Where(item => item.AppUserId == user.AppUserId)
                 .ToListAsync(cancellationToken);
-            var lastAdmin = user.IsActive && await IsLastActiveAdminCoreAsync(db, userId, roles, cancellationToken);
+            var lastAdmin = user.IsActive && await IsLastActiveAdminCoreAsync(db, user.AppUserId, roles, cancellationToken);
 
-            return PermissionKeys.All.Select(key => ResolveOne(key, roles, rules, overrides, lastAdmin)).ToList();
+            var items = PermissionKeys.All.Select(key => ResolveOne(key, roles, rules, overrides, lastAdmin)).ToList();
+            return (items, lastAdmin);
         }
 
         public async Task<IReadOnlyDictionary<string, bool>> GetRoleMatrixAsync(string roleName, CancellationToken cancellationToken = default)

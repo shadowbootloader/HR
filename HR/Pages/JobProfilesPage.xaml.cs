@@ -27,6 +27,7 @@ namespace HR.Pages
         private bool _suppressFilter;
         private bool _busy;
         private bool _reloadQueued;
+        private readonly SearchDebounce _searchDebounce = new();
         private readonly ObservableCollection<JobProfileKpiEditorRow> _kpis = new();
         private readonly ObservableCollection<JobProfileCompetencyEditorRow> _competencies = new();
 
@@ -41,11 +42,6 @@ namespace HR.Pages
             ResetForm();
 
             Loaded += async (_, _) => await ReloadAsync();
-            IsVisibleChanged += async (_, _) =>
-            {
-                if (IsVisible && IsLoaded)
-                    await ReloadAsync();
-            };
         }
 
         public async Task ReloadAsync()
@@ -189,7 +185,7 @@ namespace HR.Pages
         {
             if (_suppressFilter || !IsLoaded)
                 return;
-            await ReloadAsync();
+            _searchDebounce.Schedule(ReloadAsync);
         }
 
         private async void StatusFilter_Click(object sender, RoutedEventArgs e)

@@ -122,11 +122,18 @@ namespace HR.Services.Projects
             filter ??= new ProjectListFilter();
 
             var all = await _projects.ListAsync();
-            var filtered = await _projects.ListAsync(
-                status: NormalizeFilter(filter.Status),
-                departmentId: filter.DepartmentId,
-                managerEmployeeId: filter.ManagerEmployeeId,
-                searchText: string.IsNullOrWhiteSpace(filter.SearchText) ? null : filter.SearchText.Trim());
+            var status = NormalizeFilter(filter.Status);
+            var searchText = string.IsNullOrWhiteSpace(filter.SearchText) ? null : filter.SearchText.Trim();
+            var filtered = status == null
+                && filter.DepartmentId == null
+                && filter.ManagerEmployeeId == null
+                && searchText == null
+                ? all
+                : await _projects.ListAsync(
+                    status: status,
+                    departmentId: filter.DepartmentId,
+                    managerEmployeeId: filter.ManagerEmployeeId,
+                    searchText: searchText);
 
             var lookups = await LoadLookupsAsync();
             return new ProjectsListSnapshot

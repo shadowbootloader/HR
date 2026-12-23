@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using HR.Data;
+using HR.Services;
 using HR.Services.Assessments;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,6 +21,7 @@ namespace HR.Pages
         private bool _suppressFilter;
         private bool _busy;
         private bool _reloadQueued;
+        private readonly SearchDebounce _searchDebounce = new();
         private Guid? _selectedEmployeeId;
 
         public RecommendationsPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
@@ -30,11 +32,6 @@ namespace HR.Pages
             InitializeComponent();
 
             Loaded += async (_, _) => await ReloadAsync();
-            IsVisibleChanged += async (_, _) =>
-            {
-                if (IsVisible && IsLoaded)
-                    await ReloadAsync();
-            };
         }
 
         public async Task ReloadAsync()
@@ -251,7 +248,7 @@ namespace HR.Pages
         {
             if (_suppressFilter || !IsLoaded)
                 return;
-            await ReloadAsync();
+            _searchDebounce.Schedule(ReloadAsync);
         }
 
         private async void Project_Changed(object sender, SelectionChangedEventArgs e)
