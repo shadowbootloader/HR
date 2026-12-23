@@ -423,16 +423,20 @@ namespace HR.Pages
             {
                 var note = EvidenceRejectReasonBox.Text;
                 await _workspace.ReviewEvidenceAsync(evidenceId, status, note);
+                var statusChanged = $"وضعیت شاهد به «{EvidenceExecutionUiLabels.VerificationStatus(status)}» تغییر یافت.";
+                string statusMessage;
                 if (_workspace.NoteWasUsed || string.IsNullOrWhiteSpace(note))
                 {
                     EvidenceRejectReasonBox.Text = string.Empty;
-                    StatusText.Text = $"وضعیت شاهد به «{EvidenceExecutionUiLabels.VerificationStatus(status)}» تغییر یافت.";
+                    statusMessage = statusChanged;
                 }
                 else
                 {
-                    StatusText.Text = AssessmentEvidenceService.UnusedNoteMessage;
+                    statusMessage = statusChanged + " " + AssessmentEvidenceService.UnusedNoteMessage;
                 }
                 await ReloadAsync();
+                if (string.IsNullOrEmpty(StatusText.Text))
+                    StatusText.Text = statusMessage;
             }
             catch (Exception ex)
             {

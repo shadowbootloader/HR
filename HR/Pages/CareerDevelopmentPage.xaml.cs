@@ -540,6 +540,7 @@ namespace HR.Pages
             var row = _appeals?.Appeals.FirstOrDefault(item => item.Id == id);
             if (row == null)
                 return;
+            var selectionChanged = _selectedAppealId != row.Id;
             _selectedAppealId = row.Id;
             SelectedAppealText.Text = row.EmployeeName + " · " + row.StatusLabel + " · " + row.ReasonPreview;
             if (!string.IsNullOrWhiteSpace(row.ReviewBlockedReason))
@@ -548,8 +549,10 @@ namespace HR.Pages
                 SelectedAppealText.Text += " · " + row.SelfReviewHint;
             AssignReviewerButton.IsEnabled = row.CanAssignReviewer;
             ResolveAppealButton.IsEnabled = row.CanResolve;
-            if (!string.IsNullOrWhiteSpace(row.ReviewNotes))
-                ReviewNotesBox.Text = row.ReviewNotes;
+            if (selectionChanged)
+                ReviewNotesBox.Text = row.ReviewNotes ?? string.Empty;
+            else if (string.IsNullOrWhiteSpace(ReviewNotesBox.Text))
+                ReviewNotesBox.Text = row.ReviewNotes ?? string.Empty;
         }
 
         private async void AssignReviewer_Click(object sender, RoutedEventArgs e)

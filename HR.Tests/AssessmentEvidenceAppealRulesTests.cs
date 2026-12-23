@@ -680,6 +680,76 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AssignNoteOverLimit_IsRefused_AndAppealIsUnchanged()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-scorer", "نمره‌دهنده قواعد", AppRoles.Hr, evaluatorId, isActive: true);
+        var attemptId = await SeedAttemptAsync(employeeId, 66, evaluatorId, EvaluationTypes.Manager);
+        var appeal = await SubmitAppealAsync(employeeId, attemptId);
+        SignInScorer(evaluatorId);
+
+        var tooLong = new string('ا', GovernanceAndIdpService.ReviewNotesMaxLength + 1);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _governance.AssignReviewerAsync(appeal.Id, evaluatorId, note: tooLong));
+        Assert.Equal(GovernanceAndIdpService.ReviewNotesTooLongMessage, refused.Message);
+
+        await using var db = _store.Open();
+        var stored = await db.AssessmentAppeals.SingleAsync(item => item.Id == appeal.Id);
+        Assert.Equal(AppealStatuses.Submitted, stored.Status);
+        Assert.Null(stored.ReviewerEmployeeId);
+        Assert.Null(stored.ReviewNotes);
+    }
+
+    [Fact]
+    public async Task DecideTextContainingAssignNote_IsStoredOnce()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-scorer", "نمره‌دهنده قواعد", AppRoles.Hr, evaluatorId, isActive: true);
+        var attemptId = await SeedAttemptAsync(employeeId, 66, evaluatorId, EvaluationTypes.Manager);
+        var appeal = await SubmitAppealAsync(employeeId, attemptId);
+        SignInScorer(evaluatorId);
+
+        await _governance.AssignReviewerAsync(appeal.Id, evaluatorId, note: "یادداشت ارجاع");
+        var resolved = await _governance.ResolveAppealAsync(new ResolveAppealRequest
+        {
+            AppealId = appeal.Id,
+            Status = AppealStatuses.Upheld,
+            ReviewNotes = "یادداشت ارجاع و تصمیم"
+        });
+        Assert.Equal("یادداشت ارجاع و تصمیم", resolved.ReviewNotes);
+    }
+
+    [Fact]
+    public async Task CombinedNoteOverLimit_IsRefused_AndAssignNoteStays()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-scorer", "نمره‌دهنده قواعد", AppRoles.Hr, evaluatorId, isActive: true);
+        var attemptId = await SeedAttemptAsync(employeeId, 66, evaluatorId, EvaluationTypes.Manager);
+        var appeal = await SubmitAppealAsync(employeeId, attemptId);
+        SignInScorer(evaluatorId);
+
+        var assignNote = new string('ب', 600);
+        await _governance.AssignReviewerAsync(appeal.Id, evaluatorId, note: assignNote);
+        var decideNote = new string('پ', 500);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _governance.ResolveAppealAsync(new ResolveAppealRequest
+            {
+                AppealId = appeal.Id,
+                Status = AppealStatuses.Upheld,
+                ReviewNotes = decideNote
+            }));
+        Assert.Equal(GovernanceAndIdpService.ReviewNotesTooLongMessage, refused.Message);
+
+        await using var db = _store.Open();
+        var stored = await db.AssessmentAppeals.SingleAsync(item => item.Id == appeal.Id);
+        Assert.Equal(AppealStatuses.UnderReview, stored.Status);
+        Assert.Equal(assignNote, stored.ReviewNotes);
+    }
+
+    [Fact]
     public async Task AppealActions_RequirePermission()
     {
         var employeeId = await SeedEmployeeAsync();

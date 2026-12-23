@@ -801,7 +801,6 @@ namespace HR.Services.Assessments
             ScorerStatusLabel = attempt != null && IsOriginalScorerUnknown(attempt)
                 ? UnknownOriginalScorerLabel
                 : string.Empty,
-            OriginalScorerUnknown = attempt != null && IsOriginalScorerUnknown(attempt),
             OriginalScorerEmployeeId = attempt == null
                 ? null
                 : ResolveOriginalScorerEmployeeId(attempt, out _)
@@ -959,14 +958,21 @@ namespace HR.Services.Assessments
             var next = string.IsNullOrWhiteSpace(incoming) ? null : incoming.Trim();
             var previous = string.IsNullOrWhiteSpace(existing) ? null : existing.Trim();
             if (previous == null)
-                return next;
+                return RequireReviewNotesLength(next);
             if (next == null || string.Equals(previous, next, StringComparison.Ordinal))
-                return previous;
+                return RequireReviewNotesLength(previous);
+            if (next.Contains(previous, StringComparison.Ordinal))
+                return RequireReviewNotesLength(next);
 
             var combined = previous + "\n" + next;
-            if (combined.Length > ReviewNotesMaxLength)
+            return RequireReviewNotesLength(combined);
+        }
+
+        private static string? RequireReviewNotesLength(string? value)
+        {
+            if (value != null && value.Length > ReviewNotesMaxLength)
                 throw new InvalidOperationException(ReviewNotesTooLongMessage);
-            return combined;
+            return value;
         }
 
         private static void WriteAppealSelfReviewAudit(

@@ -96,7 +96,6 @@ namespace HR.Services.Assessments
         public bool OriginalScorerRecorded { get; set; } = true;
         public string ScorerStatusLabel { get; set; } = string.Empty;
         public Guid? OriginalScorerEmployeeId { get; set; }
-        public bool OriginalScorerUnknown { get; set; }
     }
 
     public sealed class ScoreAdjustmentAuditDto
