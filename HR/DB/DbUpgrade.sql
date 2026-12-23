@@ -211,6 +211,35 @@ BEGIN
 END
 ';
 
+    -- Section 1b: ForeignCooperation belongs to either an employee or a related person.
+    -- The application writes one of EmployeeId / RelatedPersonId as NULL.
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ForeignCooperation'', N''U'') IS NOT NULL
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM sys.columns
+        WHERE object_id = OBJECT_ID(N''dbo.ForeignCooperation'')
+          AND name = N''EmployeeId''
+          AND is_nullable = 0
+    )
+    BEGIN
+        ALTER TABLE [dbo].[ForeignCooperation]
+            ALTER COLUMN [EmployeeId] [uniqueidentifier] NULL;
+    END
+
+    IF EXISTS (
+        SELECT 1 FROM sys.columns
+        WHERE object_id = OBJECT_ID(N''dbo.ForeignCooperation'')
+          AND name = N''RelatedPersonId''
+          AND is_nullable = 0
+    )
+    BEGIN
+        ALTER TABLE [dbo].[ForeignCooperation]
+            ALTER COLUMN [RelatedPersonId] [uniqueidentifier] NULL;
+    END
+END
+';
+
     -- Section 2a: Assessment.LevelComparisonBasis
     EXEC sp_executesql N'
 IF OBJECT_ID(N''dbo.Assessment'', N''U'') IS NOT NULL
