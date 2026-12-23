@@ -1,5 +1,7 @@
+using System.Data;
 using HR.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace HR.Services.Compensation
 {
@@ -8,6 +10,13 @@ namespace HR.Services.Compensation
     /// </summary>
     public static class CompensationAutoRecalc
     {
+        private static readonly string[] RequiredTables =
+        {
+            "CompensationPolicyRule",
+            "EmployeeCompensationSnapshot",
+            "CompensationAdjustmentLog"
+        };
+
         public static async Task AfterEmployeeChangeAsync(
             PersonnelDbContext db,
             Guid employeeId,
@@ -17,15 +26,11 @@ namespace HR.Services.Compensation
             if (employeeId == Guid.Empty)
                 return;
 
-            try
-            {
-                var service = new CompensationPolicyService(db);
-                await service.RecalculateEmployeeOnContextAsync(db, employeeId, triggerReason, forceLog: false, ct);
-            }
-            catch (Exception ex) when (IsMissingCompensationSchema(ex))
-            {
-                // پایگاه هنوز ارتقا نیافته است. تغییر پرونده نباید به‌خاطر جدول جدید شکست بخورد.
-            }
+            if (!await IsSchemaReadyAsync(db, ct))
+                return;
+
+            var service = new CompensationPolicyService(db);
+            await service.RecalculateEmployeeOnContextAsync(db, employeeId, triggerReason, forceLog: false, ct);
         }
 
         public static async Task AfterEmployeeChangeAsync(
@@ -37,14 +42,24 @@ namespace HR.Services.Compensation
             if (employeeId == Guid.Empty)
                 return;
 
-            try
-            {
-                await using var db = await factory.CreateDbContextAsync(ct);
-                await AfterEmployeeChangeAsync(db, employeeId, triggerReason, ct);
-            }
-            catch (Exception ex) when (IsMissingCompensationSchema(ex))
-            {
-            }
+            await using var db = await factory.CreateDbContextAsync(ct);
+            await AfterEmployeeChangeAsync(db, employeeId, triggerReason, ct);
+        }
+
+        public static async Task AfterJobProfileChangeAsync(
+            PersonnelDbContext db,
+            Guid jobProfileId,
+            string triggerReason,
+            CancellationToken ct = default)
+        {
+            if (jobProfileId == Guid.Empty)
+                return;
+
+            if (!await IsSchemaReadyAsync(db, ct))
+                return;
+
+            var service = new CompensationPolicyService(db);
+            await service.RecalculateForJobProfileOnContextAsync(db, jobProfileId, triggerReason, ct);
         }
 
         public static async Task AfterJobProfileChangeAsync(
@@ -56,24 +71,52 @@ namespace HR.Services.Compensation
             if (jobProfileId == Guid.Empty)
                 return;
 
-            try
-            {
-                await using var db = await factory.CreateDbContextAsync(ct);
-                var service = new CompensationPolicyService(db);
-                await service.RecalculateForJobProfileOnContextAsync(db, jobProfileId, triggerReason, ct);
-            }
-            catch (Exception ex) when (IsMissingCompensationSchema(ex))
-            {
-            }
+            await using var db = await factory.CreateDbContextAsync(ct);
+            await AfterJobProfileChangeAsync(db, jobProfileId, triggerReason, ct);
         }
 
-        private static bool IsMissingCompensationSchema(Exception ex)
+        /// <summary>
+        /// Checks catalog metadata before a write transaction starts.
+        /// Missing compensation tables must not be discovered by catching SQL errors
+        /// inside an open employee transaction.
+        /// </summary>
+        public static async Task<bool> IsSchemaReadyAsync(PersonnelDbContext db, CancellationToken ct = default)
         {
-            var text = ex.GetBaseException().Message ?? string.Empty;
-            return text.Contains("CompensationPolicyRule", StringComparison.OrdinalIgnoreCase)
-                || text.Contains("EmployeeCompensationSnapshot", StringComparison.OrdinalIgnoreCase)
-                || text.Contains("CompensationAdjustmentLog", StringComparison.OrdinalIgnoreCase)
-                || text.Contains("no such table", StringComparison.OrdinalIgnoreCase);
+            ArgumentNullException.ThrowIfNull(db);
+            var provider = db.Database.ProviderName ?? string.Empty;
+            if (provider.Contains("InMemory", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var connection = db.Database.GetDbConnection();
+            var shouldClose = connection.State != ConnectionState.Open;
+            if (shouldClose)
+                await db.Database.OpenConnectionAsync(ct);
+
+            try
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+                if (provider.Contains("Sqlite", StringComparison.OrdinalIgnoreCase))
+                {
+                    command.CommandText =
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (" +
+                        "'CompensationPolicyRule', 'EmployeeCompensationSnapshot', 'CompensationAdjustmentLog')";
+                    var count = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+                    return count == RequiredTables.Length;
+                }
+
+                command.CommandText =
+                    "SELECT CASE WHEN OBJECT_ID(N'dbo.CompensationPolicyRule', N'U') IS NOT NULL " +
+                    "AND OBJECT_ID(N'dbo.EmployeeCompensationSnapshot', N'U') IS NOT NULL " +
+                    "AND OBJECT_ID(N'dbo.CompensationAdjustmentLog', N'U') IS NOT NULL THEN 1 ELSE 0 END";
+                var ready = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+                return ready == 1;
+            }
+            finally
+            {
+                if (shouldClose)
+                    await db.Database.CloseConnectionAsync();
+            }
         }
     }
 }

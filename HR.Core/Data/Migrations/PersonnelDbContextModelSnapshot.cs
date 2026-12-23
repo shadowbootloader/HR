@@ -1067,7 +1067,6 @@ namespace HR.Data.Migrations
 
                     b.Property<string>("NewBreakdownJson")
                         .IsRequired()
-                        .HasMaxLength(8000)
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<decimal>("NewSalary")
@@ -1081,7 +1080,6 @@ namespace HR.Data.Migrations
 
                     b.Property<string>("PreviousBreakdownJson")
                         .IsRequired()
-                        .HasMaxLength(8000)
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<decimal>("PreviousSalary")
@@ -2059,7 +2057,6 @@ namespace HR.Data.Migrations
 
                     b.Property<string>("BreakdownJson")
                         .IsRequired()
-                        .HasMaxLength(8000)
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime>("CalculatedAt")
@@ -2735,9 +2732,9 @@ namespace HR.Data.Migrations
                     b.Property<byte>("GeoTypeId")
                         .HasColumnType("tinyint");
 
-                    b.Property<int>("Level")
+                    b.Property<short>("Level")
                         .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("int")
+                        .HasColumnType("smallint")
                         .HasComputedColumnSql("[Node].[GetLevel]()", true);
 
                     b.Property<string>("Name")

@@ -63,18 +63,18 @@ _Last updated: 2026-12-22_
 
 ## راه‌اندازی پایگاه داده
 
-اسکریپت مرجع **`HR/DB/LastPersonnel.sql`** است.
+اسکریپت مرجع **`HR/DB/DbScript.sql`** است. فایل UTF-16 LE با BOM است.
 
-- **پایگاه تازه:** کل فایل را اجرا کنید. توجه: دستور `CREATE DATABASE` داخل فایل مسیر فایل‌های داده را روی
-  `C:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\...` ثابت کرده است. یا این مسیرها را با سرور خودتان
+- **پایگاه تازه:** کل فایل را اجرا کنید. دستور `CREATE DATABASE` داخل فایل مسیر فایل‌های داده را روی
+  `D:\Program Files\Microsoft SQL Server\MSSQL17.MSSQLSERVER\MSSQL\DATA\...` ثابت کرده است. یا این مسیرها را با سرور خودتان
   هماهنگ کنید، یا پایگاه `Personnel` را خودتان بسازید و بقیه‌ی فایل را بدون بلوک‌های `CREATE DATABASE` / `ALTER DATABASE` اجرا کنید
-  (فیکسچر تست‌ها هم همین کار را می‌کند).
-- **پایگاه موجود:** فقط بلوک `UPGRADE EXISTING` در انتهای فایل را اجرا کنید.
-- **داده‌ی تست:** بعد از ساخت پایگاه، فایل **`HR/DB/SeedLookups_Test.sql`** را اجرا کنید. این فایل جدول‌های `GeoType` و `Geo`
-  (ایران با ۳۱ استان و ۲۰۵ شهر، و ۳۷ کشور دیگر) و فهرست نرم‌افزارهای رایج را پر می‌کند. بقیه‌ی lookupها (جنسیت، بانک، مدرک،
-  سطح مهارت، نوع فایل و ...) از قبل در بخش `SEED LOOKUPS` خود `LastPersonnel.sql` پر می‌شوند. اگر `Geo` از قبل داده داشته باشد، اسکریپت به آن دست نمی‌زند.
+  (فیکسچر تست‌ها هم همین کار را می‌کند). اجرای کامل، lookupها از جمله `Gender` و جدول‌های `GeoType` و `Geo`
+  (ایران با استان‌ها و شهرها، به‌علاوه کشورهای دیگر) را هم پر می‌کند.
+- **پایگاه موجود:** فقط بخش افزایشی انتهای فایل را اجرا کنید. این بخش از توضیح
+  `Assessment definition version and frozen attempt snapshots` شروع می‌شود و تا قبل از `USE [master]` پایانی ادامه دارد.
+  دستورها ایدمپوتنت هستند و ستون‌ها و جدول‌هایی را که مدل EF لازم دارد اضافه می‌کنند.
 - فایل `Personnel-v2.sql` با مدل برنامه ناسازگار است و **نباید اجرا شود**. سه اسکریپت دیگر (`Brief_Schema_Updates.sql`،
-  `Department_Enhance.sql`، `RelatedPerson_Phone_Address.sql`) منسوخ‌اند و محتوایشان در بلوک ارتقای فایل مرجع هست.
+  `Department_Enhance.sql`، `RelatedPerson_Phone_Address.sql`) منسوخ‌اند و محتوایشان در بخش افزایشی فایل مرجع هست.
 
 ## تنظیمات
 
@@ -84,7 +84,7 @@ _Last updated: 2026-12-22_
 2. `ConnectionStrings:Personnel` در `HR/appsettings.json`
 3. پیش‌فرض: `Server=.;Database=Personnel;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True`
 
-`Server=.` همان instance پیش‌فرض محلی (`MSSQLSERVER`) است، نه `SQLEXPRESS` و نه LocalDB. نام پایگاه `Personnel` است. سرویس SQL Server باید در حال اجرا باشد و پایگاه با `HR/DB/LastPersonnel.sql` ساخته شده باشد. فایل `HR/appsettings.json` با ساخت پروژه در خروجی کپی می‌شود. اگر `PERSONNEL_CONNECTION` تنظیم شده باشد، بر appsettings و این پیش‌فرض اولویت دارد.
+`Server=.` همان instance پیش‌فرض محلی (`MSSQLSERVER`) است، نه `SQLEXPRESS` و نه LocalDB. نام پایگاه `Personnel` است. سرویس SQL Server باید در حال اجرا باشد و پایگاه با `HR/DB/DbScript.sql` ساخته شده باشد. فایل `HR/appsettings.json` با ساخت پروژه در خروجی کپی می‌شود. اگر `PERSONNEL_CONNECTION` تنظیم شده باشد، بر appsettings و این پیش‌فرض اولویت دارد.
 
 **لاگ رمزنگاری‌شده:** راهنمای معماری، ساخت کلید مالک و فرمان‌های بازیابی در [`docs/encrypted-logging.md`](docs/encrypted-logging.md) است. برنامه فقط کلید عمومی را نگه می‌دارد.
 
