@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -27,8 +28,16 @@ namespace HR.Services.Assessments
         public const string InvalidCategoryMessage = "دسته عامل مانع معتبر نیست.";
         public const string InvalidSeverityMessage = "شدت عامل مانع باید بین ۱ تا ۵ باشد.";
         public const string InvalidMinimumRequiredMessage = "حداقل تعداد مدارک لازم باید بزرگ‌تر یا مساوی صفر باشد.";
+        public const string SubmitterCannotReviewMessage = "ثبت‌کننده مدرک نمی‌تواند همان مدرک را تأیید یا رد کند.";
+        public const string MissingRejectReasonMessage = "برای رد مدرک، ذکر دلیل الزامی است.";
+        public const string UnusedNoteMessage = "یادداشت ذخیره نشد؛ فقط برای رد یا بازبینی توسط ثبت‌کننده استفاده می‌شود.";
+        public const string MissingSelfReviewNoteMessage = "برای بازبینی مدرک خود، ذکر یادداشت الزامی است.";
+        public const string SelfReviewHintMessage = "بازبین دیگری وجود ندارد؛ برای تأیید یا رد، یادداشت الزامی است.";
+        public const string UnlinkedCriterionTitle = "بدون معیار";
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
+
+        public bool NoteWasUsed { get; private set; }
 
         public AssessmentEvidenceService(IDbContextFactory<PersonnelDbContext> factory)
         {
@@ -56,6 +65,7 @@ namespace HR.Services.Assessments
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await EnsureEmployeeAsync(db, employeeId);
             await EnsureAttemptForEmployeeAsync(db, attemptId, employeeId);
             await EnsureProjectAsync(db, projectId);
@@ -92,12 +102,17 @@ namespace HR.Services.Assessments
         public async Task<AssessmentEvidence> VerifyEvidenceAsync(
             int evidenceId,
             string verificationStatus,
-            string? reviewer = null)
+            string? reviewer = null,
+            string? rejectReason = null)
         {
+            NoteWasUsed = false;
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var status = NormalizeRequired(verificationStatus, InvalidReviewStatusMessage);
             if (!EvidenceVerificationStatuses.IsReviewOutcome(status))
                 throw new InvalidOperationException(InvalidReviewStatusMessage);
+            if (status == EvidenceVerificationStatuses.Rejected && string.IsNullOrWhiteSpace(rejectReason))
+                throw new InvalidOperationException(MissingRejectReasonMessage);
+            _ = reviewer;
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
@@ -106,11 +121,65 @@ namespace HR.Services.Assessments
             var evidence = await db.AssessmentEvidences.FirstOrDefaultAsync(item => item.Id == evidenceId)
                 ?? throw new InvalidOperationException(MissingEvidenceMessage);
 
+            EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
+            var selfReview = await EnsureReviewAllowedAsync(db, evidence, rejectReason);
+            NoteWasUsed = selfReview || status == EvidenceVerificationStatuses.Rejected;
+
+            var oldStatus = evidence.VerificationStatus;
             evidence.VerificationStatus = status;
-            evidence.VerifiedBy = string.IsNullOrWhiteSpace(reviewer) ? AuthSession.ActorName : reviewer.Trim();
+            evidence.VerifiedBy = AuthSession.ActorName;
             evidence.VerifiedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
+            if (selfReview)
+            {
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Level = "Information",
+                    Category = "Assessments.Evidence",
+                    Operation = "SelfReview",
+                    EntityType = "AssessmentEvidence",
+                    EntityId = evidence.Id.ToString(),
+                    Outcome = "success",
+                    ActorUser = AuthSession.Current?.Username,
+                    ActorRole = AuthSession.Current?.RoleLabel,
+                    Context = new Dictionary<string, string>
+                    {
+                        ["oldStatus"] = oldStatus,
+                        ["newStatus"] = status,
+                        ["note"] = rejectReason!.Trim(),
+                        ["selfReview"] = "true",
+                        ["noOtherReviewer"] = "true"
+                    }
+                });
+            }
+            else if (status == EvidenceVerificationStatuses.Rejected)
+            {
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Level = "Information",
+                    Category = "Assessments.Evidence",
+                    Operation = "Reject",
+                    EntityType = "AssessmentEvidence",
+                    EntityId = evidence.Id.ToString(),
+                    Outcome = "success",
+                    ActorUser = AuthSession.Current?.Username,
+                    ActorRole = AuthSession.Current?.RoleLabel,
+                    Context = new Dictionary<string, string>
+                    {
+                        ["oldStatus"] = oldStatus,
+                        ["newStatus"] = status,
+                        ["reason"] = rejectReason!.Trim()
+                    }
+                });
+            }
+
             return evidence;
+        }
+
+        public async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync()
+        {
+            await using var db = _factory.CreateDbContext();
+            return await LoadReviewerCatalogAsync(db);
         }
 
         public async Task<List<AssessmentEvidence>> ListEvidenceAsync(
@@ -120,15 +189,30 @@ namespace HR.Services.Assessments
             Guid? competencyId = null,
             string? verificationStatus = null)
         {
-            EmployeeReadAccess.RequireAuthenticated();
+            RequireEvidenceRead();
             if (!string.IsNullOrWhiteSpace(verificationStatus)
-                && !EvidenceVerificationStatuses.IsDefined(verificationStatus.Trim()))
+                && !EvidenceVerificationStatuses.IsFilterDefined(verificationStatus.Trim()))
             {
                 throw new InvalidOperationException(InvalidVerificationStatusMessage);
             }
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            RequireEvidenceRead();
+
+            if (EmployeeReadAccess.IsSelfScoped)
+            {
+                var selfEmployeeId = AuthSession.Current?.EmployeeId;
+                if (!selfEmployeeId.HasValue)
+                    return new List<AssessmentEvidence>();
+                if (employeeId is Guid requested && requested != selfEmployeeId.Value)
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                employeeId = selfEmployeeId.Value;
+            }
+            else if (employeeId is Guid scopedEmployeeId)
+            {
+                EmployeeReadAccess.RequireEmployeeRecord(scopedEmployeeId);
+            }
 
             var query = db.AssessmentEvidences.AsNoTracking().AsQueryable();
             if (employeeId is Guid empId)
@@ -139,31 +223,89 @@ namespace HR.Services.Assessments
                 query = query.Where(item => item.ProjectId == projId);
             if (competencyId is Guid compId)
                 query = query.Where(item => item.CompetencyId == compId);
-            if (!string.IsNullOrWhiteSpace(verificationStatus))
-            {
-                var status = verificationStatus.Trim();
-                query = query.Where(item => item.VerificationStatus == status);
-            }
 
-            return await query
+            var rows = await query
                 .OrderBy(item => item.RecordedAt)
                 .ThenBy(item => item.Id)
                 .ToListAsync();
+
+            if (string.IsNullOrWhiteSpace(verificationStatus))
+                return rows;
+
+            var status = verificationStatus.Trim();
+            var now = DateTime.UtcNow;
+            return rows
+                .Where(item => EvidenceVerificationStatuses.EffectiveStatus(item.VerificationStatus, item.ValidUntil, now) == status)
+                .ToList();
+        }
+
+        public async Task<IReadOnlyList<CriterionEvidenceGroup>> ListEvidenceByCriterionAsync(
+            Guid? employeeId = null,
+            Guid? attemptId = null)
+        {
+            var evidence = await ListEvidenceAsync(employeeId: employeeId, attemptId: attemptId);
+
+            await using var db = _factory.CreateDbContext();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            RequireEvidenceRead();
+
+            var competencyIds = evidence
+                .Where(item => item.CompetencyId.HasValue)
+                .Select(item => item.CompetencyId!.Value)
+                .Distinct()
+                .ToArray();
+
+            var titles = competencyIds.Length == 0
+                ? new Dictionary<Guid, string>()
+                : await db.Competencies.AsNoTracking()
+                    .Where(item => competencyIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.Title);
+
+            var now = DateTime.UtcNow;
+            return evidence
+                .GroupBy(item => item.CompetencyId)
+                .OrderBy(group => group.Key.HasValue ? 0 : 1)
+                .ThenBy(group => group.Key.HasValue && titles.TryGetValue(group.Key.Value, out var title) ? title : UnlinkedCriterionTitle)
+                .Select(group => new CriterionEvidenceGroup
+                {
+                    CompetencyId = group.Key,
+                    CriterionTitle = group.Key is Guid id && titles.TryGetValue(id, out var title)
+                        ? title
+                        : UnlinkedCriterionTitle,
+                    Evidence = group.Select(item => new CriterionEvidenceItem
+                    {
+                        EvidenceId = item.Id,
+                        Title = item.Title,
+                        StoredStatus = item.VerificationStatus,
+                        EffectiveStatus = EvidenceVerificationStatuses.EffectiveStatus(
+                            item.VerificationStatus, item.ValidUntil, now),
+                        ValidUntil = item.ValidUntil
+                    }).ToList()
+                })
+                .ToList();
         }
 
         public async Task<EvidenceCoverageResult> CheckEvidenceCoverageAsync(
             Guid attemptId,
             int minimumRequired = 1)
         {
-            EmployeeReadAccess.RequireAuthenticated();
+            RequireEvidenceRead();
             if (minimumRequired < 0)
                 throw new InvalidOperationException(InvalidMinimumRequiredMessage);
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            RequireEvidenceRead();
 
-            if (!await db.AssessmentAttempts.AsNoTracking().AnyAsync(item => item.AttemptId == attemptId))
-                throw new InvalidOperationException(MissingAttemptMessage);
+            var attempt = await db.AssessmentAttempts.AsNoTracking()
+                .Where(item => item.AttemptId == attemptId)
+                .Select(item => new { item.EmployeeId })
+                .FirstOrDefaultAsync()
+                ?? throw new InvalidOperationException(MissingAttemptMessage);
+
+            EmployeeReadAccess.RequireEmployeeRecord(attempt.EmployeeId);
+            if (EmployeeReadAccess.IsSelfScoped && AuthSession.Current?.EmployeeId != attempt.EmployeeId)
+                throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
 
             var rows = await db.AssessmentEvidences.AsNoTracking()
                 .Where(item => item.AttemptId == attemptId)
@@ -171,12 +313,25 @@ namespace HR.Services.Assessments
                 .ToListAsync();
 
             var now = DateTime.UtcNow;
-            var pending = rows.Count(item => item.VerificationStatus == EvidenceVerificationStatuses.Pending);
-            var verified = rows.Count(item => item.VerificationStatus == EvidenceVerificationStatuses.Verified);
-            var rejected = rows.Count(item => item.VerificationStatus == EvidenceVerificationStatuses.Rejected);
-            var activeVerified = rows.Count(item =>
-                item.VerificationStatus == EvidenceVerificationStatuses.Verified
-                && (item.ValidUntil == null || item.ValidUntil >= now));
+            var pending = 0;
+            var verified = 0;
+            var rejected = 0;
+            var expired = 0;
+            foreach (var item in rows)
+            {
+                var effective = EvidenceVerificationStatuses.EffectiveStatus(
+                    item.VerificationStatus, item.ValidUntil, now);
+                if (effective == EvidenceVerificationStatuses.Pending)
+                    pending++;
+                else if (effective == EvidenceVerificationStatuses.Verified)
+                    verified++;
+                else if (effective == EvidenceVerificationStatuses.Rejected)
+                    rejected++;
+                else if (effective == EvidenceVerificationStatuses.Expired)
+                    expired++;
+            }
+
+            var activeVerified = verified;
 
             return new EvidenceCoverageResult
             {
@@ -185,6 +340,7 @@ namespace HR.Services.Assessments
                 PendingCount = pending,
                 VerifiedCount = verified,
                 RejectedCount = rejected,
+                ExpiredCount = expired,
                 ActiveVerifiedCount = activeVerified,
                 MinimumRequired = minimumRequired,
                 IsRequirementMet = activeVerified >= minimumRequired
@@ -335,6 +491,92 @@ namespace HR.Services.Assessments
                 MaxSeverity = list.Max(item => item.Severity),
                 AverageSeverity = list.Average(item => item.Severity)
             };
+        }
+
+        private static void RequireEvidenceRead()
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            if (PermissionRuntime.Has(PermissionKeys.AssessmentsRead) || EmployeeReadAccess.IsSelfScoped)
+                return;
+
+            throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+        }
+
+        private static async Task<bool> EnsureReviewAllowedAsync(
+            PersonnelDbContext db,
+            AssessmentEvidence evidence,
+            string? note)
+        {
+            if (string.IsNullOrWhiteSpace(evidence.RecordedBy) || !IsCurrentSubmitter(evidence.RecordedBy))
+                return false;
+
+            var catalog = await LoadReviewerCatalogAsync(db);
+            if (catalog.HasAnotherReviewer(evidence.EmployeeId, evidence.RecordedBy))
+                throw new InvalidOperationException(SubmitterCannotReviewMessage);
+
+            if (string.IsNullOrWhiteSpace(note))
+                throw new InvalidOperationException(MissingSelfReviewNoteMessage);
+
+            return true;
+        }
+
+        internal static bool IsCurrentSubmitter(string? recordedBy)
+        {
+            if (string.IsNullOrWhiteSpace(recordedBy))
+                return false;
+
+            var submitter = recordedBy.Trim();
+            var current = AuthSession.Current;
+            if (current == null)
+                return false;
+
+            return string.Equals(submitter, AuthSession.ActorName, StringComparison.Ordinal)
+                || string.Equals(submitter, current.Username, StringComparison.Ordinal)
+                || (!string.IsNullOrWhiteSpace(current.DisplayName)
+                    && string.Equals(submitter, current.DisplayName.Trim(), StringComparison.Ordinal));
+        }
+
+        private static async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync(PersonnelDbContext db)
+        {
+            var users = await db.AppUsers.AsNoTracking()
+                .Include(item => item.Roles).ThenInclude(link => link.Role)
+                .Where(item => item.IsActive)
+                .ToListAsync();
+
+            List<RolePermissionRule> rules;
+            List<UserPermissionOverride> overrides;
+            try
+            {
+                rules = await db.RolePermissionRules.AsNoTracking().ToListAsync();
+                overrides = await db.UserPermissionOverrides.AsNoTracking().ToListAsync();
+            }
+            catch (Exception)
+            {
+                rules = new List<RolePermissionRule>();
+                overrides = new List<UserPermissionOverride>();
+            }
+
+            var candidates = new List<EvidenceReviewCandidate>(users.Count);
+            foreach (var user in users)
+            {
+                var roles = user.Roles.Select(link => link.Role.Name).Where(name => !string.IsNullOrWhiteSpace(name)).ToArray();
+                var userOverrides = overrides.Where(item => item.AppUserId == user.AppUserId).ToList();
+                candidates.Add(new EvidenceReviewCandidate
+                {
+                    UserId = user.AppUserId,
+                    Username = user.Username,
+                    DisplayName = string.IsNullOrWhiteSpace(user.DisplayName) ? user.Username : user.DisplayName.Trim(),
+                    EmployeeId = user.EmployeeId,
+                    CanWrite = PermissionService.ResolveOne(
+                        PermissionKeys.AssessmentsWrite, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
+                    CanDecideAppeals = PermissionService.ResolveOne(
+                        PermissionKeys.CareerDevelopmentWrite, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
+                    CanReadDirectory = PermissionService.ResolveOne(
+                        PermissionKeys.EmployeesRead, roles, rules, userOverrides, lastAdminSafety: false).Allowed
+                });
+            }
+
+            return new EvidenceReviewerCatalog(candidates);
         }
 
         private static async Task EnsureEmployeeAsync(PersonnelDbContext db, Guid employeeId)

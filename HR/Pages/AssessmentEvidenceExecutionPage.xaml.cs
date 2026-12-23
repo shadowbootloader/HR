@@ -182,6 +182,7 @@ namespace HR.Pages
 
                 EvidenceList.ItemsSource = snapshot.EvidenceItems;
                 EvidenceEmptyText.Visibility = snapshot.EvidenceItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                CriterionEvidenceList.ItemsSource = snapshot.CriterionEvidenceGroups;
 
                 BarriersList.ItemsSource = snapshot.BarrierFactors;
                 BarriersEmptyText.Visibility = snapshot.BarrierFactors.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -429,9 +430,22 @@ namespace HR.Pages
 
             try
             {
-                await _workspace.ReviewEvidenceAsync(evidenceId, status);
-                StatusText.Text = $"وضعیت شاهد به «{EvidenceExecutionUiLabels.VerificationStatus(status)}» تغییر یافت.";
+                var note = EvidenceRejectReasonBox.Text;
+                await _workspace.ReviewEvidenceAsync(evidenceId, status, note);
+                var statusChanged = $"وضعیت شاهد به «{EvidenceExecutionUiLabels.VerificationStatus(status)}» تغییر یافت.";
+                string statusMessage;
+                if (_workspace.NoteWasUsed || string.IsNullOrWhiteSpace(note))
+                {
+                    EvidenceRejectReasonBox.Text = string.Empty;
+                    statusMessage = statusChanged;
+                }
+                else
+                {
+                    statusMessage = statusChanged + " " + AssessmentEvidenceService.UnusedNoteMessage;
+                }
                 await ReloadAsync();
+                if (string.IsNullOrEmpty(StatusText.Text))
+                    StatusText.Text = statusMessage;
             }
             catch (Exception ex)
             {

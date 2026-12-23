@@ -225,6 +225,37 @@ public class DashboardWorkspaceServiceTests : IAsyncLifetime
         Assert.True(scoped.CanViewGovernance);
     }
 
+    [Fact]
+    public async Task LoadWorkspace_WithoutCareerDevelopmentRead_HidesGovernanceInsteadOfFailing()
+    {
+        var employeeId = await SeedEmployeeAsync("مجوز", "داشبورد", departmentId: null, endDate: null);
+        var assessmentId = await SeedAssessmentAsync();
+        var attemptId = await SeedSubmittedAttemptAsync(assessmentId, employeeId);
+        var governance = new GovernanceAndIdpService(_store.Factory());
+        await governance.SubmitAppealAsync(new SubmitAppealRequest
+        {
+            EmployeeId = employeeId,
+            AttemptId = attemptId,
+            Reason = "اعتراض داشبورد مجوز"
+        });
+
+        var userId = Guid.NewGuid();
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = userId,
+            Username = "dash-employees-read",
+            DisplayName = "فقط مشاهده کارکنان",
+            Roles = new[] { AppRoles.Viewer }
+        });
+        PermissionRuntime.Replace(userId, new[] { PermissionKeys.EmployeesRead }, lastAdminSafety: false);
+
+        var snapshot = await _workspace.LoadWorkspaceAsync();
+        Assert.False(snapshot.CanViewGovernance);
+        Assert.Equal(DashboardUiLabels.GovernanceHidden, snapshot.GovernanceSummary);
+        Assert.Equal(0, snapshot.PendingAppealCount);
+        Assert.Equal(1, snapshot.ActiveEmployeeCount);
+    }
+
     private async Task<short> SeedDepartmentAsync(string title)
     {
         await using var db = _store.Open();
