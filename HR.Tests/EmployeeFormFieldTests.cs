@@ -25,7 +25,7 @@ public class EmployeeFormFieldRules
     }
 }
 
-[Collection("sqlserver")]
+[Collection("AuthSession")]
 public class EmployeeFormFieldFlowTests
 {
     private readonly SqlServerFixture _sql;

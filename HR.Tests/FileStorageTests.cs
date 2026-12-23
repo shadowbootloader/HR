@@ -42,6 +42,7 @@ public class FileStorageTests : IDisposable
         var promoted = _storage.Promote(staged.RelativePath, "departments/4");
 
         Assert.StartsWith("departments/4/", promoted.RelativePath);
+        Assert.Equal("logo.png", promoted.OriginalFileName);
         Assert.False(File.Exists(_storage.FullPath(staged.RelativePath)));
         Assert.Equal(promoted.Sha256, FileStorageService.ComputeHash(_storage.FullPath(promoted.RelativePath)));
 
@@ -51,6 +52,20 @@ public class FileStorageTests : IDisposable
         Assert.Equal(1, removed);
         Assert.False(File.Exists(Path.Combine(_root, "orphan.txt")));
         Assert.True(File.Exists(_storage.FullPath(promoted.RelativePath)));
+    }
+
+    [Fact]
+    public void PromotePreservingSource_KeepsTheOriginalFileNameFromStagingMetadata()
+    {
+        var source = WriteTemp("resume.pdf", "pdf");
+        var staged = _storage.Stage(source, FileKind.Document);
+
+        var promoted = _storage.PromotePreservingSource(staged.RelativePath, "employees/ab");
+
+        Assert.StartsWith("employees/ab/", promoted.RelativePath);
+        Assert.Equal("resume.pdf", promoted.OriginalFileName);
+        Assert.Equal("resume.pdf", _storage.TryOriginalFileName(promoted.RelativePath));
+        Assert.True(File.Exists(_storage.FullPath(staged.RelativePath)));
     }
 
     [Fact]

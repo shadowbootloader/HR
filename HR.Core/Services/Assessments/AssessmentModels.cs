@@ -1,3 +1,5 @@
+using HR.Data.Entities;
+
 namespace HR.Services.Assessments
 {
     public sealed class AssessmentRecord
@@ -11,6 +13,11 @@ namespace HR.Services.Assessments
         public bool NormalizeTo100 { get; set; } = true;
         public int EstimatedMinutes { get; set; }
         public int QuestionsPerPage { get; set; } = 2;
+        public LevelComparisonBasis LevelComparisonBasis { get; set; } = LevelComparisonBasis.RoundedScore;
+        public int Version { get; set; } = 1;
+        public string Status { get; set; } = AssessmentStatuses.Published;
+        public Guid? ParentAssessmentId { get; set; }
+        public string EvaluationAxis { get; set; } = EvaluationAxes.General;
         public List<DimensionRecord> Dimensions { get; set; } = new();
         public List<LevelRecord> Levels { get; set; } = new();
         public List<QuestionRecord> Questions { get; set; } = new();
@@ -21,12 +28,16 @@ namespace HR.Services.Assessments
         public string Key { get; set; } = string.Empty;
         public string Title { get; set; } = string.Empty;
         public double Weight { get; set; }
+        public Guid? CompetencyId { get; set; }
+        public string? CompetencyCode { get; set; }
     }
 
     public sealed class LevelRecord
     {
         public double MinScore { get; set; }
         public double MaxScore { get; set; }
+        public bool MinInclusive { get; set; } = true;
+        public bool MaxInclusive { get; set; } = true;
         public string Label { get; set; } = string.Empty;
         public string ColorHex { get; set; } = "#94A3B8";
     }
@@ -85,6 +96,7 @@ namespace HR.Services.Assessments
         public string AssessmentCode { get; set; } = string.Empty;
         public string Title { get; set; } = string.Empty;
         public string Category { get; set; } = string.Empty;
+        public int Version { get; set; } = 1;
         public double? TotalScore { get; set; }
         public string? LevelLabel { get; set; }
         public string? Status { get; set; }

@@ -20,6 +20,13 @@ namespace HR.Controls.AddEmployees
         private string _militaryImage = string.Empty;
         private List<HR.Data.Entities.ExemptionReason> _reasons = new();
         private Dictionary<string, byte> _typeIdByTitle = new();
+        private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
+
+        internal IDbContextFactory<PersonnelDbContext>? DbContextFactory
+        {
+            get => _dbContextFactory;
+            set => _dbContextFactory = value;
+        }
 
         public string SectionTitle => "اطلاعات شخصی";
 
@@ -27,6 +34,12 @@ namespace HR.Controls.AddEmployees
         {
             InitializeComponent();
             FillCombos();
+            NationalCardPreview.ReplaceRequested += (_, _) => NationalCardImageBtn_Click(NationalCardImageBtn, new RoutedEventArgs());
+            NationalCardPreview.RemoveRequested += (_, _) => { _nationalCardImage = string.Empty; ImagePicker.Preview(NationalCardPreview, null); };
+            IDPreview.ReplaceRequested += (_, _) => IDImageBtn_Click(IDImageBtn, new RoutedEventArgs());
+            IDPreview.RemoveRequested += (_, _) => { _idCardImage = string.Empty; ImagePicker.Preview(IDPreview, null); };
+            SarbaziPreview.ReplaceRequested += (_, _) => SarbaziImageBtn_Click(SarbaziImageBtn, new RoutedEventArgs());
+            SarbaziPreview.RemoveRequested += (_, _) => { _militaryImage = string.Empty; ImagePicker.Preview(SarbaziPreview, null); };
         }
 
         private void FillCombos()
@@ -64,9 +77,12 @@ namespace HR.Controls.AddEmployees
 
         private async System.Threading.Tasks.Task LoadExemptionMapAsync()
         {
+            if (_dbContextFactory == null)
+                throw new InvalidOperationException("کارخانه زمینه پایگاه برای اطلاعات شخصی تنظیم نشده است.");
+
             try
             {
-                await using var db = new PersonnelDbContext();
+                await using var db = _dbContextFactory.CreateDbContext();
                 var types = await db.ExemptionTypes.AsNoTracking().ToListAsync();
                 _reasons = await db.ExemptionReasons.AsNoTracking().OrderBy(r => r.ExemptionReasonId).ToListAsync();
                 _typeIdByTitle = types.ToDictionary(t => t.Title, t => t.ExemptionTypeId);
@@ -139,7 +155,7 @@ namespace HR.Controls.AddEmployees
             if (picked == null) return;
 
             _nationalCardImage = picked;
-            ImagePicker.Preview(NationalCardImage, _nationalCardImage);
+            ImagePicker.Preview(NationalCardPreview, _nationalCardImage);
         }
 
         private void IDImageBtn_Click(object sender, RoutedEventArgs e)
@@ -148,7 +164,7 @@ namespace HR.Controls.AddEmployees
             if (picked == null) return;
 
             _idCardImage = picked;
-            ImagePicker.Preview(IDImage, _idCardImage);
+            ImagePicker.Preview(IDPreview, _idCardImage);
         }
 
         private void SarbaziImageBtn_Click(object sender, RoutedEventArgs e)
@@ -157,7 +173,7 @@ namespace HR.Controls.AddEmployees
             if (picked == null) return;
 
             _militaryImage = picked;
-            ImagePicker.Preview(SarbaziImage, _militaryImage);
+            ImagePicker.Preview(SarbaziPreview, _militaryImage);
         }
 
         // ==================== IEmployeeSection ====================
@@ -184,7 +200,6 @@ namespace HR.Controls.AddEmployees
             SelectText(PersonalMoafiatTypeTb, profile.ExemptionReason);
             SelectText(PersonalReligionCombo, profile.Religion);
             SelectText(PersonalDenominationCombo, profile.Denomination);
-            PersonalEmailTb.Text = profile.Email;
             PersonalInsuranceTb.Text = profile.InsuranceNumber;
             PersonalResidenceTb.Text = profile.Residence;
             PersonalPostalTb.Text = profile.PostalCode ?? string.Empty;
@@ -196,9 +211,9 @@ namespace HR.Controls.AddEmployees
 
             ShowPortrait(_photo);
 
-            ImagePicker.Preview(NationalCardImage, _nationalCardImage);
-            ImagePicker.Preview(IDImage, _idCardImage);
-            ImagePicker.Preview(SarbaziImage, _militaryImage);
+            ImagePicker.Preview(NationalCardPreview, _nationalCardImage);
+            ImagePicker.Preview(IDPreview, _idCardImage);
+            ImagePicker.Preview(SarbaziPreview, _militaryImage);
         }
 
         public void SaveTo(EmployeeProfile profile)
@@ -225,7 +240,6 @@ namespace HR.Controls.AddEmployees
             profile.MaritalStatusTitle = LookupBinder.SelectedTitle(PersonalMaritalStatusTb);
             profile.MilitaryStatusTitle = IsFemale() ? null : LookupBinder.SelectedTitle(PersonalSarbaziTb);
             if (IsFemale()) profile.MilitaryStatus = MilitaryStatus.Unspecified;
-            profile.Email = PersonalEmailTb.Text.Trim();
             profile.InsuranceNumber = PersonalInsuranceTb.Text.Trim();
             profile.Residence = PersonalResidenceTb.Text.Trim();
             profile.PostalCode = string.IsNullOrWhiteSpace(PersonalPostalTb.Text) ? null : PersonalPostalTb.Text.Trim();
@@ -257,10 +271,6 @@ namespace HR.Controls.AddEmployees
 
             if (PersonalSodorDateDP.SelectedDate == null)
             { message = "تاریخ صدور را انتخاب کنید."; return false; }
-
-            var email = PersonalEmailTb.Text?.Trim() ?? string.Empty;
-            if (!Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
-            { message = "ایمیل معتبر وارد کنید."; return false; }
 
             var insurance = PersonalInsuranceTb.Text?.Trim() ?? string.Empty;
             if (!Regex.IsMatch(insurance, @"^\d{1,10}$"))

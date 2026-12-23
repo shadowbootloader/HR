@@ -1,16 +1,28 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Pages;
 using HR.Services;
 using HR.Services.Auth;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Controls
 {
     public partial class EmployeeRowControl : UserControl
     {
         public EmployeeModel? Employee => DataContext as EmployeeModel;
+        private bool _leaveDialogOpen;
+
+        public static readonly DependencyProperty DbContextFactoryProperty =
+            DependencyProperty.Register(nameof(DbContextFactory), typeof(IDbContextFactory<PersonnelDbContext>), typeof(EmployeeRowControl));
+
+        public IDbContextFactory<PersonnelDbContext>? DbContextFactory
+        {
+            get => (IDbContextFactory<PersonnelDbContext>?)GetValue(DbContextFactoryProperty);
+            set => SetValue(DbContextFactoryProperty, value);
+        }
 
         public event EventHandler? EmployeeChosen;
 
@@ -68,18 +80,18 @@ namespace HR.Controls
             ChooseHint.Visibility = Visibility.Collapsed;
             ActionsPanel.Visibility = Visibility.Visible;
             RowSurface.Cursor = System.Windows.Input.Cursors.Arrow;
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true)
             {
                 EditBtn.Visibility = Visibility.Collapsed;
                 DeleteBtn.Visibility = Visibility.Collapsed;
                 RestoreBtn.Visibility = Visibility.Collapsed;
                 HardDeleteBtn.Visibility = Visibility.Collapsed;
-                //LeaveBtn.Visibility = Visibility.Collapsed;
+                LeaveBtn.Visibility = Visibility.Collapsed;
                 return;
             }
 
             var deleted = Employee?.IsDeleted == true;
-            //LeaveBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;
+            LeaveBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;
             DeleteBtn.Visibility = deleted ? Visibility.Collapsed : Visibility.Visible;
             RestoreBtn.Visibility = deleted ? Visibility.Visible : Visibility.Collapsed;
             HardDeleteBtn.Visibility = deleted ? Visibility.Visible : Visibility.Collapsed;
@@ -95,21 +107,34 @@ namespace HR.Controls
         private void ViewBtn_Click(object sender, RoutedEventArgs e)
         {
             if (Employee == null) return;
-            NavigationRequested?.Invoke(new EmployeOverview(Employee));
+            NavigationRequested?.Invoke(new EmployeOverview(RequireFactory(), Employee));
         }
 
         private void LeaveBtn_Click(object sender, RoutedEventArgs e)
         {
-            if (Employee == null || Employee.Id == Guid.Empty) return;
-            var window = new LeaveWindow(Employee.Id, Employee.FullName) { Owner = Window.GetWindow(this) };
-            if (window.ShowDialog() == true)
-                ListRefreshRequested?.Invoke();
+            if (_leaveDialogOpen) return;
+            if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true) return;
+            if (Employee == null || Employee.Id == Guid.Empty || Employee.IsDeleted) return;
+            _leaveDialogOpen = true;
+            try
+            {
+                var window = new LeaveWindow(Employee.Id, Employee.FullName, RequireFactory()) { Owner = Window.GetWindow(this) };
+                if (window.ShowDialog() == true)
+                    ListRefreshRequested?.Invoke();
+            }
+            finally
+            {
+                _leaveDialogOpen = false;
+            }
         }
+
+        private IDbContextFactory<PersonnelDbContext> RequireFactory()
+            => DbContextFactory ?? throw new InvalidOperationException("کارخانه زمینه پایگاه برای این ردیف تنظیم نشده است.");
 
         private void EditBtn_Click(object sender, RoutedEventArgs e)
         {
             if (Employee == null || Employee.Id == Guid.Empty) return;
-            NavigationRequested?.Invoke(new AddEmployeePage(Employee.Id));
+            NavigationRequested?.Invoke(new AddEmployeePage(RequireFactory(), Employee.Id));
         }
 
         private async void DeleteBtn_Click(object sender, RoutedEventArgs e)
@@ -126,7 +151,7 @@ namespace HR.Controls
 
             try
             {
-                using var service = new EmployeeService();
+                using var service = new EmployeeService(RequireFactory());
                 var ok = await service.SoftDeleteAsync(Employee.Id);
                 if (ok)
                 {
@@ -150,7 +175,7 @@ namespace HR.Controls
 
             try
             {
-                using var service = new EmployeeService();
+                using var service = new EmployeeService(RequireFactory());
                 var ok = await service.RestoreAsync(Employee.Id);
                 if (ok)
                 {
@@ -182,7 +207,7 @@ namespace HR.Controls
 
             try
             {
-                using var service = new EmployeeService();
+                using var service = new EmployeeService(RequireFactory());
                 var ok = await service.HardDeleteAsync(Employee.Id);
                 if (ok)
                 {

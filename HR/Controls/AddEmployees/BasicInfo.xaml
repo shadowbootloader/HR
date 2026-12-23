@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
-             xmlns:local="clr-namespace:HR.Controls.AddEmployees" xmlns:materialDesign="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
+             xmlns:local="clr-namespace:HR.Controls.AddEmployees" xmlns:controls="clr-namespace:HR.Controls" xmlns:materialDesign="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
              mc:Ignorable="d" Background="Transparent" FontFamily="pack://application:,,,/Fonts/#B Nazanin"
              d:DesignHeight="650" d:DesignWidth="800">
     <StackPanel>
@@ -13,6 +13,7 @@
             <StackPanel Margin="10,0,0,0">
                 <TextBlock Text="اطلاعات شخصی" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
                 <TextBlock Text="اطلاعات پایه کارکنان" FontSize="14" Foreground="#64748B"/>
+                <controls:RequiredLegend Margin="0,4,0,0"/>
             </StackPanel>
         </StackPanel>
 
@@ -71,12 +72,14 @@
 
 
                 <!-- Full Name -->
+                <controls:RequiredLabel Text="نام" Margin="10,8,4,0"/>
                 <TextBox x:Name="PersonalFirstNameTb"
          Style="{StaticResource DarkOutlinedTextBox}"
          Width="160"
          MaxLength="25"
          materialDesign:HintAssist.Hint="نام"
          TabIndex="0"/>
+                <controls:RequiredLabel Text="نام خانوادگی" Margin="10,8,4,0"/>
                 <TextBox x:Name="PersonalLastnameTb"
          Style="{StaticResource DarkOutlinedTextBox}"
          Width="160"
@@ -89,12 +92,14 @@
          MaxLength="25"
          materialDesign:HintAssist.Hint="نام پدر"
          TabIndex="4"/>
+                <controls:RequiredLabel Text="کد ملی" Margin="10,8,4,0"/>
                 <TextBox x:Name="PersonalNationalCodeTb"
          Style="{StaticResource DarkOutlinedTextBox}"
          Width="160"
          MaxLength="10"
          materialDesign:HintAssist.Hint="کد ملی"
          TabIndex="6"/>
+                <controls:RequiredLabel Text="شماره شناسنامه" Margin="10,8,4,0"/>
                 <TextBox x:Name="PersonalIDTb"
          Style="{StaticResource DarkOutlinedTextBox}"
          Width="160"
@@ -102,10 +107,12 @@
          materialDesign:HintAssist.Hint="شماره شناسنامه"
          TabIndex="7"/>
 
+                <controls:RequiredLabel Text="تاریخ تولد" Margin="10,8,4,0"/>
                 <DatePicker x:Name="PersonalBirthDateDP"
          Width="120" VerticalContentAlignment="Center"
          Style="{StaticResource DarkOutlinedDatePicker}"
          materialDesign:HintAssist.Hint="تاریخ تولد"/>
+                <controls:RequiredLabel Text="تاریخ صدور" Margin="10,8,4,0"/>
                 <DatePicker x:Name="PersonalSodorDateDP"
          Width="120" VerticalContentAlignment="Center"
          Style="{StaticResource DarkOutlinedDatePicker}"
@@ -164,11 +171,7 @@
             materialDesign:HintAssist.Hint="مذهب" >
 
                 </ComboBox>
-                <TextBox x:Name="PersonalEmailTb"
-         Style="{StaticResource DarkOutlinedTextBox}"
-         Width="200"
-         MaxLength="254"
-         materialDesign:HintAssist.Hint="ایمیل"/>
+                <controls:RequiredLabel Text="شماره بیمه" Margin="10,8,4,0"/>
                 <TextBox x:Name="PersonalInsuranceTb"
          Style="{StaticResource DarkOutlinedTextBox}"
          Width="140"
@@ -210,7 +213,7 @@
                      Style="{StaticResource NeonIcon}" VerticalAlignment="Center"/>
             <StackPanel Margin="10,0,0,0">
                 <TextBlock Text="مستندات" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
-                <TextBlock Text="مستندات هویتی کارکنان" FontSize="14" Foreground="#64748B"/>
+                <TextBlock Text="مستندات هویتی کارکنان — تصویر یا PDF" FontSize="14" Foreground="#64748B"/>
             </StackPanel>
         </StackPanel>
         <WrapPanel FlowDirection="RightToLeft">
@@ -222,10 +225,7 @@
                     Background="#3B82F6" Foreground="White" BorderThickness="0"
                     materialDesign:ButtonAssist.CornerRadius="8"
                     Click="NationalCardImageBtn_Click"/>
-                <Image x:Name="NationalCardImage"
-                    Width="56" Height="56"
-                    Margin="16,0,0,0"
-                    Stretch="UniformToFill"/>
+                <controls:DocumentPreviewControl x:Name="NationalCardPreview" Margin="16,0,0,0"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" FlowDirection="RightToLeft" Margin="10,8,10,0">
                 <TextBlock Text="شناسنامه :" Foreground="White" FontSize="18" VerticalAlignment="Center" Margin="0,0,12,0"/>
@@ -235,10 +235,7 @@
                     Background="#3B82F6" Foreground="White" BorderThickness="0"
                     materialDesign:ButtonAssist.CornerRadius="8"
                     Click="IDImageBtn_Click"/>
-                <Image x:Name="IDImage"
-                    Width="56" Height="56"
-                    Margin="16,0,0,0"
-                    Stretch="UniformToFill"/>
+                <controls:DocumentPreviewControl x:Name="IDPreview" Margin="16,0,0,0"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" FlowDirection="RightToLeft" Margin="10,8,10,0">
                 <TextBlock Text="کارت پایان خدمت :" Foreground="White" FontSize="18"
@@ -249,10 +246,7 @@
                     Background="#3B82F6" Foreground="White" BorderThickness="0"
                     materialDesign:ButtonAssist.CornerRadius="8"
                     Click="SarbaziImageBtn_Click"/>
-                <Image x:Name="SarbaziImage"
-                    Width="56" Height="56"
-                    Margin="16,0,0,0"
-                    Stretch="UniformToFill"/>
+                <controls:DocumentPreviewControl x:Name="SarbaziPreview" Margin="16,0,0,0"/>
             </StackPanel>
         </WrapPanel>
         <Line Margin="50,30"

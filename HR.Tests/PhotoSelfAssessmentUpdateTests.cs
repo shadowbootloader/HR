@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
-[Collection("sqlserver")]
+[Collection("AuthSession")]
 public class PhotoSelfAssessmentUpdateTests
 {
     private readonly SqlServerFixture _sql;
@@ -21,12 +21,7 @@ public class PhotoSelfAssessmentUpdateTests
         var storage = Path.Combine(Path.GetTempPath(), "hr-photo-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(storage);
         Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, storage);
-        AuthSession.SignIn(new CurrentUser
-        {
-            Username = "photo",
-            DisplayName = "عکس",
-            Roles = new[] { AppRoles.Hr }
-        });
+        SignInHr();
 
         try
         {
@@ -156,6 +151,15 @@ public class PhotoSelfAssessmentUpdateTests
             Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, null);
         }
     }
+
+    private static void SignInHr()
+        => AuthSession.SignIn(new CurrentUser
+        {
+            UserId = Guid.NewGuid(),
+            Username = "photo",
+            DisplayName = "عکس",
+            Roles = new[] { AppRoles.Hr }
+        });
 
     private static string Stage(string name)
     {

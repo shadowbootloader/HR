@@ -9,7 +9,7 @@ namespace HR.Services.Data
     {
         // خواندن
         Task<List<Employee>> GetAllAsync(bool includeDeleted = false);
-        Task<Employee?> GetByIdAsync(Guid employeeId, bool includeDetails = true);
+        Task<Employee?> GetByIdAsync(Guid employeeId, bool includeDetails = true, bool includeDeleted = false);
         Task<Employee?> GetByNationalCodeAsync(string nationalCode);
         Task<Employee?> GetByPersonnelCodeAsync(string personnelCode);
         Task<List<Employee>> SearchAsync(string term);
@@ -18,7 +18,7 @@ namespace HR.Services.Data
         Task<Employee> CreateAsync(Employee employee);
         Task<Employee> UpdateAsync(Employee employee);
         Task<bool> SoftDeleteAsync(Guid employeeId);
-        Task<bool> HardDeleteAsync(Guid employeeId);
+        Task<bool> HardDeleteAsync(Guid employeeId, CancellationToken cancellationToken = default);
         Task<bool> RestoreAsync(Guid employeeId);
 
         // عملیات کمکی

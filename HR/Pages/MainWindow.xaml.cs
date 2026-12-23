@@ -7,25 +7,33 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using HR.Controls;
+using HR.Data;
 using HR.Services;
+using HR.Services.Ai;
 using HR.Services.Auth;
+using HR.Services.Logging;
+using Microsoft.EntityFrameworkCore;
 namespace HR.Pages
 {
     public partial class MainWindow : Window, INotifyPropertyChanged
     {
         private readonly Dictionary<string, Page> _pages = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private Button? _activeSideMenu;
         private bool _sideMenuOpen = true;
 
         public bool LogoutRequested { get; private set; }
 
-        public MainWindow()
+        public MainWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             var current = AuthSession.Current;
             CurrentUserName.Text = current?.DisplayName ?? current?.Username ?? "";
             CurrentUserRole.Text = current?.RoleLabel ?? "";
-            UsersBtn.Visibility = current?.IsAdmin == true ? Visibility.Visible : Visibility.Collapsed;
+            CurrentPanelLabel.Text = current?.PanelLabel ?? "";
+            PanelBadgeText.Text = current?.PanelLabel ?? "پنل کاربری";
+            ApplySidebarPermissions();
 
             DataContext = this;
 
@@ -33,6 +41,20 @@ namespace HR.Pages
             NotificationService.Initialize(NotificationHost);
 
             ShowDashboard();
+            _ = RefreshAiStatusAsync();
+        }
+
+        private async Task RefreshAiStatusAsync()
+        {
+            try
+            {
+                var status = await new AiOrchestratorService().GetStatusAsync();
+                AiStatusPillText.Text = status.PillText;
+            }
+            catch (Exception)
+            {
+                AiStatusPillText.Text = AiConnectionStatus.OfflinePillText;
+            }
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -54,10 +76,57 @@ namespace HR.Pages
 
         private void Navigate(Page page, string title)
         {
+            if (!CanOpen(page))
+            {
+                page = new AccessDeniedPage();
+                title = "عدم دسترسی";
+            }
+
             WireNavigation(page);
             PageName.Text = title;
             DataPanel.Navigate(page);
         }
+
+        private void ApplySidebarPermissions()
+        {
+            var sidebar = PermissionCatalog.SidebarFor(PermissionRuntime.Has);
+            DashbordBynSide.Visibility = sidebar.Dashboard ? Visibility.Visible : Visibility.Collapsed;
+            AssessmentsBtn.Visibility = sidebar.Assessments ? Visibility.Visible : Visibility.Collapsed;
+            EvaluationCyclesBtn.Visibility = sidebar.EvaluationCycles ? Visibility.Visible : Visibility.Collapsed;
+            EmployeesBtn.Visibility = sidebar.Employees ? Visibility.Visible : Visibility.Collapsed;
+            UsersBtn.Visibility = sidebar.Users ? Visibility.Visible : Visibility.Collapsed;
+            AccessBtn.Visibility = sidebar.AccessManagement ? Visibility.Visible : Visibility.Collapsed;
+            OrgChartBtn.Visibility = sidebar.OrgChart ? Visibility.Visible : Visibility.Collapsed;
+            DepartmentsBtn.Visibility = sidebar.Departments ? Visibility.Visible : Visibility.Collapsed;
+            ProjectsBtn.Visibility = sidebar.Projects ? Visibility.Visible : Visibility.Collapsed;
+            RecommendedBtn.Visibility = sidebar.Recommendations ? Visibility.Visible : Visibility.Collapsed;
+            CareerBtn.Visibility = sidebar.Career ? Visibility.Visible : Visibility.Collapsed;
+            ReportsBtn.Visibility = sidebar.Reports ? Visibility.Visible : Visibility.Collapsed;
+            CompensationBtn.Visibility = sidebar.Compensation ? Visibility.Visible : Visibility.Collapsed;
+            SettingsBtn.Visibility = sidebar.Settings ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private static bool CanOpen(Page page) => page switch
+        {
+            DashboardPage or AccessDeniedPage => true,
+            EmployeeListPage or AddEmployeePage or EmployeOverview =>
+                PermissionRuntime.Has(PermissionKeys.EmployeesRead) || PermissionRuntime.Has(PermissionKeys.DashboardSelf),
+            DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage =>
+                PermissionRuntime.Has(PermissionKeys.DepartmentsRead),
+            JobProfilesPage => PermissionRuntime.Has(PermissionKeys.JobProfilesRead),
+            ProjectsPage or ProjectDetailPage => PermissionRuntime.Has(PermissionKeys.ProjectsRead),
+            EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or AssessmentEditorPage or AssessmentTestShellPage =>
+                PermissionRuntime.Has(PermissionKeys.AssessmentsRead),
+            EvaluationCyclesPage => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesRead),
+            CareerDevelopmentPage => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead),
+            ReportsAnalyticsPage => PermissionRuntime.Has(PermissionKeys.ReportsRead),
+            CompensationPoliciesPage => PermissionRuntime.Has(PermissionKeys.CompensationRead) || EmployeeReadAccess.IsSelfScoped,
+            RecommendationsPage => PermissionRuntime.Has(PermissionKeys.RecommendationsRead),
+            CompetenciesPage => PermissionRuntime.Has(PermissionKeys.CompetenciesRead),
+            AiWorkspacePage => PermissionRuntime.Has(PermissionKeys.AiWorkspaceUse) || PermissionRuntime.Has(PermissionKeys.AiWorkspaceConfigure),
+            UsersPage or AccessManagementPage => PermissionRuntime.Has(PermissionKeys.UsersAndAccessManage),
+            _ => true
+        };
 
         private void OnChildNavigation(Page page)
         {
@@ -70,9 +139,53 @@ namespace HR.Pages
                 DepartmentDetailPage => "جزئیات دپارتمان",
                 OrgChartPage => "چارت سازمانی",
                 EmployeOverview => "پرونده کارمند",
+                ProjectsPage => "لیست پروژه‌ها",
+                ProjectDetailPage => "جزئیات پروژه",
+                CompetenciesPage => "مدیریت شایستگی‌ها",
+                EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
+                RecommendationsPage => "پیشنهادها و تطبیق استعداد",
+                CareerDevelopmentPage => "توسعه شغلی",
+                ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
+                JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
+                AiWorkspacePage => "هوش مصنوعی منابع انسانی",
+                CompensationPoliciesPage => "سیاست‌ها و قوانین محاسبه حقوق و مزایا",
+                AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
+                EmployeeAssessmentCenterPage => "آزمون‌ها",
+                UsersPage => "کاربران",
+                AccessManagementPage => "مدیریت دسترسی‌ها",
+                AccessDeniedPage => "عدم دسترسی",
+                EncryptedLoggingSettingsPage => "تنظیمات لاگ رمزنگاری‌شده",
                 _ => PageName.Text
             };
+            HighlightNavFor(page);
             Navigate(page, title);
+        }
+
+        private void HighlightNavFor(Page page)
+        {
+            Button? target = page switch
+            {
+                EmployeeListPage or AddEmployeePage or EmployeOverview => EmployeesBtn,
+                DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or JobProfilesPage => DepartmentsBtn,
+                ProjectsPage or ProjectDetailPage => ProjectsBtn,
+                EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage => AssessmentsBtn,
+                EvaluationCyclesPage => EvaluationCyclesBtn,
+                CareerDevelopmentPage => CareerBtn,
+                ReportsAnalyticsPage => ReportsBtn,
+                CompensationPoliciesPage => CompensationBtn,
+                RecommendationsPage => RecommendedBtn,
+                CompetenciesPage or AiWorkspacePage or EncryptedLoggingSettingsPage => SettingsBtn,
+                UsersPage => UsersBtn,
+                AccessManagementPage => AccessBtn,
+                _ => null
+            };
+            if (target == null)
+                return;
+
+            if (_activeSideMenu != null)
+                _activeSideMenu.Style = (Style)FindResource("NavButton");
+            target.Style = (Style)FindResource("NavButtonActive");
+            _activeSideMenu = target;
         }
 
         private void WireNavigation(Page page)
@@ -103,7 +216,37 @@ namespace HR.Pages
                     chart.NavigationRequested -= OnChildNavigation;
                     chart.NavigationRequested += OnChildNavigation;
                     break;
+                case ProjectsPage projects:
+                    projects.NavigationRequested -= OnChildNavigation;
+                    projects.NavigationRequested += OnChildNavigation;
+                    break;
+                case ProjectDetailPage detail:
+                    detail.NavigationRequested -= OnChildNavigation;
+                    detail.NavigationRequested += OnChildNavigation;
+                    break;
+                case EmployeeAssessmentCenterPage assessment:
+                    assessment.NavigationRequested -= OnChildNavigation;
+                    assessment.NavigationRequested += OnChildNavigation;
+                    break;
+                case JobProfilesPage jobProfiles:
+                    jobProfiles.NavigationRequested -= OnChildNavigation;
+                    jobProfiles.NavigationRequested += OnChildNavigation;
+                    break;
+                case CompetenciesPage competencies:
+                    competencies.NavigationRequested -= OnChildNavigation;
+                    competencies.NavigationRequested += OnChildNavigation;
+                    break;
+                case EncryptedLoggingSettingsPage logging:
+                    logging.NavigationRequested -= OnChildNavigation;
+                    logging.NavigationRequested += OnChildNavigation;
+                    break;
+                case RecommendationsPage recommendations:
+                    recommendations.NavigationRequested -= OnChildNavigation;
+                    recommendations.NavigationRequested += OnChildNavigation;
+                    break;
             }
+
+            _ = RefreshAiStatusAsync();
         }
 
         private void ShowDashboard()
@@ -111,8 +254,8 @@ namespace HR.Pages
             PageName.Text = "داشبورد";
             DataPanel.Navigate(GetPage(() =>
             {
-                var page = new DashboardPage();
-                page.NavigationRequested += pageToOpen => Navigate(pageToOpen, "جزئیات");
+                var page = new DashboardPage(_dbContextFactory);
+                page.NavigationRequested += OnChildNavigation;
                 return page;
             }, "dashboard"));
         }
@@ -177,13 +320,19 @@ namespace HR.Pages
 
             if (ReferenceEquals(target, AssessmentsBtn))
             {
-                Navigate(GetPage(() => new EmployeeAssessmentCenterPage(), "assessment"), "آزمون‌ها");
+                Navigate(GetPage(() => new EmployeeAssessmentCenterPage(_dbContextFactory), "assessment"), "آزمون‌ها");
+                return;
+            }
+
+            if (ReferenceEquals(target, EvaluationCyclesBtn))
+            {
+                Navigate(GetPage(() => new EvaluationCyclesPage(_dbContextFactory), "evaluation-cycles"), "مدیریت چرخه‌های ارزیابی");
                 return;
             }
 
             if (ReferenceEquals(target, EmployeesBtn))
             {
-                var page = GetPage(() => new EmployeeListPage(), "employees");
+                var page = GetPage(() => new EmployeeListPage(_dbContextFactory), "employees");
 
                 Navigate(page, "کارکنان");
                 return;
@@ -191,7 +340,7 @@ namespace HR.Pages
 
             if (ReferenceEquals(target, DepartmentsBtn))
             {
-                var page = GetPage(() => new DepartmentsPage(), "departments");
+                var page = GetPage(() => new DepartmentsPage(_dbContextFactory), "departments");
 
                 Navigate(page, "دپارتمان‌ها");
                 return;
@@ -199,27 +348,90 @@ namespace HR.Pages
 
             if (ReferenceEquals(target, UsersBtn))
             {
-                Navigate(GetPage(() => new UsersPage(), "users"), "کاربران");
+                Navigate(GetPage(() => new UsersPage(_dbContextFactory), "users"), "کاربران");
+                return;
+            }
+
+            if (ReferenceEquals(target, AccessBtn))
+            {
+                Navigate(GetPage(() => new AccessManagementPage(_dbContextFactory), "access"), "مدیریت دسترسی‌ها");
                 return;
             }
 
             if (ReferenceEquals(target, OrgChartBtn))
             {
-                Navigate(GetPage(() => new OrgChartPage(), "orgchart"), "چارت سازمانی");
+                Navigate(GetPage(() => new OrgChartPage(_dbContextFactory), "orgchart"), "چارت سازمانی");
+                return;
+            }
+
+            if (ReferenceEquals(target, ProjectsBtn))
+            {
+                Navigate(GetPage(() => new ProjectsPage(_dbContextFactory), "projects"), "لیست پروژه‌ها");
+                return;
+            }
+
+            if (ReferenceEquals(target, RecommendedBtn))
+            {
+                Navigate(GetPage(() => new RecommendationsPage(_dbContextFactory), "recommendations"), "پیشنهادها و تطبیق استعداد");
+                return;
+            }
+
+            if (ReferenceEquals(target, ReportsBtn))
+            {
+                Navigate(GetPage(() => new ReportsAnalyticsPage(_dbContextFactory), "reports"), "گزارش‌ها و تحلیل‌های سرمایه انسانی");
+                return;
+            }
+
+            if (ReferenceEquals(target, CompensationBtn))
+            {
+                Navigate(GetPage(() => new CompensationPoliciesPage(_dbContextFactory), "compensation"), "سیاست‌ها و قوانین محاسبه حقوق و مزایا");
+                return;
+            }
+
+            if (ReferenceEquals(target, SettingsBtn))
+            {
+                ShowLoggingSettings();
+                return;
+            }
+
+            if (ReferenceEquals(target, CareerBtn))
+            {
+                Navigate(GetPage(() => new CareerDevelopmentPage(_dbContextFactory), "career"), "توسعه شغلی");
                 return;
             }
 
             NotificationService.Info("به‌زودی", "این بخش هنوز پیاده‌سازی نشده است.");
         }
 
+        private void ShowCompetencies()
+            => Navigate(GetPage(() => new CompetenciesPage(_dbContextFactory), "competencies"), "مدیریت شایستگی‌ها");
+
+        private void ShowLoggingSettings()
+        {
+            var logger = EncryptedAudit.Current ?? new EncryptedAuditLoggerService();
+            var workspace = new EncryptedLoggingWorkspaceService(
+                logger is EncryptedAuditLoggerService concrete ? concrete.Store : new EncryptedLogStore(),
+                logger);
+            Navigate(
+                GetPage(() => new EncryptedLoggingSettingsPage(workspace, _dbContextFactory), "encrypted-logging"),
+                "تنظیمات لاگ رمزنگاری‌شده");
+        }
+
         private void ProfileMenu_Click(object sender, RoutedEventArgs e)
             => NotificationService.Info("پروفایل", $"{CurrentUserName.Text} — {CurrentUserRole.Text}");
 
         private void SettingsMenu_Click(object sender, RoutedEventArgs e)
-            => NotificationService.Info("تنظیمات", "این بخش هنوز پیاده‌سازی نشده است.");
+        {
+            if (_activeSideMenu != null)
+                _activeSideMenu.Style = (Style)FindResource("NavButton");
+            SettingsBtn.Style = (Style)FindResource("NavButtonActive");
+            _activeSideMenu = SettingsBtn;
+            ShowLoggingSettings();
+        }
 
         private void LogoutMenu_Click(object sender, RoutedEventArgs e)
         {
+            EncryptedAudit.Info("Auth.Session", "Logout", outcome: "success");
             AuthSession.SignOut();
             LogoutRequested = true;
             Close();

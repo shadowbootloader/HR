@@ -11,6 +11,7 @@ namespace HR.Services.Files
 {
     /// <summary>
     /// بعد از ذخیره کارمند یا دپارتمان، فایل مرحله‌ای را به پوشه مالک می‌برد و ردیف Document می‌سازد.
+    /// Physical deletes and staging removal wait until the SQL transaction commits.
     /// </summary>
     public sealed class DocumentLinkService
     {
@@ -24,7 +25,19 @@ namespace HR.Services.Files
             _storage = storage ?? FileStorageService.Load();
         }
 
-        public async Task SyncEmployeeAsync(PersonnelDbContext db, Employee employee)
+        public Task SyncEmployeeAsync(PersonnelDbContext db, Employee employee)
+            => SyncEmployeeAsync(db, employee, decision: null);
+
+        internal async Task SyncEmployeeAsync(PersonnelDbContext db, Employee employee, EmployeeJournalDecision? decision)
+        {
+            decision ??= await EmployeeJournalGate.DecideAsync(db, employee.EmployeeId);
+            if (decision.Value.Kind != EmployeeJournalKind.Legacy)
+                return;
+
+            await SyncEmployeeLegacyAsync(db, employee);
+        }
+
+        private async Task SyncEmployeeLegacyAsync(PersonnelDbContext db, Employee employee)
         {
             var documents = await db.Documents
                 .Where(d => d.EmployeeId == employee.EmployeeId)
@@ -36,8 +49,21 @@ namespace HR.Services.Files
                 if (string.IsNullOrWhiteSpace(file.FileAddress) || file.FileAddress.Trim() == "—")
                     continue;
 
-                if (!System.IO.File.Exists(_storage.FullPath(file.FileAddress)))
+                if (!StoredFileExists(file.FileAddress))
                 {
+                    var recovered = await TryRecoverPersistedPathAsync(db, file);
+                    if (recovered != null)
+                        file.FileAddress = recovered;
+                }
+
+                if (!StoredFileExists(file.FileAddress))
+                {
+                    if (_storage.IsStagingPath(file.FileAddress))
+                    {
+                        throw new InvalidOperationException(
+                            "فایل مرحله‌ای پیدا نشد. ذخیره را دوباره با همان فایل‌های انتخاب‌شده تکرار کنید.");
+                    }
+
                     live.Add(Normalize(file.FileAddress));
                     continue;
                 }
@@ -111,8 +137,18 @@ namespace HR.Services.Files
         {
             if (string.IsNullOrWhiteSpace(storedPath) || storedPath.Trim() == "—") return null;
 
+            if (!StoredFileExists(storedPath))
+            {
+                if (_storage.IsStagingPath(storedPath))
+                {
+                    throw new InvalidOperationException(
+                        "فایل مرحله‌ای پیدا نشد. ذخیره را دوباره با همان فایل‌های انتخاب‌شده تکرار کنید.");
+                }
+
+                return null;
+            }
+
             var full = _storage.FullPath(storedPath);
-            if (!System.IO.File.Exists(full)) return null;
 
             var hash = FileStorageService.ComputeHash(full);
             var duplicatePath = FileStorageService.MatchingPath(
@@ -122,12 +158,13 @@ namespace HR.Services.Files
             if (duplicatePath != null)
             {
                 if (!string.Equals(Normalize(storedPath), Normalize(duplicatePath), StringComparison.OrdinalIgnoreCase))
-                    _storage.TryDelete(storedPath);
+                    ScheduleDelete(storedPath);
                 return documents.First(d =>
                     !d.IsDeleted && string.Equals(d.Sha256, hash, StringComparison.OrdinalIgnoreCase));
             }
 
-            var promoted = _storage.Promote(storedPath, ownerFolder);
+            var originalFileName = _storage.TryOriginalFileName(storedPath);
+            var promoted = PromoteForCommit(storedPath, ownerFolder);
             var typeId = await RequireTypeIdAsync(db, typeTitle);
             var document = new Document
             {
@@ -135,7 +172,7 @@ namespace HR.Services.Files
                 EmployeeId = employeeId,
                 DepartmentId = departmentId,
                 DocumentTypeId = typeId,
-                OriginalFileName = promoted.OriginalFileName,
+                OriginalFileName = originalFileName ?? promoted.OriginalFileName,
                 StoredRelativePath = promoted.RelativePath,
                 ContentType = promoted.ContentType,
                 SizeBytes = promoted.SizeBytes,
@@ -149,6 +186,37 @@ namespace HR.Services.Files
             return document;
         }
 
+        private StoredFile PromoteForCommit(string storedPath, string ownerFolder)
+        {
+            var promoted = _storage.PromotePreservingSource(storedPath, ownerFolder);
+            var sourceRelative = Normalize(storedPath);
+            var copied = !string.Equals(sourceRelative, promoted.RelativePath, StringComparison.OrdinalIgnoreCase);
+            if (copied)
+            {
+                FileConsistencyScope.Current?.RegisterPromotion(
+                    _storage,
+                    promoted.RelativePath,
+                    _storage.IsStagingPath(storedPath) ? sourceRelative : null);
+            }
+
+            return promoted;
+        }
+
+        private void ScheduleDelete(string? storedPath)
+        {
+            var scope = FileConsistencyScope.Current;
+            if (scope != null)
+            {
+                scope.RegisterDeleteAfterCommit(_storage, storedPath);
+                return;
+            }
+
+            // No ambient filesystem unit of work: keep the previous immediate
+            // delete only when a caller skipped the consistency scope. Production
+            // employee, interview, and department writes always enter a scope.
+            _storage.TryDelete(storedPath);
+        }
+
         private void RetireMissing(List<Document> documents, HashSet<string> livePaths)
         {
             foreach (var document in documents.Where(d => !d.IsDeleted).ToList())
@@ -160,7 +228,7 @@ namespace HR.Services.Files
                     string.Equals(d.StoredRelativePath, document.StoredRelativePath, StringComparison.OrdinalIgnoreCase));
                 document.IsDeleted = true;
                 if (!stillUsed)
-                    _storage.TryDelete(document.StoredRelativePath);
+                    ScheduleDelete(document.StoredRelativePath);
             }
         }
 
@@ -174,7 +242,7 @@ namespace HR.Services.Files
 
             db.Documents.RemoveRange(documents);
             foreach (var path in paths)
-                _storage.TryDelete(path);
+                ScheduleDelete(path);
         }
 
         private static async Task<string> FileTypeTitleAsync(PersonnelDbContext db, byte fileTypeId)
@@ -202,6 +270,26 @@ namespace HR.Services.Files
                     $"نوع سند «{title}» در جدول DocumentType نیست. بلوک ارتقای LastPersonnel.sql را اجرا کنید.");
 
             return id.Value;
+        }
+
+        private async Task<string?> TryRecoverPersistedPathAsync(PersonnelDbContext db, PersonFile file)
+        {
+            if (file.PersonFileId == Guid.Empty)
+                return null;
+
+            var persisted = await db.PersonFiles.AsNoTracking()
+                .Where(item => item.PersonFileId == file.PersonFileId)
+                .Select(item => item.FileAddress)
+                .FirstOrDefaultAsync();
+            if (string.IsNullOrWhiteSpace(persisted) || _storage.IsStagingPath(persisted))
+                return null;
+            return StoredFileExists(persisted) ? persisted : null;
+        }
+
+        private bool StoredFileExists(string storedPath)
+        {
+            var full = _storage.FullPath(storedPath);
+            return full.Length > 0 && System.IO.File.Exists(full);
         }
 
         private static string Normalize(string path) => path.Replace('\\', '/').TrimStart('/');

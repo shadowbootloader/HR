@@ -1,16 +1,31 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
+using HR.Composition;
+using HR.Data;
 using HR.Pages;
+using HR.Services.Assessments;
+using HR.Services.Data;
+using HR.Services.Logging;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace HR
 {
     public partial class App : Application
     {
+        private IDisposable? _services;
+        private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
+        private IEncryptedAuditLogger? _auditLogger;
+        private ILogger? _logger;
+
+        public IServiceProvider? Services { get; private set; }
         /// <summary>فونت پیش‌فرض همه‌ی متن‌ها: B Nazanin از منابع برنامه.</summary>
         private static void ApplyDefaultFont()
         {
@@ -22,17 +37,56 @@ namespace HR
         protected override void OnStartup(StartupEventArgs e)
         {
             ApplyDefaultFont();
+            var provider = AppComposition.Build();
+            // تنها نقطهٔ حل factory؛ همین نمونه به LookupCache، LoginWindow و MainWindow داده می‌شود.
+            _dbContextFactory = ResolveDbContextFactory(provider);
+            LookupCache.UseFactory(_dbContextFactory);
+            _auditLogger = provider.GetRequiredService<IEncryptedAuditLogger>();
+            EncryptedAudit.Current = _auditLogger;
+            _logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger("HR.App");
+            _services = provider;
+            Services = provider;
+            EncryptedAudit.Info("HR.App", "Startup", "application starting");
+            _logger.LogInformation("HR application starting");
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
             DispatcherUnhandledException += OnDispatcherUnhandledException;
             AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+            TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
             ShowLogin();
         }
 
+        protected override void OnExit(ExitEventArgs e)
+        {
+            try
+            {
+                EncryptedAudit.Info("HR.App", "Shutdown", "application exiting");
+                _logger?.LogInformation("HR application exiting");
+                _auditLogger?.FlushAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception)
+            {
+            }
+
+            EncryptedAudit.Current = null;
+            _auditLogger = null;
+            _logger = null;
+            _services?.Dispose();
+            _services = null;
+            _dbContextFactory = null;
+            Services = null;
+            base.OnExit(e);
+        }
+
+        private static IDbContextFactory<PersonnelDbContext> ResolveDbContextFactory(IServiceProvider provider)
+            => provider.GetRequiredService<IDbContextFactory<PersonnelDbContext>>();
+
         private void ShowLogin()
         {
-            var login = new LoginWindow();
+            var factory = _dbContextFactory
+                ?? throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
+            var login = new LoginWindow(factory);
             var accepted = login.ShowDialog() == true;
             if (!accepted)
             {
@@ -40,7 +94,22 @@ namespace HR
                 return;
             }
 
-            var main = new MainWindow();
+            try
+            {
+                AssessmentCatalogBootstrap.RunAsync(factory).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex);
+                EncryptedAudit.Failure("HR.App", "CatalogBootstrap", ex);
+                MessageBox.Show(
+                    ex.Message,
+                    "بذر کاتالوگ آزمون",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+
+            var main = new MainWindow(factory);
             MainWindow = main;
             main.Closed += (_, _) =>
             {
@@ -55,6 +124,8 @@ namespace HR
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
             Debug.WriteLine(e.Exception);
+            EncryptedAudit.Failure("HR.App", "DispatcherUnhandledException", e.Exception);
+            _logger?.LogError(e.Exception, "Unhandled dispatcher exception");
 
             MessageBox.Show(
                 e.Exception.Message,
@@ -68,7 +139,20 @@ namespace HR
         private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
         {
             if (e.ExceptionObject is Exception exception)
+            {
                 Debug.WriteLine(exception);
+                EncryptedAudit.Failure("HR.App", "AppDomainUnhandledException", exception);
+                _logger?.LogCritical(exception, "Unhandled domain exception");
+                try { _auditLogger?.FlushAsync().GetAwaiter().GetResult(); }
+                catch (Exception) { }
+            }
+        }
+
+        private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            EncryptedAudit.Failure("HR.App", "UnobservedTaskException", e.Exception);
+            _logger?.LogError(e.Exception, "Unobserved task exception");
+            e.SetObserved();
         }
     }
 }

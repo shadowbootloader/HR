@@ -2,20 +2,24 @@ using System;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Models;
 using HR.Services;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Controls.AddEmployees
 {
     public partial class TripAbroad : UserControl, IEmployeeSection
     {
         private readonly SectionList<TripAbroadRecord> _list = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public string SectionTitle => "سفرهای خارجی";
 
-        public TripAbroad()
+        public TripAbroad(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             _list.Attach(PersonalForenTravelList);
             Loaded += TripAbroad_Loaded;
@@ -27,7 +31,7 @@ namespace HR.Controls.AddEmployees
 
             try
             {
-                using var geo = new GeoService();
+                using var geo = new GeoService(_dbContextFactory);
                 var countries = await geo.GetCountriesAsync();
                 var names = countries.Select(c => c.Name).ToList();
                 if (names.Count == 0) names.Add("—");

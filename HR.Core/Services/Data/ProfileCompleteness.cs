@@ -124,6 +124,8 @@ namespace HR.Services.Data
 
         public async Task<IReadOnlyDictionary<Guid, ProfileReport>> ReadAllAsync()
         {
+            HR.Services.Auth.EmployeeReadAccess.RequireAuthenticated();
+            await HR.Services.Auth.EmployeeReadAccess.EnsureLiveSessionAsync(_db);
             var rows = await _db.Employees.AsNoTracking()
                 .Select(employee => new ProfileSignalsRow
                 {

@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Data.Entities;
 using HR.Services;
 using HR.Services.Auth;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
@@ -11,11 +13,13 @@ namespace HR.Pages
     {
         private readonly ObservableCollection<UserRow> _rows = new();
         private readonly List<UserRow> _all = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private Guid? _selectedId;
         private bool _selectedActive = true;
 
-        public UsersPage()
+        public UsersPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory;
             InitializeComponent();
             UserGrid.ItemsSource = _rows;
             Loaded += async (_, _) => await ReloadAsync();
@@ -23,15 +27,9 @@ namespace HR.Pages
 
         private async System.Threading.Tasks.Task ReloadAsync()
         {
-            _all.Clear();
-            _rows.Clear();
             try
             {
-                using var auth = new AuthService();
-                foreach (var user in await auth.ListUsersAsync())
-                    _all.Add(UserRow.From(user));
-                ApplyFilter();
-                SetFormMode(null);
+                await ReloadCoreAsync();
             }
             catch (Exception ex)
             {
@@ -68,7 +66,21 @@ namespace HR.Pages
             UsernameBox.Text = row?.Username ?? string.Empty;
             DisplayNameBox.Text = row?.DisplayName ?? string.Empty;
             PasswordBox.Clear();
-            PasswordLabel.Text = editing ? "رمز جدید (فقط برای بازنشانی)" : "رمز عبور";
+            PasswordLabel.Inlines.Clear();
+            if (editing)
+            {
+                PasswordLabel.Text = "رمز جدید (فقط برای بازنشانی)";
+            }
+            else
+            {
+                PasswordLabel.Inlines.Add(new System.Windows.Documents.Run("رمز عبور"));
+                PasswordLabel.Inlines.Add(new System.Windows.Documents.Run(" *")
+                {
+                    Foreground = new System.Windows.Media.SolidColorBrush(
+                        (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#EF4444")!),
+                    FontWeight = FontWeights.Bold
+                });
+            }
             ActiveButton.Content = row?.IsActive == false ? "فعال‌سازی" : "غیرفعال‌سازی";
 
             CreateButton.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
@@ -108,7 +120,7 @@ namespace HR.Pages
 
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 await auth.DeleteUserAsync(row.Id);
                 NotificationService.Success("حذف شد", $"کاربر «{row.DisplayName}» حذف شد.");
                 await ReloadAsync();
@@ -116,7 +128,7 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                StatusText.Text = ex.Message;
+                await ShowMutationErrorAsync(ex, row.Id);
             }
         }
 
@@ -131,7 +143,7 @@ namespace HR.Pages
         {
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 await auth.CreateUserAsync(UsernameBox.Text, PasswordBox.Password, DisplayNameBox.Text, new[] { SelectedRole() }, null);
                 PasswordBox.Clear();
                 StatusText.Text = "کاربر ساخته شد.";
@@ -153,15 +165,14 @@ namespace HR.Pages
 
             try
             {
-                using var auth = new AuthService();
-                await auth.UpdateDisplayNameAsync(_selectedId.Value, DisplayNameBox.Text);
-                await auth.AssignRolesAsync(_selectedId.Value, new[] { SelectedRole() });
+                using var auth = new AuthService(_dbContextFactory);
+                await auth.UpdateRolesAndDisplayNameAsync(_selectedId.Value, new[] { SelectedRole() }, DisplayNameBox.Text);
                 await ReloadAsync();
                 StatusText.Text = "تغییرات ذخیره شد.";
             }
             catch (Exception ex)
             {
-                StatusText.Text = ex.Message;
+                await ShowMutationErrorAsync(ex, _selectedId);
             }
         }
 
@@ -175,7 +186,7 @@ namespace HR.Pages
 
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 await auth.ResetPasswordAsync(_selectedId.Value, PasswordBox.Password);
                 PasswordBox.Clear();
                 StatusText.Text = "رمز عبور بازنشانی شد.";
@@ -196,15 +207,55 @@ namespace HR.Pages
 
             try
             {
-                using var auth = new AuthService();
+                using var auth = new AuthService(_dbContextFactory);
                 await auth.SetActiveAsync(_selectedId.Value, !_selectedActive);
                 StatusText.Text = _selectedActive ? "کاربر غیرفعال شد." : "کاربر فعال شد.";
                 await ReloadAsync();
             }
             catch (Exception ex)
             {
-                StatusText.Text = ex.Message;
+                await ShowMutationErrorAsync(ex, _selectedId);
             }
+        }
+
+        /// <summary>
+        /// Reloads persisted users after a rejected mutation so the grid and form
+        /// cannot keep the unsaved role or active state, then shows the domain error.
+        /// </summary>
+        private async Task ShowMutationErrorAsync(Exception error, Guid? restoreId)
+        {
+            try
+            {
+                await ReloadCoreAsync();
+                if (restoreId is Guid id)
+                {
+                    var row = _all.FirstOrDefault(item => item.Id == id);
+                    if (row != null)
+                    {
+                        if (_rows.Contains(row))
+                            UserGrid.SelectedItem = row;
+                        SetFormMode(row);
+                    }
+                }
+            }
+            catch (Exception reloadError)
+            {
+                StatusText.Text = error.Message + " " + reloadError.Message;
+                return;
+            }
+
+            StatusText.Text = error.Message;
+        }
+
+        private async Task ReloadCoreAsync()
+        {
+            _all.Clear();
+            _rows.Clear();
+            using var auth = new AuthService(_dbContextFactory);
+            foreach (var user in await auth.ListUsersAsync())
+                _all.Add(UserRow.From(user));
+            ApplyFilter();
+            SetFormMode(null);
         }
 
         private string SelectedRole()

@@ -8,16 +8,22 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using HR.Controls;
+using HR.Data;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Data;
 using MaterialDesignThemes.Wpf;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
     public partial class EmployeeListPage : Page, INotifyPropertyChanged
     {
         public event Action<Page>? NavigationRequested;
+
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
+
+        public IDbContextFactory<PersonnelDbContext> DbContextFactory => _dbContextFactory;
 
         private const int PageSize = 10;
 
@@ -61,8 +67,9 @@ namespace HR.Pages
             e.Handled = true;
         }
 
-        public EmployeeListPage()
+        public EmployeeListPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
 
             DataContext = this;
@@ -70,7 +77,7 @@ namespace HR.Pages
 
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.EmployeesWrite) != true)
                 BtnAddEmployee.Visibility = Visibility.Collapsed;
             Loaded += async (_, _) => await LoadEmployeesAsync();
         }
@@ -106,7 +113,7 @@ namespace HR.Pages
             try
             {
                 // اگر عبارت جستجو دارید از SearchAsync استفاده می‌کنیم؛ وگرنه همه
-                using var service = new EmployeeService();
+                using var service = new EmployeeService(_dbContextFactory);
                 var employees = await service.GetAllAsync(includeDeleted: true);
 
                 _all.Clear();
@@ -116,7 +123,7 @@ namespace HR.Pages
                     _all.Add(MapToModel(e));
                 }
 
-                await ApplyRosterMetricsAsync(_all);
+                await ApplyRosterMetricsAsync(_all, _dbContextFactory);
 
                 ApplyFilter(resetPage: true);
             }
@@ -131,9 +138,13 @@ namespace HR.Pages
             }
         }
 
-        public static async Task ApplyRosterMetricsAsync(IList<EmployeeModel> rows)
+        public static async Task ApplyRosterMetricsAsync(
+            IList<EmployeeModel> rows,
+            IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
-            using (var completeness = new ProfileCompletenessReader())
+            ArgumentNullException.ThrowIfNull(dbContextFactory);
+            await using var completenessDb = dbContextFactory.CreateDbContext();
+            using (var completeness = new ProfileCompletenessReader(completenessDb))
             {
                 var reports = await completeness.ReadAllAsync();
                 foreach (var row in rows)
@@ -144,7 +155,7 @@ namespace HR.Pages
                 }
             }
 
-            using var assessments = new AssessmentService();
+            using var assessments = new AssessmentService(dbContextFactory);
             var scores = await assessments.ScoreAveragesAsync();
             foreach (var row in rows)
             {
@@ -161,7 +172,7 @@ namespace HR.Pages
                 Id = e.EmployeeId,
                 FullName = $"{e.FirstName} {e.LastName}".Trim(),
                 Email = e.Email,
-                NationalCode = e.NationalCode,
+                NationalCode = EmployeeReadAccess.CanReadFullEmployeeFile ? e.NationalCode : string.Empty,
                 PersonnelCode = e.Supplement?.PersonnelCode ?? "—",
                 Position = e.Supplement?.PositionTitle ?? "—",
                 Department = e.Supplement?.Department?.Title ?? "—",
@@ -213,7 +224,7 @@ namespace HR.Pages
                     x.FullName.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
                     x.Position.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
                     x.Department.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
-                    x.NationalCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
+                    (EmployeeReadAccess.CanReadFullEmployeeFile && x.NationalCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase)) ||
                     x.PersonnelCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase) ||
                     x.Email.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase));
             }
@@ -336,7 +347,7 @@ namespace HR.Pages
         private void SummaryCardControl_Loaded(object sender, RoutedEventArgs e) { }
 
         private void BtnAddEmployee_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new AddEmployeePage());
+            => NavigationRequested?.Invoke(new AddEmployeePage(_dbContextFactory));
 
         /// <summary>بارگذاری مجدد لیست از پایگاه داده (مثلاً بعد از ثبت کارمند جدید).</summary>
         public Task RefreshAsync() => LoadEmployeesAsync();

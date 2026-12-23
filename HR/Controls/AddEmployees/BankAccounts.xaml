@@ -1,6 +1,7 @@
 ﻿<UserControl x:Class="HR.Controls.AddEmployees.BankAccounts"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:HR.Controls"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:local="clr-namespace:HR.Controls.AddEmployees"
@@ -45,10 +46,13 @@
             <WrapPanel FlowDirection="RightToLeft">
                 <ComboBox x:Name="BankNameCB" Style="{StaticResource DarkOutlinedComboBox}"
                           Width="180" materialDesign:HintAssist.Hint="نام بانک"/>
+                <controls:RequiredLabel Text="شماره حساب" Margin="10,8,4,0"/>
                 <TextBox x:Name="BankAccountTB" Style="{StaticResource DarkOutlinedTextBox}"
                          Width="180" materialDesign:HintAssist.Hint="شماره حساب"/>
+                <controls:RequiredLabel Text="شماره شبا" Margin="10,8,4,0"/>
                 <TextBox x:Name="ShebaNumberTB" Style="{StaticResource DarkOutlinedTextBox}"
                          Width="300" MaxLength="26" materialDesign:HintAssist.Hint="شماره شبا"/>
+                <controls:RequiredLabel Text="شماره کارت" Margin="10,8,4,0"/>
                 <TextBox x:Name="CardNumberTB" Style="{StaticResource DarkOutlinedTextBox}"
                          Width="200" MaxLength="16" materialDesign:HintAssist.Hint="شماره کارت"/>
                 <ComboBox x:Name="BankAccountTypeCB" Style="{StaticResource DarkOutlinedComboBox}"

@@ -1,0 +1,19 @@
+parent: 5794c0da9198a16f200088dccea559831ede4ac9
+branch: di-007-8-2/employeeservice-factory-lifetime
+HR_TEST_SQL: unset
+SqlServerFixture: not run
+
+command: dotnet build HR.slnx -p:EnableWindowsTargeting=true -warnaserror
+result: Build succeeded. 0 Warning(s). 0 Error(s).
+
+command: dotnet test HR.slnx -p:EnableWindowsTargeting=true --no-build
+result: Failed 0, Passed 146, Skipped 16, Total 162
+
+command: git diff --cached --check on the code files
+exit code: 0
+output empty
+
+AssessmentService.cs, DocumentLinkService.cs, SaveAttemptAsync: not in the code diff
+
+file-vs-database inconsistency: still open, PENDING ARCHITECT APPROVAL
+status: READY FOR ARCHITECT REVIEW

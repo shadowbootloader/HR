@@ -1,0 +1,875 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using HR.Data;
+using HR.Data.Entities;
+using HR.Services.Auth;
+using HR.Services.Logging;
+using Microsoft.EntityFrameworkCore;
+
+namespace HR.Services.Assessments
+{
+    public sealed class GovernanceAndIdpService
+    {
+        private readonly IDbContextFactory<PersonnelDbContext> _dbFactory;
+
+        public GovernanceAndIdpService(IDbContextFactory<PersonnelDbContext> dbFactory)
+        {
+            _dbFactory = dbFactory ?? throw new ArgumentNullException(nameof(dbFactory));
+        }
+
+        public Task<AssessmentAppealDto> SubmitAppealAsync(
+            SubmitAppealRequest request,
+            CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Assessments.Appeal", "Submit", "AssessmentAppeal", () => SubmitAppealCoreAsync(request, ct), request?.AttemptId.ToString());
+
+        private async Task<AssessmentAppealDto> SubmitAppealCoreAsync(
+            SubmitAppealRequest request,
+            CancellationToken ct = default)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            AccessGuard.RequireAuthenticated();
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (request.EmployeeId == Guid.Empty)
+                throw new ArgumentException("شناسه کارمند نامعتبر است.", nameof(request));
+            if (request.AttemptId == Guid.Empty)
+                throw new ArgumentException("شناسه آزمون انجام‌شده نامعتبر است.", nameof(request));
+            if (EmployeeReadAccess.IsSelfScoped && AuthSession.Current?.EmployeeId != request.EmployeeId)
+                throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+
+            var reason = NormalizeRequired(request.Reason, "دلیل اعتراض", 1000);
+            var evidenceSummary = NormalizeOptional(request.EvidenceSummary, 1000);
+
+            var employee = await db.Employees
+                .AsNoTracking()
+                .FirstOrDefaultAsync(e => e.EmployeeId == request.EmployeeId && !e.IsDeleted, ct)
+                ?? throw new InvalidOperationException("کارمند مورد نظر یافت نشد.");
+
+            var attempt = await db.AssessmentAttempts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(a => a.AttemptId == request.AttemptId, ct)
+                ?? throw new InvalidOperationException("نتیجه آزمون مورد نظر یافت نشد.");
+
+            if (attempt.EmployeeId != request.EmployeeId)
+                throw new InvalidOperationException("آزمون انتخاب‌شده متعلق به این کارمند نیست.");
+
+            var entity = new AssessmentAppeal
+            {
+                EmployeeId = request.EmployeeId,
+                AttemptId = request.AttemptId,
+                Reason = reason,
+                EvidenceSummary = evidenceSummary,
+                Status = AppealStatuses.Submitted,
+                SubmittedAt = DateTime.UtcNow
+            };
+
+            db.AssessmentAppeals.Add(entity);
+            await db.SaveChangesAsync(ct);
+
+            return MapAppeal(entity, FormatEmployeeName(employee), null, attempt.TotalScore);
+        }
+
+        public async Task<AssessmentAppealDto> AssignReviewerAsync(
+            int appealId,
+            Guid reviewerEmployeeId,
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (appealId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(appealId), "شناسه اعتراض نامعتبر است.");
+            if (reviewerEmployeeId == Guid.Empty)
+                throw new ArgumentException("شناسه بازبین نامعتبر است.", nameof(reviewerEmployeeId));
+
+            var appeal = await db.AssessmentAppeals
+                .Include(a => a.Employee)
+                .Include(a => a.Attempt)
+                .FirstOrDefaultAsync(a => a.Id == appealId, ct)
+                ?? throw new InvalidOperationException("درخواست اعتراض یافت نشد.");
+
+            if (AppealStatuses.IsResolved(appeal.Status))
+                throw new InvalidOperationException("اعتراضی که قبلاً تعیین تکلیف شده قابل ارجاع مجدد نیست.");
+
+            var reviewer = await db.Employees
+                .AsNoTracking()
+                .FirstOrDefaultAsync(e => e.EmployeeId == reviewerEmployeeId && !e.IsDeleted, ct)
+                ?? throw new InvalidOperationException("کارمند بازبین یافت نشد.");
+
+            if (appeal.Attempt.EvaluatorEmployeeId.HasValue &&
+                appeal.Attempt.EvaluatorEmployeeId.Value == reviewerEmployeeId)
+            {
+                throw new InvalidOperationException("ارزیاب اصلی آزمون نمی‌تواند به‌عنوان بازبین مستقل اعتراض تعیین شود.");
+            }
+
+            if (appeal.EmployeeId == reviewerEmployeeId)
+                throw new InvalidOperationException("کارمند معترض نمی‌تواند بازبین پرونده خودش باشد.");
+
+            appeal.ReviewerEmployeeId = reviewerEmployeeId;
+            appeal.Status = AppealStatuses.UnderReview;
+
+            await db.SaveChangesAsync(ct);
+
+            return MapAppeal(
+                appeal,
+                FormatEmployeeName(appeal.Employee),
+                FormatEmployeeName(reviewer),
+                appeal.Attempt.TotalScore);
+        }
+
+        public Task<AssessmentAppealDto> ResolveAppealAsync(
+            ResolveAppealRequest request,
+            CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync("Assessments.Appeal", "Resolve", "AssessmentAppeal", () => ResolveAppealCoreAsync(request, ct), request?.AppealId.ToString());
+
+        private async Task<AssessmentAppealDto> ResolveAppealCoreAsync(
+            ResolveAppealRequest request,
+            CancellationToken ct = default)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (request.AppealId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(request), "شناسه اعتراض نامعتبر است.");
+
+            var targetStatus = AppealStatuses.Normalize(request.Status);
+            if (!AppealStatuses.IsResolutionStatus(targetStatus))
+                throw new InvalidOperationException("وضعیت نهایی اعتراض باید یکی از مقادیر Upheld، Adjusted یا Rejected باشد.");
+
+            var reviewNotes = NormalizeRequired(request.ReviewNotes, "توضیحات بازبینی", 1000);
+            var resolutionDecision = NormalizeOptional(request.ResolutionDecision, 500) ?? targetStatus;
+
+            var appeal = await db.AssessmentAppeals
+                .Include(a => a.Employee)
+                .Include(a => a.ReviewerEmployee)
+                .Include(a => a.Attempt)
+                .FirstOrDefaultAsync(a => a.Id == request.AppealId, ct)
+                ?? throw new InvalidOperationException("درخواست اعتراض یافت نشد.");
+
+            if (AppealStatuses.IsResolved(appeal.Status))
+                throw new InvalidOperationException("این درخواست اعتراض قبلاً تعیین تکلیف شده است.");
+
+            var now = DateTime.UtcNow;
+
+            if (string.Equals(targetStatus, AppealStatuses.Adjusted, StringComparison.Ordinal))
+            {
+                if (!request.NewScore.HasValue || request.NewScore.Value < 0m)
+                    throw new InvalidOperationException("برای تعدیل نمره در نتیجه اعتراض، مقدار معتبر نمره جدید الزامی است.");
+
+                var auditReason = NormalizeOptional(request.AdjustmentReason, 1000) ?? reviewNotes;
+                var approvedBy = NormalizeOptional(request.ApprovedBy, 100) ?? AuthSession.ActorName;
+                var oldScore = RoundScore(appeal.Attempt.TotalScore);
+                var newScore = Math.Round(request.NewScore.Value, 2, MidpointRounding.AwayFromZero);
+
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+                appeal.Attempt.TotalScore = (double)newScore;
+                appeal.Status = AppealStatuses.Adjusted;
+                appeal.ReviewNotes = reviewNotes;
+                appeal.ResolutionDecision = resolutionDecision;
+                appeal.ResolvedAt = now;
+
+                db.ScoreAdjustmentAudits.Add(new ScoreAdjustmentAudit
+                {
+                    AttemptId = appeal.AttemptId,
+                    AppealId = appeal.Id,
+                    OldScore = oldScore,
+                    NewScore = newScore,
+                    Reason = auditReason,
+                    ChangedBy = NormalizeActor(AuthSession.ActorName),
+                    ChangedAt = now,
+                    ApprovedBy = approvedBy,
+                    IsCalibrationAdjustment = false
+                });
+
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
+            else
+            {
+                appeal.Status = targetStatus;
+                appeal.ReviewNotes = reviewNotes;
+                appeal.ResolutionDecision = resolutionDecision;
+                appeal.ResolvedAt = now;
+
+                await db.SaveChangesAsync(ct);
+            }
+
+            return MapAppeal(
+                appeal,
+                FormatEmployeeName(appeal.Employee),
+                appeal.ReviewerEmployee == null ? null : FormatEmployeeName(appeal.ReviewerEmployee),
+                appeal.Attempt.TotalScore);
+        }
+
+        public async Task<ScoreAdjustmentAuditDto> RecordCalibrationAdjustmentAsync(
+            CalibrationAdjustmentRequest request,
+            CancellationToken ct = default)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (request.AttemptId == Guid.Empty)
+                throw new ArgumentException("شناسه آزمون نامعتبر است.", nameof(request));
+            if (request.NewScore < 0m)
+                throw new ArgumentOutOfRangeException(nameof(request), "نمره جدید نمی‌تواند منفی باشد.");
+
+            var reason = NormalizeRequired(request.Reason, "دلیل کالیبراسیون", 1000);
+            var approvedBy = NormalizeRequired(request.ApprovedBy, "تاییدکننده کالیبراسیون", 100);
+
+            var attempt = await db.AssessmentAttempts
+                .FirstOrDefaultAsync(a => a.AttemptId == request.AttemptId, ct)
+                ?? throw new InvalidOperationException("نتیجه آزمون مورد نظر یافت نشد.");
+
+            var oldScore = RoundScore(attempt.TotalScore);
+            var newScore = Math.Round(request.NewScore, 2, MidpointRounding.AwayFromZero);
+            var now = DateTime.UtcNow;
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+            attempt.TotalScore = (double)newScore;
+            var audit = new ScoreAdjustmentAudit
+            {
+                AttemptId = attempt.AttemptId,
+                AppealId = null,
+                OldScore = oldScore,
+                NewScore = newScore,
+                Reason = reason,
+                ChangedBy = NormalizeActor(AuthSession.ActorName),
+                ChangedAt = now,
+                ApprovedBy = approvedBy,
+                IsCalibrationAdjustment = true
+            };
+
+            db.ScoreAdjustmentAudits.Add(audit);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+
+            return MapAudit(audit);
+        }
+
+        public async Task<IReadOnlyList<AssessmentAppealDto>> ListAppealsAsync(
+            Guid? employeeId = null,
+            string? status = null,
+            Guid? attemptId = null,
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequireAuthenticated();
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (EmployeeReadAccess.IsSelfScoped)
+            {
+                var selfEmployeeId = AuthSession.Current?.EmployeeId;
+                if (!selfEmployeeId.HasValue)
+                    return Array.Empty<AssessmentAppealDto>();
+                if (employeeId.HasValue && employeeId.Value != selfEmployeeId.Value)
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                employeeId = selfEmployeeId.Value;
+            }
+
+            IQueryable<AssessmentAppeal> query = db.AssessmentAppeals
+                .AsNoTracking()
+                .Include(a => a.Employee)
+                .Include(a => a.ReviewerEmployee)
+                .Include(a => a.Attempt);
+
+            if (employeeId.HasValue)
+                query = query.Where(a => a.EmployeeId == employeeId.Value);
+
+            if (attemptId.HasValue)
+                query = query.Where(a => a.AttemptId == attemptId.Value);
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                var normalizedStatus = AppealStatuses.Normalize(status);
+                if (!AppealStatuses.IsDefined(normalizedStatus))
+                    throw new InvalidOperationException("وضعیت فیلتر اعتراض نامعتبر است.");
+                query = query.Where(a => a.Status == normalizedStatus);
+            }
+
+            var items = await query
+                .OrderByDescending(a => a.SubmittedAt)
+                .ThenByDescending(a => a.Id)
+                .ToListAsync(ct);
+
+            return items
+                .Select(a => MapAppeal(
+                    a,
+                    FormatEmployeeName(a.Employee),
+                    a.ReviewerEmployee == null ? null : FormatEmployeeName(a.ReviewerEmployee),
+                    a.Attempt.TotalScore))
+                .ToList();
+        }
+
+        public async Task<IReadOnlyList<ScoreAdjustmentAuditDto>> ListScoreAuditHistoryAsync(
+            Guid? attemptId = null,
+            int? appealId = null,
+            bool? isCalibrationOnly = null,
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequireAuthenticated();
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            IQueryable<ScoreAdjustmentAudit> query = db.ScoreAdjustmentAudits.AsNoTracking();
+
+            if (EmployeeReadAccess.IsSelfScoped)
+            {
+                var selfEmployeeId = AuthSession.Current?.EmployeeId;
+                if (!selfEmployeeId.HasValue)
+                    return Array.Empty<ScoreAdjustmentAuditDto>();
+                query = query.Where(a => a.Attempt.EmployeeId == selfEmployeeId.Value);
+            }
+
+            if (attemptId.HasValue)
+                query = query.Where(a => a.AttemptId == attemptId.Value);
+
+            if (appealId.HasValue)
+                query = query.Where(a => a.AppealId == appealId.Value);
+
+            if (isCalibrationOnly.HasValue)
+                query = query.Where(a => a.IsCalibrationAdjustment == isCalibrationOnly.Value);
+
+            var rows = await query
+                .OrderByDescending(a => a.ChangedAt)
+                .ThenByDescending(a => a.Id)
+                .ToListAsync(ct);
+
+            return rows.Select(MapAudit).ToList();
+        }
+
+        public async Task<IndividualDevelopmentPlanDto> CreateIdpAsync(
+            CreateIdpRequest request,
+            CancellationToken ct = default)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (request.EmployeeId == Guid.Empty)
+                throw new ArgumentException("شناسه کارمند نامعتبر است.", nameof(request));
+
+            var targetRoleTitle = NormalizeRequired(request.TargetRoleTitle, "عنوان نقش هدف", 150);
+
+            var careerTrack = NormalizeCareerTrack(request.TargetCareerTrack);
+            if (!CareerTracks.IsDefined(careerTrack))
+                throw new InvalidOperationException("مسیر شغلی هدف نامعتبر است.");
+
+            var readinessLevel = ReadinessLevels.Normalize(request.ReadinessLevel);
+            if (!ReadinessLevels.IsDefined(readinessLevel))
+                throw new InvalidOperationException("سطح آمادگی نامعتبر است.");
+
+            var status = string.IsNullOrWhiteSpace(request.Status)
+                ? IdpStatuses.Draft
+                : IdpStatuses.Normalize(request.Status);
+            if (!IdpStatuses.IsDefined(status))
+                throw new InvalidOperationException("وضعیت برنامه توسعه فردی نامعتبر است.");
+
+            var employee = await db.Employees
+                .AsNoTracking()
+                .FirstOrDefaultAsync(e => e.EmployeeId == request.EmployeeId && !e.IsDeleted, ct)
+                ?? throw new InvalidOperationException("کارمند مورد نظر یافت نشد.");
+
+            string? cycleTitle = null;
+            if (request.EvaluationCycleId.HasValue)
+            {
+                var cycle = await db.EvaluationCycles
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == request.EvaluationCycleId.Value, ct)
+                    ?? throw new InvalidOperationException("دوره ارزیابی انتخاب‌شده یافت نشد.");
+                cycleTitle = cycle.Title;
+            }
+
+            var entity = new IndividualDevelopmentPlan
+            {
+                EmployeeId = request.EmployeeId,
+                EvaluationCycleId = request.EvaluationCycleId,
+                TargetRoleTitle = targetRoleTitle,
+                TargetCareerTrack = careerTrack,
+                ReadinessLevel = readinessLevel,
+                Status = status,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = NormalizeActor(AuthSession.ActorName),
+                NextReviewDate = request.NextReviewDate
+            };
+
+            db.IndividualDevelopmentPlans.Add(entity);
+            await db.SaveChangesAsync(ct);
+
+            return MapPlan(entity, FormatEmployeeName(employee), cycleTitle, Array.Empty<IdpActionItemDto>());
+        }
+
+        public async Task<IndividualDevelopmentPlanDto> UpdateReadinessAsync(
+            UpdateReadinessRequest request,
+            CancellationToken ct = default)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (request.PlanId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(request), "شناسه برنامه توسعه فردی نامعتبر است.");
+
+            var readinessLevel = ReadinessLevels.Normalize(request.ReadinessLevel);
+            if (!ReadinessLevels.IsDefined(readinessLevel))
+                throw new InvalidOperationException("سطح آمادگی نامعتبر است.");
+
+            string? normalizedStatus = null;
+            if (!string.IsNullOrWhiteSpace(request.Status))
+            {
+                normalizedStatus = IdpStatuses.Normalize(request.Status);
+                if (!IdpStatuses.IsDefined(normalizedStatus))
+                    throw new InvalidOperationException("وضعیت برنامه توسعه فردی نامعتبر است.");
+            }
+
+            var plan = await db.IndividualDevelopmentPlans
+                .Include(p => p.Employee)
+                .Include(p => p.EvaluationCycle)
+                .Include(p => p.ActionItems)
+                    .ThenInclude(i => i.Competency)
+                .FirstOrDefaultAsync(p => p.Id == request.PlanId, ct)
+                ?? throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
+
+            plan.ReadinessLevel = readinessLevel;
+            if (normalizedStatus != null)
+                plan.Status = normalizedStatus;
+            if (request.NextReviewDate.HasValue)
+                plan.NextReviewDate = request.NextReviewDate.Value;
+
+            await db.SaveChangesAsync(ct);
+
+            var actionDtos = plan.ActionItems
+                .OrderBy(i => i.Id)
+                .Select(i => MapActionItem(i, i.Competency?.Code, i.Competency?.Title))
+                .ToList();
+
+            return MapPlan(plan, FormatEmployeeName(plan.Employee), plan.EvaluationCycle?.Title, actionDtos);
+        }
+
+        public async Task<IndividualDevelopmentPlanDto> UpdateIdpAsync(
+            UpdateIdpRequest request,
+            CancellationToken ct = default)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (request.PlanId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(request), "شناسه برنامه توسعه فردی نامعتبر است.");
+
+            var targetRoleTitle = NormalizeRequired(request.TargetRoleTitle, "عنوان نقش هدف", 150);
+            var careerTrack = NormalizeCareerTrack(request.TargetCareerTrack);
+            if (!CareerTracks.IsDefined(careerTrack))
+                throw new InvalidOperationException("مسیر شغلی هدف نامعتبر است.");
+
+            var readinessLevel = ReadinessLevels.Normalize(request.ReadinessLevel);
+            if (!ReadinessLevels.IsDefined(readinessLevel))
+                throw new InvalidOperationException("سطح آمادگی نامعتبر است.");
+
+            string? normalizedStatus = null;
+            if (!string.IsNullOrWhiteSpace(request.Status))
+            {
+                normalizedStatus = IdpStatuses.Normalize(request.Status);
+                if (!IdpStatuses.IsDefined(normalizedStatus))
+                    throw new InvalidOperationException("وضعیت برنامه توسعه فردی نامعتبر است.");
+            }
+
+            var plan = await db.IndividualDevelopmentPlans
+                .Include(p => p.Employee)
+                .Include(p => p.EvaluationCycle)
+                .Include(p => p.ActionItems)
+                    .ThenInclude(i => i.Competency)
+                .FirstOrDefaultAsync(p => p.Id == request.PlanId, ct)
+                ?? throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
+
+            string? cycleTitle = plan.EvaluationCycle?.Title;
+            if (request.EvaluationCycleId.HasValue)
+            {
+                var cycle = await db.EvaluationCycles
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == request.EvaluationCycleId.Value, ct)
+                    ?? throw new InvalidOperationException("دوره ارزیابی انتخاب‌شده یافت نشد.");
+                plan.EvaluationCycleId = cycle.Id;
+                cycleTitle = cycle.Title;
+            }
+            else
+            {
+                plan.EvaluationCycleId = null;
+                cycleTitle = null;
+            }
+
+            plan.TargetRoleTitle = targetRoleTitle;
+            plan.TargetCareerTrack = careerTrack;
+            plan.ReadinessLevel = readinessLevel;
+            if (normalizedStatus != null)
+                plan.Status = normalizedStatus;
+            plan.NextReviewDate = request.NextReviewDate;
+
+            await db.SaveChangesAsync(ct);
+
+            var actionDtos = plan.ActionItems
+                .OrderBy(i => i.Id)
+                .Select(i => MapActionItem(i, i.Competency?.Code, i.Competency?.Title))
+                .ToList();
+
+            return MapPlan(plan, FormatEmployeeName(plan.Employee), cycleTitle, actionDtos);
+        }
+
+        public async Task<IdpActionItemDto> AddOrUpdateActionItemAsync(
+            IdpActionItemInput input,
+            CancellationToken ct = default)
+        {
+            if (input == null)
+                throw new ArgumentNullException(nameof(input));
+
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (input.PlanId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(input), "شناسه برنامه توسعه فردی نامعتبر است.");
+            if (input.CurrentLevel < 1 || input.CurrentLevel > 5)
+                throw new ArgumentOutOfRangeException(nameof(input), "سطح فعلی شایستگی باید بین ۱ تا ۵ باشد.");
+            if (input.TargetLevel < 1 || input.TargetLevel > 5)
+                throw new ArgumentOutOfRangeException(nameof(input), "سطح هدف شایستگی باید بین ۱ تا ۵ باشد.");
+
+            var actionType = IdpActionTypes.Normalize(input.ActionType);
+            if (!IdpActionTypes.IsDefined(actionType))
+                throw new InvalidOperationException("نوع اقدام توسعه‌ای نامعتبر است.");
+
+            var status = string.IsNullOrWhiteSpace(input.Status)
+                ? IdpActionStatuses.Planned
+                : IdpActionStatuses.Normalize(input.Status);
+            if (!IdpActionStatuses.IsDefined(status))
+                throw new InvalidOperationException("وضعیت اقدام توسعه‌ای نامعتبر است.");
+
+            var description = NormalizeRequired(input.Description, "شرح اقدام توسعه‌ای", 1000);
+            var ownerName = NormalizeOptional(input.OwnerName, 100);
+            var successCriteria = NormalizeOptional(input.SuccessCriteria, 500);
+            var effectivenessNote = NormalizeOptional(input.EffectivenessNote, 1000);
+
+            var planExists = await db.IndividualDevelopmentPlans
+                .AsNoTracking()
+                .AnyAsync(p => p.Id == input.PlanId, ct);
+            if (!planExists)
+                throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
+
+            Competency? competency = null;
+            if (input.CompetencyId.HasValue)
+            {
+                competency = await db.Competencies
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == input.CompetencyId.Value, ct)
+                    ?? throw new InvalidOperationException("شایستگی انتخاب‌شده یافت نشد.");
+            }
+
+            IdpActionItem entity;
+            if (input.Id <= 0)
+            {
+                entity = new IdpActionItem
+                {
+                    PlanId = input.PlanId,
+                    CompetencyId = input.CompetencyId,
+                    CurrentLevel = input.CurrentLevel,
+                    TargetLevel = input.TargetLevel,
+                    ActionType = actionType,
+                    Description = description,
+                    OwnerName = ownerName,
+                    DueDate = input.DueDate,
+                    SuccessCriteria = successCriteria,
+                    Status = status,
+                    EffectivenessNote = effectivenessNote
+                };
+                db.IdpActionItems.Add(entity);
+            }
+            else
+            {
+                entity = await db.IdpActionItems
+                    .FirstOrDefaultAsync(i => i.Id == input.Id && i.PlanId == input.PlanId, ct)
+                    ?? throw new InvalidOperationException("اقدام توسعه‌ای مورد نظر در این برنامه یافت نشد.");
+
+                entity.CompetencyId = input.CompetencyId;
+                entity.CurrentLevel = input.CurrentLevel;
+                entity.TargetLevel = input.TargetLevel;
+                entity.ActionType = actionType;
+                entity.Description = description;
+                entity.OwnerName = ownerName;
+                entity.DueDate = input.DueDate;
+                entity.SuccessCriteria = successCriteria;
+                entity.Status = status;
+                entity.EffectivenessNote = effectivenessNote;
+            }
+
+            await db.SaveChangesAsync(ct);
+
+            return MapActionItem(entity, competency?.Code, competency?.Title);
+        }
+
+        public async Task<IdpActionItemDto> CompleteActionItemAsync(
+            int actionItemId,
+            string? effectivenessNote = null,
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (actionItemId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(actionItemId), "شناسه اقدام توسعه‌ای نامعتبر است.");
+
+            var entity = await db.IdpActionItems
+                .Include(i => i.Competency)
+                .FirstOrDefaultAsync(i => i.Id == actionItemId, ct)
+                ?? throw new InvalidOperationException("اقدام توسعه‌ای مورد نظر یافت نشد.");
+
+            entity.Status = IdpActionStatuses.Completed;
+            entity.EffectivenessNote = NormalizeOptional(effectivenessNote, 1000);
+
+            await db.SaveChangesAsync(ct);
+
+            return MapActionItem(entity, entity.Competency?.Code, entity.Competency?.Title);
+        }
+
+        public async Task<IReadOnlyList<IndividualDevelopmentPlanDto>> ListEmployeeIdpsAsync(
+            Guid employeeId,
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequireAuthenticated();
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (employeeId == Guid.Empty)
+                throw new ArgumentException("شناسه کارمند نامعتبر است.", nameof(employeeId));
+            if (EmployeeReadAccess.IsSelfScoped && AuthSession.Current?.EmployeeId != employeeId)
+                throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+
+            var plans = await db.IndividualDevelopmentPlans
+                .AsNoTracking()
+                .Include(p => p.Employee)
+                .Include(p => p.EvaluationCycle)
+                .Include(p => p.ActionItems)
+                    .ThenInclude(i => i.Competency)
+                .Where(p => p.EmployeeId == employeeId)
+                .OrderByDescending(p => p.CreatedAt)
+                .ThenByDescending(p => p.Id)
+                .ToListAsync(ct);
+
+            return plans
+                .Select(plan => MapPlan(
+                    plan,
+                    FormatEmployeeName(plan.Employee),
+                    plan.EvaluationCycle?.Title,
+                    plan.ActionItems
+                        .OrderBy(i => i.Id)
+                        .Select(i => MapActionItem(i, i.Competency?.Code, i.Competency?.Title))
+                        .ToList()))
+                .ToList();
+        }
+
+        public async Task<IReadOnlyList<IndividualDevelopmentPlanDto>> ListIdpsAsync(
+            Guid? employeeId = null,
+            string? status = null,
+            Guid? evaluationCycleId = null,
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequireAuthenticated();
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+
+            if (EmployeeReadAccess.IsSelfScoped)
+            {
+                var selfEmployeeId = AuthSession.Current?.EmployeeId;
+                if (!selfEmployeeId.HasValue)
+                    return Array.Empty<IndividualDevelopmentPlanDto>();
+                if (employeeId.HasValue && employeeId.Value != selfEmployeeId.Value)
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                employeeId = selfEmployeeId.Value;
+            }
+
+            IQueryable<IndividualDevelopmentPlan> query = db.IndividualDevelopmentPlans
+                .AsNoTracking()
+                .Include(p => p.Employee)
+                .Include(p => p.EvaluationCycle)
+                .Include(p => p.ActionItems)
+                    .ThenInclude(i => i.Competency);
+
+            if (employeeId.HasValue)
+                query = query.Where(p => p.EmployeeId == employeeId.Value);
+
+            if (evaluationCycleId.HasValue)
+                query = query.Where(p => p.EvaluationCycleId == evaluationCycleId.Value);
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                var normalizedStatus = IdpStatuses.Normalize(status);
+                if (!IdpStatuses.IsDefined(normalizedStatus))
+                    throw new InvalidOperationException("وضعیت برنامه توسعه فردی نامعتبر است.");
+                query = query.Where(p => p.Status == normalizedStatus);
+            }
+
+            var plans = await query
+                .OrderByDescending(p => p.CreatedAt)
+                .ThenByDescending(p => p.Id)
+                .ToListAsync(ct);
+
+            return plans
+                .Select(plan => MapPlan(
+                    plan,
+                    FormatEmployeeName(plan.Employee),
+                    plan.EvaluationCycle?.Title,
+                    plan.ActionItems
+                        .OrderBy(i => i.Id)
+                        .Select(i => MapActionItem(i, i.Competency?.Code, i.Competency?.Title))
+                        .ToList()))
+                .ToList();
+        }
+
+        private static AssessmentAppealDto MapAppeal(
+            AssessmentAppeal entity,
+            string employeeName,
+            string? reviewerName,
+            double? attemptTotalScore) => new()
+        {
+            Id = entity.Id,
+            EmployeeId = entity.EmployeeId,
+            EmployeeName = employeeName,
+            AttemptId = entity.AttemptId,
+            AttemptTotalScore = attemptTotalScore,
+            Reason = entity.Reason,
+            EvidenceSummary = entity.EvidenceSummary,
+            Status = entity.Status,
+            SubmittedAt = entity.SubmittedAt,
+            ReviewerEmployeeId = entity.ReviewerEmployeeId,
+            ReviewerEmployeeName = reviewerName,
+            ReviewNotes = entity.ReviewNotes,
+            ResolvedAt = entity.ResolvedAt,
+            ResolutionDecision = entity.ResolutionDecision
+        };
+
+        private static ScoreAdjustmentAuditDto MapAudit(ScoreAdjustmentAudit entity) => new()
+        {
+            Id = entity.Id,
+            AttemptId = entity.AttemptId,
+            AppealId = entity.AppealId,
+            OldScore = entity.OldScore,
+            NewScore = entity.NewScore,
+            Reason = entity.Reason,
+            ChangedBy = entity.ChangedBy,
+            ChangedAt = entity.ChangedAt,
+            ApprovedBy = entity.ApprovedBy,
+            IsCalibrationAdjustment = entity.IsCalibrationAdjustment
+        };
+
+        private static IndividualDevelopmentPlanDto MapPlan(
+            IndividualDevelopmentPlan entity,
+            string employeeName,
+            string? evaluationCycleTitle,
+            IReadOnlyList<IdpActionItemDto> actionItems) => new()
+        {
+            Id = entity.Id,
+            EmployeeId = entity.EmployeeId,
+            EmployeeName = employeeName,
+            EvaluationCycleId = entity.EvaluationCycleId,
+            EvaluationCycleTitle = evaluationCycleTitle,
+            TargetRoleTitle = entity.TargetRoleTitle,
+            TargetCareerTrack = entity.TargetCareerTrack,
+            ReadinessLevel = entity.ReadinessLevel,
+            Status = entity.Status,
+            CreatedAt = entity.CreatedAt,
+            CreatedBy = entity.CreatedBy,
+            NextReviewDate = entity.NextReviewDate,
+            ActionItems = actionItems
+        };
+
+        private static IdpActionItemDto MapActionItem(
+            IdpActionItem entity,
+            string? competencyCode,
+            string? competencyTitle) => new()
+        {
+            Id = entity.Id,
+            PlanId = entity.PlanId,
+            CompetencyId = entity.CompetencyId,
+            CompetencyCode = competencyCode,
+            CompetencyTitle = competencyTitle,
+            CurrentLevel = entity.CurrentLevel,
+            TargetLevel = entity.TargetLevel,
+            ActionType = entity.ActionType,
+            Description = entity.Description,
+            OwnerName = entity.OwnerName,
+            DueDate = entity.DueDate,
+            SuccessCriteria = entity.SuccessCriteria,
+            Status = entity.Status,
+            EffectivenessNote = entity.EffectivenessNote
+        };
+
+        private static decimal RoundScore(double? score)
+            => Math.Round((decimal)(score ?? 0d), 2, MidpointRounding.AwayFromZero);
+
+        private static string FormatEmployeeName(Employee employee)
+            => $"{employee.FirstName} {employee.LastName}".Trim();
+
+        private static string NormalizeActor(string? actor)
+        {
+            var trimmed = string.IsNullOrWhiteSpace(actor) ? "کاربر سامانه" : actor.Trim();
+            return trimmed.Length > 100 ? trimmed[..100] : trimmed;
+        }
+
+        private static string NormalizeCareerTrack(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return string.Empty;
+            var trimmed = value.Trim();
+            foreach (var item in CareerTracks.All)
+            {
+                if (string.Equals(item, trimmed, StringComparison.OrdinalIgnoreCase))
+                    return item;
+            }
+            return trimmed;
+        }
+
+        private static string NormalizeRequired(string? value, string fieldLabel, int maxLength)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                throw new InvalidOperationException($"{fieldLabel} الزامی است.");
+            var trimmed = value.Trim();
+            if (trimmed.Length > maxLength)
+                throw new InvalidOperationException($"طول {fieldLabel} نباید بیشتر از {maxLength} کاراکتر باشد.");
+            return trimmed;
+        }
+
+        private static string? NormalizeOptional(string? value, int maxLength)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+            var trimmed = value.Trim();
+            if (trimmed.Length > maxLength)
+                throw new InvalidOperationException($"طول متن نباید بیشتر از {maxLength} کاراکتر باشد.");
+            return trimmed;
+        }
+    }
+}

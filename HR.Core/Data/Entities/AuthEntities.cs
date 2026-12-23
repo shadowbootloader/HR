@@ -9,8 +9,8 @@ namespace HR.Data.Entities
         public string Username { get; set; } = string.Empty;
         public string? DisplayName { get; set; }
         public string? PasswordEncoded { get; set; }
-        public byte[] PasswordHash { get; set; } = Array.Empty<byte>();
-        public byte[] PasswordSalt { get; set; } = Array.Empty<byte>();
+        public byte[]? PasswordHash { get; set; }
+        public byte[]? PasswordSalt { get; set; }
         public int Iterations { get; set; }
         public Guid? EmployeeId { get; set; }
         public bool IsActive { get; set; } = true;

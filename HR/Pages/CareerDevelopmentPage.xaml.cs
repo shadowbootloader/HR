@@ -1,0 +1,649 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using HR.Data;
+using HR.Data.Entities;
+using HR.Services;
+using HR.Services.Assessments;
+using HR.Services.Auth;
+using Microsoft.EntityFrameworkCore;
+
+namespace HR.Pages
+{
+    public partial class CareerDevelopmentPage : Page
+    {
+        private readonly CareerDevelopmentWorkspaceService _workspace;
+        private NineBoxGridSnapshot? _nineBox;
+        private IdpListSnapshot? _idps;
+        private AppealsCalibrationSnapshot? _appeals;
+        private string _tab = "ninebox";
+        private string _idpStatusFilter = CareerDevelopmentUiLabels.AllFilter;
+        private string _appealStatusFilter = CareerDevelopmentUiLabels.AllFilter;
+        private int? _editingIdpId;
+        private int? _selectedAppealId;
+        private bool _suppressFilter;
+        private bool _busy;
+        private bool _reloadQueued;
+
+        public CareerDevelopmentPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+        {
+            ArgumentNullException.ThrowIfNull(dbContextFactory);
+            _workspace = new CareerDevelopmentWorkspaceService(dbContextFactory);
+            InitializeComponent();
+            ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite));
+            ResetIdpForm();
+
+            Loaded += async (_, _) => await ReloadAsync();
+            IsVisibleChanged += async (_, _) =>
+            {
+                if (IsVisible && IsLoaded)
+                    await ReloadAsync();
+            };
+        }
+
+        public async Task ReloadAsync()
+        {
+            if (_busy)
+            {
+                _reloadQueued = true;
+                return;
+            }
+
+            _busy = true;
+            LoadingText.Visibility = Visibility.Visible;
+            try
+            {
+                StatusText.Text = string.Empty;
+                _nineBox = await _workspace.LoadNineBoxAsync(ReadNineBoxFilter());
+                _idps = await _workspace.LoadIdpsAsync(ReadIdpFilter());
+                _appeals = await _workspace.LoadAppealsAsync(ReadAppealFilter());
+                ApplyManageVisibility(_idps.CanManage);
+                BindLookups();
+                BindKpis();
+                BindNineBox();
+                BindIdps();
+                BindAppeals();
+                ShowTab(_tab);
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+            finally
+            {
+                LoadingText.Visibility = Visibility.Collapsed;
+                _busy = false;
+            }
+
+            if (_reloadQueued)
+            {
+                _reloadQueued = false;
+                await ReloadAsync();
+            }
+        }
+
+        private void ApplyManageVisibility(bool canManage)
+        {
+            NewIdpButton.Visibility = canManage && _tab == "idp" ? Visibility.Visible : Visibility.Collapsed;
+            SaveIdpButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+            IdpFormCard.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+            IdpFormColumn.Width = canManage ? new GridLength(360) : new GridLength(0);
+            IdpFormGapColumn.Width = canManage ? new GridLength(16) : new GridLength(0);
+            AssignReviewerButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+            ResolveAppealButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+            RecordCalibrationButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void BindLookups()
+        {
+            _suppressFilter = true;
+            try
+            {
+                if (_nineBox != null)
+                {
+                    BindCombo(CycleFilterCombo, _nineBox.Cycles, (CycleFilterCombo.SelectedItem as CareerLookupOption)?.Id);
+                    BindDepartmentCombo();
+                    IdpEmployeeCombo.ItemsSource = _nineBox.Employees;
+                    ReviewerCombo.ItemsSource = _nineBox.Employees;
+                }
+
+                if (_idps != null)
+                {
+                    IdpCycleCombo.ItemsSource = _idps.Cycles;
+                    IdpTrackCombo.ItemsSource = _idps.CareerTracks;
+                    IdpReadinessCombo.ItemsSource = _idps.ReadinessLevels;
+                    IdpStatusCombo.ItemsSource = _idps.Statuses;
+                    IdpActionTypeCombo.ItemsSource = _idps.ActionTypes;
+                    if (IdpTrackCombo.SelectedValue == null)
+                        IdpTrackCombo.SelectedValue = CareerTracks.Specialist;
+                    if (IdpReadinessCombo.SelectedValue == null)
+                        IdpReadinessCombo.SelectedValue = ReadinessLevels.NotYetAssessed;
+                    if (IdpStatusCombo.SelectedValue == null)
+                        IdpStatusCombo.SelectedValue = IdpStatuses.Draft;
+                    if (IdpActionTypeCombo.SelectedValue == null)
+                        IdpActionTypeCombo.SelectedValue = IdpActionTypes.Training;
+                }
+
+                if (_appeals != null)
+                {
+                    AppealEmployeeCombo.ItemsSource = _appeals.Employees;
+                    CalibrationAttemptCombo.ItemsSource = _appeals.Attempts;
+                    ResolutionStatusCombo.ItemsSource = _appeals.ResolutionStatuses;
+                    BindAppealAttempts();
+                    if (ResolutionStatusCombo.SelectedValue == null)
+                        ResolutionStatusCombo.SelectedValue = AppealStatuses.Upheld;
+                }
+            }
+            finally
+            {
+                _suppressFilter = false;
+            }
+        }
+
+        private void BindDepartmentCombo()
+        {
+            if (_nineBox == null)
+                return;
+            var selected = (DepartmentFilterCombo.SelectedItem as CareerLookupOption)?.DepartmentId;
+            DepartmentFilterCombo.ItemsSource = _nineBox.Departments;
+            DepartmentFilterCombo.SelectedItem = _nineBox.Departments.FirstOrDefault(item => item.DepartmentId == selected)
+                ?? _nineBox.Departments.FirstOrDefault();
+        }
+
+        private static void BindCombo(ComboBox combo, IReadOnlyList<CareerLookupOption> options, Guid? selectedId)
+        {
+            combo.ItemsSource = options;
+            combo.SelectedItem = options.FirstOrDefault(item => item.Id == selectedId) ?? options.FirstOrDefault();
+        }
+
+        private void BindKpis()
+        {
+            KpiPlaced.Text = _nineBox?.CanViewTalent == true
+                ? _nineBox.Metrics.PlacedCountLabel
+                : CareerDevelopmentUiLabels.ToPersianDigits(0);
+            KpiInsufficient.Text = _nineBox?.CanViewTalent == true
+                ? _nineBox.Metrics.InsufficientDataCountLabel
+                : CareerDevelopmentUiLabels.ToPersianDigits(0);
+            KpiActiveIdp.Text = _idps?.Metrics.ActiveIdpCountLabel ?? CareerDevelopmentUiLabels.ToPersianDigits(0);
+            KpiOpenAppeals.Text = _appeals?.Metrics.OpenAppealCountLabel ?? CareerDevelopmentUiLabels.ToPersianDigits(0);
+        }
+
+        private void BindNineBox()
+        {
+            if (_nineBox == null)
+                return;
+
+            GovernanceDisclaimerText.Text = _nineBox.GovernanceDisclaimerFa;
+            TalentDeniedState.Visibility = _nineBox.CanViewTalent ? Visibility.Collapsed : Visibility.Visible;
+            TalentDeniedText.Text = _nineBox.AccessMessage ?? CareerDevelopmentUiLabels.ConfidentialTalentMessage;
+
+            BindBox(1, Box1Items, Box1Count);
+            BindBox(2, Box2Items, Box2Count);
+            BindBox(3, Box3Items, Box3Count);
+            BindBox(4, Box4Items, Box4Count);
+            BindBox(5, Box5Items, Box5Count);
+            BindBox(6, Box6Items, Box6Count);
+            BindBox(7, Box7Items, Box7Count);
+            BindBox(8, Box8Items, Box8Count);
+            BindBox(9, Box9Items, Box9Count);
+
+            InsufficientItems.ItemsSource = _nineBox.InsufficientData;
+            InsufficientEmptyText.Visibility = _nineBox.InsufficientData.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void BindBox(int boxNumber, ItemsControl items, TextBlock countText)
+        {
+            var cell = _nineBox?.Boxes.FirstOrDefault(item => item.BoxNumber == boxNumber);
+            items.ItemsSource = cell?.Employees;
+            countText.Text = (cell?.CountLabel ?? CareerDevelopmentUiLabels.ToPersianDigits(0)) + " نفر";
+        }
+
+        private void BindIdps()
+        {
+            if (_idps == null)
+                return;
+            IdpItems.ItemsSource = _idps.Plans;
+            IdpCountText.Text = CareerDevelopmentUiLabels.ToPersianDigits(_idps.Plans.Count) + " برنامه";
+            var empty = _idps.Plans.Count == 0;
+            IdpEmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            if (!empty)
+                return;
+            if (_idps.CatalogIsEmpty)
+            {
+                IdpEmptyTitle.Text = "هنوز برنامه توسعه فردی ثبت نشده است.";
+                IdpEmptyHint.Text = _idps.CanManage
+                    ? "با «برنامه جدید» اولین IDP را بسازید."
+                    : "پس از ثبت برنامه توسط منابع انسانی، فهرست اینجا نمایش داده می‌شود.";
+            }
+            else
+            {
+                IdpEmptyTitle.Text = "برنامه‌ای با این فیلتر پیدا نشد.";
+                IdpEmptyHint.Text = "عبارت جستجو یا وضعیت را تغییر دهید.";
+            }
+        }
+
+        private void BindAppeals()
+        {
+            if (_appeals == null)
+                return;
+            AppealItems.ItemsSource = _appeals.Appeals;
+            CalibrationHistoryItems.ItemsSource = _appeals.History;
+            AppealCountText.Text = CareerDevelopmentUiLabels.ToPersianDigits(_appeals.Appeals.Count) + " اعتراض";
+            AppealEmptyState.Visibility = _appeals.Appeals.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private NineBoxGridFilter ReadNineBoxFilter()
+        {
+            var cycle = CycleFilterCombo.SelectedItem as CareerLookupOption;
+            var department = DepartmentFilterCombo.SelectedItem as CareerLookupOption;
+            return new NineBoxGridFilter
+            {
+                SearchText = SearchBox.Text,
+                EvaluationCycleId = cycle?.Id,
+                DepartmentId = department?.DepartmentId
+            };
+        }
+
+        private IdpListFilter ReadIdpFilter()
+        {
+            var cycle = CycleFilterCombo.SelectedItem as CareerLookupOption;
+            return new IdpListFilter
+            {
+                SearchText = SearchBox.Text,
+                Status = _idpStatusFilter,
+                EvaluationCycleId = cycle?.Id
+            };
+        }
+
+        private AppealListFilter ReadAppealFilter()
+            => new()
+            {
+                SearchText = SearchBox.Text,
+                Status = _appealStatusFilter
+            };
+
+        private async void Filter_Changed(object sender, EventArgs e)
+        {
+            if (_suppressFilter || !IsLoaded)
+                return;
+            await ReloadAsync();
+        }
+
+        private async void Tab_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || button.Tag is not string tab)
+                return;
+            _tab = tab;
+            ShowTab(tab);
+            ApplyManageVisibility(_idps?.CanManage == true);
+            await ReloadAsync();
+        }
+
+        private void ShowTab(string tab)
+        {
+            TabNineBoxButton.Style = (Style)FindResource(tab == "ninebox" ? "FilterPillActive" : "FilterPill");
+            TabIdpButton.Style = (Style)FindResource(tab == "idp" ? "FilterPillActive" : "FilterPill");
+            TabAppealsButton.Style = (Style)FindResource(tab == "appeals" ? "FilterPillActive" : "FilterPill");
+            NineBoxPanel.Visibility = tab == "ninebox" ? Visibility.Visible : Visibility.Collapsed;
+            IdpPanel.Visibility = tab == "idp" ? Visibility.Visible : Visibility.Collapsed;
+            AppealsPanel.Visibility = tab == "appeals" ? Visibility.Visible : Visibility.Collapsed;
+            DepartmentFilterCombo.Visibility = tab == "ninebox" ? Visibility.Visible : Visibility.Collapsed;
+            CycleFilterCombo.Visibility = tab == "appeals" ? Visibility.Collapsed : Visibility.Visible;
+            IdpStatusPills.Visibility = tab == "idp" ? Visibility.Visible : Visibility.Collapsed;
+            AppealStatusPills.Visibility = tab == "appeals" ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async void IdpStatusFilter_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || button.Tag is not string status)
+                return;
+            _idpStatusFilter = status;
+            IdpAllButton.Style = (Style)FindResource(status == CareerDevelopmentUiLabels.AllFilter ? "FilterPillActive" : "FilterPill");
+            IdpDraftButton.Style = (Style)FindResource(status == "پیش‌نویس" ? "FilterPillActive" : "FilterPill");
+            IdpActiveButton.Style = (Style)FindResource(status == "فعال" ? "FilterPillActive" : "FilterPill");
+            IdpCompletedButton.Style = (Style)FindResource(status == "تکمیل‌شده" ? "FilterPillActive" : "FilterPill");
+            IdpReviewedButton.Style = (Style)FindResource(status == "بازبینی‌شده" ? "FilterPillActive" : "FilterPill");
+            await ReloadAsync();
+        }
+
+        private async void AppealStatusFilter_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || button.Tag is not string status)
+                return;
+            _appealStatusFilter = status;
+            AppealAllButton.Style = (Style)FindResource(status == CareerDevelopmentUiLabels.AllFilter ? "FilterPillActive" : "FilterPill");
+            AppealSubmittedButton.Style = (Style)FindResource(status == "ثبت‌شده" ? "FilterPillActive" : "FilterPill");
+            AppealReviewButton.Style = (Style)FindResource(status == "در حال بررسی" ? "FilterPillActive" : "FilterPill");
+            AppealResolvedButton.Style = (Style)FindResource(status == "تعدیل‌شده" ? "FilterPillActive" : "FilterPill");
+            await ReloadAsync();
+        }
+
+        private async void EmployeeCard_Click(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is not FrameworkElement element || element.Tag is not Guid employeeId)
+                return;
+            try
+            {
+                var views = await _workspace.GetThreeViewsAsync(employeeId);
+                SelectedEmployeeName.Text = views.EmployeeName;
+                PerformanceScoreText.Text = views.PerformanceScoreLabel;
+                PerformanceBandText.Text = "باند: " + views.PerformanceBandLabel;
+                PerformanceDetailText.Text = views.PerformanceDetail;
+                PotentialScoreText.Text = views.PotentialScoreLabel;
+                PotentialBandText.Text = "باند: " + views.PotentialBandLabel;
+                PotentialDetailText.Text = views.PotentialDetail;
+                CriticalityScoreText.Text = views.CriticalityScoreLabel;
+                RetentionRiskText.Text = views.RetentionRiskLabel;
+                CriticalityDetailText.Text = views.CriticalityDetail;
+                SelectedGuidanceText.Text = views.GuidanceFa + " " + views.GovernanceDisclaimerFa;
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+        }
+
+        private void NewIdp_Click(object sender, RoutedEventArgs e) => ResetIdpForm();
+
+        private void ResetIdpForm()
+        {
+            _editingIdpId = null;
+            IdpFormTitle.Text = "برنامه توسعه فردی جدید";
+            IdpRoleBox.Text = string.Empty;
+            IdpActionBox.Text = string.Empty;
+            IdpCurrentLevelBox.Text = "2";
+            IdpTargetLevelBox.Text = "4";
+            IdpReviewDatePicker.SelectedDate = DateTime.Today.AddMonths(3);
+            IdpTrackCombo.SelectedValue = CareerTracks.Specialist;
+            IdpReadinessCombo.SelectedValue = ReadinessLevels.NotYetAssessed;
+            IdpStatusCombo.SelectedValue = IdpStatuses.Draft;
+            IdpActionTypeCombo.SelectedValue = IdpActionTypes.Training;
+            IdpFormErrorText.Text = string.Empty;
+            SaveIdpButton.Content = "ثبت برنامه";
+            ActivateIdpButton.Visibility = Visibility.Collapsed;
+            IdpActionItems.ItemsSource = null;
+            IdpEmployeeCombo.IsEnabled = true;
+        }
+
+        private void IdpRow_Click(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is FrameworkElement element && element.Tag is int id)
+                BeginEditIdp(id);
+        }
+
+        private void EditIdpRow_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement element && element.Tag is int id)
+                BeginEditIdp(id);
+        }
+
+        private void BeginEditIdp(int id)
+        {
+            var row = _idps?.Plans.FirstOrDefault(item => item.Id == id);
+            if (row == null || _idps?.CanManage != true)
+                return;
+
+            _editingIdpId = row.Id;
+            IdpFormTitle.Text = "ویرایش برنامه توسعه فردی";
+            IdpEmployeeCombo.SelectedItem = _nineBox?.Employees.FirstOrDefault(item => item.EmployeeId == row.EmployeeId);
+            IdpEmployeeCombo.IsEnabled = false;
+            IdpCycleCombo.SelectedItem = _idps?.Cycles.FirstOrDefault(item => item.Id == row.EvaluationCycleId)
+                ?? _idps?.Cycles.FirstOrDefault();
+            IdpRoleBox.Text = row.TargetRoleTitle;
+            IdpTrackCombo.SelectedValue = row.TargetCareerTrack;
+            IdpReadinessCombo.SelectedValue = row.ReadinessLevel;
+            IdpStatusCombo.SelectedValue = row.Status;
+            IdpReviewDatePicker.SelectedDate = row.NextReviewDate;
+            IdpActionItems.ItemsSource = row.ActionItems;
+            IdpFormErrorText.Text = string.Empty;
+            SaveIdpButton.Content = "ذخیره تغییرات";
+            ActivateIdpButton.Visibility = row.Status == IdpStatuses.Draft ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async void SaveIdp_Click(object sender, RoutedEventArgs e)
+        {
+            var draft = ReadIdpDraft();
+            var validation = CareerDevelopmentWorkspaceService.ValidateIdpDraft(draft);
+            if (validation != null)
+            {
+                IdpFormErrorText.Text = validation;
+                return;
+            }
+
+            try
+            {
+                IdpFormErrorText.Text = string.Empty;
+                IndividualDevelopmentPlanDto saved;
+                if (_editingIdpId == null)
+                {
+                    saved = await _workspace.CreateIdpAsync(draft);
+                    NotificationService.Success("برنامه ثبت شد", saved.TargetRoleTitle);
+                }
+                else
+                {
+                    saved = await _workspace.UpdateIdpAsync(draft);
+                    NotificationService.Success("برنامه به‌روز شد", saved.TargetRoleTitle);
+                }
+
+                if (!string.IsNullOrWhiteSpace(IdpActionBox.Text))
+                {
+                    await _workspace.SaveActionItemAsync(new IdpActionItemInput
+                    {
+                        PlanId = saved.Id,
+                        CurrentLevel = ParseLevel(IdpCurrentLevelBox.Text, 2),
+                        TargetLevel = ParseLevel(IdpTargetLevelBox.Text, 4),
+                        ActionType = IdpActionTypeCombo.SelectedValue as string ?? IdpActionTypes.Training,
+                        Description = IdpActionBox.Text
+                    });
+                }
+
+                ResetIdpForm();
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                IdpFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private async void ActivateIdp_Click(object sender, RoutedEventArgs e)
+        {
+            if (_editingIdpId == null)
+                return;
+            try
+            {
+                await _workspace.TransitionIdpStatusAsync(_editingIdpId.Value, IdpStatuses.Active);
+                NotificationService.Success("فعال شد", "برنامه توسعه فردی فعال شد.");
+                ResetIdpForm();
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                IdpFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private IdpFormDraft ReadIdpDraft()
+        {
+            var employee = IdpEmployeeCombo.SelectedItem as CareerEmployeeOption;
+            var cycle = IdpCycleCombo.SelectedItem as CareerLookupOption;
+            return new IdpFormDraft
+            {
+                Id = _editingIdpId ?? 0,
+                EmployeeId = employee?.EmployeeId ?? Guid.Empty,
+                EvaluationCycleId = cycle?.Id,
+                TargetRoleTitle = IdpRoleBox.Text,
+                TargetCareerTrack = IdpTrackCombo.SelectedValue as string ?? CareerTracks.Specialist,
+                ReadinessLevel = IdpReadinessCombo.SelectedValue as string ?? ReadinessLevels.NotYetAssessed,
+                Status = IdpStatusCombo.SelectedValue as string ?? IdpStatuses.Draft,
+                NextReviewDate = IdpReviewDatePicker.SelectedDate
+            };
+        }
+
+        private void AppealEmployee_Changed(object sender, SelectionChangedEventArgs e) => BindAppealAttempts();
+
+        private void BindAppealAttempts()
+        {
+            if (_appeals == null)
+                return;
+            var employeeId = (AppealEmployeeCombo.SelectedItem as CareerEmployeeOption)?.EmployeeId;
+            var attempts = employeeId == null
+                ? _appeals.Attempts
+                : _appeals.Attempts.Where(item => item.EmployeeId == employeeId.Value).ToList();
+            AppealAttemptCombo.ItemsSource = attempts;
+            if (AppealAttemptCombo.SelectedIndex < 0 && attempts.Count > 0)
+                AppealAttemptCombo.SelectedIndex = 0;
+        }
+
+        private async void SubmitAppeal_Click(object sender, RoutedEventArgs e)
+        {
+            var employee = AppealEmployeeCombo.SelectedItem as CareerEmployeeOption;
+            var attempt = AppealAttemptCombo.SelectedItem as CareerAttemptOption;
+            var request = new SubmitAppealRequest
+            {
+                EmployeeId = employee?.EmployeeId ?? Guid.Empty,
+                AttemptId = attempt?.AttemptId ?? Guid.Empty,
+                Reason = AppealReasonBox.Text,
+                EvidenceSummary = AppealEvidenceBox.Text
+            };
+            var validation = CareerDevelopmentWorkspaceService.ValidateAppealDraft(request);
+            if (validation != null)
+            {
+                AppealFormErrorText.Text = validation;
+                return;
+            }
+
+            try
+            {
+                AppealFormErrorText.Text = string.Empty;
+                var created = await _workspace.SubmitAppealAsync(request);
+                NotificationService.Success("اعتراض ثبت شد", created.EmployeeName);
+                AppealReasonBox.Text = string.Empty;
+                AppealEvidenceBox.Text = string.Empty;
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                AppealFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private void AppealRow_Click(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is not FrameworkElement element || element.Tag is not int id)
+                return;
+            var row = _appeals?.Appeals.FirstOrDefault(item => item.Id == id);
+            if (row == null)
+                return;
+            _selectedAppealId = row.Id;
+            SelectedAppealText.Text = row.EmployeeName + " · " + row.StatusLabel + " · " + row.ReasonPreview;
+            if (!string.IsNullOrWhiteSpace(row.ReviewNotes))
+                ReviewNotesBox.Text = row.ReviewNotes;
+        }
+
+        private async void AssignReviewer_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedAppealId == null)
+            {
+                AppealFormErrorText.Text = "ابتدا یک اعتراض را انتخاب کنید.";
+                return;
+            }
+
+            var reviewer = ReviewerCombo.SelectedItem as CareerEmployeeOption;
+            if (reviewer == null)
+            {
+                AppealFormErrorText.Text = "بازبین مستقل را انتخاب کنید.";
+                return;
+            }
+
+            try
+            {
+                AppealFormErrorText.Text = string.Empty;
+                await _workspace.AssignReviewerAsync(_selectedAppealId.Value, reviewer.EmployeeId);
+                NotificationService.Success("ارجاع شد", reviewer.Name);
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                AppealFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private async void ResolveAppeal_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedAppealId == null)
+            {
+                AppealFormErrorText.Text = "ابتدا یک اعتراض را انتخاب کنید.";
+                return;
+            }
+
+            decimal? newScore = null;
+            if (!string.IsNullOrWhiteSpace(AdjustedScoreBox.Text) &&
+                decimal.TryParse(AdjustedScoreBox.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+            {
+                newScore = parsed;
+            }
+
+            try
+            {
+                AppealFormErrorText.Text = string.Empty;
+                await _workspace.ResolveAppealAsync(new ResolveAppealRequest
+                {
+                    AppealId = _selectedAppealId.Value,
+                    Status = ResolutionStatusCombo.SelectedValue as string ?? AppealStatuses.Upheld,
+                    ReviewNotes = ReviewNotesBox.Text,
+                    NewScore = newScore
+                });
+                NotificationService.Success("تصمیم ثبت شد", "وضعیت اعتراض به‌روز شد.");
+                ReviewNotesBox.Text = string.Empty;
+                AdjustedScoreBox.Text = string.Empty;
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                AppealFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private async void RecordCalibration_Click(object sender, RoutedEventArgs e)
+        {
+            var attempt = CalibrationAttemptCombo.SelectedItem as CareerAttemptOption;
+            if (attempt == null)
+            {
+                AppealFormErrorText.Text = CareerDevelopmentWorkspaceService.MissingAttemptMessage;
+                return;
+            }
+
+            if (!decimal.TryParse(CalibrationScoreBox.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var score))
+            {
+                AppealFormErrorText.Text = "نمره جدید معتبر نیست.";
+                return;
+            }
+
+            try
+            {
+                AppealFormErrorText.Text = string.Empty;
+                await _workspace.RecordCalibrationAsync(new CalibrationAdjustmentRequest
+                {
+                    AttemptId = attempt.AttemptId,
+                    NewScore = score,
+                    Reason = CalibrationReasonBox.Text,
+                    ApprovedBy = CalibrationApproverBox.Text
+                });
+                NotificationService.Success("کالیبراسیون ثبت شد", attempt.Label);
+                CalibrationScoreBox.Text = string.Empty;
+                CalibrationReasonBox.Text = string.Empty;
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                AppealFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private static int ParseLevel(string? text, int fallback)
+            => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+    }
+}

@@ -45,6 +45,14 @@
                 <Button Content="چارت سازمانی" Height="40" Padding="14,0" Margin="8,0,0,0"
                         Background="#1E293B" Foreground="White" BorderThickness="0"
                         materialDesign:ButtonAssist.CornerRadius="10" Click="OrgChart_Click"/>
+                <Button x:Name="BtnJobProfiles" Height="40" Padding="14,0" Margin="8,0,0,0"
+                        Background="#1E293B" Foreground="White" BorderThickness="0"
+                        materialDesign:ButtonAssist.CornerRadius="10" Click="JobProfiles_Click" Cursor="Hand">
+                    <StackPanel Orientation="Horizontal">
+                        <materialDesign:PackIcon Kind="BadgeAccountHorizontalOutline" Width="18" Height="18" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="شناسنامه‌های شغلی" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
                 <Button x:Name="BtnAddDepartment" 
 materialDesign:ButtonAssist.CornerRadius="10"
 Background="#3B82F6"

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
 
-[Collection("sqlserver")]
+[Collection("AuthSession")]
 public class AuthFlowTests
 {
     private readonly SqlServerFixture _sql;
@@ -26,10 +26,10 @@ public class AuthFlowTests
 
         var auth = new AuthService(db);
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var admin = await auth.CreateInitialAdminAsync("admin-" + suffix, "AdminPass1", "مدیر آزمون");
+        var admin = await auth.CreateInitialAdminAsync("admin-" + suffix, "AdminPass123", "مدیر آزمون");
         Assert.Contains(AppRoles.Admin, admin.Roles);
 
-        var signedIn = await auth.LoginAsync("admin-" + suffix, "AdminPass1");
+        var signedIn = await auth.LoginAsync("admin-" + suffix, "AdminPass123");
         Assert.Equal(LoginOutcome.Success, signedIn.Outcome);
         Assert.Equal("مدیر آزمون", signedIn.User!.DisplayName);
 
@@ -41,11 +41,11 @@ public class AuthFlowTests
 
         var locked = await auth.LoginAsync("admin-" + suffix, "wrong-pass");
         Assert.Equal(LoginOutcome.Locked, locked.Outcome);
-        var stillLocked = await auth.LoginAsync("admin-" + suffix, "AdminPass1");
+        var stillLocked = await auth.LoginAsync("admin-" + suffix, "AdminPass123");
         Assert.Equal(LoginOutcome.Locked, stillLocked.Outcome);
 
         AuthSession.SignIn(signedIn.User);
-        var viewer = await auth.CreateUserAsync("view-" + suffix, "ViewerPass1", "بیننده", new[] { AppRoles.Viewer }, null);
+        var viewer = await auth.CreateUserAsync("view-" + suffix, "ViewerPass123", "بیننده", new[] { AppRoles.Viewer }, null);
         AuthSession.SignIn(AuthService.ToCurrent(viewer));
 
         await using var people = new PersonnelDbContext(

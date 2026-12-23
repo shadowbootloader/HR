@@ -12,18 +12,19 @@
     <Grid Margin="28">
         <StackPanel VerticalAlignment="Center">
             <TextBlock Text="سامانه منابع انسانی" FontSize="28" FontWeight="Bold" HorizontalAlignment="Center"/>
-            <TextBlock x:Name="SubtitleText" Text="ورود" FontSize="16" Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,6,0,22"/>
+            <TextBlock x:Name="SubtitleText" Text="ورود" FontSize="16" Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,6,0,8"/>
+            <TextBlock HorizontalAlignment="Center" Margin="0,0,0,16" FontSize="12" Foreground="#94A3B8"><Run Text="*" Foreground="#EF4444" FontWeight="Bold"/><Run Text=" فیلد الزامی"/></TextBlock>
 
-            <TextBlock Text="نام کاربری" Margin="0,0,0,6"/>
+            <TextBlock Margin="0,0,0,6"><Run Text="نام کاربری"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
             <TextBox x:Name="UsernameBox" Height="40" Padding="10,6" Background="#1E293B" Foreground="White" BorderBrush="#334155"/>
 
-            <TextBlock x:Name="DisplayNameLabel" Text="نام نمایشی" Margin="0,14,0,6" Visibility="Collapsed"/>
+            <TextBlock x:Name="DisplayNameLabel" Margin="0,14,0,6" Visibility="Collapsed"><Run Text="نام نمایشی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
             <TextBox x:Name="DisplayNameBox" Height="40" Padding="10,6" Background="#1E293B" Foreground="White" BorderBrush="#334155" Visibility="Collapsed"/>
 
-            <TextBlock Text="رمز عبور" Margin="0,14,0,6"/>
+            <TextBlock Margin="0,14,0,6"><Run Text="رمز عبور"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
             <PasswordBox x:Name="PasswordBox" Height="40" Padding="10,6" Background="#1E293B" Foreground="White" BorderBrush="#334155"/>
 
-            <TextBlock x:Name="ConfirmLabel" Text="تکرار رمز عبور" Margin="0,14,0,6" Visibility="Collapsed"/>
+            <TextBlock x:Name="ConfirmLabel" Margin="0,14,0,6" Visibility="Collapsed"><Run Text="تکرار رمز عبور"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
             <PasswordBox x:Name="ConfirmBox" Height="40" Padding="10,6" Background="#1E293B" Foreground="White" BorderBrush="#334155" Visibility="Collapsed"/>
 
             <TextBlock x:Name="ErrorText" Foreground="#FB7185" TextWrapping="Wrap" Margin="0,12,0,0"/>

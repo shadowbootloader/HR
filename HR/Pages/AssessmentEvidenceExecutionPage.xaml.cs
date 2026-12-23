@@ -1,0 +1,564 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using HR.Data;
+using HR.Data.Entities;
+using HR.Services.Assessments;
+using Microsoft.EntityFrameworkCore;
+
+namespace HR.Pages
+{
+    public partial class AssessmentEvidenceExecutionPage : Page
+    {
+        private static readonly CycleLookupOption AllCyclesOption = new()
+        {
+            Id = Guid.Empty,
+            Code = "ALL",
+            Title = "همه چرخه‌ها",
+            Status = EvaluationCycleStatuses.Active
+        };
+
+        private static readonly EmployeeLookupOption AllEmployeesOption = new()
+        {
+            Id = Guid.Empty,
+            FullName = "همه کارکنان"
+        };
+
+        private static readonly ProjectLookupOption NoProjectOption = new()
+        {
+            Id = 0,
+            Code = "-",
+            Title = "بدون پروژه"
+        };
+
+        private static readonly CompetencyLookupOption NoCompetencyOption = new()
+        {
+            Id = Guid.Empty,
+            Code = "-",
+            Title = "بدون شایستگی"
+        };
+
+        private readonly AssessmentEvidenceExecutionWorkspaceService _workspace;
+        private AssessmentEvidenceExecutionSnapshot? _snapshot;
+        private string _selectedExecStatus = EvidenceExecutionUiLabels.AllFilter;
+        private bool _suppressFilters;
+
+        public AssessmentEvidenceExecutionPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+        {
+            InitializeComponent();
+            _workspace = new AssessmentEvidenceExecutionWorkspaceService(dbContextFactory);
+            AssignDueDatePicker.SelectedDate = DateTime.Today.AddDays(14);
+            Loaded += async (_, _) =>
+            {
+                BackButton.Visibility = NavigationService?.CanGoBack == true
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                await ReloadAsync();
+            };
+        }
+
+        private async Task ReloadAsync()
+        {
+            try
+            {
+                StatusText.Text = string.Empty;
+                var execFilter = BuildExecutionFilter();
+                var evFilter = BuildEvidenceFilter();
+                _snapshot = await _workspace.LoadSnapshotAsync(execFilter, evFilter);
+                ApplySnapshot(_snapshot);
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+        }
+
+        private ExecutionListFilter BuildExecutionFilter()
+        {
+            var cycle = ExecCycleFilterBox.SelectedItem as CycleLookupOption;
+            var allCycles = cycle != null && cycle.Id == Guid.Empty;
+            var emp = ExecEmployeeFilterBox.SelectedItem as EmployeeLookupOption;
+
+            return new ExecutionListFilter
+            {
+                AllCycles = allCycles,
+                EvaluationCycleId = cycle != null && cycle.Id != Guid.Empty ? cycle.Id : null,
+                EmployeeId = emp != null && emp.Id != Guid.Empty ? emp.Id : null,
+                Status = _selectedExecStatus,
+                SearchText = ExecSearchBox.Text
+            };
+        }
+
+        private EvidenceBarrierFilter BuildEvidenceFilter()
+        {
+            var emp = EvEmployeeFilterBox.SelectedItem as EmployeeLookupOption;
+            var statusTag = (EvStatusFilterBox.SelectedItem as ComboBoxItem)?.Tag as string;
+
+            return new EvidenceBarrierFilter
+            {
+                EmployeeId = emp != null && emp.Id != Guid.Empty ? emp.Id : null,
+                EvaluationCycleId = _snapshot?.SelectedCycleId,
+                VerificationStatus = statusTag,
+                IncludeResolvedBarriers = IncludeResolvedBarriersCheck.IsChecked == true,
+                SearchText = EvSearchBox.Text
+            };
+        }
+
+        private void ApplySnapshot(AssessmentEvidenceExecutionSnapshot snapshot)
+        {
+            _suppressFilters = true;
+            try
+            {
+                // KPI Cards
+                ExecutionTotalText.Text = snapshot.ExecutionMetrics.TotalText;
+                ExecutionOpenSubText.Text = $"باز: {snapshot.ExecutionMetrics.OpenText}";
+                ExecutionSubmittedText.Text = snapshot.ExecutionMetrics.SubmittedText;
+                ExecutionOverdueSubText.Text = $"معوق: {snapshot.ExecutionMetrics.OverdueText}";
+                EvidenceTotalText.Text = snapshot.EvidenceMetrics.TotalEvidenceText;
+                EvidenceVerifiedSubText.Text = $"تأییدشده: {snapshot.EvidenceMetrics.VerifiedEvidenceText}";
+                ExternalBarriersText.Text = snapshot.EvidenceMetrics.ActiveExternalBarriersText;
+                DocumentLinksSubText.Text = $"پیوند مستندات: {snapshot.EvidenceMetrics.TotalDocumentLinksText}";
+
+                // Filter dropdowns (preserve selections)
+                var cycleFilterItems = new List<CycleLookupOption> { AllCyclesOption };
+                cycleFilterItems.AddRange(snapshot.Cycles);
+                ExecCycleFilterBox.ItemsSource = cycleFilterItems;
+                if (snapshot.SelectedCycleId.HasValue)
+                    ExecCycleFilterBox.SelectedItem = cycleFilterItems.FirstOrDefault(c => c.Id == snapshot.SelectedCycleId.Value) ?? AllCyclesOption;
+                else
+                    ExecCycleFilterBox.SelectedItem = AllCyclesOption;
+
+                var empFilterItems = new List<EmployeeLookupOption> { AllEmployeesOption };
+                empFilterItems.AddRange(snapshot.Employees);
+                var prevExecEmp = (ExecEmployeeFilterBox.SelectedItem as EmployeeLookupOption)?.Id ?? Guid.Empty;
+                var prevEvEmp = (EvEmployeeFilterBox.SelectedItem as EmployeeLookupOption)?.Id ?? Guid.Empty;
+
+                ExecEmployeeFilterBox.ItemsSource = empFilterItems;
+                ExecEmployeeFilterBox.SelectedItem = empFilterItems.FirstOrDefault(e => e.Id == prevExecEmp) ?? AllEmployeesOption;
+
+                EvEmployeeFilterBox.ItemsSource = empFilterItems;
+                EvEmployeeFilterBox.SelectedItem = empFilterItems.FirstOrDefault(e => e.Id == prevEvEmp) ?? AllEmployeesOption;
+
+                // Form dropdowns
+                BindComboPreservingGuid(AssignEmployeeBox, snapshot.Employees, e => e.Id);
+                BindComboPreservingGuid(EvidenceEmployeeBox, snapshot.Employees, e => e.Id);
+                BindComboPreservingGuid(BarrierEmployeeBox, snapshot.Employees, e => e.Id);
+                BindComboPreservingGuid(DocEmployeeBox, snapshot.Employees, e => e.Id);
+                BindComboPreservingGuid(AssignAssessmentBox, snapshot.Assessments, a => a.Id);
+
+                var assignCycles = new List<CycleLookupOption> { AllCyclesOption };
+                assignCycles.AddRange(snapshot.Cycles);
+                var prevAssignCycle = (AssignCycleBox.SelectedItem as CycleLookupOption)?.Id ?? snapshot.ActiveCycleId ?? Guid.Empty;
+                AssignCycleBox.ItemsSource = assignCycles;
+                AssignCycleBox.SelectedItem = assignCycles.FirstOrDefault(c => c.Id == prevAssignCycle) ?? AllCyclesOption;
+
+                var projectItems = new List<ProjectLookupOption> { NoProjectOption };
+                projectItems.AddRange(snapshot.Projects);
+                var prevProj = (AssignProjectBox.SelectedItem as ProjectLookupOption)?.Id ?? 0;
+                AssignProjectBox.ItemsSource = projectItems;
+                AssignProjectBox.SelectedItem = projectItems.FirstOrDefault(p => p.Id == prevProj) ?? NoProjectOption;
+
+                var compItems = new List<CompetencyLookupOption> { NoCompetencyOption };
+                compItems.AddRange(snapshot.Competencies);
+                var prevComp = (EvidenceCompetencyBox.SelectedItem as CompetencyLookupOption)?.Id ?? Guid.Empty;
+                EvidenceCompetencyBox.ItemsSource = compItems;
+                EvidenceCompetencyBox.SelectedItem = compItems.FirstOrDefault(c => c.Id == prevComp) ?? NoCompetencyOption;
+
+                // Lists
+                AssignmentsList.ItemsSource = snapshot.Assignments;
+                ExecEmptyText.Visibility = snapshot.Assignments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+                EvidenceList.ItemsSource = snapshot.EvidenceItems;
+                EvidenceEmptyText.Visibility = snapshot.EvidenceItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+                BarriersList.ItemsSource = snapshot.BarrierFactors;
+                BarriersEmptyText.Visibility = snapshot.BarrierFactors.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+                DocumentLinksList.ItemsSource = snapshot.DocumentLinks;
+                DocLinksEmptyText.Visibility = snapshot.DocumentLinks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+                if (snapshot.BarrierSummary != null)
+                {
+                    var s = snapshot.BarrierSummary;
+                    BarrierSummaryBanner.Text = s.HasActiveExternalBarriers
+                        ? $"هشدار انصاف ارزیابی: {EvidenceExecutionUiLabels.ToPersianDigits(s.ExternalSystemic.ActiveCount)} مانع بیرونی/سیستمی فعال (حداکثر شدت {EvidenceExecutionUiLabels.ToPersianDigits(s.ExternalSystemic.MaxSeverity)} از ۵)"
+                        : "هیچ مانع بیرونی فعالی برای کارمند انتخابی ثبت نشده است.";
+                }
+                else
+                {
+                    BarrierSummaryBanner.Text = "برای مشاهده خلاصه اثر موانع بیرونی، یک کارمند انتخاب کنید.";
+                }
+
+                // Role-aware form controls
+                var canManage = snapshot.CanManage;
+                ExpireOverdueButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+                AssignSubmitButton.IsEnabled = canManage;
+                SaveEvidenceButton.IsEnabled = canManage;
+                SaveBarrierButton.IsEnabled = canManage;
+                AddDocLinkButton.IsEnabled = canManage;
+                SyncEmployeeDocsButton.IsEnabled = canManage;
+                if (!canManage)
+                    ExecFormHint.Text = "حساب شما فقط مجوز مشاهده دارد؛ ثبت یا تغییر وضعیت نیازمند نقش مدیر یا منابع انسانی است.";
+            }
+            finally
+            {
+                _suppressFilters = false;
+            }
+        }
+
+        private static void BindComboPreservingGuid<T>(ComboBox box, IReadOnlyList<T> items, Func<T, Guid> idSelector)
+            where T : class
+        {
+            var prev = box.SelectedItem is T current ? idSelector(current) : Guid.Empty;
+            box.ItemsSource = items;
+            if (prev != Guid.Empty)
+            {
+                var match = items.FirstOrDefault(item => idSelector(item) == prev);
+                if (match != null)
+                {
+                    box.SelectedItem = match;
+                    return;
+                }
+            }
+
+            if (items.Count > 0)
+                box.SelectedIndex = 0;
+        }
+
+        private void Back_Click(object sender, RoutedEventArgs e)
+        {
+            if (NavigationService?.CanGoBack == true)
+                NavigationService.GoBack();
+        }
+
+        private async void Refresh_Click(object sender, RoutedEventArgs e)
+            => await ReloadAsync();
+
+        private async void ExpireOverdue_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var expired = await _workspace.ExpireOverdueAssignmentsAsync();
+                StatusText.Text = expired > 0
+                    ? $"{EvidenceExecutionUiLabels.ToPersianDigits(expired)} اختصاص معوق به وضعیت منقضی منتقل شد."
+                    : "هیچ اختصاص منقضی‌شده جدیدی یافت نشد.";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+        }
+
+        private async void ExecFilter_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_suppressFilters)
+                await ReloadAsync();
+        }
+
+        private async void ExecSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (!_suppressFilters)
+                await ReloadAsync();
+        }
+
+        private async void ExecStatusPill_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not string status)
+                return;
+
+            _selectedExecStatus = status;
+            var pillStyle = (Style)FindResource("FilterPill");
+            var activeStyle = (Style)FindResource("FilterPillActive");
+            foreach (var b in new[]
+            {
+                ExecStatusAllBtn, ExecStatusAssignedBtn, ExecStatusInProgressBtn,
+                ExecStatusSubmittedBtn, ExecStatusExpiredBtn, ExecStatusCancelledBtn
+            })
+            {
+                b.Style = ReferenceEquals(b, btn) ? activeStyle : pillStyle;
+            }
+
+            await ReloadAsync();
+        }
+
+        private async void AssignSubmit_Click(object sender, RoutedEventArgs e)
+        {
+            ExecFormErrorText.Text = string.Empty;
+            var emp = AssignEmployeeBox.SelectedItem as EmployeeLookupOption;
+            var assess = AssignAssessmentBox.SelectedItem as AssessmentLookupOption;
+            var cycle = AssignCycleBox.SelectedItem as CycleLookupOption;
+            var project = AssignProjectBox.SelectedItem as ProjectLookupOption;
+            var evalType = (AssignEvalTypeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? EvaluationTypes.Self;
+
+            var draft = new ExecutionAssignmentDraft
+            {
+                EmployeeId = emp?.Id ?? Guid.Empty,
+                AssessmentCode = assess?.Code ?? string.Empty,
+                DueDate = AssignDueDatePicker.SelectedDate,
+                EvaluationCycleId = cycle != null && cycle.Id != Guid.Empty ? cycle.Id : null,
+                ProjectId = project != null && project.Id > 0 ? project.Id : null,
+                EvaluationType = evalType,
+                ExpiresAt = AssignExpiresAtPicker.SelectedDate
+            };
+
+            var validation = AssessmentEvidenceExecutionWorkspaceService.ValidateAssignmentDraft(draft);
+            if (validation != null)
+            {
+                ExecFormErrorText.Text = validation;
+                return;
+            }
+
+            try
+            {
+                await _workspace.AssignEvaluationAsync(draft);
+                StatusText.Text = "اختصاص ارزیابی با موفقیت ثبت شد.";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                ExecFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private async void MarkAssignmentInProgress_Click(object sender, RoutedEventArgs e)
+            => await UpdateAssignmentStatusFromTagAsync(sender, AssignmentStatuses.InProgress);
+
+        private async void MarkAssignmentAssigned_Click(object sender, RoutedEventArgs e)
+            => await UpdateAssignmentStatusFromTagAsync(sender, AssignmentStatuses.Assigned);
+
+        private async void CancelAssignment_Click(object sender, RoutedEventArgs e)
+            => await UpdateAssignmentStatusFromTagAsync(sender, AssignmentStatuses.Cancelled);
+
+        private async Task UpdateAssignmentStatusFromTagAsync(object sender, string newStatus)
+        {
+            if (sender is not Button btn || btn.Tag is not Guid assignmentId)
+                return;
+
+            try
+            {
+                await _workspace.UpdateAssignmentStatusAsync(assignmentId, newStatus);
+                StatusText.Text = $"وضعیت اختصاص به «{EvidenceExecutionUiLabels.AssignmentStatus(newStatus)}» به‌روزرسانی شد.";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+        }
+
+        private async void EvFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_suppressFilters)
+                await ReloadAsync();
+        }
+
+        private async void EvFilter_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_suppressFilters)
+                await ReloadAsync();
+        }
+
+        private async void EvSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (!_suppressFilters)
+                await ReloadAsync();
+        }
+
+        private async void SaveEvidence_Click(object sender, RoutedEventArgs e)
+        {
+            EvidenceFormErrorText.Text = string.Empty;
+            var emp = EvidenceEmployeeBox.SelectedItem as EmployeeLookupOption;
+            var comp = EvidenceCompetencyBox.SelectedItem as CompetencyLookupOption;
+            var evType = (EvidenceTypeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? EvidenceTypes.BehavioralExample;
+
+            var draft = new EvidenceFormDraft
+            {
+                EmployeeId = emp?.Id ?? Guid.Empty,
+                EvidenceType = evType,
+                Title = EvidenceTitleBox.Text,
+                CompetencyId = comp != null && comp.Id != Guid.Empty ? comp.Id : null,
+                Description = EvidenceDescBox.Text,
+                ReferencePathOrUrl = EvidenceRefBox.Text
+            };
+
+            var validation = AssessmentEvidenceExecutionWorkspaceService.ValidateEvidenceDraft(draft);
+            if (validation != null)
+            {
+                EvidenceFormErrorText.Text = validation;
+                return;
+            }
+
+            try
+            {
+                await _workspace.RecordEvidenceAsync(draft);
+                EvidenceTitleBox.Text = string.Empty;
+                EvidenceDescBox.Text = string.Empty;
+                EvidenceRefBox.Text = string.Empty;
+                StatusText.Text = "شاهد ارزیابی با موفقیت ثبت شد.";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                EvidenceFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private async void VerifyEvidence_Click(object sender, RoutedEventArgs e)
+            => await ReviewEvidenceFromTagAsync(sender, EvidenceVerificationStatuses.Verified);
+
+        private async void RejectEvidence_Click(object sender, RoutedEventArgs e)
+            => await ReviewEvidenceFromTagAsync(sender, EvidenceVerificationStatuses.Rejected);
+
+        private async Task ReviewEvidenceFromTagAsync(object sender, string status)
+        {
+            if (sender is not Button btn || btn.Tag is not int evidenceId)
+                return;
+
+            try
+            {
+                await _workspace.ReviewEvidenceAsync(evidenceId, status);
+                StatusText.Text = $"وضعیت شاهد به «{EvidenceExecutionUiLabels.VerificationStatus(status)}» تغییر یافت.";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+        }
+
+        private async void SaveBarrier_Click(object sender, RoutedEventArgs e)
+        {
+            BarrierFormErrorText.Text = string.Empty;
+            var emp = BarrierEmployeeBox.SelectedItem as EmployeeLookupOption;
+            var cat = (BarrierCategoryBox.SelectedItem as ComboBoxItem)?.Tag as string ?? BarrierFactorCategories.External;
+            var sevText = (BarrierSeverityBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "3";
+            _ = int.TryParse(sevText, out var severity);
+
+            var draft = new BarrierFactorFormDraft
+            {
+                EmployeeId = emp?.Id ?? Guid.Empty,
+                Category = cat,
+                Severity = severity,
+                Description = BarrierDescBox.Text,
+                EvaluationCycleId = _snapshot?.SelectedCycleId,
+                ImpactNote = BarrierImpactBox.Text
+            };
+
+            var validation = AssessmentEvidenceExecutionWorkspaceService.ValidateBarrierDraft(draft);
+            if (validation != null)
+            {
+                BarrierFormErrorText.Text = validation;
+                return;
+            }
+
+            try
+            {
+                await _workspace.RecordBarrierFactorAsync(draft);
+                BarrierDescBox.Text = string.Empty;
+                BarrierImpactBox.Text = string.Empty;
+                StatusText.Text = "مانع / عامل بیرونی عملکرد با موفقیت ثبت شد.";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                BarrierFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private async void ResolveBarrier_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not int factorId)
+                return;
+
+            try
+            {
+                await _workspace.ResolveBarrierFactorAsync(factorId);
+                StatusText.Text = "رفع مانع عملکردی ثبت شد.";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+        }
+
+        private async void AddDocLink_Click(object sender, RoutedEventArgs e)
+        {
+            DocLinkFormErrorText.Text = string.Empty;
+            var emp = DocEmployeeBox.SelectedItem as EmployeeLookupOption;
+            var draft = new DocumentLinkFormDraft
+            {
+                EmployeeId = emp?.Id ?? Guid.Empty,
+                Title = DocTitleBox.Text,
+                ReferencePathOrUrl = DocRefBox.Text,
+                Description = DocDescBox.Text,
+                SyncEmployeeFile = DocSyncFileCheck.IsChecked == true
+            };
+
+            var validation = AssessmentEvidenceExecutionWorkspaceService.ValidateDocumentLinkDraft(draft);
+            if (validation != null)
+            {
+                DocLinkFormErrorText.Text = validation;
+                return;
+            }
+
+            try
+            {
+                await _workspace.AddDocumentLinkAsync(draft);
+                DocTitleBox.Text = string.Empty;
+                DocRefBox.Text = string.Empty;
+                DocDescBox.Text = string.Empty;
+                DocSyncFileCheck.IsChecked = false;
+                StatusText.Text = "پیوند مستند با موفقیت ثبت شد.";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                DocLinkFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private async void SyncEmployeeDocs_Click(object sender, RoutedEventArgs e)
+        {
+            DocLinkFormErrorText.Text = string.Empty;
+            var emp = DocEmployeeBox.SelectedItem as EmployeeLookupOption;
+            if (emp == null || emp.Id == Guid.Empty)
+            {
+                DocLinkFormErrorText.Text = AssessmentEvidenceExecutionWorkspaceService.MissingEmployeeMessage;
+                return;
+            }
+
+            try
+            {
+                var count = await _workspace.SyncEmployeeDocumentsAsync(emp.Id);
+                StatusText.Text = $"همگام‌سازی مستندات با DocumentLinkService انجام شد ({EvidenceExecutionUiLabels.ToPersianDigits(count)} سند فعال).";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                DocLinkFormErrorText.Text = ex.Message;
+            }
+        }
+
+        private async void RemoveDocumentLink_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not DocumentLinkRowItem row)
+                return;
+
+            try
+            {
+                await _workspace.RemoveDocumentLinkAsync(row.DocumentId, row.EvidenceId);
+                StatusText.Text = "پیوند مستند حذف شد.";
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+        }
+    }
+}

@@ -65,6 +65,9 @@
                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="HR Suite" FontSize="16" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
+                    <Border x:Name="PanelBadge" Background="#152033" BorderBrush="#22D3EE" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="12,0,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="PanelBadgeText" Text="پنل کاربری" Foreground="#67E8F9" FontSize="12" FontFamily="pack://application:,,,/Fonts/#B Nazanin"/>
+                    </Border>
 
                     <!-- همبرگری -->
                     <Button Background="Transparent" BorderThickness="0" Margin="35,0,20,0" Cursor="Hand" Padding="6" x:Name="HamBtn" Click="HamBtn_Click">
@@ -83,6 +86,11 @@
 
                 <!-- سمت راست هدر -->
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Border x:Name="AiStatusPill" Background="#0C2A33" BorderBrush="#22D3EE" BorderThickness="1"
+                            CornerRadius="14" Padding="10,4" Margin="0,0,12,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="AiStatusPillText" Text="هوش مصنوعی: حالت آفلاین / بدون مدل (منطق داخلی فعال)"
+                                   Foreground="#67E8F9" FontSize="12" FontFamily="pack://application:,,,/Fonts/#B Nazanin"/>
+                    </Border>
                     <!-- سرچ -->
                     <Border Visibility="Collapsed" Background="#1E293B" CornerRadius="10" Width="280" Height="38" Margin="0,0,12,0">
                         <TextBlock Text="🔍  Search learning, courses, certificates..." 
@@ -126,6 +134,13 @@
                             </StackPanel>
                         </Button>
 
+                        <Button Style="{StaticResource NavButton}" x:Name="EvaluationCyclesBtn" Margin="0,2" Padding="9" Click="SideMenu_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <materialDesign:PackIcon Kind="CalendarClock" Margin="0,0,10,0" FontSize="15" Width="30" Height="30"/>
+                                <TextBlock Text="چرخه‌های ارزیابی" VerticalAlignment="Center" FontSize="20" FontWeight="Bold" FontFamily="pack://application:,,,/Fonts/#B Nazanin"/>
+                            </StackPanel>
+                        </Button>
+
                         <Button Style="{StaticResource NavButton}" x:Name="EmployeesBtn" Margin="0,2" Padding="9" Click="SideMenu_Click">
                             <StackPanel Orientation="Horizontal">
                                 <materialDesign:PackIcon Kind="AccountGroup" Margin="0,0,10,0" FontSize="15" Width="30"  Height="30"/>
@@ -141,6 +156,13 @@
                             </StackPanel>
                         </Button>
 
+                        <Button Style="{StaticResource NavButton}" x:Name="AccessBtn" Margin="0,2" Padding="9" Click="SideMenu_Click" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <materialDesign:PackIcon Kind="ShieldAccount" Margin="0,0,10,0" FontSize="15" Width="30" Height="30"/>
+                                <TextBlock Text="مدیریت دسترسی‌ها" VerticalAlignment="Center" FontSize="20" FontWeight="Bold" FontFamily="pack://application:,,,/Fonts/#B Nazanin"/>
+                            </StackPanel>
+                        </Button>
+
                         <Button Style="{StaticResource NavButton}" x:Name="OrgChartBtn" Margin="0,2" Padding="9" Click="SideMenu_Click">
                             <StackPanel Orientation="Horizontal">
                                 <materialDesign:PackIcon Kind="Sitemap" Margin="0,0,10,0" FontSize="15" Width="30" Height="30"/>
@@ -152,6 +174,13 @@
                             <StackPanel Orientation="Horizontal">
                                 <materialDesign:PackIcon Kind="Domain" Margin="0,0,10,0" FontSize="15" Width="30"  Height="30" />
                                 <TextBlock Text="دپارتمان‌ها" VerticalAlignment="Center" FontSize="20" FontWeight="Bold" FontFamily="pack://application:,,,/Fonts/#B Nazanin"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource NavButton}" x:Name="ProjectsBtn" Margin="0,2" Padding="9" Click="SideMenu_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <materialDesign:PackIcon Kind="ProjectorScreenOutline" Margin="0,0,10,0" FontSize="15" Width="30" Height="30"/>
+                                <TextBlock Text="پروژه‌ها" VerticalAlignment="Center" FontSize="20" FontWeight="Bold" FontFamily="pack://application:,,,/Fonts/#B Nazanin"/>
                             </StackPanel>
                         </Button>
 
@@ -173,6 +202,13 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="📊" FontSize="15" Width="28"/>
                                 <TextBlock Text="گزارش‌ها" VerticalAlignment="Center" FontFamily="pack://application:,,,/Fonts/#B Nazanin" FontSize="18"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="CompensationBtn" Style="{StaticResource NavButton}" Margin="0,2" Click="SideMenu_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="💼" FontSize="15" Width="28"/>
+                                <TextBlock Text="حقوق و مزایا" VerticalAlignment="Center" FontFamily="pack://application:,,,/Fonts/#B Nazanin" FontSize="18"/>
                             </StackPanel>
                         </Button>
 
@@ -198,6 +234,7 @@
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
                                         <TextBlock x:Name="CurrentUserName" Text="" FontFamily="pack://application:,,,/Fonts/#B Nazanin" FontSize="12.5" FontWeight="SemiBold"  Foreground="White"/>
                                         <TextBlock x:Name="CurrentUserRole" Text="" FontFamily="pack://application:,,,/Fonts/#B Nazanin" FontSize="10.5" Foreground="#94A3B8"/>
+                                        <TextBlock x:Name="CurrentPanelLabel" Text="" FontFamily="pack://application:,,,/Fonts/#B Nazanin" FontSize="10.5" Foreground="#67E8F9"/>
                                     </StackPanel>
 
                                     <!-- فلش -->

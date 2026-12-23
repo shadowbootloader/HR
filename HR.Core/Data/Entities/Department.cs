@@ -29,6 +29,7 @@ namespace HR.Data.Entities
         public ICollection<Department> Children { get; set; } = new List<Department>();
         public ICollection<EmployeeSupplement> Employees { get; set; } = new List<EmployeeSupplement>();
         public ICollection<DepartmentOffice> Offices { get; set; } = new List<DepartmentOffice>();
+        public ICollection<OrgPosition> Positions { get; set; } = new List<OrgPosition>();
 
         public Employee? Manager { get; set; }
         public Employee? Deputy { get; set; }

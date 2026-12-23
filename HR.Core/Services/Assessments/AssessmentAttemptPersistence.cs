@@ -1,0 +1,266 @@
+using HR.Data;
+using HR.Data.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace HR.Services.Assessments
+{
+    /// <summary>
+    /// Shared attempt persistence for <see cref="AssessmentService"/> and <see cref="AssessmentExecutionService"/>.
+    /// Callers own the transaction and authorization.
+    /// </summary>
+    internal static class AssessmentAttemptPersistence
+    {
+        public const string MaxAttemptsReachedMessage = "سقف تعداد تلاش این آزمون پر شده است.";
+        public const string RetakeCooldownMessage = "هنوز فاصله لازم برای تلاش دوباره این آزمون نگذشته است.";
+        public const string InvalidEvaluationTypeMessage = "نوع ارزیابی معتبر نیست.";
+        public const string MissingEvaluatorMessage = "ارزیاب یافت نشد.";
+        public const string ClosedCycleMessage = "چرخه ارزیابی بسته‌شده قابل استفاده نیست.";
+        public const string MissingCycleMessage = "چرخه ارزیابی یافت نشد.";
+
+        public static async Task<AssessmentAttempt> BuildAttemptAsync(
+            PersonnelDbContext db,
+            Assessment assessment,
+            AttemptSave save,
+            AttemptExecutionContext context,
+            DateTime submittedAt)
+        {
+            await EnforceAttemptRulesAsync(db, assessment, save.EmployeeId, context, submittedAt);
+
+            var scored = AssessmentAttemptScorer.Score(assessment, save.Answers);
+            var attemptNumber = await NextAttemptNumberAsync(db, assessment.AssessmentId, save.EmployeeId, context);
+            var attempt = new AssessmentAttempt
+            {
+                AttemptId = Guid.NewGuid(),
+                AssessmentId = assessment.AssessmentId,
+                EmployeeId = save.EmployeeId,
+                Status = "Completed",
+                StartedAt = save.StartedAt == default ? DateTime.UtcNow : save.StartedAt,
+                SubmittedAt = submittedAt,
+                TotalScore = scored.TotalScore,
+                LevelLabel = scored.LevelLabel,
+                Summary = scored.Summary,
+                AssessmentVersion = assessment.Version < 1 ? 1 : assessment.Version,
+                AssessmentTitleSnapshot = assessment.Title,
+                AssessmentCategorySnapshot = assessment.Category,
+                ProjectId = context.ProjectId,
+                EvaluatorEmployeeId = context.EvaluatorEmployeeId,
+                EvaluationType = context.EvaluationType,
+                EvaluationCycleId = context.EvaluationCycleId,
+                AttemptNumber = attemptNumber,
+                ValidUntil = assessment.ValidityDays is int days && days >= 0
+                    ? submittedAt.AddDays(days)
+                    : null
+            };
+
+            foreach (var answer in scored.Answers)
+            {
+                attempt.Answers.Add(new AssessmentAnswer
+                {
+                    AnswerId = Guid.NewGuid(),
+                    QuestionId = answer.Question.QuestionId,
+                    OptionId = answer.Option?.OptionId,
+                    NumericValue = answer.NumericValue,
+                    TextValue = answer.TextValue,
+                    Score = answer.Score
+                });
+            }
+
+            foreach (var dimension in scored.Dimensions)
+            {
+                attempt.DimensionScores.Add(new AttemptDimensionScore
+                {
+                    Id = Guid.NewGuid(),
+                    AttemptId = attempt.AttemptId,
+                    DimensionKey = dimension.DimensionKey,
+                    CompetencyId = dimension.CompetencyId,
+                    RawScore = dimension.RawScore,
+                    MaxScore = dimension.MaxScore,
+                    NormalizedScore = dimension.NormalizedScore
+                });
+            }
+
+            return attempt;
+        }
+
+        public static async Task CompleteMatchingAssignmentAsync(
+            PersonnelDbContext db,
+            AssessmentAttempt attempt)
+        {
+            var assignments = await db.AssessmentAssignments
+                .Where(item => item.EmployeeId == attempt.EmployeeId && item.AssessmentId == attempt.AssessmentId)
+                .ToListAsync();
+
+            var match = assignments.FirstOrDefault(item =>
+                AssignmentStatuses.IsOpen(item.Status)
+                && SameContext(item, attempt));
+            if (match == null)
+                return;
+
+            match.Status = AssignmentStatuses.Submitted;
+            match.CompletedAttemptId = attempt.AttemptId;
+        }
+
+        public static async Task<Assessment> LoadAssignableAsync(PersonnelDbContext db, string assessmentCode)
+        {
+            IQueryable<Assessment> assessed = db.Assessments
+                .Include(item => item.Dimensions)
+                .Include(item => item.Questions).ThenInclude(question => question.Options);
+            if (AssessmentService.LoadsStoredLevels(assessmentCode))
+                assessed = assessed.Include(item => item.Levels);
+
+            var rows = await assessed.Where(item => item.Code == assessmentCode).ToListAsync();
+            if (rows.Count == 0)
+                throw new InvalidOperationException("آزمون پیدا نشد.");
+
+            var live = rows
+                .Where(item => item.IsActive
+                    && !AssessmentStatuses.IsDraft(item.Status)
+                    && !AssessmentStatuses.IsRetired(item.Status))
+                .OrderByDescending(item => item.Version)
+                .FirstOrDefault();
+            if (live != null)
+                return live;
+
+            if (rows.Any(item => AssessmentStatuses.IsDraft(item.Status)))
+                throw new InvalidOperationException("آزمون پیش‌نویس قابل اختصاص یا اجرا نیست.");
+            if (rows.Any(item => AssessmentStatuses.IsRetired(item.Status)))
+                throw new InvalidOperationException("آزمون بازنشسته قابل اختصاص یا اجرا نیست.");
+            throw new InvalidOperationException("آزمون پیدا نشد.");
+        }
+
+        public static async Task ValidateContextAsync(
+            PersonnelDbContext db,
+            AttemptExecutionContext context,
+            Guid employeeId,
+            bool requireActiveProjectMembership)
+        {
+            if (!EvaluationTypes.IsDefined(context.EvaluationType))
+                throw new InvalidOperationException(InvalidEvaluationTypeMessage);
+
+            if (context.EvaluatorEmployeeId is Guid evaluatorId)
+            {
+                if (!await db.Employees.AnyAsync(item => item.EmployeeId == evaluatorId && !item.IsDeleted))
+                    throw new InvalidOperationException(MissingEvaluatorMessage);
+            }
+
+            if (context.EvaluationCycleId is Guid cycleId)
+                await RequireUsableCycleAsync(db, cycleId);
+
+            if (context.ProjectId is int projectId)
+                await RequireActiveProjectMembershipAsync(db, projectId, employeeId, requireActiveProjectMembership);
+        }
+
+        public static async Task RequireUsableCycleAsync(PersonnelDbContext db, Guid cycleId)
+        {
+            var cycle = await db.EvaluationCycles.AsNoTracking().FirstOrDefaultAsync(item => item.Id == cycleId)
+                ?? throw new InvalidOperationException(MissingCycleMessage);
+            if (EvaluationCycleStatuses.IsClosed(cycle.Status) || !cycle.IsActive)
+                throw new InvalidOperationException(ClosedCycleMessage);
+        }
+
+        public static async Task RequireActiveProjectMembershipAsync(
+            PersonnelDbContext db,
+            int projectId,
+            Guid employeeId,
+            bool requireMembership)
+        {
+            var project = await db.Projects.AsNoTracking().FirstOrDefaultAsync(item => item.Id == projectId)
+                ?? throw new InvalidOperationException(ProjectMissingMessage);
+            if (!string.Equals(project.Status, ProjectStatuses.Active, StringComparison.Ordinal))
+                throw new InvalidOperationException(InactiveProjectMessage);
+
+            if (!requireMembership)
+                return;
+
+            var member = await db.ProjectMembers.AsNoTracking().AnyAsync(item =>
+                item.ProjectId == projectId && item.EmployeeId == employeeId && item.IsActive);
+            if (!member)
+                throw new InvalidOperationException(InactiveMemberMessage);
+        }
+
+        public const string ProjectMissingMessage = "پروژه یافت نشد.";
+        public const string InactiveProjectMessage = "فقط پروژه فعال برای ارزیابی قابل استفاده است.";
+        public const string InactiveMemberMessage = "کارمند عضو فعال این پروژه نیست.";
+
+        public static void DiscardAttemptGraph(PersonnelDbContext db, AssessmentAttempt attempt)
+        {
+            foreach (var score in attempt.DimensionScores.ToList())
+            {
+                var scoreEntry = db.Entry(score);
+                if (scoreEntry.State != EntityState.Detached)
+                    scoreEntry.State = EntityState.Detached;
+            }
+
+            foreach (var answer in attempt.Answers.ToList())
+            {
+                var answerEntry = db.Entry(answer);
+                if (answerEntry.State != EntityState.Detached)
+                    answerEntry.State = EntityState.Detached;
+            }
+
+            var attemptEntry = db.Entry(attempt);
+            if (attemptEntry.State != EntityState.Detached)
+                attemptEntry.State = EntityState.Detached;
+        }
+
+        private static async Task EnforceAttemptRulesAsync(
+            PersonnelDbContext db,
+            Assessment assessment,
+            Guid employeeId,
+            AttemptExecutionContext context,
+            DateTime submittedAt)
+        {
+            var prior = await ContextAttempts(db, assessment.AssessmentId, employeeId, context)
+                .Where(item => item.SubmittedAt != null)
+                .OrderByDescending(item => item.SubmittedAt)
+                .ToListAsync();
+
+            if (assessment.MaxAttempts is int max && max >= 1 && prior.Count >= max)
+                throw new InvalidOperationException(MaxAttemptsReachedMessage);
+
+            if (assessment.RetakeCooldownDays is int cooldown && cooldown > 0 && prior.Count > 0)
+            {
+                var latest = prior[0].SubmittedAt!.Value;
+                if (latest.AddDays(cooldown) > submittedAt)
+                    throw new InvalidOperationException(RetakeCooldownMessage);
+            }
+        }
+
+        private static async Task<int> NextAttemptNumberAsync(
+            PersonnelDbContext db,
+            Guid assessmentId,
+            Guid employeeId,
+            AttemptExecutionContext context)
+        {
+            var count = await ContextAttempts(db, assessmentId, employeeId, context).CountAsync();
+            return count + 1;
+        }
+
+        private static IQueryable<AssessmentAttempt> ContextAttempts(
+            PersonnelDbContext db,
+            Guid assessmentId,
+            Guid employeeId,
+            AttemptExecutionContext context)
+        {
+            var query = db.AssessmentAttempts.Where(item =>
+                item.AssessmentId == assessmentId && item.EmployeeId == employeeId);
+            query = context.ProjectId is int projectId
+                ? query.Where(item => item.ProjectId == projectId)
+                : query.Where(item => item.ProjectId == null);
+            query = context.EvaluationCycleId is Guid cycleId
+                ? query.Where(item => item.EvaluationCycleId == cycleId)
+                : query.Where(item => item.EvaluationCycleId == null);
+            query = query.Where(item => item.EvaluationType == context.EvaluationType);
+            query = context.EvaluatorEmployeeId is Guid evaluatorId
+                ? query.Where(item => item.EvaluatorEmployeeId == evaluatorId)
+                : query.Where(item => item.EvaluatorEmployeeId == null);
+            return query;
+        }
+
+        private static bool SameContext(AssessmentAssignment assignment, AssessmentAttempt attempt)
+            => assignment.ProjectId == attempt.ProjectId
+                && assignment.EvaluationCycleId == attempt.EvaluationCycleId
+                && EvaluationTypes.Normalize(assignment.EvaluationType) == EvaluationTypes.Normalize(attempt.EvaluationType)
+                && assignment.EvaluatorEmployeeId == attempt.EvaluatorEmployeeId;
+    }
+}

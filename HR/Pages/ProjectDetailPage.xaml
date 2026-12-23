@@ -1,0 +1,529 @@
+<Page x:Class="HR.Pages.ProjectDetailPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+      Background="#0B1120"
+      FlowDirection="RightToLeft"
+      FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+      Foreground="White">
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="BorderBrush" Value="#1E293B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+        <Style x:Key="FormLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Background" Value="#3B82F6"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#1E293B"/>
+        </Style>
+        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#7F1D1D"/>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#E2E8F0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="10,0"/>
+            <Setter Property="Padding" Value="4,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <StackPanel Background="Transparent">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center"/>
+                            <Rectangle x:Name="Underline" Height="2" Margin="0,8,0,0" Fill="Transparent"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="#22D3EE"/>
+                                <Setter TargetName="Underline" Property="Fill" Value="#22D3EE"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <Style x:Key="RowCard" TargetType="Border">
+            <Setter Property="Background" Value="#111827"/>
+            <Setter Property="BorderBrush" Value="#1E293B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="12"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+    </Page.Resources>
+
+    <Grid Margin="20,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,12">
+            <DockPanel>
+                <Button Content="بازگشت به فهرست" Style="{StaticResource GhostButton}" DockPanel.Dock="Left" Click="Back_Click"/>
+                <StackPanel>
+                    <TextBlock x:Name="HeaderTitle" Text="جزئیات پروژه" FontSize="22" FontWeight="Bold"/>
+                    <TextBlock x:Name="HeaderMeta" Foreground="#94A3B8" Margin="0,4,0,0"/>
+                    <ProgressBar x:Name="HeaderProgress" Height="8" Margin="0,10,80,0" Minimum="0" Maximum="100"
+                                 Foreground="#3B82F6" Background="#1E293B"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <TabControl x:Name="WorkspaceTabs" Grid.Row="1" Background="Transparent" BorderThickness="0">
+            <TabItem Header="اطلاعات کلی">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="380"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <UniformGrid Columns="3" Margin="0,0,0,12">
+                                <Border Style="{StaticResource Card}" Margin="0,0,10,0">
+                                    <StackPanel>
+                                        <TextBlock Text="وضعیت" Foreground="#94A3B8"/>
+                                        <TextBlock x:Name="OverviewStatus" FontSize="20" FontWeight="Bold" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}" Margin="0,0,10,0">
+                                    <StackPanel>
+                                        <TextBlock Text="اعضای فعال" Foreground="#94A3B8"/>
+                                        <TextBlock x:Name="OverviewMembers" FontSize="20" FontWeight="Bold" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="آمادگی تیم" Foreground="#94A3B8"/>
+                                        <TextBlock x:Name="OverviewReadiness" FontSize="20" FontWeight="Bold" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="مشخصات پروژه" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                                    <TextBlock x:Name="OverviewDescription" TextWrapping="Wrap" Foreground="#CBD5E1" Margin="0,0,0,10"/>
+                                    <TextBlock x:Name="OverviewDepartment"/>
+                                    <TextBlock x:Name="OverviewManager" Margin="0,6,0,0"/>
+                                    <TextBlock x:Name="OverviewDates" Margin="0,6,0,0" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="OverviewCoverage" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <Border Grid.Column="2" Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="ویرایش پروژه" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="کد پروژه"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                <TextBox x:Name="CodeBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                <TextBox x:Name="TitleBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                <TextBlock Text="شرح" Style="{StaticResource FormLabel}"/>
+                                <TextBox x:Name="DescriptionBox" Height="64" Margin="0,0,0,8" TextWrapping="Wrap" AcceptsReturn="True"
+                                         Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                <TextBlock Text="دپارتمان" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="DepartmentBox" Height="36" Margin="0,0,0,8" DisplayMemberPath="Title"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                                <TextBlock Text="مدیر پروژه" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="ManagerBox" Height="36" Margin="0,0,0,8" DisplayMemberPath="DisplayLabel"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                                <TextBlock Text="تاریخ شروع" Style="{StaticResource FormLabel}"/>
+                                <DatePicker x:Name="StartDatePicker" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedDatePicker}"/>
+                                <TextBlock Text="پایان برنامه‌ریزی‌شده" Style="{StaticResource FormLabel}"/>
+                                <DatePicker x:Name="PlannedEndPicker" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedDatePicker}"/>
+                                <TextBlock Text="درصد پیشرفت" Style="{StaticResource FormLabel}"/>
+                                <TextBox x:Name="ProgressBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                <TextBlock Text="تغییر وضعیت" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="NextStatusBox" Height="36" Margin="0,0,0,10"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                                <Button x:Name="SaveOverviewButton" Content="ذخیره تغییرات" Style="{StaticResource PrimaryButton}" Margin="0,0,0,8" Click="SaveOverview_Click"/>
+                                <Button x:Name="UpdateProgressButton" Content="به‌روزرسانی پیشرفت" Style="{StaticResource GhostButton}" Margin="0,0,0,8" Click="UpdateProgress_Click"/>
+                                <Button x:Name="ChangeStatusButton" Content="اعمال وضعیت" Style="{StaticResource GhostButton}" Margin="0,0,0,8" Click="ChangeStatus_Click"/>
+                                <Button x:Name="ArchiveButton" Content="بایگانی پروژه" Style="{StaticResource DangerButton}" Click="Archive_Click"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="اعضای تیم">
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="340"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <CheckBox x:Name="IncludeInactiveCheck" DockPanel.Dock="Top" Content="نمایش اعضای خارج‌شده"
+                                      Foreground="#E2E8F0" Margin="0,0,0,10" Checked="IncludeInactive_Changed" Unchecked="IncludeInactive_Changed"/>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <ItemsControl x:Name="MemberItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource RowCard}">
+                                                <DockPanel>
+                                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                                        <Button Content="ویرایش" Style="{StaticResource GhostButton}" Height="32" Margin="0,0,6,0"
+                                                                Tag="{Binding Id}" Click="EditMember_Click"/>
+                                                        <Button Content="حذف" Style="{StaticResource DangerButton}" Height="32"
+                                                                Tag="{Binding Id}" Click="RemoveMember_Click"/>
+                                                    </StackPanel>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding EmployeeName}" FontWeight="SemiBold" FontSize="15"/>
+                                                        <TextBlock Foreground="#94A3B8" Margin="0,4,0,0">
+                                                            <Run Text="{Binding RoleTitle}"/>
+                                                            <Run Text="  · تخصیص "/>
+                                                            <Run Text="{Binding AllocationPercent}"/>
+                                                            <Run Text="٪  · شروع "/>
+                                                            <Run Text="{Binding JoinedLabel}"/>
+                                                            <Run Text="  · پایان "/>
+                                                            <Run Text="{Binding LeftLabel}"/>
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding Notes}" Foreground="#64748B" Margin="0,4,0,0"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock x:Name="MemberFormTitle" Text="افزودن عضو" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                            <ComboBox x:Name="MemberEmployeeBox" Height="36" Margin="0,0,0,8" DisplayMemberPath="DisplayLabel"
+                                      Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="نقش در پروژه"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                            <ComboBox x:Name="MemberRoleBox" Height="36" Margin="0,0,0,8" IsEditable="True"
+                                      Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="درصد تخصیص"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                            <TextBox x:Name="MemberAllocationBox" Height="36" Margin="0,0,0,8" Text="100"
+                                     Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                            <TextBlock Text="یادداشت" Style="{StaticResource FormLabel}"/>
+                            <TextBox x:Name="MemberNotesBox" Height="64" Margin="0,0,0,10" TextWrapping="Wrap"
+                                     Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                            <Button x:Name="SaveMemberButton" Content="ثبت عضو" Style="{StaticResource PrimaryButton}" Margin="0,0,0,8" Click="SaveMember_Click"/>
+                            <Button Content="فرم عضو جدید" Style="{StaticResource GhostButton}" Click="ResetMemberForm_Click"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="نیازمندی‌های نقش و شایستگی">
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="360"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <Button x:Name="SeedCompetencyButton" DockPanel.Dock="Top" Content="بارگذاری کاتالوگ شایستگی پیش‌فرض"
+                                    Style="{StaticResource GhostButton}" Margin="0,0,0,10" HorizontalAlignment="Right" Click="SeedCompetencies_Click"/>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <ItemsControl x:Name="RoleGroupItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource RowCard}">
+                                                <StackPanel>
+                                                    <DockPanel Margin="0,0,0,8">
+                                                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                                            <Button Content="ویرایش نقش" Style="{StaticResource GhostButton}" Height="32" Margin="0,0,6,0"
+                                                                    Tag="{Binding RoleTitle}" Click="EditRole_Click"/>
+                                                            <Button Content="حذف نقش" Style="{StaticResource DangerButton}" Height="32"
+                                                                    Tag="{Binding RoleTitle}" Click="DeleteRole_Click"/>
+                                                        </StackPanel>
+                                                        <TextBlock FontSize="16" FontWeight="Bold">
+                                                            <Run Text="{Binding RoleTitle}"/>
+                                                            <Run Text="  ·  "/>
+                                                            <Run Text="{Binding RequirementCount}"/>
+                                                            <Run Text=" شایستگی"/>
+                                                        </TextBlock>
+                                                    </DockPanel>
+                                                    <ItemsControl ItemsSource="{Binding Requirements}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Margin="0,0,0,4" Foreground="#CBD5E1">
+                                                                    <Run Text="{Binding CompetencyTitle}"/>
+                                                                    <Run Text="  · حداقل "/>
+                                                                    <Run Text="{Binding MinimumScore}"/>
+                                                                    <Run Text="  · وزن "/>
+                                                                    <Run Text="{Binding Weight}"/>
+                                                                    <Run Text="  · "/>
+                                                                    <Run Text="{Binding MandatoryLabel}"/>
+                                                                </TextBlock>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource Card}">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <TextBlock Text="تعریف نقش" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان نقش"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                <TextBox x:Name="RoleTitleBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="شایستگی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                <ComboBox x:Name="RequirementCompetencyBox" Height="36" Margin="0,0,0,8" DisplayMemberPath="DisplayLabel"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                                <TextBlock Text="حداقل نمره" Style="{StaticResource FormLabel}"/>
+                                <TextBox x:Name="RequirementScoreBox" Height="36" Margin="0,0,0,8" Text="70"
+                                         Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                <TextBlock Text="وزن / اولویت" Style="{StaticResource FormLabel}"/>
+                                <TextBox x:Name="RequirementWeightBox" Height="36" Margin="0,0,0,8" Text="1"
+                                         Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                <CheckBox x:Name="RequirementMandatoryCheck" Content="شایستگی اجباری" Foreground="#E2E8F0" Margin="0,0,0,10" IsChecked="True"/>
+                                <Button Content="افزودن شایستگی به نقش" Style="{StaticResource GhostButton}" Margin="0,0,0,8" Click="AddRequirementDraft_Click"/>
+                                <ItemsControl x:Name="RequirementDraftItems" Margin="0,0,0,10">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="0,0,0,4">
+                                                <Button Content="حذف" Style="{StaticResource DangerButton}" Height="28" DockPanel.Dock="Left"
+                                                        Tag="{Binding CompetencyCode}" Click="RemoveRequirementDraft_Click"/>
+                                                <TextBlock VerticalAlignment="Center">
+                                                    <Run Text="{Binding CompetencyCode}"/>
+                                                    <Run Text=" · "/>
+                                                    <Run Text="{Binding MinimumScore}"/>
+                                                    <Run Text=" · وزن "/>
+                                                    <Run Text="{Binding Weight}"/>
+                                                </TextBlock>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Button x:Name="SaveRoleButton" Content="ذخیره نیازمندی‌های نقش" Style="{StaticResource PrimaryButton}" Click="SaveRole_Click"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="پیشنهاد هوشمند و پوشش تیم">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
+                    <StackPanel>
+                        <UniformGrid Columns="3" Margin="0,0,0,12">
+                            <Border Style="{StaticResource Card}" Margin="0,0,10,0">
+                                <StackPanel>
+                                    <TextBlock Text="نیازمندی پوشش‌داده‌شده" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="CoverageCovered" FontSize="22" FontWeight="Bold" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="0,0,10,0">
+                                <StackPanel>
+                                    <TextBlock Text="شکاف مهارتی" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="CoverageGap" FontSize="22" FontWeight="Bold" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="نمره آمادگی تیم" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="CoverageReadiness" FontSize="22" FontWeight="Bold" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="پوشش شایستگی تیم" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                                <ItemsControl x:Name="CoverageItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource RowCard}">
+                                                <StackPanel>
+                                                    <TextBlock FontWeight="SemiBold">
+                                                        <Run Text="{Binding RoleTitle}"/>
+                                                        <Run Text=" · "/>
+                                                        <Run Text="{Binding CompetencyTitle}"/>
+                                                    </TextBlock>
+                                                    <TextBlock Foreground="#94A3B8" Margin="0,4,0,0">
+                                                        <Run Text="{Binding CoverageLabel}"/>
+                                                        <Run Text="  · بهترین نمره تیم: "/>
+                                                        <Run Text="{Binding BestTeamScoreLabel}"/>
+                                                        <Run Text="  · حداقل: "/>
+                                                        <Run Text="{Binding MinimumScore}"/>
+                                                        <Run Text="  · شکاف: "/>
+                                                        <Run Text="{Binding Gap}"/>
+                                                        <Run Text="  · پوشش‌دهنده: "/>
+                                                        <Run Text="{Binding CoveringEmployeeCount}"/>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="پیشنهاد افراد مناسب" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                                <ItemsControl x:Name="CandidateGroupItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,0,0,12">
+                                                <TextBlock Text="{Binding RoleTitle}" FontSize="16" FontWeight="Bold" Margin="0,0,0,8"/>
+                                                <ItemsControl ItemsSource="{Binding Candidates}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Style="{StaticResource RowCard}">
+                                                                <DockPanel>
+                                                                    <Button Content="تخصیص به پروژه" Style="{StaticResource PrimaryButton}" Height="32"
+                                                                            DockPanel.Dock="Left" Tag="{Binding}" Click="AssignCandidate_Click"
+                                                                            Visibility="{Binding CanAssign, Converter={StaticResource BoolToVis}}"/>
+                                                                    <StackPanel>
+                                                                        <TextBlock FontWeight="SemiBold">
+                                                                            <Run Text="{Binding EmployeeName}"/>
+                                                                            <Run Text="  · امتیاز "/>
+                                                                            <Run Text="{Binding FitScoreLabel}"/>
+                                                                        </TextBlock>
+                                                                        <TextBlock Foreground="#94A3B8" Margin="0,4,0,0">
+                                                                            <Run Text="{Binding MandatoryLabel}"/>
+                                                                            <Run Text="  · "/>
+                                                                            <Run Text="{Binding MembershipLabel}"/>
+                                                                        </TextBlock>
+                                                                        <TextBlock Text="{Binding BreakdownSummary}" Foreground="#64748B" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                                                    </StackPanel>
+                                                                </DockPanel>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="ارزیابی‌های پروژه">
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="340"/>
+                    </Grid.ColumnDefinitions>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="اختصاص‌های ارزیابی" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                                    <ItemsControl x:Name="AssignmentItems">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource RowCard}">
+                                                    <DockPanel>
+                                                        <Button Content="لغو" Style="{StaticResource DangerButton}" Height="32" DockPanel.Dock="Left"
+                                                                Tag="{Binding AssignmentId}" Click="CancelAssignment_Click"
+                                                                Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}"/>
+                                                        <StackPanel>
+                                                            <TextBlock FontWeight="SemiBold">
+                                                                <Run Text="{Binding EmployeeName}"/>
+                                                                <Run Text=" · "/>
+                                                                <Run Text="{Binding AssessmentTitle}"/>
+                                                            </TextBlock>
+                                                            <TextBlock Foreground="#94A3B8" Margin="0,4,0,0">
+                                                                <Run Text="{Binding StatusLabel}"/>
+                                                                <Run Text="  · "/>
+                                                                <Run Text="{Binding EvaluationTypeLabel}"/>
+                                                                <Run Text="  · موعد "/>
+                                                                <Run Text="{Binding DueDateLabel}"/>
+                                                            </TextBlock>
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="تلاش‌های ثبت‌شده" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                                    <ItemsControl x:Name="AttemptItems">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource RowCard}">
+                                                    <StackPanel>
+                                                        <TextBlock FontWeight="SemiBold">
+                                                            <Run Text="{Binding EmployeeName}"/>
+                                                            <Run Text=" · "/>
+                                                            <Run Text="{Binding AssessmentTitle}"/>
+                                                        </TextBlock>
+                                                        <TextBlock Foreground="#94A3B8" Margin="0,4,0,0">
+                                                            <Run Text="نمره "/>
+                                                            <Run Text="{Binding ScoreLabel}"/>
+                                                            <Run Text="  · "/>
+                                                            <Run Text="{Binding EvaluationTypeLabel}"/>
+                                                            <Run Text="  · "/>
+                                                            <Run Text="{Binding SubmittedLabel}"/>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <Border Grid.Column="2" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="اختصاص ارزیابی پروژه" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="آزمون"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                            <ComboBox x:Name="AssessmentBox" Height="36" Margin="0,0,0,8" DisplayMemberPath="DisplayLabel"
+                                      Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                            <TextBlock Style="{StaticResource FormLabel}"><Run Text="نوع ارزیابی"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                            <ComboBox x:Name="EvaluationTypeBox" Height="36" Margin="0,0,0,8"
+                                      Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                            <TextBlock Text="عضو (اختیاری؛ خالی یعنی همه اعضا)" Style="{StaticResource FormLabel}"/>
+                            <ComboBox x:Name="AssessmentMemberBox" Height="36" Margin="0,0,0,8" DisplayMemberPath="DisplayLabel"
+                                      Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                            <TextBlock Text="موعد" Style="{StaticResource FormLabel}"/>
+                            <DatePicker x:Name="AssessmentDuePicker" Height="36" Margin="0,0,0,10" Style="{StaticResource DarkOutlinedDatePicker}"/>
+                            <Button x:Name="AssignAssessmentButton" Content="اختصاص ارزیابی" Style="{StaticResource PrimaryButton}" Click="AssignAssessment_Click"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <TextBlock x:Name="StatusText" Grid.Row="2" Foreground="#FBBF24" Margin="4,8,4,0" TextWrapping="Wrap"/>
+    </Grid>
+</Page>

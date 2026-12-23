@@ -6,10 +6,12 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
+using HR.Data;
 using HR.Data.Entities;
 using HR.Services;
 using HR.Services.Auth;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
 {
@@ -18,24 +20,26 @@ namespace HR.Pages
         public event Action<Page>? NavigationRequested;
 
         private readonly ObservableCollection<OfficeRow> _offices = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private short? _editingId;
         private string? _logoPath;
         private bool _formatting;
         private bool _isSaving;
         private static readonly CultureInfo Fa = new("fa-IR");
 
-        public AddDepartmentPage()
+        public AddDepartmentPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
             InitializeComponent();
             if (OfficesList != null)
                 OfficesList.ItemsSource = _offices;
 
-            if (AuthSession.Current?.CanManagePeople != true)
+            if (PermissionRuntime.Has(PermissionKeys.DepartmentsWrite) != true)
                 SaveDepartmentBtn.IsEnabled = false;
             Loaded += async (_, _) => await InitAsync();
         }
 
-        public AddDepartmentPage(short departmentId) : this()
+        public AddDepartmentPage(IDbContextFactory<PersonnelDbContext> dbContextFactory, short departmentId) : this(dbContextFactory)
         {
             _editingId = departmentId;
         }
@@ -45,10 +49,9 @@ namespace HR.Pages
             try
             {
                 // والدین
-                using var departmentService = new DepartmentService();
-                var departments = await departmentService.GetAllAsync();
+                using var departmentService = new DepartmentService(_dbContextFactory);
+                var departments = await departmentService.GetEligibleParentsAsync(_editingId);
                 var parentItems = departments
-                    .Where(d => !_editingId.HasValue || d.DepartmentId != _editingId.Value)
                     .Select(d => new ParentItem(d.DepartmentId, d.Title))
                     .ToList();
                 parentItems.Insert(0, new ParentItem(null, "— بدون والد —"));
@@ -58,7 +61,7 @@ namespace HR.Pages
                 ParentDepartmentCB.SelectedIndex = 0;
 
                 // کارکنان برای مدیر / جانشین / تنخواه‌دار
-                using var employeeService = new EmployeeService();
+                using var employeeService = new EmployeeService(_dbContextFactory);
                 var employees = await employeeService.GetAllAsync();
                 var people = employees
                     .Select(e => new EmployeePick(
@@ -97,7 +100,7 @@ namespace HR.Pages
 
         private async Task LoadForEditAsync(short id)
         {
-            using var departmentService = new DepartmentService();
+            using var departmentService = new DepartmentService(_dbContextFactory);
             var dept = await departmentService.GetByIdAsync(id);
             if (dept == null)
             {
@@ -165,7 +168,7 @@ namespace HR.Pages
                 var entity = BuildEntity(title);
 
                 // برای هر ذخیره یک DbContext تازه: شکست ذخیره، تلاش بعدی را خراب نمی‌کند.
-                using var departmentService = new DepartmentService();
+                using var departmentService = new DepartmentService(_dbContextFactory);
 
                 if (_editingId.HasValue)
                 {
@@ -277,7 +280,7 @@ namespace HR.Pages
 
         private void CancelBtn_Click(object sender, RoutedEventArgs e)
         {
-            NavigationRequested?.Invoke(new DepartmentsPage());
+            NavigationRequested?.Invoke(new DepartmentsPage(_dbContextFactory));
         }
 
         // ==================== پول ====================

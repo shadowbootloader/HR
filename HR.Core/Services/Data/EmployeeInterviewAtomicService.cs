@@ -1,0 +1,148 @@
+using HR.Data;
+using HR.Data.Entities;
+using HR.Services.Files;
+using Microsoft.EntityFrameworkCore;
+
+namespace HR.Services.Data
+{
+    /// <summary>
+    /// Persists an employee create/update and the related interview rows as one
+    /// SQL business transaction on a single <see cref="PersonnelDbContext"/>.
+    /// Joins an ambient transaction when the borrowed context already has one;
+    /// otherwise owns begin/commit/rollback. Filesystem promotions are copied
+    /// before commit and compensated on SQL failure; durable deletes wait until
+    /// after commit.
+    /// </summary>
+    public sealed class EmployeeInterviewAtomicService : IDisposable
+    {
+        private readonly PersonnelDbContext? _owned;
+        private readonly bool _ownsContext;
+        private readonly IDbContextFactory<PersonnelDbContext>? _factory;
+        private readonly FileStorageService? _storage;
+        private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
+
+        private PersonnelDbContext Db => _operation.Value ?? _owned
+            ?? throw new InvalidOperationException("زمینه ذخیره کارمند در دسترس نیست.");
+
+        private bool IsolateBorrowedTracker => _factory == null && !_ownsContext;
+
+        public EmployeeInterviewAtomicService(PersonnelDbContext db, bool ownsContext = false, FileStorageService? storage = null)
+        {
+            _owned = db ?? throw new ArgumentNullException(nameof(db));
+            _ownsContext = ownsContext;
+            _storage = storage;
+        }
+
+        public EmployeeInterviewAtomicService(IDbContextFactory<PersonnelDbContext> factory, FileStorageService? storage = null)
+        {
+            _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+            _storage = storage;
+        }
+
+        public async Task<Employee> CreateAsync(Employee employee, IReadOnlyList<InterviewDraft>? interviewDrafts = null)
+        {
+            await using var operation = Enter();
+            return await ExecuteAsync(
+                () => new EmployeeService(Db, ownsContext: false, storage: _storage).CreateAsync(employee),
+                employeeDrafts: interviewDrafts,
+                employeeId: () => employee.EmployeeId);
+        }
+
+        public async Task<Employee> UpdateAsync(Employee employee, IReadOnlyList<InterviewDraft>? interviewDrafts = null)
+        {
+            await using var operation = Enter();
+            if (employee == null) throw new ArgumentNullException(nameof(employee));
+            // Snapshot before the outer borrowed tracker parks a tracked Employee.
+            // Nested EmployeeService.UpdateAsync would otherwise clone the reverted instance.
+            var payload = EmployeeUpdateGraph.Clone(employee);
+            EmployeeChildGraph.StabilizeRemovedRequiredChildren(Db, payload.EmployeeId);
+            return await ExecuteAsync(
+                () => new EmployeeService(Db, ownsContext: false, storage: _storage).UpdateAsync(payload),
+                employeeDrafts: interviewDrafts,
+                employeeId: () => payload.EmployeeId);
+        }
+
+        private async Task<Employee> ExecuteAsync(
+            Func<Task<Employee>> persistEmployee,
+            IReadOnlyList<InterviewDraft>? employeeDrafts,
+            Func<Guid> employeeId)
+        {
+            return await BorrowedContextTracker.ExecuteAsync(Db, IsolateBorrowedTracker, async () =>
+            {
+                var ownsTransaction = Db.Database.CurrentTransaction == null;
+                using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
+                await using var tx = ownsTransaction
+                    ? await Db.Database.BeginTransactionAsync()
+                    : null;
+                try
+                {
+                    var saved = await persistEmployee();
+                    await PersistInterviewsAsync(employeeId(), employeeDrafts);
+                    if (tx != null)
+                        await tx.CommitAsync();
+                    files.Succeed();
+                    return saved;
+                }
+                catch
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw;
+                }
+            });
+        }
+
+        private async Task PersistInterviewsAsync(Guid employeeId, IReadOnlyList<InterviewDraft>? drafts)
+        {
+            if (drafts == null || drafts.Count == 0)
+                return;
+
+            using var interviews = new InterviewService(Db, _storage);
+            await interviews.AppendAsync(employeeId, drafts);
+        }
+
+        public void Dispose()
+        {
+            if (_ownsContext)
+                _owned?.Dispose();
+        }
+
+        private OperationScope Enter()
+        {
+            if (_operation.Value != null || _factory == null)
+                return OperationScope.None;
+
+            var db = _factory.CreateDbContext();
+            _operation.Value = db;
+            return new OperationScope(this, db);
+        }
+
+        private sealed class OperationScope : IAsyncDisposable
+        {
+            private readonly EmployeeInterviewAtomicService? _owner;
+            private readonly PersonnelDbContext? _db;
+
+            private OperationScope()
+            {
+            }
+
+            public OperationScope(EmployeeInterviewAtomicService owner, PersonnelDbContext db)
+            {
+                _owner = owner;
+                _db = db;
+            }
+
+            public static OperationScope None { get; } = new();
+
+            public async ValueTask DisposeAsync()
+            {
+                if (_owner == null || _db == null)
+                    return;
+
+                _owner._operation.Value = null;
+                await _db.DisposeAsync();
+            }
+        }
+    }
+}

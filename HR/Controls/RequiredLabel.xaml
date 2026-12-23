@@ -1,0 +1,11 @@
+<UserControl x:Class="HR.Controls.RequiredLabel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+             FlowDirection="RightToLeft"
+             VerticalAlignment="Center">
+    <TextBlock x:Name="LabelText" FontSize="13" Foreground="#E2E8F0" VerticalAlignment="Center">
+        <Run x:Name="CaptionRun"/>
+        <Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/>
+    </TextBlock>
+</UserControl>

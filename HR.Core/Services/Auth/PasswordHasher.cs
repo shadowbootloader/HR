@@ -102,7 +102,12 @@ namespace HR.Services.Auth
         /// که نام کاربری وجود دارد یا نه. نتیجه‌اش استفاده نمی‌شود.
         /// </summary>
         public static void BurnComparableTime(string? password)
-            => VerifyEncoded(password ?? string.Empty, DummyHash.Value);
+        {
+            // Konscious.Argon2id rejects an empty password; a missing password must still
+            // pay the same hash cost so unknown-user timing does not leak.
+            var value = string.IsNullOrEmpty(password) ? "timing-equalizer-empty-password" : password;
+            VerifyEncoded(value, DummyHash.Value);
+        }
 
         private static PasswordVerifyResult VerifyEncoded(string password, string encodedHash)
         {

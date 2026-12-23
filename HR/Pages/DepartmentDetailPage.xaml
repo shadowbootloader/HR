@@ -382,9 +382,60 @@ TargetType="{x:Type TextBlock}">
                     </StackPanel>
                 </StackPanel>
 
-                <Border x:Name="ChartPanel" Visibility="Collapsed" Height="680" Margin="0,8,0,0">
+                <DockPanel x:Name="ChartPanel" Visibility="Collapsed" Height="760" Margin="0,8,0,0">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="نمایش" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="ChartViewMode" Width="140" Height="34" SelectedIndex="0" SelectionChanged="ChartViewMode_Changed">
+                            <ComboBoxItem Content="هر دو" Tag="Both"/>
+                            <ComboBoxItem Content="جایگاه‌ها" Tag="Positions"/>
+                            <ComboBoxItem Content="افراد" Tag="People"/>
+                        </ComboBox>
+                    </StackPanel>
+                    <Border DockPanel.Dock="Bottom" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,8,0,0">
+                        <StackPanel>
+                            <TextBlock Text="جایگاه‌های این واحد" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                            <WrapPanel>
+                                <controls:RequiredLabel Text="عنوان جایگاه" Margin="0,0,6,8" VerticalAlignment="Center"/>
+                                <TextBox x:Name="PositionTitleTB" Width="180" Height="34" Margin="0,0,8,8" Background="#1E293B" Foreground="White" BorderBrush="#334155" Padding="8,4"
+                                         materialDesign:HintAssist.Hint="عنوان جایگاه"/>
+                                <ComboBox x:Name="PositionJobProfileCB" Width="200" Height="34" Margin="0,0,8,8"/>
+                                <ComboBox x:Name="PositionReportsToCB" Width="180" Height="34" Margin="0,0,8,8"/>
+                                <Button x:Name="AddPositionBtn" Content="افزودن جایگاه" Height="34" Padding="12,0" Margin="0,0,8,8"
+                                        Background="#2563EB" Foreground="White" BorderThickness="0" Click="AddPosition_Click"/>
+                            </WrapPanel>
+                            <WrapPanel>
+                                <controls:RequiredLabel Text="جایگاه" Margin="0,0,6,8" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="PositionPickCB" Width="200" Height="34" Margin="0,0,8,8"/>
+                                <controls:RequiredLabel Text="فرد" Margin="0,0,6,8" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="PositionOccupantCB" Width="200" Height="34" Margin="0,0,8,8"/>
+                                <Button Content="انتصاب" Height="34" Padding="12,0" Margin="0,0,8,8"
+                                        Background="#0F766E" Foreground="White" BorderThickness="0" Click="AssignPosition_Click"/>
+                                <Button Content="خروج از جایگاه" Height="34" Padding="12,0" Margin="0,0,8,8"
+                                        Background="#1E293B" Foreground="White" BorderThickness="0" Click="UnassignPosition_Click"/>
+                                <Button Content="حذف جایگاه" Height="34" Padding="12,0" Margin="0,0,8,8"
+                                        Background="#7F1D1D" Foreground="White" BorderThickness="0" Click="DeletePosition_Click"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="PositionEmpty" Text="جایگاهی برای این واحد ثبت نشده است" Foreground="#94A3B8" Margin="0,4,0,0"/>
+                            <ItemsControl x:Name="PositionList" Margin="0,6,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="180"/>
+                                                <ColumnDefinition Width="160"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Title}" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding OccupantLabel}" Foreground="#FBBF24" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding JobProfileTitle}" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
                     <controls:OrgChartBoard x:Name="DeptChart"/>
-                </Border>
+                </DockPanel>
 
                 <!-- KPIها -->
                 <UniformGrid x:Name="SummaryPanel" Columns="6" FlowDirection="LeftToRight" Margin="0,8,0,5">

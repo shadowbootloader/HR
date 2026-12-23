@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
-             xmlns:local="clr-namespace:HR.Controls.AddEmployees" xmlns:materialDesign="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
+             xmlns:local="clr-namespace:HR.Controls.AddEmployees" xmlns:controls="clr-namespace:HR.Controls" xmlns:materialDesign="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
              mc:Ignorable="d" 
              d:DesignHeight="450" d:DesignWidth="800">
     <StackPanel>
@@ -18,6 +18,7 @@
                 <StackPanel Margin="10,0,0,0">
                     <TextBlock Text="دوره‌های آموزشی" FontSize="18" FontWeight="Bold" Foreground="White"/>
                     <TextBlock Text="لیست دوره‌ها و گواهینامه‌های فرد" FontSize="14" Foreground="#64748B"/>
+                    <controls:RequiredLegend Margin="0,4,0,0"/>
                 </StackPanel>
             </StackPanel>
 
@@ -58,11 +59,13 @@ Click="DeleteCourseDataBtn_Click"/>
             <!-- فرم -->
             <WrapPanel FlowDirection="RightToLeft">
 
+                <controls:RequiredLabel Text="عنوان دوره" Margin="10,8,4,0"/>
                 <TextBox x:Name="EducationalInstitutionTitleTB"
      Style="{StaticResource DarkOutlinedTextBox}"
      Width="250"
      materialDesign:HintAssist.Hint="عنوان دوره"/>
 
+                <controls:RequiredLabel Text="نام موسسه / مرکز آموزشی" Margin="10,8,4,0"/>
                 <TextBox x:Name="EducationalInstitutionNameTB"
      Style="{StaticResource DarkOutlinedTextBox}"
      Width="180"
@@ -82,17 +85,14 @@ Click="DeleteCourseDataBtn_Click"/>
 
             <!-- گواهینامه -->
             <StackPanel Orientation="Horizontal" FlowDirection="RightToLeft" Margin="10,8,10,10">
-                <TextBlock Text="گواهینامه :" FontSize="18" Foreground="White" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="گواهینامه (تصویر یا PDF) :" FontSize="18" Foreground="White" VerticalAlignment="Center" Margin="0,0,12,0"/>
                 <Button x:Name="CourseCertificateImageBtn"
     Content="انتخاب فایل"
     Height="36" Padding="14,0"
     Background="#3B82F6" Foreground="White" BorderThickness="0"
     materialDesign:ButtonAssist.CornerRadius="8"
     Click="CourseCertificateImageBtn_Click"/>
-                <Image x:Name="CourseCertificateImage"
-   Width="56" Height="56"
-   Margin="16,0,0,0"
-   Stretch="UniformToFill"/>
+                <controls:DocumentPreviewControl x:Name="CourseCertificatePreview" Margin="16,0,0,0"/>
             </StackPanel>
 
             <!-- ثبت -->

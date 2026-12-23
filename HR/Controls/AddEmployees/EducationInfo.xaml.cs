@@ -4,10 +4,12 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Data.Entities;
 using HR.Models;
 using HR.Services;
 using HR.Services.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HR.Controls.AddEmployees
 {
@@ -16,6 +18,13 @@ namespace HR.Controls.AddEmployees
         private readonly ObservableCollection<EducationRecord> _items = new();
         private readonly List<Geo> _provinces = new();
         private string _certificateImage = string.Empty;
+        private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
+
+        internal IDbContextFactory<PersonnelDbContext>? DbContextFactory
+        {
+            get => _dbContextFactory;
+            set => _dbContextFactory = value;
+        }
 
         public string SectionTitle => "مشخصات تحصیلی";
 
@@ -35,6 +44,12 @@ namespace HR.Controls.AddEmployees
             EducationStateNameTB.SelectionChanged += EducationStateNameTB_SelectionChanged;
 
             Loaded += EducationInfo_Loaded;
+            EducationalCertificatePreview.ReplaceRequested += (_, _) => EducationalCertificateImageBtn_Click(EducationalCertificateImageBtn, new RoutedEventArgs());
+            EducationalCertificatePreview.RemoveRequested += (_, _) =>
+            {
+                _certificateImage = string.Empty;
+                ImagePicker.Preview(EducationalCertificatePreview, null);
+            };
         }
 
         private async void EducationInfo_Loaded(object sender, RoutedEventArgs e)
@@ -56,9 +71,12 @@ namespace HR.Controls.AddEmployees
 
         private async System.Threading.Tasks.Task FillProvincesAsync()
         {
+            if (_dbContextFactory == null)
+                throw new InvalidOperationException("کارخانه زمینه پایگاه برای مشخصات تحصیلی تنظیم نشده است.");
+
             try
             {
-                using var geo = new GeoService();
+                using var geo = new GeoService(_dbContextFactory);
                 var provinces = await geo.GetProvincesAsync();
                 if (provinces.Count == 0) return;
 
@@ -76,6 +94,9 @@ namespace HR.Controls.AddEmployees
 
         private async System.Threading.Tasks.Task FillCitiesAsync()
         {
+            if (_dbContextFactory == null)
+                throw new InvalidOperationException("کارخانه زمینه پایگاه برای مشخصات تحصیلی تنظیم نشده است.");
+
             var province = _provinces.FirstOrDefault(p =>
                 p.Name == EducationStateNameTB.SelectedItem as string);
 
@@ -88,7 +109,7 @@ namespace HR.Controls.AddEmployees
 
             try
             {
-                using var geo = new GeoService();
+                using var geo = new GeoService(_dbContextFactory);
                 var cities = await geo.GetCitiesAsync(province.GeoId);
 
                 var names = cities.Select(c => c.Name).ToList();
@@ -186,7 +207,7 @@ namespace HR.Controls.AddEmployees
             if (picked == null) return;
 
             _certificateImage = picked;
-            ImagePicker.Preview(EducationalCertificateImage, _certificateImage);
+            ImagePicker.Preview(EducationalCertificatePreview, _certificateImage);
         }
 
         private async void PersonalEducationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -211,7 +232,7 @@ namespace HR.Controls.AddEmployees
             EducationEndDateDP.SelectedDate = item.EndDate;
             ResaleTB.Text = item.ThesisTitle ?? string.Empty;
             _certificateImage = item.CertificateImagePath;
-            ImagePicker.Preview(EducationalCertificateImage, _certificateImage);
+            ImagePicker.Preview(EducationalCertificatePreview, _certificateImage);
         }
         private void PersonalEducationsList_SizeChanged(object sender, SizeChangedEventArgs e) { }
 
@@ -225,7 +246,7 @@ namespace HR.Controls.AddEmployees
 
             RowNumbering.Renumber(_items);
             _certificateImage = string.Empty;
-            ImagePicker.Preview(EducationalCertificateImage, null);
+            ImagePicker.Preview(EducationalCertificatePreview, null);
         }
 
         public void SaveTo(EmployeeProfile profile)
@@ -263,7 +284,7 @@ namespace HR.Controls.AddEmployees
             EducationalStatusCombo.SelectedIndex = 0;
             GradeCombo.SelectedIndex = 0;
             _certificateImage = string.Empty;
-            ImagePicker.Preview(EducationalCertificateImage, null);
+            ImagePicker.Preview(EducationalCertificatePreview, null);
             FieldNameTB.Focus();
         }
 

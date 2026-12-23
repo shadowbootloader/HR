@@ -1,0 +1,40 @@
+parent: 41f4dbe5244dd7d86e447da2e7238007f734ec9c
+branch: di-007-6-2/authsession-test-serialization
+HR_TEST_SQL: unset
+SqlServerFixture body: unchanged
+InitializeAsync lines 14-19 return before any SqlConnection when HR_TEST_SQL is unset
+DROP DATABASE remains only after that return, lines 31-35
+
+command: dotnet build HR.slnx -p:EnableWindowsTargeting=true -warnaserror
+result: Build succeeded. 0 Warning(s). 0 Error(s).
+
+command: dotnet test --list-tests name diff against parent
+before: 147
+after: 147
+diff: empty
+
+command: git diff --check
+exit code: 0
+output empty
+
+changed code files: HR.Tests only
+1 1 HR.Tests/AssignmentTests.cs
+1 1 HR.Tests/AuthFlowTests.cs
+1 0 HR.Tests/AuthServiceFactoryLifetimeTests.cs
+1 1 HR.Tests/DashboardTests.cs
+1 1 HR.Tests/DepartmentRulesTests.cs
+1 1 HR.Tests/DirectManagerTests.cs
+1 1 HR.Tests/EmployeeDeleteTests.cs
+2 2 HR.Tests/EmployeeDepartmentFlowTests.cs
+1 1 HR.Tests/EmployeeFileFlowTests.cs
+1 1 HR.Tests/EmployeeFormFieldTests.cs
+1 1 HR.Tests/InterviewTests.cs
+1 0 HR.Tests/LeaveServiceFactoryLifetimeTests.cs
+1 1 HR.Tests/LeaveTests.cs
+1 1 HR.Tests/LookupSeedTests.cs
+1 1 HR.Tests/PhotoSelfAssessmentUpdateTests.cs
+
+single 8/8 pass
+class 5/5 pass
+pair 40/40 pass
+full 8/8 pass, each 131 passed, 16 skipped, 0 failed, total 147

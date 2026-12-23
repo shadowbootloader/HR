@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using HR.Models;
+using HR.Services.Assessments;
 
 namespace HR.Pages
 {
@@ -28,6 +29,12 @@ namespace HR.Pages
             _questions = (_def.Questions ?? new List<QuestionDefinition>()).OrderBy(q => q.Order).ToList();
             TitleText.Text = _def.Title;
 
+            if (!AssessmentAccess.CanStartAttempt)
+            {
+                ApplyUnauthorizedGate();
+                return;
+            }
+
             if (_session.Status == AssessmentStatus.NotStarted)
             {
                 _session.Status = AssessmentStatus.InProgress;
@@ -35,6 +42,17 @@ namespace HR.Pages
             }
 
             Loaded += (_, __) => ShowPage(_session.CurrentIndex);
+        }
+
+        private void ApplyUnauthorizedGate()
+        {
+            TitleText.Text = AssessmentAccess.TakeDeniedMessage;
+            RemainText.Text = string.Empty;
+            SlideHost.Children.Clear();
+            BtnPrev.IsEnabled = false;
+            BtnNext.IsEnabled = false;
+            BtnPrev.Visibility = Visibility.Collapsed;
+            BtnNext.Visibility = Visibility.Collapsed;
         }
 
         private void ShowPage(int pageIndex)
@@ -101,12 +119,14 @@ namespace HR.Pages
 
         private void BtnPrev_Click(object sender, RoutedEventArgs e)
         {
+            if (!AssessmentAccess.CanStartAttempt) return;
             SaveCurrentPage();
             ShowPage(_session.CurrentIndex - 1);
         }
 
         private void BtnNext_Click(object sender, RoutedEventArgs e)
         {
+            if (!AssessmentAccess.CanStartAttempt) return;
             if (!SaveCurrentPage()) return;
             if (_session.CurrentIndex >= PageCount - 1)
             {

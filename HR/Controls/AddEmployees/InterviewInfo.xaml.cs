@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
+using HR.Data;
 using HR.Models;
 using HR.Services.Files;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Win32;
 
 namespace HR.Controls.AddEmployees
@@ -9,10 +11,15 @@ namespace HR.Controls.AddEmployees
     public partial class InterviewInfo : UserControl, IEmployeeSection
     {
         private readonly List<InterviewDraft> _drafts = new();
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private string? _text;
         private string? _audio;
 
-        public InterviewInfo() => InitializeComponent();
+        public InterviewInfo(IDbContextFactory<PersonnelDbContext> dbContextFactory)
+        {
+            _dbContextFactory = dbContextFactory ?? throw new ArgumentNullException(nameof(dbContextFactory));
+            InitializeComponent();
+        }
 
         public string SectionTitle => "مصاحبه";
 
@@ -26,22 +33,20 @@ namespace HR.Controls.AddEmployees
             return true;
         }
 
+        public System.Collections.Generic.IReadOnlyList<InterviewDraft> PendingDrafts => _drafts;
+
+        public void ClearPendingDrafts()
+        {
+            _drafts.Clear();
+            ListText.Text = string.Empty;
+        }
+
         public async System.Threading.Tasks.Task PersistAsync(Guid employeeId)
         {
             if (_drafts.Count == 0) return;
-            using var interviews = new InterviewService();
-            var existing = await interviews.ListAsync(employeeId);
-            var all = existing.Select(item => new InterviewDraft
-            {
-                InterviewId = item.InterviewId,
-                HeldOn = item.HeldOn,
-                Interviewer = item.Interviewer,
-                Notes = item.Notes,
-                TranscriptPath = item.TranscriptPath,
-                AudioPath = item.AudioPath
-            }).Concat(_drafts).ToList();
-            await interviews.ReplaceAsync(employeeId, all);
-            _drafts.Clear();
+            using var interviews = new InterviewService(_dbContextFactory);
+            await interviews.AppendAsync(employeeId, _drafts);
+            ClearPendingDrafts();
         }
 
         private void PickText_Click(object sender, RoutedEventArgs e)
