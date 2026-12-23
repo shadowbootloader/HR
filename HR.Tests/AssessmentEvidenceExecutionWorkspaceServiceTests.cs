@@ -523,6 +523,27 @@ public class AssessmentEvidenceExecutionWorkspaceServiceTests : IAsyncLifetime
         Assert.Single(selfSnap.Assignments);
         Assert.Equal(empA, selfSnap.Assignments[0].EmployeeId);
 
+        Assert.True(selfSnap.CanAttachOwnEvidence);
+        var ownEvidence = await _workspace.RecordEvidenceAsync(new EvidenceFormDraft
+        {
+            EmployeeId = empA,
+            EvidenceType = EvidenceTypes.Document,
+            Title = "شاهد خود"
+        });
+        Assert.Equal(EvidenceVerificationStatuses.Pending, ownEvidence.VerificationStatus);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _workspace.RecordEvidenceAsync(new EvidenceFormDraft
+        {
+            EmployeeId = empB,
+            EvidenceType = EvidenceTypes.Document,
+            Title = "شاهد دیگری"
+        }));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _workspace.AddDocumentLinkAsync(new DocumentLinkFormDraft
+        {
+            EmployeeId = empA,
+            Title = "پیوند خود",
+            ReferencePathOrUrl = "https://docs.example.com/self.pdf"
+        }));
+
         // Unauthenticated: read & write both rejected
         AuthSession.SignOut();
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _workspace.LoadSnapshotAsync());

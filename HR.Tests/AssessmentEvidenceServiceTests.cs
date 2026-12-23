@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
@@ -23,6 +24,7 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        EncryptedAudit.ResetForTests();
         AuthSession.ResetForTests();
         await _store.DisposeAsync();
     }
@@ -538,6 +540,243 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
         return cycle.Id;
     }
 
+    [Fact]
+    public async Task ListEvidence_WithAssessmentsRead_ReturnsRequestedRows()
+    {
+        var employeeA = await SeedEmployeeAsync();
+        var employeeB = await SeedEmployeeAsync();
+        var first = await _service.RecordEvidenceAsync(employeeA, EvidenceTypes.Document, "الف");
+        var second = await _service.RecordEvidenceAsync(employeeB, EvidenceTypes.WorkSample, "ب");
+
+        SignInViewer();
+        var all = await _service.ListEvidenceAsync();
+        Assert.Equal(new[] { first.Id, second.Id }, all.Select(item => item.Id).ToArray());
+        Assert.Equal(first.Id, Assert.Single(await _service.ListEvidenceAsync(employeeId: employeeA)).Id);
+
+        SignInEmployeeReader(employeeA);
+        Assert.Equal(first.Id, Assert.Single(await _service.ListEvidenceAsync()).Id);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: employeeB));
+    }
+
+    [Fact]
+    public async Task ListEvidence_WithoutAssessmentsRead_SelfScoped_ReturnsOnlyOwnRows()
+    {
+        var own = await SeedEmployeeAsync();
+        var other = await SeedEmployeeAsync();
+        var attemptOwn = await SeedAttemptAsync(own);
+        var attemptOther = await SeedAttemptAsync(other);
+        var projectOwn = await SeedProjectAsync("OWN");
+        var projectOther = await SeedProjectAsync("OTH");
+        var competencyOwn = await SeedCompetencyAsync("own");
+        var competencyOther = await SeedCompetencyAsync("oth");
+        var ownRow = await _service.RecordEvidenceAsync(
+            own, EvidenceTypes.Document, "خود", attemptOwn, projectOwn, competencyOwn);
+        var otherRow = await _service.RecordEvidenceAsync(
+            other, EvidenceTypes.WorkSample, "دیگر", attemptOther, projectOther, competencyOther);
+
+        SignInSelfScoped(own);
+        Assert.Equal(ownRow.Id, Assert.Single(await _service.ListEvidenceAsync()).Id);
+        Assert.Equal(ownRow.Id, Assert.Single(await _service.ListEvidenceAsync(employeeId: own)).Id);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: other));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: other, attemptId: attemptOther));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: other, projectId: projectOther));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: other, competencyId: competencyOther));
+        Assert.DoesNotContain(
+            (await _service.ListEvidenceAsync(attemptId: attemptOther)).Select(item => item.Id),
+            id => id == otherRow.Id);
+    }
+
+    [Fact]
+    public async Task ListEvidence_WithoutAssessmentsRead_DirectoryCaller_ReturnsOnlyOwnRows()
+    {
+        var own = await SeedEmployeeAsync();
+        var other = await SeedEmployeeAsync();
+        var attemptOther = await SeedAttemptAsync(other);
+        var projectOther = await SeedProjectAsync("DIR");
+        var competencyOther = await SeedCompetencyAsync("dir");
+        var ownRow = await _service.RecordEvidenceAsync(own, EvidenceTypes.Document, "خود");
+        var otherRow = await _service.RecordEvidenceAsync(
+            other, EvidenceTypes.WorkSample, "دیگر", attemptOther, projectOther, competencyOther);
+
+        SignInDirectoryWithoutAssessmentsRead(own);
+        Assert.Equal(ownRow.Id, Assert.Single(await _service.ListEvidenceAsync()).Id);
+        Assert.Equal(ownRow.Id, Assert.Single(await _service.ListEvidenceAsync(employeeId: own)).Id);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: other));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: other, attemptId: attemptOther));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: other, projectId: projectOther));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: other, competencyId: competencyOther));
+        Assert.DoesNotContain(
+            (await _service.ListEvidenceAsync(attemptId: attemptOther)).Select(item => item.Id),
+            id => id == otherRow.Id);
+    }
+
+    [Fact]
+    public async Task ListEvidence_WithoutAssessmentsRead_Unlinked_KeepsExistingDenialOrEmpty()
+    {
+        var employee = await SeedEmployeeAsync();
+        await _service.RecordEvidenceAsync(employee, EvidenceTypes.Document, "موجود");
+
+        SignInSelfScoped(employeeId: null);
+        Assert.Empty(await _service.ListEvidenceAsync());
+
+        SignInDirectoryWithoutAssessmentsRead(employeeId: null);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _service.ListEvidenceAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceAsync(employeeId: employee));
+    }
+
+    [Fact]
+    public async Task ByCriterionAndCoverage_DoNotLeakAnotherEmployeesEvidence()
+    {
+        var own = await SeedEmployeeAsync();
+        var other = await SeedEmployeeAsync();
+        var ownAttempt = await SeedAttemptAsync(own);
+        var otherAttempt = await SeedAttemptAsync(other);
+        var competency = await SeedCompetencyAsync("cov");
+        var ownRow = await _service.RecordEvidenceAsync(
+            own, EvidenceTypes.Document, "خود", ownAttempt, competencyId: competency);
+        var otherRow = await _service.RecordEvidenceAsync(
+            other, EvidenceTypes.WorkSample, "دیگر", otherAttempt, competencyId: competency);
+
+        SignInSelfScoped(own);
+        var ownGroups = await _service.ListEvidenceByCriterionAsync(own);
+        Assert.Contains(ownGroups.SelectMany(group => group.Evidence), item => item.EvidenceId == ownRow.Id);
+        Assert.DoesNotContain(ownGroups.SelectMany(group => group.Evidence), item => item.EvidenceId == otherRow.Id);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceByCriterionAsync(other));
+        var ownCoverage = await _service.CheckEvidenceCoverageAsync(ownAttempt);
+        Assert.Equal(1, ownCoverage.TotalCount);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.CheckEvidenceCoverageAsync(otherAttempt));
+
+        SignInDirectoryWithoutAssessmentsRead(own);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceByCriterionAsync(other));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.CheckEvidenceCoverageAsync(otherAttempt));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceByCriterionAsync(own));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.CheckEvidenceCoverageAsync(ownAttempt));
+    }
+
+    [Fact]
+    public async Task RecordEvidence_OwnRecordWithoutAssessmentsWrite_SavesPending()
+    {
+        var own = await SeedEmployeeAsync();
+        SignInSelfScoped(own);
+
+        var created = await _service.RecordEvidenceAsync(own, EvidenceTypes.Document, "شاهد خود");
+        Assert.Equal(EvidenceVerificationStatuses.Pending, created.VerificationStatus);
+        Assert.Equal("کاربر خود", created.RecordedBy);
+        Assert.Equal(own, created.EmployeeId);
+        Assert.Null(created.VerifiedBy);
+    }
+
+    [Fact]
+    public async Task RecordEvidence_OtherEmployeeOrAttemptOrUnlinked_IsRefused()
+    {
+        var own = await SeedEmployeeAsync();
+        var other = await SeedEmployeeAsync();
+        var otherAttempt = await SeedAttemptAsync(other);
+
+        SignInSelfScoped(own);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.RecordEvidenceAsync(other, EvidenceTypes.Document, "دیگری"));
+        var mismatch = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.RecordEvidenceAsync(own, EvidenceTypes.Document, "تلاش دیگر", otherAttempt));
+        Assert.Equal(AssessmentEvidenceService.AttemptEmployeeMismatchMessage, mismatch.Message);
+
+        SignInSelfScoped(employeeId: null);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.RecordEvidenceAsync(own, EvidenceTypes.Document, "بدون پیوند"));
+    }
+
+    [Fact]
+    public async Task VerifyEvidence_SubmitterWithoutWrite_IsRefused_OtherReviewerCanVerify()
+    {
+        var own = await SeedEmployeeAsync();
+        SignInSelfScoped(own);
+        var created = await _service.RecordEvidenceAsync(own, EvidenceTypes.Document, "برای تأیید");
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.VerifyEvidenceAsync(created.Id, EvidenceVerificationStatuses.Verified));
+
+        SignInReviewer();
+        var verified = await _service.VerifyEvidenceAsync(created.Id, EvidenceVerificationStatuses.Verified);
+        Assert.Equal(EvidenceVerificationStatuses.Verified, verified.VerificationStatus);
+    }
+
+    [Fact]
+    public async Task VerifyEvidence_SubmitterWithWrite_FollowsIndependentReviewerRule()
+    {
+        var own = await SeedEmployeeAsync();
+        await SeedHrAccountAsync("evidence-hr", "مدارک منابع انسانی");
+        await SeedHrAccountAsync("evidence-reviewer", "بازبین مدارک");
+        SignInHrLinked(own);
+        var blockedItem = await _service.RecordEvidenceAsync(own, EvidenceTypes.Document, "بازبین دیگر");
+
+        var blocked = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.VerifyEvidenceAsync(blockedItem.Id, EvidenceVerificationStatuses.Verified));
+        Assert.Equal(AssessmentEvidenceService.SubmitterCannotReviewMessage, blocked.Message);
+
+        await using (var db = _store.Open())
+        {
+            var reviewer = await db.AppUsers.SingleAsync(item => item.Username == "evidence-reviewer");
+            reviewer.IsActive = false;
+            await db.SaveChangesAsync();
+        }
+
+        var missingNote = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.VerifyEvidenceAsync(blockedItem.Id, EvidenceVerificationStatuses.Verified));
+        Assert.Equal(AssessmentEvidenceService.MissingSelfReviewNoteMessage, missingNote.Message);
+
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+        var selfReviewed = await _service.VerifyEvidenceAsync(
+            blockedItem.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت خودبازبینی");
+        Assert.Equal(EvidenceVerificationStatuses.Verified, selfReviewed.VerificationStatus);
+        var entry = Assert.Single(audit.Entries, item => item.Operation == "SelfReview" && item.Outcome == "success");
+        Assert.Equal("یادداشت خودبازبینی", entry.Context!["note"]);
+
+        SignInHrLinked(own);
+        var otherItem = await _service.RecordEvidenceAsync(own, EvidenceTypes.WorkSample, "بازبین مستقل");
+        await SeedHrAccountAsync("evidence-reviewer", "بازبین مدارک");
+        SignInReviewer();
+        var verified = await _service.VerifyEvidenceAsync(otherItem.Id, EvidenceVerificationStatuses.Verified);
+        Assert.Equal(EvidenceVerificationStatuses.Verified, verified.VerificationStatus);
+        EncryptedAudit.ResetForTests();
+    }
+
+    [Fact]
+    public async Task BarrierAndDocumentWrites_StillRequireAssessmentsWrite()
+    {
+        var own = await SeedEmployeeAsync();
+        SignInSelfScoped(own);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.RecordBarrierFactorAsync(own, BarrierFactorCategories.External, 3, "مانع خود"));
+
+        var workspace = new AssessmentEvidenceExecutionWorkspaceService(_store.Factory());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => workspace.AddDocumentLinkAsync(new DocumentLinkFormDraft
+            {
+                EmployeeId = own,
+                Title = "پیوند خود",
+                ReferencePathOrUrl = "https://docs.example.com/self.pdf"
+            }));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => workspace.SyncEmployeeDocumentsAsync(own));
+    }
+
     private async Task SeedExpiredVerifiedEvidenceAsync(Guid employeeId, Guid attemptId)
     {
         await using var db = _store.Open();
@@ -579,11 +818,120 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
 
     private static void SignInViewer()
     {
+        PermissionRuntime.Clear();
         AuthSession.SignIn(new CurrentUser
         {
             Username = "evidence-viewer",
             DisplayName = "بیننده مدارک",
             Roles = new[] { AppRoles.Viewer }
         });
+    }
+
+    private static void SignInEmployeeReader(Guid employeeId)
+    {
+        PermissionRuntime.Clear();
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "evidence-employee",
+            DisplayName = "کارمند خواننده",
+            EmployeeId = employeeId,
+            Roles = new[] { AppRoles.Employee }
+        });
+    }
+
+    private static void SignInSelfScoped(Guid? employeeId)
+    {
+        PermissionRuntime.Clear();
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "evidence-self",
+            DisplayName = "کاربر خود",
+            EmployeeId = employeeId,
+            Roles = Array.Empty<string>()
+        });
+    }
+
+    private static void SignInDirectoryWithoutAssessmentsRead(Guid? employeeId)
+    {
+        PermissionRuntime.Clear();
+        var userId = Guid.NewGuid();
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = userId,
+            Username = "evidence-directory",
+            DisplayName = "فهرست بدون ارزیابی",
+            EmployeeId = employeeId,
+            Roles = new[] { AppRoles.Viewer }
+        });
+        PermissionRuntime.Replace(userId, new[] { PermissionKeys.EmployeesRead }, lastAdminSafety: false);
+    }
+
+    private static void SignInHrLinked(Guid employeeId)
+    {
+        PermissionRuntime.Clear();
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "evidence-hr",
+            DisplayName = "مدارک منابع انسانی",
+            EmployeeId = employeeId,
+            Roles = new[] { AppRoles.Hr }
+        });
+    }
+
+    private async Task SeedHrAccountAsync(string username, string displayName)
+    {
+        await using var db = _store.Open();
+        if (!await db.Roles.AnyAsync())
+        {
+            db.Roles.AddRange(
+                new Role { RoleId = 1, Name = AppRoles.Admin },
+                new Role { RoleId = 2, Name = AppRoles.Hr },
+                new Role { RoleId = 3, Name = AppRoles.Viewer },
+                new Role { RoleId = 4, Name = AppRoles.DepartmentManager },
+                new Role { RoleId = 5, Name = AppRoles.Employee });
+            await db.SaveChangesAsync();
+        }
+
+        if (await db.AppUsers.AnyAsync(item => item.Username == username))
+        {
+            var existing = await db.AppUsers.SingleAsync(item => item.Username == username);
+            existing.IsActive = true;
+            await db.SaveChangesAsync();
+            return;
+        }
+
+        var roleId = await db.Roles.Where(item => item.Name == AppRoles.Hr).Select(item => item.RoleId).SingleAsync();
+        var userId = Guid.NewGuid();
+        db.AppUsers.Add(new AppUser
+        {
+            AppUserId = userId,
+            Username = username,
+            DisplayName = displayName,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow,
+            PasswordHash = new byte[32],
+            PasswordSalt = new byte[16]
+        });
+        db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = roleId });
+        await db.SaveChangesAsync();
+    }
+
+    private sealed class CapturingAuditLogger : IEncryptedAuditLogger
+    {
+        public List<EncryptedAuditWrite> Entries { get; } = new();
+
+        public EncryptedLoggingStatus GetStatus() => new();
+
+        public void Write(EncryptedAuditWrite entry) => Entries.Add(entry);
+
+        public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public void ReloadSettings()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }

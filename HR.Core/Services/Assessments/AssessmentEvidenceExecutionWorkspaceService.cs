@@ -50,6 +50,9 @@ namespace HR.Services.Assessments
 
         public static bool CanManage => PermissionRuntime.Has(PermissionKeys.AssessmentsWrite);
 
+        public static bool CanAttachOwnEvidence
+            => AuthSession.Current?.EmployeeId is Guid linked && linked != Guid.Empty;
+
         public static string? ValidateAssignmentDraft(ExecutionAssignmentDraft? draft)
         {
             if (draft == null || draft.EmployeeId == Guid.Empty)
@@ -460,6 +463,7 @@ namespace HR.Services.Assessments
             return new AssessmentEvidenceExecutionSnapshot
             {
                 CanManage = canManage,
+                CanAttachOwnEvidence = CanAttachOwnEvidence,
                 ActiveCycleId = activeCycleId,
                 SelectedCycleId = effectiveCycleId,
                 SelectedEmployeeId = effectiveEvidenceEmployeeId,
@@ -533,7 +537,7 @@ namespace HR.Services.Assessments
 
         public async Task<AssessmentEvidence> RecordEvidenceAsync(EvidenceFormDraft draft)
         {
-            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            AssessmentEvidenceService.RequireEvidenceRecord(draft.EmployeeId);
             var error = ValidateEvidenceDraft(draft);
             if (error != null)
                 throw new InvalidOperationException(error);
