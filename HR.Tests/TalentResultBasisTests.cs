@@ -161,6 +161,10 @@ public class TalentResultBasisTests : IAsyncLifetime
         Assert.True(placement.Basis.HasUncountedAttempts);
         Assert.Contains("دوره یک", placement.Basis.UncountedAttemptsNotice, StringComparison.Ordinal);
         Assert.Contains("لحاظ نشده‌اند", placement.Basis.UncountedAttemptsNotice, StringComparison.Ordinal);
+        Assert.Equal(4, placement.Basis.ValidAttemptCount);
+        Assert.Equal(3, placement.Basis.CountedAttempts.Count);
+        Assert.Contains("تلاش معتبر: ۴", placement.Basis.SummaryLabel, StringComparison.Ordinal);
+        Assert.Contains("لحاظ‌شده: ۳", placement.Basis.SummaryLabel, StringComparison.Ordinal);
         Assert.Contains(placement.Basis.CountedAttempts, item => item.AttemptId == latest);
         Assert.DoesNotContain(placement.Basis.CountedAttempts, item => item.Score == 40 && item.Axis == EvaluationAxes.Performance);
     }

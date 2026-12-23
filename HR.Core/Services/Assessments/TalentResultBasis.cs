@@ -142,6 +142,12 @@ namespace HR.Services.Assessments
                 .Select(item => ToCounted(item, cycleTitles))
                 .ToList();
 
+            var validAttemptCount = performanceAttempts
+                .Concat(potentialAttempts)
+                .Concat(contributingGeneral)
+                .GroupBy(item => item.AttemptId)
+                .Count();
+
             var missing = new List<string>();
             if (validCycleCount < options.MinValidCycles || !performanceScore.HasValue)
                 missing.Add(NineBoxTalentService.InsufficientPerformanceReason);
@@ -202,7 +208,8 @@ namespace HR.Services.Assessments
                 detail.AddRange(contributingGeneral.Select(item => "شایستگی · " + FormatAttemptLine(item, cycleTitles)));
             }
 
-            detail.Add("تلاش معتبر: " + CareerDevelopmentUiLabels.ToPersianDigits(countedRows.Count));
+            detail.Add("تلاش معتبر: " + CareerDevelopmentUiLabels.ToPersianDigits(validAttemptCount)
+                + " · لحاظ‌شده: " + CareerDevelopmentUiLabels.ToPersianDigits(countedRows.Count));
             detail.Add("ناقص: " + missingLabel);
 
             return new TalentResultBasisSnapshot
@@ -215,7 +222,7 @@ namespace HR.Services.Assessments
                 AssessorTypeLabel = countedRows.Count == 0
                     ? UnknownAssessorTypeLabel
                     : string.Join("، ", countedRows.Select(item => item.AssessorTypeLabel).Distinct()),
-                ValidAttemptCount = countedRows.Count,
+                ValidAttemptCount = validAttemptCount,
                 MissingInputs = missing,
                 MissingInputsLabel = missingLabel,
                 HasUncountedAttempts = uncountedNotice != null,
