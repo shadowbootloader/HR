@@ -200,10 +200,15 @@ namespace HR.Services.Auth
             {
                 nameof(AppUser.FailedAttemptCount),
                 nameof(AppUser.LockoutEndUtc),
-                nameof(AppUser.LastLoginAt)
+                nameof(AppUser.LastLoginAt),
+                nameof(AppUser.PasswordEncoded),
+                nameof(AppUser.PasswordHash),
+                nameof(AppUser.PasswordSalt),
+                nameof(AppUser.Iterations)
             },
             AuthMutationKind.ResetPassword => new[]
             {
+                nameof(AppUser.PasswordEncoded),
                 nameof(AppUser.PasswordHash),
                 nameof(AppUser.PasswordSalt),
                 nameof(AppUser.Iterations),
@@ -223,6 +228,7 @@ namespace HR.Services.Auth
                 nameof(AppUser.FailedAttemptCount),
                 nameof(AppUser.LockoutEndUtc),
                 nameof(AppUser.LastLoginAt),
+                nameof(AppUser.PasswordEncoded),
                 nameof(AppUser.PasswordHash)
             },
             AuthMutationKind.HardDelete => new[] { nameof(AppUser.EmployeeId) },

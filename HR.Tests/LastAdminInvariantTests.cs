@@ -433,7 +433,7 @@ public class LastAdminInvariantTests : IAsyncLifetime
 
         if (!await db.AppUsers.AnyAsync())
         {
-            var created = await auth.CreateInitialAdminAsync(username, "AdminPass1", username);
+            var created = await auth.CreateInitialAdminAsync(username, "AdminPass123", username);
             if (role != AppRoles.Admin || !isActive)
                 throw new InvalidOperationException("اولین کاربر باید مدیر فعال باشد.");
             return created;
@@ -442,7 +442,7 @@ public class LastAdminInvariantTests : IAsyncLifetime
         SignInAdminActor((await db.AppUsers.FirstAsync(user => user.IsActive &&
             user.Roles.Any(link => link.Role.Name == AppRoles.Admin))).AppUserId);
 
-        var user = await auth.CreateUserAsync(username, "AdminPass1", username, new[] { role }, null);
+        var user = await auth.CreateUserAsync(username, "AdminPass123", username, new[] { role }, null);
         if (!isActive)
         {
             var tracked = await db.AppUsers.FirstAsync(item => item.AppUserId == user.AppUserId);

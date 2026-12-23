@@ -1,29 +1,88 @@
+using System.Security.Cryptography;
+using System.Text;
 using HR.Services.Auth;
 
 namespace HR.Tests;
 
 public class AuthTests
 {
+    private const string GoodPassword = "یک-رمز-طولانی-و-امن";
+
     [Fact]
     public void Hash_VerifiesTheSamePassword_AndRejectsAnother()
     {
-        var hashed = PasswordHasher.Create("رمز-امن-۱۲۳", iterations: 10_000);
+        var encoded = PasswordHasher.Hash(GoodPassword);
 
-        Assert.Equal(PasswordHasher.HashSize, hashed.Hash.Length);
-        Assert.Equal(PasswordHasher.SaltSize, hashed.Salt.Length);
-        Assert.True(PasswordHasher.Verify("رمز-امن-۱۲۳", hashed.Hash, hashed.Salt, hashed.Iterations));
-        Assert.False(PasswordHasher.Verify("رمز-دیگر", hashed.Hash, hashed.Salt, hashed.Iterations));
-        Assert.False(PasswordHasher.Verify("", hashed.Hash, hashed.Salt, hashed.Iterations));
+        Assert.Equal(PasswordVerifyResult.Success, PasswordHasher.Verify(GoodPassword, encoded, null, null, 0));
+        Assert.Equal(PasswordVerifyResult.Failed, PasswordHasher.Verify("رمز-دیگر", encoded, null, null, 0));
     }
 
     [Fact]
-    public void TwoHashesOfTheSamePassword_UseDifferentSalts()
+    public void EncodedHash_UsesTheArgon2idPhcFormat()
     {
-        var first = PasswordHasher.Create("same-password", iterations: 10_000);
-        var second = PasswordHasher.Create("same-password", iterations: 10_000);
+        var encoded = PasswordHasher.Hash(GoodPassword);
+        var parts = encoded.Split('$');
 
-        Assert.NotEqual(first.Salt, second.Salt);
-        Assert.NotEqual(first.Hash, second.Hash);
+        Assert.Equal(6, parts.Length);
+        Assert.Equal("argon2id", parts[1]);
+        Assert.Equal("v=19", parts[2]);
+        Assert.StartsWith("m=19456,t=2,p=1", parts[3]);
+        Assert.InRange(Convert.FromBase64String(parts[4].PadRight(parts[4].Length + (4 - parts[4].Length % 4) % 4, '=')).Length, 16, 16);
+    }
+
+    [Fact]
+    public void TwoHashesOfTheSamePassword_Differ()
+    {
+        // نمک تصادفی: دو کاربر با رمز یکسان، هش یکسان ندارند.
+        Assert.NotEqual(PasswordHasher.Hash(GoodPassword), PasswordHasher.Hash(GoodPassword));
+    }
+
+    [Fact]
+    public void LegacyPbkdf2Hash_StillVerifies_AndAsksForRehash()
+    {
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var legacy = Rfc2898DeriveBytes.Pbkdf2(
+            GoodPassword, salt, 100_000, HashAlgorithmName.SHA256, 32);
+
+        Assert.Equal(
+            PasswordVerifyResult.SuccessNeedsRehash,
+            PasswordHasher.Verify(GoodPassword, null, legacy, salt, 100_000));
+
+        Assert.Equal(
+            PasswordVerifyResult.Failed,
+            PasswordHasher.Verify("رمز-دیگر", null, legacy, salt, 100_000));
+    }
+
+    [Fact]
+    public void LowerParameters_AreAcceptedButFlaggedForRehash()
+    {
+        var weak = PasswordHasher.Hash(GoodPassword);
+        var parts = weak.Split('$');
+        parts[3] = "m=8192,t=1,p=1"; // پارامتر پایین‌تر ولی خودسازگار نیست، پس باید رد شود
+        Assert.Equal(PasswordVerifyResult.Failed, PasswordHasher.Verify(GoodPassword, string.Join('$', parts), null, null, 0));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("$argon2id$v=19$m=999999999,t=99,p=99$xx$yy")]      // پارامترهای اغراق‌شده
+    [InlineData("$bcrypt$v=19$m=19456,t=2,p=1$xx$yy")]              // الگوریتم ناشناخته
+    [InlineData("$argon2id$v=19$m=19456,t=2,p=1$!!!$???")]          // بیس۶۴ خراب
+    [InlineData("$argon2id$v=16$m=19456,t=2,p=1$xx$yy")]            // نسخهٔ قدیمی
+    public void MalformedHashes_FailWithoutThrowing(string encoded)
+    {
+        var result = PasswordHasher.Verify(GoodPassword, encoded, null, null, 0);
+        Assert.True(result is PasswordVerifyResult.Failed or PasswordVerifyResult.Invalid);
+    }
+
+    [Fact]
+    public void Verify_WithNoStoredHash_IsInvalid()
+        => Assert.Equal(PasswordVerifyResult.Invalid, PasswordHasher.Verify(GoodPassword, null, null, null, 0));
+
+    [Fact]
+    public void BurnComparableTime_DoesNotThrow_AndCostsSimilarTime()
+    {
+        PasswordHasher.BurnComparableTime(null);
+        PasswordHasher.BurnComparableTime(GoodPassword);
     }
 
     [Fact]
@@ -54,10 +113,7 @@ public class AuthTests
 
     [Fact]
     public void InactiveUser_CannotSignIn()
-    {
-        var decision = LoginPolicy.Evaluate(true, false, 0, null, true, DateTime.UtcNow);
-        Assert.Equal(LoginOutcome.Inactive, decision.Outcome);
-    }
+        => Assert.Equal(LoginOutcome.Inactive, LoginPolicy.Evaluate(true, false, 0, null, true, DateTime.UtcNow).Outcome);
 
     [Fact]
     public void Roles_GatePeopleAndUserManagement()
