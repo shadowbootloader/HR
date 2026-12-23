@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
@@ -27,6 +28,7 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        EncryptedAudit.ResetForTests();
         AuthSession.ResetForTests();
         await _store.DisposeAsync();
     }
@@ -77,6 +79,34 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
         var missing = await Assert.ThrowsAsync<InvalidOperationException>(
             () => _workspace.ReviewEvidenceAsync(evidence.Id, EvidenceVerificationStatuses.Rejected));
         Assert.Equal(AssessmentEvidenceService.MissingRejectReasonMessage, missing.Message);
+    }
+
+    [Fact]
+    public async Task Reject_WritesReasonToAuditLog_AndRefusedRejectDoesNot()
+    {
+        var employee = await SeedEmployeeAsync();
+        var evidence = await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "رد با دلیل");
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        SignInReviewer();
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _evidence.VerifyEvidenceAsync(evidence.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "  "));
+        Assert.Equal(AssessmentEvidenceService.MissingRejectReasonMessage, refused.Message);
+        Assert.DoesNotContain(audit.Entries, item => item.Outcome == "success" && item.Operation == "Reject");
+
+        var rejected = await _evidence.VerifyEvidenceAsync(
+            evidence.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "  مدرک ناقص است  ");
+        Assert.Equal(EvidenceVerificationStatuses.Rejected, rejected.VerificationStatus);
+        Assert.Null(rejected.Description);
+
+        var entry = Assert.Single(audit.Entries, item => item.Outcome == "success" && item.Operation == "Reject");
+        Assert.Equal("Assessments.Evidence", entry.Category);
+        Assert.Equal("AssessmentEvidence", entry.EntityType);
+        Assert.Equal(evidence.Id.ToString(), entry.EntityId);
+        Assert.Equal(EvidenceVerificationStatuses.Pending, entry.Context!["oldStatus"]);
+        Assert.Equal(EvidenceVerificationStatuses.Rejected, entry.Context["newStatus"]);
+        Assert.Equal("مدرک ناقص است", entry.Context["reason"]);
     }
 
     [Fact]
@@ -560,6 +590,25 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
             Roles = new[] { AppRoles.Viewer }
         });
         PermissionRuntime.Replace(userId, new[] { PermissionKeys.EmployeesRead }, lastAdminSafety: false);
+    }
+
+    private sealed class CapturingAuditLogger : IEncryptedAuditLogger
+    {
+        public List<EncryptedAuditWrite> Entries { get; } = new();
+
+        public EncryptedLoggingStatus GetStatus() => new();
+
+        public void Write(EncryptedAuditWrite entry) => Entries.Add(entry);
+
+        public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public void ReloadSettings()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
     }
 
     private static void SignInWithoutAppealPermissions()

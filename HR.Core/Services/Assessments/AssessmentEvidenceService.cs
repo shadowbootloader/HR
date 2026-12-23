@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -118,10 +119,32 @@ namespace HR.Services.Assessments
             EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
             EnsureReviewerIsNotSubmitter(evidence.RecordedBy);
 
+            var oldStatus = evidence.VerificationStatus;
             evidence.VerificationStatus = status;
             evidence.VerifiedBy = AuthSession.ActorName;
             evidence.VerifiedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
+            if (status == EvidenceVerificationStatuses.Rejected)
+            {
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Level = "Information",
+                    Category = "Assessments.Evidence",
+                    Operation = "Reject",
+                    EntityType = "AssessmentEvidence",
+                    EntityId = evidence.Id.ToString(),
+                    Outcome = "success",
+                    ActorUser = AuthSession.Current?.Username,
+                    ActorRole = AuthSession.Current?.RoleLabel,
+                    Context = new Dictionary<string, string>
+                    {
+                        ["oldStatus"] = oldStatus,
+                        ["newStatus"] = status,
+                        ["reason"] = rejectReason!.Trim()
+                    }
+                });
+            }
+
             return evidence;
         }
 
