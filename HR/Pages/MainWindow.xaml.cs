@@ -76,6 +76,9 @@ namespace HR.Pages
 
         private void Navigate(Page page, string title)
         {
+            if (DataPanel.Content is ILeaveGuard leaving && !ReferenceEquals(leaving, page) && !leaving.ConfirmLeave())
+                return;
+
             if (!CanOpen(page))
             {
                 page = new AccessDeniedPage();
@@ -111,7 +114,7 @@ namespace HR.Pages
             DashboardPage or AccessDeniedPage => true,
             EmployeeListPage or AddEmployeePage or EmployeOverview =>
                 PermissionRuntime.Has(PermissionKeys.EmployeesRead) || PermissionRuntime.Has(PermissionKeys.DashboardSelf),
-            DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage =>
+            DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or ApprovedChartEditorPage =>
                 PermissionRuntime.Has(PermissionKeys.DepartmentsRead),
             JobProfilesPage => PermissionRuntime.Has(PermissionKeys.JobProfilesRead),
             ProjectsPage or ProjectDetailPage => PermissionRuntime.Has(PermissionKeys.ProjectsRead),
@@ -138,6 +141,7 @@ namespace HR.Pages
                 AddDepartmentPage => "دپارتمان",
                 DepartmentDetailPage => "جزئیات دپارتمان",
                 OrgChartPage => "چارت سازمانی",
+                ApprovedChartEditorPage => "چارت مصوب",
                 EmployeOverview => "پرونده کارمند",
                 ProjectsPage => "لیست پروژه‌ها",
                 ProjectDetailPage => "جزئیات پروژه",
@@ -166,7 +170,7 @@ namespace HR.Pages
             Button? target = page switch
             {
                 EmployeeListPage or AddEmployeePage or EmployeOverview => EmployeesBtn,
-                DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or JobProfilesPage => DepartmentsBtn,
+                DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or ApprovedChartEditorPage or JobProfilesPage => DepartmentsBtn,
                 ProjectsPage or ProjectDetailPage => ProjectsBtn,
                 EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage => AssessmentsBtn,
                 EvaluationCyclesPage => EvaluationCyclesBtn,
@@ -215,6 +219,10 @@ namespace HR.Pages
                 case OrgChartPage chart:
                     chart.NavigationRequested -= OnChildNavigation;
                     chart.NavigationRequested += OnChildNavigation;
+                    break;
+                case ApprovedChartEditorPage approvedChart:
+                    approvedChart.NavigationRequested -= OnChildNavigation;
+                    approvedChart.NavigationRequested += OnChildNavigation;
                     break;
                 case ProjectsPage projects:
                     projects.NavigationRequested -= OnChildNavigation;

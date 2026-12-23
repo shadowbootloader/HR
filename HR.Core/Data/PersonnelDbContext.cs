@@ -45,6 +45,8 @@ namespace HR.Data
         public DbSet<Department> Departments => Set<Department>();
         public DbSet<DepartmentOffice> DepartmentOffices => Set<DepartmentOffice>();
         public DbSet<OrgPosition> OrgPositions => Set<OrgPosition>();
+        public DbSet<OrgChartVersion> OrgChartVersions => Set<OrgChartVersion>();
+        public DbSet<OrgChartVersionSeat> OrgChartVersionSeats => Set<OrgChartVersionSeat>();
         public DbSet<Geo> Geos => Set<Geo>();
 
         // Child tables
@@ -343,6 +345,7 @@ namespace HR.Data
             });
 
             ConfigureOrgPositions(modelBuilder);
+            ConfigureApprovedOrgChart(modelBuilder);
             ConfigureCompensationPolicies(modelBuilder);
 
             // ==================== Geo ====================
@@ -1368,6 +1371,60 @@ namespace HR.Data
                     .WithMany()
                     .HasForeignKey(e => e.OccupantEmployeeId)
                     .OnDelete(DeleteBehavior.NoAction);
+            });
+        }
+
+        private static void ConfigureApprovedOrgChart(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<OrgChartVersion>(entity =>
+            {
+                entity.ToTable("OrgChartVersion", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_OrgChartVersion_Status",
+                        "[Status] IN (0, 1, 2)");
+                });
+                entity.HasKey(e => e.VersionId);
+                entity.Property(e => e.Status).IsRequired();
+                entity.Property(e => e.CreatedAtUtc).IsRequired();
+                entity.Property(e => e.CreatedBy).HasMaxLength(100);
+                entity.Property(e => e.ApprovedBy).HasMaxLength(100);
+                entity.Property(e => e.ApprovalNote).HasMaxLength(500);
+                entity.Property(e => e.ConcurrencyToken).IsRequired().IsConcurrencyToken();
+                entity.HasIndex(e => e.DepartmentId, "IX_OrgChartVersion_DepartmentId");
+                entity.HasIndex(e => new { e.DepartmentId, e.VersionNumber }, "UX_OrgChartVersion_Department_VersionNumber")
+                    .IsUnique();
+                entity.HasIndex(e => e.DepartmentId, "UX_OrgChartVersion_DepartmentDraft")
+                    .IsUnique()
+                    .HasFilter("[Status] = 0");
+                entity.HasIndex(e => e.DepartmentId, "UX_OrgChartVersion_DepartmentApproved")
+                    .IsUnique()
+                    .HasFilter("[Status] = 1");
+                entity.HasOne(e => e.Department)
+                    .WithMany()
+                    .HasForeignKey(e => e.DepartmentId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasMany(e => e.Seats)
+                    .WithOne(seat => seat.Version)
+                    .HasForeignKey(seat => seat.VersionId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<OrgChartVersionSeat>(entity =>
+            {
+                entity.ToTable("OrgChartVersionSeat", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_OrgChartVersionSeat_NotSelfReport",
+                        "[ReportsToSeatId] IS NULL OR [ReportsToSeatId] <> [SeatId]");
+                });
+                entity.HasKey(e => new { e.VersionId, e.SeatId });
+                entity.Property(e => e.Title).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.Description).HasMaxLength(500);
+                entity.Property(e => e.SortOrder).HasDefaultValue(0).IsRequired();
+                entity.HasIndex(e => e.SeatId).HasDatabaseName("IX_OrgChartVersionSeat_SeatId");
+                entity.HasIndex(e => e.ReportsToSeatId).HasDatabaseName("IX_OrgChartVersionSeat_ReportsToSeatId");
+                entity.HasIndex(e => e.JobProfileId).HasDatabaseName("IX_OrgChartVersionSeat_JobProfileId");
             });
         }
 

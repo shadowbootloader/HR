@@ -34,6 +34,7 @@ namespace HR.Pages
         private bool _departmentBindResetTab;
         private bool _chartLoaded;
         private bool _chartReloading;
+        private OrgBox? _deptChartTree;
 
         public DepartmentDetailPage(IDbContextFactory<PersonnelDbContext> dbContextFactory, DepartmentModel? department = null)
         {
@@ -479,7 +480,8 @@ namespace HR.Pages
                     _department.Id,
                     snapshot.Positions,
                     CurrentChartViewMode());
-                DeptChart.Show(tree);
+                _deptChartTree = tree;
+                ShowDepartmentChart();
                 await BindPositionEditorAsync();
                 _chartLoaded = true;
             }
@@ -498,6 +500,27 @@ namespace HR.Pages
             if (!IsLoaded || ChartPanel?.Visibility != Visibility.Visible) return;
             _chartLoaded = false;
             await LoadChartAsync();
+        }
+
+        private void ShowDepartmentChart()
+        {
+            if (_deptChartTree == null) return;
+            var tree = DeptVacantOnly?.IsChecked == true
+                ? ApprovedChartVacancy.FilterVacantOnly(_deptChartTree)
+                : _deptChartTree;
+            DeptChart.Show(tree);
+        }
+
+        private void DeptVacantOnly_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            ShowDepartmentChart();
+        }
+
+        private void OpenApprovedChart_Click(object sender, RoutedEventArgs e)
+        {
+            if (_department == null) return;
+            NavigationRequested?.Invoke(new ApprovedChartEditorPage(_dbContextFactory, _department.Id, _department.Name, this));
         }
 
         private OrgChartViewMode CurrentChartViewMode()

@@ -14,6 +14,7 @@ namespace HR.Services.Auth
 
         public const string DepartmentsRead = "Departments.Read";
         public const string DepartmentsWrite = "Departments.Write";
+        public const string DepartmentsApproveChart = "Departments.ApproveChart";
 
         public const string ProjectsRead = "Projects.Read";
         public const string ProjectsWrite = "Projects.Write";
@@ -51,7 +52,7 @@ namespace HR.Services.Auth
         {
             DashboardExecutive, DashboardSelf,
             EmployeesRead, EmployeesWrite, EmployeesSensitiveData,
-            DepartmentsRead, DepartmentsWrite,
+            DepartmentsRead, DepartmentsWrite, DepartmentsApproveChart,
             ProjectsRead, ProjectsWrite,
             AssessmentsRead, AssessmentsWrite,
             EvaluationCyclesRead, EvaluationCyclesWrite,
@@ -77,6 +78,7 @@ namespace HR.Services.Auth
             EmployeesSensitiveData => "داده حساس کارکنان",
             DepartmentsRead => "مشاهده دپارتمان و چارت",
             DepartmentsWrite => "ویرایش / مدیریت دپارتمان و جایگاه",
+            DepartmentsApproveChart => "تصویب چارت مصوب",
             ProjectsRead => "مشاهده پروژه‌ها",
             ProjectsWrite => "ویرایش / مدیریت پروژه‌ها",
             AssessmentsRead => "مشاهده آزمون و ارزیابی",

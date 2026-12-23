@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace HR.Tests;
@@ -46,6 +47,17 @@ internal class OfflinePersonnelDbContext : PersonnelDbContext
             .IsUnique()
             .HasFilter("[IsActive] = 1")
             .HasDatabaseName("UX_ProjectMember_Active");
+        // Adapt() clears every index filter. Restore the chart uniqueness filters;
+        // SQLite supports partial indexes, and dropping them hid the approval UPDATE-order bug.
+        var chart = modelBuilder.Entity<OrgChartVersion>().Metadata;
+        foreach (var index in chart.GetIndexes())
+        {
+            var name = index.GetDatabaseName();
+            if (name == "UX_OrgChartVersion_DepartmentDraft")
+                index.SetFilter("[Status] = 0");
+            else if (name == "UX_OrgChartVersion_DepartmentApproved")
+                index.SetFilter("[Status] = 1");
+        }
     }
 }
 
