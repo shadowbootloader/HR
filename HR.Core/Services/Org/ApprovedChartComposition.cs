@@ -5,12 +5,11 @@ namespace HR.Services.Org
 {
     /// <summary>
     /// نقطهٔ اتصال سرویس چارت مصوب و نویسندهٔ Visio.
-    /// بخش A وصل شده است. بخش B هنوز وصل نشده و خروجی پیام فارسی می‌دهد.
+    /// بخش A و بخش B هر دو وصل شده‌اند.
     /// </summary>
     public static class ApprovedChartComposition
     {
         public const string MissingServiceMessage = "سرویس چارت مصوب هنوز به برنامه وصل نشده است.";
-        public const string MissingExporterMessage = "خروجی Visio هنوز به برنامه وصل نشده است.";
 
         /// <summary>برای آزمون؛ در اجرای عادی خالی می‌ماند.</summary>
         public static IApprovedOrgChartService? ServiceOverride { get; set; }
@@ -32,12 +31,11 @@ namespace HR.Services.Org
             if (ExporterOverride != null)
                 return ExporterOverride;
 
-            // CONNECT_VISIO_ORG_CHART_EXPORTER:
-            // return new VisioOrgChartExporter();
-            throw new InvalidOperationException(MissingExporterMessage);
+            return new VisioOrgChartExporter();
         }
 
         public static bool IsServiceConnected => true;
+        public static bool IsExporterConnected => true;
 
         public static void ResetOverrides()
         {

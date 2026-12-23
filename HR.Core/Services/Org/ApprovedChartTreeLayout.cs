@@ -11,7 +11,7 @@ namespace HR.Services.Org
         public const double HorizontalGap = 0.32;
         public const double VerticalGap = 0.70;
 
-        public static ApprovedChartLayoutResult Layout(IReadOnlyList<OrgChartSeat> seats)
+        public static ApprovedChartVisioLayoutResult Layout(IReadOnlyList<OrgChartSeat> seats)
         {
             var unique = new List<OrgChartSeat>();
             var byId = new Dictionary<Guid, OrgChartSeat>();
@@ -93,7 +93,7 @@ namespace HR.Services.Org
                     edges.Add((node.Seat.SeatId, child.Seat.SeatId));
             }
 
-            return new ApprovedChartLayoutResult(placed, edges, width, height);
+            return new ApprovedChartVisioLayoutResult(placed, edges, width, height);
         }
 
         private static void BreakCycles(List<OrgChartSeat> seats, Dictionary<Guid, Guid?> parentOf)
@@ -195,9 +195,9 @@ namespace HR.Services.Org
         }
     }
 
-    internal sealed class ApprovedChartLayoutResult
+    internal sealed class ApprovedChartVisioLayoutResult
     {
-        public ApprovedChartLayoutResult(
+        public ApprovedChartVisioLayoutResult(
             IReadOnlyList<PlacedSeat> seats,
             IReadOnlyList<(Guid ParentId, Guid ChildId)> edges,
             double width,

@@ -220,14 +220,14 @@ public class ApprovedChartEditorTests
     }
 
     [Fact]
-    public void Composition_DoesNotInventTheRealServiceOrExporter()
+    public void Composition_ConnectsTheRealServiceAndExporter()
     {
         ApprovedChartComposition.ResetOverrides();
         var service = ApprovedChartComposition.CreateService(new UnusedFactory());
         Assert.IsType<ApprovedOrgChartService>(service);
-
-        var missingExporter = Assert.Throws<InvalidOperationException>(() => ApprovedChartComposition.CreateExporter());
-        Assert.Equal(ApprovedChartComposition.MissingExporterMessage, missingExporter.Message);
+        Assert.IsType<VisioOrgChartExporter>(ApprovedChartComposition.CreateExporter());
+        Assert.True(ApprovedChartComposition.IsServiceConnected);
+        Assert.True(ApprovedChartComposition.IsExporterConnected);
     }
 
     [Fact]
