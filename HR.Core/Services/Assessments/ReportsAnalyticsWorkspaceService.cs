@@ -17,6 +17,7 @@ namespace HR.Services.Assessments
     {
         public const double DefaultTargetScore = 70;
         public const string CompletedStatus = "Completed";
+        public const string ExportDeniedMessage = "برای خروجی گرفتن از گزارش‌ها مجوز خروجی گزارش‌ها لازم است.";
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
 
@@ -120,11 +121,12 @@ namespace HR.Services.Assessments
                 EmptyHint = "چرخه ارزیابی یا دپارتمان را تغییر دهید، یا پس از ثبت نتایج دوباره تازه‌سازی کنید."
             };
 
-            return CloneWithSummary(snapshot, BuildTextSummary(snapshot));
+            return CloneWithSummary(snapshot, ComposeTextSummary(snapshot));
         }
 
         public string BuildCsv(ReportsAnalyticsSnapshot snapshot)
         {
+            RequireExportPermission();
             ArgumentNullException.ThrowIfNull(snapshot);
             var builder = new StringBuilder();
             builder.Append('\uFEFF');
@@ -202,6 +204,25 @@ namespace HR.Services.Assessments
         }
 
         public string BuildTextSummary(ReportsAnalyticsSnapshot snapshot)
+        {
+            RequireExportPermission();
+            return ComposeTextSummary(snapshot);
+        }
+
+        private static void RequireExportPermission()
+        {
+            AccessGuard.RequireAuthenticated();
+            if (!PermissionRuntime.Has(PermissionKeys.ReportsExport))
+            {
+                var denied = new UnauthorizedAccessException(ExportDeniedMessage);
+                HR.Services.Logging.EncryptedAudit.AccessDenied(
+                    "ReportsAnalyticsWorkspaceService.RequireExportPermission",
+                    denied);
+                throw denied;
+            }
+        }
+
+        private static string ComposeTextSummary(ReportsAnalyticsSnapshot snapshot)
         {
             ArgumentNullException.ThrowIfNull(snapshot);
             var builder = new StringBuilder();

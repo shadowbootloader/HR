@@ -333,6 +333,9 @@ namespace HR.Pages
                 RetentionRiskText.Text = views.RetentionRiskLabel;
                 CriticalityDetailText.Text = views.CriticalityDetail;
                 SelectedGuidanceText.Text = views.GuidanceFa + " " + views.GovernanceDisclaimerFa;
+                ResultBasisText.Text = views.ResultBasisLabel;
+                UncountedAttemptsText.Text = views.UncountedAttemptsNotice ?? string.Empty;
+                SelfManagerDifferenceText.Text = views.SelfManagerDifferenceWarning ?? string.Empty;
             }
             catch (Exception ex)
             {
