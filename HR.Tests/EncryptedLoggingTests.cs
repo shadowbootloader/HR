@@ -212,6 +212,101 @@ public class EncryptedLoggingTests : IDisposable
     }
 
     [Fact]
+    public async Task WriteAndConfirmAsync_ReturnsTrueWhenEnvelopeReachesDisk()
+    {
+        using var logger = CreateLogger(withKey: true);
+        var confirmed = await logger.WriteAndConfirmAsync(new EncryptedAuditWrite
+        {
+            Category = "HR.Tests",
+            Operation = "Confirm",
+            Message = "confirm-ok"
+        });
+        Assert.True(confirmed);
+        Assert.True(logger.GetStatus().WrittenCount >= 1);
+        Assert.Contains(DecryptAll(logger, _owner), item => item.Message == "confirm-ok");
+    }
+
+    [Fact]
+    public async Task WriteAndConfirmAsync_ReturnsFalseWhenLoggingDisabledOrKeyMissing()
+    {
+        using var missing = CreateLogger(withKey: false);
+        Assert.False(await missing.WriteAndConfirmAsync(new EncryptedAuditWrite
+        {
+            Category = "HR.Tests",
+            Operation = "NoKeyConfirm"
+        }));
+
+        var store = new EncryptedLogStore(_root);
+        store.SaveSettings(new EncryptedLogSettings
+        {
+            Enabled = false,
+            PublicKeyPem = _ownerPublicPem,
+            MaxFileBytes = 8L * 1024 * 1024,
+            RetentionDays = 30
+        });
+        using var disabled = new EncryptedAuditLoggerService(store);
+        Assert.False(await disabled.WriteAndConfirmAsync(new EncryptedAuditWrite
+        {
+            Category = "HR.Tests",
+            Operation = "DisabledConfirm"
+        }));
+    }
+
+    [Fact]
+    public void FullQueue_WaitMode_IncrementsDroppedCount()
+    {
+        var store = new EncryptedLogStore(_root);
+        store.SaveSettings(new EncryptedLogSettings
+        {
+            Enabled = true,
+            PublicKeyPem = _ownerPublicPem,
+            QueueCapacity = 16,
+            MaxFileBytes = 8L * 1024 * 1024,
+            RetentionDays = 30
+        });
+        using var logger = new EncryptedAuditLoggerService(store);
+        Directory.CreateDirectory(store.LogDirectory);
+        var fifo = Path.Combine(store.LogDirectory, $"audit-{DateTime.UtcNow:yyyyMMdd}.elog.jsonl");
+        var start = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "mkfifo",
+            ArgumentList = { fifo }
+        };
+        using (var process = System.Diagnostics.Process.Start(start)!)
+            process.WaitForExit(5000);
+
+        try
+        {
+            logger.Write(new EncryptedAuditWrite { Category = "HR.Tests", Operation = "Stall", Message = "stall" });
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (logger.GetStatus().QueuedCount < 1 && DateTime.UtcNow < deadline)
+                Thread.Sleep(10);
+
+            for (var i = 0; i < 32; i++)
+            {
+                logger.Write(new EncryptedAuditWrite
+                {
+                    Category = "HR.Tests",
+                    Operation = "Fill",
+                    Message = "fill-" + i
+                });
+            }
+
+            Assert.True(logger.GetStatus().DroppedCount > 0);
+        }
+        finally
+        {
+            try
+            {
+                using var reader = new FileStream(fifo, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    [Fact]
     public void Workspace_RequiresAdminToImport_AndReportsMissingKeyStatus()
     {
         using var logger = CreateLogger(withKey: false);

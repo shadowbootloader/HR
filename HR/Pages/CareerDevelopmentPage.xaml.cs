@@ -22,6 +22,7 @@ namespace HR.Pages
         private string _appealStatusFilter = CareerDevelopmentUiLabels.AllFilter;
         private int? _editingIdpId;
         private int? _selectedAppealId;
+        private string? _appealAuditWarning;
         private bool _suppressFilter;
         private bool _busy;
         private bool _reloadQueued;
@@ -61,6 +62,8 @@ namespace HR.Pages
                 BindIdps();
                 BindAppeals();
                 ShowTab(_tab);
+                if (!string.IsNullOrWhiteSpace(_appealAuditWarning))
+                    AppealFormErrorText.Text = _appealAuditWarning;
             }
             catch (Exception ex)
             {
@@ -483,6 +486,8 @@ namespace HR.Pages
 
         private void AppealEmployee_Changed(object sender, SelectionChangedEventArgs e) => BindAppealAttempts();
 
+        private void AppealAttempt_Changed(object sender, SelectionChangedEventArgs e) => BindAppealWindow();
+
         private void BindAppealAttempts()
         {
             if (_appeals == null)
@@ -494,6 +499,15 @@ namespace HR.Pages
             AppealAttemptCombo.ItemsSource = attempts;
             if (AppealAttemptCombo.SelectedIndex < 0 && attempts.Count > 0)
                 AppealAttemptCombo.SelectedIndex = 0;
+            BindAppealWindow();
+        }
+
+        private void BindAppealWindow()
+        {
+            var attempt = AppealAttemptCombo.SelectedItem as CareerAttemptOption;
+            var label = attempt?.AppealWindowLabel ?? string.Empty;
+            AppealWindowText.Text = label;
+            AppealWindowText.Visibility = string.IsNullOrWhiteSpace(label) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private async void SubmitAppeal_Click(object sender, RoutedEventArgs e)
@@ -521,6 +535,7 @@ namespace HR.Pages
                 NotificationService.Success("اعتراض ثبت شد", created.EmployeeName);
                 AppealReasonBox.Text = string.Empty;
                 AppealEvidenceBox.Text = string.Empty;
+                _appealAuditWarning = null;
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -569,8 +584,9 @@ namespace HR.Pages
             try
             {
                 AppealFormErrorText.Text = string.Empty;
-                await _workspace.AssignReviewerAsync(_selectedAppealId.Value, reviewer.EmployeeId, ReviewNotesBox.Text);
+                var assigned = await _workspace.AssignReviewerAsync(_selectedAppealId.Value, reviewer.EmployeeId, ReviewNotesBox.Text);
                 NotificationService.Success("ارجاع شد", reviewer.Name);
+                _appealAuditWarning = assigned.AuditWarning;
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -597,7 +613,7 @@ namespace HR.Pages
             try
             {
                 AppealFormErrorText.Text = string.Empty;
-                await _workspace.ResolveAppealAsync(new ResolveAppealRequest
+                var resolved = await _workspace.ResolveAppealAsync(new ResolveAppealRequest
                 {
                     AppealId = _selectedAppealId.Value,
                     Status = ResolutionStatusCombo.SelectedValue as string ?? AppealStatuses.Upheld,
@@ -607,6 +623,7 @@ namespace HR.Pages
                 NotificationService.Success("تصمیم ثبت شد", "وضعیت اعتراض به‌روز شد.");
                 ReviewNotesBox.Text = string.Empty;
                 AdjustedScoreBox.Text = string.Empty;
+                _appealAuditWarning = resolved.AuditWarning;
                 await ReloadAsync();
             }
             catch (Exception ex)
