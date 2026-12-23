@@ -603,6 +603,7 @@ namespace HR.Services.Assessments
                     TotalScore = item.TotalScore!.Value,
                     Axis = item.Assessment.EvaluationAxis,
                     EvaluationType = item.EvaluationType,
+                    EvaluatorEmployeeId = item.EvaluatorEmployeeId,
                     NormalizeTo100 = item.Assessment.NormalizeTo100,
                     AssessmentCode = item.Assessment.Code
                 })
