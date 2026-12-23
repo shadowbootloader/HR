@@ -146,6 +146,21 @@ namespace HR.Services.Assessments
         public string DisplayLabel => string.IsNullOrWhiteSpace(Code) ? Title : Code + " · " + Title;
     }
 
+    public sealed class EmployeeCompetencyGapRow
+    {
+        public Guid CompetencyId { get; init; }
+        public string CompetencyCode { get; init; } = string.Empty;
+        public string CompetencyTitle { get; init; } = string.Empty;
+        public double ActualScore { get; init; }
+        public double RequiredScore { get; init; }
+        public double Gap { get; init; }
+        public bool IsMandatory { get; init; }
+        public string DisplayLabel => CompetencyTitle
+            + " · نمره " + RecommendationUiLabels.FormatScore(ActualScore)
+            + " از " + RecommendationUiLabels.FormatScore(RequiredScore)
+            + " · شکاف " + RecommendationUiLabels.FormatScore(Gap);
+    }
+
     public sealed class CompetencyBreakdownRow
     {
         public string CompetencyCode { get; init; } = string.Empty;

@@ -617,6 +617,16 @@
                             <TextBlock Text="تاریخ بازبینی بعدی" Style="{StaticResource FormLabel}"/>
                             <DatePicker x:Name="IdpReviewDatePicker" Height="38" Margin="0,0,0,10"
                                         Style="{StaticResource DarkOutlinedDatePicker}"/>
+                            <StackPanel x:Name="IdpGapPanel" Margin="0,0,0,10">
+                                <TextBlock Text="شکاف شایستگی" Style="{StaticResource FormLabel}"/>
+                                <Button x:Name="LoadIdpGapsButton" Content="بارگذاری شکاف‌های این کارمند" Style="{StaticResource GhostButton}"
+                                        Margin="0,0,0,8" Click="LoadIdpGaps_Click"/>
+                                <ComboBox x:Name="IdpGapCombo" Height="38" DisplayMemberPath="DisplayLabel"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
+                                          SelectionChanged="IdpGap_Changed"/>
+                                <TextBlock x:Name="IdpGapHintText" Foreground="#64748B" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"
+                                           Text="شکاف فقط پس از ارزیابی نمایش داده می‌شود. سطح فعلی و سطح هدف را خودتان انتخاب کنید."/>
+                            </StackPanel>
                             <TextBlock Text="اقدام توسعه‌ای" Style="{StaticResource FormLabel}"/>
                             <TextBox x:Name="IdpActionBox" Height="64" Margin="0,0,0,10" TextWrapping="Wrap" AcceptsReturn="True"
                                      Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>

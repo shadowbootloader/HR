@@ -54,6 +54,11 @@ public class CareerDevelopmentUiAuditTests
         Assert.Contains("GetThreeViewsAsync", code);
         Assert.Contains("CreateIdpAsync", code);
         Assert.Contains("UpdateIdpAsync", code);
+        Assert.Contains("LoadEmployeeCompetencyGapsAsync", code);
+        Assert.Contains("SaveActionItemFromGapAsync", code);
+        Assert.Contains("CompetencyId = _selectedGapCompetencyId", code);
+        Assert.Contains("x:Name=\"IdpGapCombo\"", xaml);
+        Assert.Contains("بارگذاری شکاف‌های این کارمند", xaml);
         Assert.Contains("SubmitAppealAsync", code);
         Assert.Contains("ResolveAppealAsync", code);
         Assert.Contains("RecordCalibrationAsync", code);
