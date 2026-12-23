@@ -106,6 +106,7 @@ namespace HR.Services.Assessments
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            AssessmentAccess.RequireRecordAttempt(save.Attempt.EmployeeId, save.EvaluationType);
 
             if (!await db.Employees.AnyAsync(employee => employee.EmployeeId == save.Attempt.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");

@@ -642,10 +642,20 @@ namespace HR.Services.Assessments
             if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
+            var context = new AttemptExecutionContext
+            {
+                EvaluatorEmployeeId = save.EvaluatorEmployeeId,
+                EvaluationType = EvaluationTypes.Normalize(save.EvaluationType),
+                EvaluationCycleId = save.EvaluationCycleId
+            };
+            AssessmentAccess.RequireRecordAttempt(save.EmployeeId, context.EvaluationType);
+            await AssessmentAttemptPersistence.ValidateContextAsync(
+                Db, context, save.EmployeeId, requireActiveProjectMembership: false);
+
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, save.AssessmentCode);
             var submittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt;
             var attempt = await AssessmentAttemptPersistence.BuildAttemptAsync(
-                Db, assessment, save, AttemptExecutionContext.Default, submittedAt);
+                Db, assessment, save, context, submittedAt);
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
             await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;

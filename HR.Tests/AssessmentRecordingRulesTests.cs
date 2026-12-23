@@ -1,0 +1,414 @@
+using HR.Data;
+using HR.Data.Entities;
+using HR.Services.Assessments;
+using HR.Services.Auth;
+using Microsoft.EntityFrameworkCore;
+
+namespace HR.Tests;
+
+/// <summary>
+/// Recording cycle, assessor type, and service-side recording rules.
+/// SQLite is not SQL Server and does not prove unique-index or lock behavior.
+/// </summary>
+[Collection("AuthSession")]
+[Trait("Category", "BehavioralSqlite")]
+public class AssessmentRecordingRulesTests : IAsyncLifetime
+{
+    private SqlitePersonnelStore _store = null!;
+    private EvaluationCycleService _cycles = null!;
+    private int _seq;
+
+    public async Task InitializeAsync()
+    {
+        AuthSession.ResetForTests();
+        _store = await SqlitePersonnelStore.CreateAsync();
+        _cycles = new EvaluationCycleService(_store.Factory());
+        SignIn(AppRoles.Hr);
+    }
+
+    public async Task DisposeAsync()
+    {
+        AuthSession.ResetForTests();
+        await _store.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SaveAttemptAsync_PersistsCycleAndAssessorType_AndReadsThemBack()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-cycle");
+        var cycle = await _cycles.CreateCycleAsync(Cycle("REC-1"));
+
+        Guid attemptId;
+        await using (var db = _store.Open())
+        {
+            attemptId = await new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                employeeId, "record-cycle", 6, EvaluationTypes.Peer, cycle.Id, evaluatorId));
+        }
+
+        await using var fresh = _store.Open();
+        var stored = await fresh.AssessmentAttempts.SingleAsync(item => item.AttemptId == attemptId);
+        Assert.Equal(cycle.Id, stored.EvaluationCycleId);
+        Assert.Equal(EvaluationTypes.Peer, stored.EvaluationType);
+        Assert.Equal(evaluatorId, stored.EvaluatorEmployeeId);
+
+        var history = await new AssessmentService(_store.Factory()).HistoryAsync(employeeId);
+        Assert.Contains(history, item => item.AttemptId == attemptId);
+    }
+
+    [Fact]
+    public async Task SaveAttemptAsync_RejectsDuplicateCycleSubmission_ForTheSameAssessor()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-dup");
+        var cycle = await _cycles.CreateCycleAsync(Cycle("DUP-1"));
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-dup", 5, EvaluationTypes.Manager, cycle.Id, evaluatorId));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SaveAttemptAsync(ScaleAttempt(
+                employeeId, "record-dup", 7, EvaluationTypes.Manager, cycle.Id, evaluatorId)));
+        Assert.Equal(AssessmentAttemptPersistence.DuplicateAttemptMessage, error.Message);
+        Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task SaveAttemptAsync_AllowsDifferentAssessors_AndRetakesWithoutACycle()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var firstPeer = await SeedEmployeeAsync();
+        var secondPeer = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-peers");
+        var cycle = await _cycles.CreateCycleAsync(Cycle("PEER-1"));
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        var firstId = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-peers", 4, EvaluationTypes.Peer, cycle.Id, firstPeer));
+        var secondId = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-peers", 8, EvaluationTypes.Peer, cycle.Id, secondPeer));
+        var noCycleFirst = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-peers", 5, EvaluationTypes.Self, cycleId: null, evaluatorId: null));
+        var noCycleSecond = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-peers", 6, EvaluationTypes.Self, cycleId: null, evaluatorId: null));
+
+        Assert.NotEqual(firstId, secondId);
+        Assert.NotEqual(noCycleFirst, noCycleSecond);
+        Assert.Equal(4, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task SaveAttemptAsync_RejectsOutOfRangeAnswers()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-range");
+
+        await using var db = _store.Open();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                employeeId, "record-range", 11, EvaluationTypes.Self, cycleId: null, evaluatorId: null)));
+        Assert.Equal(AssessmentAttemptPersistence.OutOfRangeAnswerMessage("q1"), error.Message);
+        Assert.Equal(0, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task SaveAttemptAsync_RejectsClosedCycle_AndFinalizedResult()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-closed");
+        var cycle = await _cycles.CreateCycleAsync(Cycle("CLS-REC"));
+        await _cycles.CloseCycleAsync(cycle.Id);
+
+        await using var db = _store.Open();
+        var closed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                employeeId, "record-closed", 5, EvaluationTypes.Self, cycle.Id, evaluatorId: null)));
+        Assert.Equal(AssessmentAttemptPersistence.ClosedCycleMessage, closed.Message);
+
+        var open = await _cycles.CreateCycleAsync(Cycle("FIN-REC"));
+        var attemptId = await new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+            employeeId, "record-closed", 5, EvaluationTypes.Self, open.Id, evaluatorId: null));
+        db.AssessmentAppeals.Add(new AssessmentAppeal
+        {
+            EmployeeId = employeeId,
+            AttemptId = attemptId,
+            Reason = "نتیجه بررسی شد",
+            Status = AppealStatuses.Upheld,
+            SubmittedAt = DateTime.UtcNow,
+            ResolvedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var finalized = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                employeeId, "record-closed", 6, EvaluationTypes.Self, open.Id, evaluatorId: null)));
+        Assert.Equal(AssessmentAttemptPersistence.FinalizedResultMessage, finalized.Message);
+    }
+
+    [Fact]
+    public async Task SaveAttemptAsync_PermissionAllowedAndDenied()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-auth");
+
+        SignIn(AppRoles.DepartmentManager);
+        await using (var db = _store.Open())
+        {
+            var allowed = await new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                employeeId, "record-auth", 5, EvaluationTypes.Manager, cycleId: null, evaluatorId: null));
+            Assert.NotEqual(Guid.Empty, allowed);
+        }
+
+        SignIn(AppRoles.Viewer);
+        await using (var db = _store.Open())
+        {
+            var denied = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                    employeeId, "record-auth", 5, EvaluationTypes.Self, cycleId: null, evaluatorId: null)));
+            Assert.Equal(PermissionService.DeniedMessage, denied.Message);
+        }
+
+        SignIn(AppRoles.Employee, employeeId);
+        await using (var db = _store.Open())
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                    employeeId, "record-auth", 5, EvaluationTypes.Self, cycleId: null, evaluatorId: null)));
+        }
+
+        SignIn(AppRoles.Hr);
+        await using var fresh = _store.Open();
+        Assert.Equal(1, await fresh.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task HistoryAsync_KeepsLegacyAttemptsWithoutACycleUnchanged()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var assessmentId = await SeedScaleAssessmentAsync("record-legacy");
+        var attemptId = Guid.NewGuid();
+        var submittedAt = new DateTime(2026, 2, 1, 8, 0, 0, DateTimeKind.Utc);
+
+        await using (var db = _store.Open())
+        {
+            db.AssessmentAttempts.Add(new AssessmentAttempt
+            {
+                AttemptId = attemptId,
+                AssessmentId = assessmentId,
+                EmployeeId = employeeId,
+                Status = "Completed",
+                StartedAt = submittedAt,
+                SubmittedAt = submittedAt,
+                TotalScore = 40,
+                LevelLabel = "نیاز به توسعه",
+                Summary = "قدیمی",
+                EvaluationType = EvaluationTypes.Self,
+                EvaluationCycleId = null,
+                AttemptNumber = 1
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var history = await new AssessmentService(_store.Factory()).HistoryAsync(employeeId);
+        Assert.Contains(history, item => item.AttemptId == attemptId && item.TotalScore == 40);
+
+        await using var fresh = _store.Open();
+        var stored = await fresh.AssessmentAttempts.SingleAsync(item => item.AttemptId == attemptId);
+        Assert.Null(stored.EvaluationCycleId);
+        Assert.Equal(EvaluationTypes.Self, stored.EvaluationType);
+        Assert.Equal(40, stored.TotalScore);
+        Assert.Equal("قدیمی", stored.Summary);
+        Assert.Equal(submittedAt, stored.SubmittedAt);
+    }
+
+    [Fact]
+    public async Task SaveAttemptAsync_AllowsRecordingWhenNoCycleIsOpen()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-nocycle");
+        var planned = await _cycles.CreateCycleAsync(new EvaluationCycleRecord
+        {
+            Code = "PLN-REC",
+            Title = "چرخه پیش‌رو",
+            StartDate = new DateTime(2026, 1, 1),
+            EndDate = new DateTime(2026, 12, 31),
+            Status = EvaluationCycleStatuses.Planned,
+            IsActive = true
+        });
+        Assert.Equal(EvaluationCycleStatuses.Planned, planned.Status);
+
+        Guid attemptId;
+        await using (var db = _store.Open())
+        {
+            attemptId = await new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                employeeId, "record-nocycle", 7, EvaluationTypes.Self, cycleId: null, evaluatorId: null));
+        }
+
+        await using var fresh = _store.Open();
+        var stored = await fresh.AssessmentAttempts.SingleAsync(item => item.AttemptId == attemptId);
+        Assert.Null(stored.EvaluationCycleId);
+        Assert.Equal(EvaluationTypes.Self, stored.EvaluationType);
+    }
+
+    [Fact]
+    public async Task SubmitAttemptWithContextAsync_EnforcesTheSameRecordingRules()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("record-exec");
+        var cycle = await _cycles.CreateCycleAsync(Cycle("EXE-1"));
+        var execution = new AssessmentExecutionService(_store.Factory());
+
+        await execution.SubmitAttemptWithContextAsync(new ContextualAttemptSave
+        {
+            EvaluationCycleId = cycle.Id,
+            EvaluationType = EvaluationTypes.TechnicalExam,
+            Attempt = ScaleAttempt(employeeId, "record-exec", 5, EvaluationTypes.TechnicalExam, cycle.Id, null)
+        });
+
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            execution.SubmitAttemptWithContextAsync(new ContextualAttemptSave
+            {
+                EvaluationCycleId = cycle.Id,
+                EvaluationType = EvaluationTypes.TechnicalExam,
+                Attempt = ScaleAttempt(employeeId, "record-exec", 6, EvaluationTypes.TechnicalExam, cycle.Id, null)
+            }));
+        Assert.Equal(AssessmentAttemptPersistence.DuplicateAttemptMessage, duplicate.Message);
+
+        var range = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            execution.SubmitAttemptWithContextAsync(new ContextualAttemptSave
+            {
+                Attempt = ScaleAttempt(employeeId, "record-exec", -1, EvaluationTypes.Self, null, null)
+            }));
+        Assert.Equal(AssessmentAttemptPersistence.OutOfRangeAnswerMessage("q1"), range.Message);
+    }
+
+    [Fact]
+    public void AssessmentCenterPage_OffersOpenCycleAndAssessorType_AndSavesThem()
+    {
+        var root = FindRepoRoot();
+        var xaml = File.ReadAllText(Path.Combine(root, "HR", "Pages", "EmployeeAssessmentCenterPage.xaml"));
+        var code = File.ReadAllText(Path.Combine(root, "HR", "Pages", "EmployeeAssessmentCenterPage.xaml.cs"));
+
+        Assert.Contains("x:Name=\"RecordingCycle\"", xaml);
+        Assert.Contains("x:Name=\"RecordingEvalType\"", xaml);
+        Assert.Contains("بدون چرخه", code);
+        Assert.Contains("Tag=\"Self\"", xaml);
+        Assert.Contains("Tag=\"Manager\"", xaml);
+        Assert.Contains("Tag=\"Peer\"", xaml);
+        Assert.Contains("Tag=\"ThreeSixty\"", xaml);
+        Assert.Contains("Tag=\"TechnicalExam\"", xaml);
+        Assert.Contains("EvaluationCycleId = cycleId", code);
+        Assert.Contains("EvaluationType = evaluationType", code);
+        Assert.Contains("ListCyclesAsync(EvaluationCycleStatuses.Active)", code);
+    }
+
+    private async Task<Guid> SeedEmployeeAsync()
+    {
+        await using var db = _store.Open();
+        if (!await db.Genders.AnyAsync())
+        {
+            db.Genders.Add(new Gender { GenderId = 1, Title = "مرد" });
+            db.Genders.Add(new Gender { GenderId = 2, Title = "زن" });
+            db.MaritalStatuses.Add(new MaritalStatus { MaritalStatusId = 1, Title = "مجرد" });
+            await db.SaveChangesAsync();
+        }
+
+        var n = ++_seq;
+        var employee = SqlitePersonnelStore.NewEmployee(
+            (2000000000 + n).ToString("0000000000"),
+            "record-" + n + "@example.com");
+        db.Employees.Add(employee);
+        await db.SaveChangesAsync();
+        return employee.EmployeeId;
+    }
+
+    private async Task<Guid> SeedScaleAssessmentAsync(string code)
+    {
+        await using var db = _store.Open();
+        var assessment = AssessmentService.ToEntity(new AssessmentRecord
+        {
+            Code = code,
+            Title = "مقیاس ثبت",
+            Category = "مهارتی",
+            ScoringMode = "weightedSum",
+            NormalizeTo100 = true,
+            Levels =
+            {
+                new LevelRecord { MinScore = 0, MaxScore = 49.99, Label = "نیاز به توسعه" },
+                new LevelRecord { MinScore = 50, MaxScore = 100, Label = "قوی" }
+            },
+            Questions =
+            {
+                new QuestionRecord
+                {
+                    Code = "q1",
+                    SortOrder = 1,
+                    QuestionType = "Scale",
+                    Text = "نمره مقیاس",
+                    IsRequired = true,
+                    CountsTowardTotal = true,
+                    Weight = 1,
+                    MinValue = 0,
+                    MaxValue = 10
+                }
+            }
+        }, "seed");
+        db.Assessments.Add(assessment);
+        await db.SaveChangesAsync();
+        return assessment.AssessmentId;
+    }
+
+    private static AttemptSave ScaleAttempt(
+        Guid employeeId,
+        string code,
+        double value,
+        string evaluationType,
+        Guid? cycleId,
+        Guid? evaluatorId) => new()
+    {
+        EmployeeId = employeeId,
+        AssessmentCode = code,
+        SubmittedAt = DateTime.UtcNow,
+        EvaluationType = evaluationType,
+        EvaluationCycleId = cycleId,
+        EvaluatorEmployeeId = evaluatorId,
+        Answers = { new AnswerSave { QuestionCode = "q1", NumericValue = value } }
+    };
+
+    private static EvaluationCycleRecord Cycle(string code) => new()
+    {
+        Code = code,
+        Title = "چرخه " + code,
+        StartDate = new DateTime(2026, 1, 1),
+        EndDate = new DateTime(2026, 12, 31),
+        Status = EvaluationCycleStatuses.Active,
+        IsActive = true
+    };
+
+    private static void SignIn(string role, Guid? employeeId = null)
+        => AuthSession.SignIn(new CurrentUser
+        {
+            Username = role.ToLowerInvariant(),
+            DisplayName = role,
+            EmployeeId = employeeId,
+            Roles = new[] { role }
+        });
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "HR.slnx")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("HR.slnx پیدا نشد.");
+    }
+}

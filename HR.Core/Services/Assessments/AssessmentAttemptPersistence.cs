@@ -16,6 +16,11 @@ namespace HR.Services.Assessments
         public const string MissingEvaluatorMessage = "ارزیاب یافت نشد.";
         public const string ClosedCycleMessage = "چرخه ارزیابی بسته‌شده قابل استفاده نیست.";
         public const string MissingCycleMessage = "چرخه ارزیابی یافت نشد.";
+        public const string DuplicateAttemptMessage = "این ارزیابی قبلاً برای همین کارمند، آزمون، چرخه و ارزیاب ثبت شده است.";
+        public const string FinalizedResultMessage = "نتیجه این ارزیابی نهایی شده و ثبت دوباره ممکن نیست.";
+
+        public static string OutOfRangeAnswerMessage(string questionCode)
+            => $"پاسخ سؤال «{questionCode}» خارج از محدوده مجاز است.";
 
         public static async Task<AssessmentAttempt> BuildAttemptAsync(
             PersonnelDbContext db,
@@ -25,6 +30,7 @@ namespace HR.Services.Assessments
             DateTime submittedAt)
         {
             await EnforceAttemptRulesAsync(db, assessment, save.EmployeeId, context, submittedAt);
+            RequireAnswersInRange(assessment, save.Answers);
 
             var scored = AssessmentAttemptScorer.Score(assessment, save.Answers);
             var attemptNumber = await NextAttemptNumberAsync(db, assessment.AssessmentId, save.EmployeeId, context);
@@ -224,6 +230,73 @@ namespace HR.Services.Assessments
                 if (latest.AddDays(cooldown) > submittedAt)
                     throw new InvalidOperationException(RetakeCooldownMessage);
             }
+
+            if (prior.Count > 0)
+            {
+                var priorIds = prior.Select(item => item.AttemptId).ToList();
+                var finalized = await db.AssessmentAppeals.AsNoTracking().AnyAsync(appeal =>
+                    priorIds.Contains(appeal.AttemptId)
+                    && (appeal.Status == AppealStatuses.Upheld
+                        || appeal.Status == AppealStatuses.Adjusted
+                        || appeal.Status == AppealStatuses.Rejected));
+                if (finalized)
+                    throw new InvalidOperationException(FinalizedResultMessage);
+            }
+
+            if (context.EvaluationCycleId != null
+                && assessment.MaxAttempts == null
+                && prior.Count > 0)
+                throw new InvalidOperationException(DuplicateAttemptMessage);
+        }
+
+        private static void RequireAnswersInRange(Assessment assessment, IReadOnlyList<AnswerSave>? answers)
+        {
+            if (answers == null)
+                return;
+
+            var byCode = new Dictionary<string, AssessmentQuestion>(StringComparer.OrdinalIgnoreCase);
+            foreach (var question in assessment.Questions)
+            {
+                if (!string.IsNullOrWhiteSpace(question.Code))
+                    byCode.TryAdd(question.Code, question);
+            }
+
+            foreach (var answer in answers)
+            {
+                if (answer?.NumericValue is not double value)
+                    continue;
+                if (string.IsNullOrWhiteSpace(answer.QuestionCode))
+                    continue;
+                if (!byCode.TryGetValue(answer.QuestionCode, out var question))
+                    continue;
+
+                var type = question.QuestionType?.Trim() ?? string.Empty;
+                if (!IsRangedQuestion(type))
+                    continue;
+                if (double.IsNaN(value) || double.IsInfinity(value))
+                    throw new InvalidOperationException(OutOfRangeAnswerMessage(question.Code));
+
+                var min = question.MinValue ?? DefaultMin(type);
+                var max = question.MaxValue ?? DefaultMax(type);
+                if (value < min || value > max)
+                    throw new InvalidOperationException(OutOfRangeAnswerMessage(question.Code));
+            }
+        }
+
+        private static bool IsRangedQuestion(string type)
+            => type.Equals("Likert", StringComparison.OrdinalIgnoreCase)
+                || type.Equals("Scale", StringComparison.OrdinalIgnoreCase)
+                || type.Equals("Ranking", StringComparison.OrdinalIgnoreCase)
+                || type.Equals("Matrix", StringComparison.OrdinalIgnoreCase);
+
+        private static int DefaultMin(string type)
+            => type.Equals("Likert", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+
+        private static int DefaultMax(string type)
+        {
+            if (type.Equals("Likert", StringComparison.OrdinalIgnoreCase)) return 5;
+            if (type.Equals("Scale", StringComparison.OrdinalIgnoreCase)) return 10;
+            return 0;
         }
 
         private static async Task<int> NextAttemptNumberAsync(
