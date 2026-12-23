@@ -7,19 +7,40 @@
       FontFamily="pack://application:,,,/Fonts/#B Nazanin"
       Foreground="White">
     <DockPanel>
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="12,12,12,0">
-            <TextBlock Text="چارت سازمانی" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
-            <TextBlock Text="نمایش" Margin="16,0,8,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
-            <ComboBox x:Name="ViewMode" Width="140" Height="34" VerticalAlignment="Center" SelectedIndex="0" SelectionChanged="ViewMode_Changed">
-                <ComboBoxItem Content="هر دو" Tag="Both"/>
-                <ComboBoxItem Content="جایگاه‌ها" Tag="Positions"/>
-                <ComboBoxItem Content="افراد" Tag="People"/>
-            </ComboBox>
-            <TextBlock Text="بزرگ‌نمایی" Margin="16,0,8,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
-            <Slider x:Name="Zoom" Width="140" Minimum="0.6" Maximum="1.8" Value="1" VerticalAlignment="Center" ValueChanged="Zoom_Changed"/>
-            <Button Content="بازگشت به دپارتمان‌ها" Margin="16,0,0,0" Height="34" Padding="12,0"
-                    Background="#1E293B" Foreground="White" BorderThickness="0" Click="Back_Click"/>
+        <StackPanel DockPanel.Dock="Top" Margin="12,12,12,0">
+            <WrapPanel>
+                <TextBlock Text="چارت سازمانی" FontSize="22" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,16,8"/>
+                <TextBlock Text="نمایش" Margin="0,0,8,8" VerticalAlignment="Center" Foreground="#94A3B8"/>
+                <ComboBox x:Name="ViewMode" Width="140" Height="34" VerticalAlignment="Center" SelectedIndex="0" SelectionChanged="ViewMode_Changed" Margin="0,0,12,8">
+                    <ComboBoxItem Content="هر دو" Tag="Both"/>
+                    <ComboBoxItem Content="جایگاه‌ها" Tag="Positions"/>
+                    <ComboBoxItem Content="افراد" Tag="People"/>
+                </ComboBox>
+                <TextBlock Text="بزرگ‌نمایی" Margin="0,0,8,8" VerticalAlignment="Center" Foreground="#94A3B8"/>
+                <Slider x:Name="Zoom" Width="140" Minimum="0.6" Maximum="1.8" Value="1" VerticalAlignment="Center" ValueChanged="Zoom_Changed" Margin="0,0,12,8"/>
+                <CheckBox x:Name="VacantOnly" Content="فقط جایگاه‌های خالی" VerticalAlignment="Center" Foreground="White" Margin="0,0,12,8" Checked="VacantOnly_Changed" Unchecked="VacantOnly_Changed"/>
+                <ComboBox x:Name="DepartmentPick" Width="180" Height="34" Margin="0,0,8,8"/>
+                <Button Content="چارت مصوب واحد" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#1D4ED8" Foreground="White" BorderThickness="0" Click="OpenApproved_Click"/>
+                <Button Content="خروجی همه چارت‌های مصوب" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#1E293B" Foreground="White" BorderThickness="0" Click="ExportAll_Click"/>
+                <Button Content="بازگشت به دپارتمان‌ها" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#1E293B" Foreground="White" BorderThickness="0" Click="Back_Click"/>
+            </WrapPanel>
         </StackPanel>
+        <Border DockPanel.Dock="Right" Width="320" Margin="0,8,12,8" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="12" Padding="12">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock Text="جایگاه‌های خالی" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="OrgVacancyText" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="VacancyStatus" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <ListBox x:Name="DepartmentVacancyList" Height="140" Background="#1E293B" Foreground="White" BorderBrush="#334155" Margin="0,0,0,8"
+                             MouseDoubleClick="DepartmentVacancy_Open"/>
+                </StackPanel>
+                <ListBox x:Name="VacancyList" Background="#1E293B" Foreground="White" BorderBrush="#334155"
+                         MouseDoubleClick="VacancyList_Open" SelectionChanged="VacancyList_SelectionChanged"/>
+            </DockPanel>
+        </Border>
         <controls:OrgChartBoard x:Name="Board" Margin="8"/>
     </DockPanel>
 </Page>

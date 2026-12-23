@@ -1,0 +1,64 @@
+<Page x:Class="HR.Pages.ApprovedChartEditorPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="clr-namespace:HR.Controls"
+      Background="#0B1120"
+      FlowDirection="RightToLeft"
+      FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+      Foreground="White">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top">
+            <DockPanel Margin="0,0,0,8">
+                <Button DockPanel.Dock="Left" Content="بازگشت" Height="34" Padding="12,0"
+                        Background="#1E293B" Foreground="White" BorderThickness="0" Click="Back_Click"/>
+                <TextBlock x:Name="TitleText" Text="چارت مصوب" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
+            </DockPanel>
+            <WrapPanel Margin="0,0,0,8">
+                <TextBlock x:Name="MetaText" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,12,8"/>
+                <Button x:Name="AddRootBtn" Content="افزودن ریشه" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#2563EB" Foreground="White" BorderThickness="0" Click="AddRoot_Click"/>
+                <Button x:Name="AddChildBtn" Content="افزودن زیرمجموعه" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#2563EB" Foreground="White" BorderThickness="0" Click="AddChild_Click"/>
+                <Button x:Name="DeleteBtn" Content="حذف جایگاه" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#7F1D1D" Foreground="White" BorderThickness="0" Click="Delete_Click"/>
+                <Button x:Name="UndoBtn" Content="بازگشت تغییر" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#1E293B" Foreground="White" BorderThickness="0" Click="Undo_Click"/>
+                <Button x:Name="RedoBtn" Content="ازنو" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#1E293B" Foreground="White" BorderThickness="0" Click="Redo_Click"/>
+                <Button Content="چیدمان مرتب" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#1E293B" Foreground="White" BorderThickness="0" Click="Tidy_Click"/>
+                <Button x:Name="SaveBtn" Content="ذخیره پیش‌نویس" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#0F766E" Foreground="White" BorderThickness="0" Click="Save_Click"/>
+                <Button x:Name="DiscardBtn" Content="دور انداختن پیش‌نویس" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#7F1D1D" Foreground="White" BorderThickness="0" Click="Discard_Click"/>
+                <Button x:Name="ApproveBtn" Content="تصویب" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#1D4ED8" Foreground="White" BorderThickness="0" Click="Approve_Click"/>
+                <Button x:Name="ExportBtn" Content="خروجی Visio" Height="34" Padding="12,0" Margin="0,0,8,8"
+                        Background="#1E293B" Foreground="White" BorderThickness="0" Click="Export_Click"/>
+            </WrapPanel>
+            <TextBlock x:Name="StatusText" Foreground="#FBBF24" Margin="0,0,0,8" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <Border DockPanel.Dock="Right" Width="300" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="12" Padding="12" Margin="12,0,0,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock Text="مشخصات جایگاه" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <controls:RequiredLabel Text="عنوان جایگاه" Margin="0,0,0,4"/>
+                    <TextBox x:Name="SeatTitleTB" Height="34" Background="#1E293B" Foreground="White" BorderBrush="#334155" Padding="8,4" Margin="0,0,0,8"/>
+                    <TextBlock Text="شناسنامه شغل" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="SeatProfileCB" Height="34" Margin="0,0,0,8"/>
+                    <TextBlock Text="شرح" Margin="0,0,0,4"/>
+                    <TextBox x:Name="SeatDescriptionTB" Height="80" AcceptsReturn="True" TextWrapping="Wrap"
+                             Background="#1E293B" Foreground="White" BorderBrush="#334155" Padding="8,4" Margin="0,0,0,8"/>
+                    <Button x:Name="ApplySeatBtn" Content="اعمال مشخصات" Height="34" Padding="12,0" Margin="0,0,0,12"
+                            Background="#2563EB" Foreground="White" BorderThickness="0" Click="ApplySeat_Click"/>
+                    <TextBlock Text="نسخه‌های پیشین" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,8"/>
+                </StackPanel>
+                <ListBox x:Name="VersionList" Background="#1E293B" Foreground="White" BorderBrush="#334155"
+                         MouseDoubleClick="VersionList_Open"/>
+            </DockPanel>
+        </Border>
+
+        <controls:ApprovedChartCanvas x:Name="CanvasHost"/>
+    </DockPanel>
+</Page>
