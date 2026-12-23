@@ -292,6 +292,7 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
         var employeeId = await SeedEmployeeAsync();
         var evaluatorId = await SeedEmployeeAsync();
         var reviewerId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-appeal-reviewer", "بازبین اعتراض", AppRoles.Hr, reviewerId, isActive: true);
         var assessmentId = await SeedAssessmentAsync();
         var attemptId = await SeedAttemptAsync(
             employeeId, totalScore: 66, evaluatorId: evaluatorId, evaluationType: EvaluationTypes.Manager);
@@ -333,12 +334,6 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
         Assert.Equal(66, score);
     }
 
-    [Fact]
-    public async Task MissingOriginalScorer_BlocksAppealReview()
-    {
-        await UnknownScorer_AllowsPermittedReviewerAndBlocksAppellant(EvaluationTypes.Manager);
-    }
-
     [Theory]
     [InlineData(EvaluationTypes.Manager)]
     [InlineData(EvaluationTypes.Peer)]
@@ -347,6 +342,7 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
     {
         var employeeId = await SeedEmployeeAsync();
         var reviewerId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-appeal-reviewer", "بازبین اعتراض", AppRoles.Hr, reviewerId, isActive: true);
         var attemptId = await SeedAttemptAsync(
             employeeId, totalScore: 60, evaluatorId: null, evaluationType: evaluationType);
         var appeal = await _governance.SubmitAppealAsync(new SubmitAppealRequest
@@ -369,7 +365,7 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
                 Status = AppealStatuses.Upheld,
                 ReviewNotes = "خود معترض"
             }));
-        Assert.Equal(GovernanceAndIdpService.AppellantCannotReviewUnknownScorerMessage, appellant.Message);
+        Assert.Equal(GovernanceAndIdpService.AppellantCannotReviewAppealMessage, appellant.Message);
         Assert.DoesNotContain(audit.Entries, item => item.Outcome == "success" && item.Context != null && item.Context.ContainsKey("scorerRecorded"));
 
         SignInIndependentReviewer(reviewerId);
@@ -475,6 +471,215 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SoleAdmin_Scorer_RequiresNote_AndStoresIt()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-scorer", "نمره‌دهنده قواعد", AppRoles.Hr, evaluatorId, isActive: true);
+        var attemptId = await SeedAttemptAsync(employeeId, 66, evaluatorId, EvaluationTypes.Manager);
+        var appeal = await SubmitAppealAsync(employeeId, attemptId);
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+        SignInScorer(evaluatorId);
+
+        var assignMissing = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _governance.AssignReviewerAsync(appeal.Id, evaluatorId));
+        Assert.Equal(GovernanceAndIdpService.MissingAppealSelfReviewNoteMessage, assignMissing.Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _governance.ResolveAppealAsync(new ResolveAppealRequest
+            {
+                AppealId = appeal.Id,
+                Status = AppealStatuses.Upheld,
+                ReviewNotes = "  "
+            }));
+        Assert.DoesNotContain(audit.Entries, item => item.Outcome == "success" && item.Operation == "SelfReview");
+
+        var assigned = await _governance.AssignReviewerAsync(appeal.Id, evaluatorId, note: "یادداشت ارجاع");
+        Assert.Equal("یادداشت ارجاع", assigned.ReviewNotes);
+        var resolved = await _governance.ResolveAppealAsync(new ResolveAppealRequest
+        {
+            AppealId = appeal.Id,
+            Status = AppealStatuses.Rejected,
+            ReviewNotes = "یادداشت تصمیم"
+        });
+        Assert.Contains("یادداشت ارجاع", resolved.ReviewNotes);
+        Assert.Contains("یادداشت تصمیم", resolved.ReviewNotes);
+
+        var entries = audit.Entries.Where(item => item.Operation == "SelfReview" && item.Outcome == "success").ToList();
+        Assert.Equal(2, entries.Count);
+        Assert.Equal("scorer", entries[0].Context!["reason"]);
+        Assert.Equal("یادداشت ارجاع", entries[0].Context!["note"]);
+        Assert.Equal("true", entries[0].Context!["noOtherReviewer"]);
+        Assert.Equal(appeal.Id.ToString(), entries[0].Context!["appealId"]);
+        Assert.Equal(attemptId.ToString(), entries[0].Context!["attemptId"]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SoleAdmin_Appellant_RequiresNote_AndStoresIt(bool scorerKnown)
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = scorerKnown ? await SeedEmployeeAsync() : (Guid?)null;
+        await SeedAppealAccountAsync("rules-scorer", "نمره‌دهنده قواعد", AppRoles.Hr, employeeId, isActive: true);
+        var attemptId = await SeedAttemptAsync(
+            employeeId, 61, evaluatorId, scorerKnown ? EvaluationTypes.Manager : EvaluationTypes.Peer);
+        var appeal = await SubmitAppealAsync(employeeId, attemptId);
+        SignInScorer(employeeId);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _governance.AssignReviewerAsync(appeal.Id, employeeId));
+        var assigned = await _governance.AssignReviewerAsync(appeal.Id, employeeId, note: "یادداشت معترض");
+        Assert.Equal("یادداشت معترض", assigned.ReviewNotes);
+        var resolved = await _governance.ResolveAppealAsync(new ResolveAppealRequest
+        {
+            AppealId = appeal.Id,
+            Status = AppealStatuses.Upheld,
+            ReviewNotes = "تصمیم معترض"
+        });
+        Assert.Contains("یادداشت معترض", resolved.ReviewNotes);
+        Assert.Contains("تصمیم معترض", resolved.ReviewNotes);
+    }
+
+    [Fact]
+    public async Task SecondEligibleAccount_BlocksScorerAndAppellant_AndSucceedsWithoutSelfReview()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        var reviewerId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-appeal-reviewer", "بازبین اعتراض", AppRoles.Hr, reviewerId, isActive: true);
+        var attemptId = await SeedAttemptAsync(employeeId, 64, evaluatorId, EvaluationTypes.Manager);
+        var appeal = await SubmitAppealAsync(employeeId, attemptId);
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        SignInScorer(evaluatorId);
+        var scorer = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _governance.AssignReviewerAsync(appeal.Id, reviewerId, note: "یادداشت"));
+        Assert.Equal(GovernanceAndIdpService.OriginalScorerCannotReviewAppealMessage, scorer.Message);
+
+        SignInScorer(employeeId);
+        var appellant = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _governance.ResolveAppealAsync(new ResolveAppealRequest
+            {
+                AppealId = appeal.Id,
+                Status = AppealStatuses.Upheld,
+                ReviewNotes = "یادداشت معترض"
+            }));
+        Assert.Equal(GovernanceAndIdpService.AppellantCannotReviewAppealMessage, appellant.Message);
+
+        SignInIndependentReviewer(reviewerId);
+        await _governance.AssignReviewerAsync(appeal.Id, reviewerId);
+        await _governance.ResolveAppealAsync(new ResolveAppealRequest
+        {
+            AppealId = appeal.Id,
+            Status = AppealStatuses.Upheld,
+            ReviewNotes = "بازبین دیگر"
+        });
+        Assert.DoesNotContain(audit.Entries, item => item.Operation == "SelfReview" && item.Outcome == "success");
+    }
+
+    [Fact]
+    public async Task IneligibleSecondAccounts_DoNotCountAsAppealReviewers()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-scorer", "نمره‌دهنده قواعد", AppRoles.Hr, evaluatorId, isActive: true);
+        await SeedAppealAccountAsync("inactive-hr", "غیرفعال", AppRoles.Hr, await SeedEmployeeAsync(), isActive: false);
+        await SeedAppealAccountAsync("viewer-only", "بیننده", AppRoles.Viewer, await SeedEmployeeAsync(), isActive: true);
+        await SeedAppealAccountAsync("other-scorer", "ارزیاب دیگر", AppRoles.Hr, evaluatorId, isActive: true);
+        await SeedAppealAccountAsync("appellant-user", "معترض", AppRoles.Hr, employeeId, isActive: true);
+        var attemptId = await SeedAttemptAsync(employeeId, 63, evaluatorId, EvaluationTypes.Manager);
+        var appeal = await SubmitAppealAsync(employeeId, attemptId);
+        SignInScorer(evaluatorId);
+
+        var assigned = await _governance.AssignReviewerAsync(appeal.Id, evaluatorId, note: "تنها بازبین");
+        Assert.Equal(AppealStatuses.UnderReview, assigned.Status);
+    }
+
+    [Fact]
+    public async Task SelfEvaluation_SoleAdminWhoIsTheEmployee_CanDecideWithNote()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-scorer", "نمره‌دهنده قواعد", AppRoles.Hr, employeeId, isActive: true);
+        var attemptId = await SeedAttemptAsync(employeeId, 70, evaluatorId: null, EvaluationTypes.Self);
+        var appeal = await SubmitAppealAsync(employeeId, attemptId);
+        SignInScorer(employeeId);
+
+        var assigned = await _governance.AssignReviewerAsync(appeal.Id, employeeId, note: "خودارزیابی");
+        Assert.Equal(employeeId, assigned.ReviewerEmployeeId);
+        var resolved = await _governance.ResolveAppealAsync(new ResolveAppealRequest
+        {
+            AppealId = appeal.Id,
+            Status = AppealStatuses.Upheld,
+            ReviewNotes = "تصمیم خودارزیابی"
+        });
+        Assert.Contains("خودارزیابی", resolved.ReviewNotes);
+        Assert.Contains("تصمیم خودارزیابی", resolved.ReviewNotes);
+    }
+
+    [Fact]
+    public async Task AssignNote_SurvivesDecide_AndIsStoredWhenAuditLoggerIsMissing()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-scorer", "نمره‌دهنده قواعد", AppRoles.Hr, evaluatorId, isActive: true);
+        var attemptId = await SeedAttemptAsync(employeeId, 68, evaluatorId, EvaluationTypes.Manager);
+        var appeal = await SubmitAppealAsync(employeeId, attemptId);
+        EncryptedAudit.Current = null;
+        SignInScorer(evaluatorId);
+
+        await _governance.AssignReviewerAsync(appeal.Id, evaluatorId, note: "یادداشت ماندگار");
+        var resolved = await _governance.ResolveAppealAsync(new ResolveAppealRequest
+        {
+            AppealId = appeal.Id,
+            Status = AppealStatuses.Rejected,
+            ReviewNotes = "تصمیم ماندگار"
+        });
+        Assert.Contains("یادداشت ماندگار", resolved.ReviewNotes);
+        Assert.Contains("تصمیم ماندگار", resolved.ReviewNotes);
+    }
+
+    [Fact]
+    public async Task AppealWorkspaceRow_ShowsBlockedReasonOrSelfReviewHint()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var evaluatorId = await SeedEmployeeAsync();
+        await SeedAppealAccountAsync("rules-scorer", "نمره‌دهنده قواعد", AppRoles.Hr, evaluatorId, isActive: true);
+        var attemptId = await SeedAttemptAsync(employeeId, 69, evaluatorId, EvaluationTypes.Manager);
+        await SubmitAppealAsync(employeeId, attemptId);
+        SignInScorer(evaluatorId);
+        var workspace = new CareerDevelopmentWorkspaceService(_store.Factory());
+
+        var solo = await workspace.LoadAppealsAsync();
+        var soloRow = Assert.Single(solo.Appeals);
+        Assert.True(soloRow.CanAssignReviewer);
+        Assert.Equal(GovernanceAndIdpService.AppealSelfReviewHintMessage, soloRow.SelfReviewHint);
+
+        await SeedAppealAccountAsync("rules-appeal-reviewer", "بازبین اعتراض", AppRoles.Hr, await SeedEmployeeAsync(), isActive: true);
+        var blocked = await workspace.LoadAppealsAsync();
+        var blockedRow = Assert.Single(blocked.Appeals);
+        Assert.False(blockedRow.CanResolve);
+        Assert.Equal(GovernanceAndIdpService.OriginalScorerCannotReviewAppealMessage, blockedRow.ReviewBlockedReason);
+    }
+
+    [Fact]
+    public async Task EvidenceNote_IsUnusedWhenVerifierDidNotSubmitTheItem()
+    {
+        var employee = await SeedEmployeeAsync();
+        var evidence = await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "یادداشت اضافه");
+        SignInReviewer();
+        await _workspace.ReviewEvidenceAsync(evidence.Id, EvidenceVerificationStatuses.Verified, "یادداشت لازم نیست");
+        Assert.False(_workspace.NoteWasUsed);
+
+        SignInSubmitter();
+        var rejected = await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "رد با دلیل");
+        SignInReviewer();
+        await _workspace.ReviewEvidenceAsync(rejected.Id, EvidenceVerificationStatuses.Rejected, "دلیل رد");
+        Assert.True(_workspace.NoteWasUsed);
+    }
+
+    [Fact]
     public async Task AppealActions_RequirePermission()
     {
         var employeeId = await SeedEmployeeAsync();
@@ -517,6 +722,22 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
             employeeId, EvidenceTypes.WorkSample, "ردشونده", attemptId);
     }
 
+    private async Task<AssessmentAppealDto> SubmitAppealAsync(Guid employeeId, Guid attemptId)
+        => await _governance.SubmitAppealAsync(new SubmitAppealRequest
+        {
+            EmployeeId = employeeId,
+            AttemptId = attemptId,
+            Reason = "اعتراض آزمون"
+        });
+
+    private Task<Guid> SeedAppealAccountAsync(
+        string username,
+        string displayName,
+        string roleName,
+        Guid? employeeId,
+        bool isActive)
+        => SeedAccountAsync(username, displayName, roleName, isActive, employeeId);
+
     private async Task SeedReviewerAccountsAsync(bool includeSecondWriter)
     {
         await SeedAccountAsync("rules-submitter", "ثبت‌کننده قواعد", AppRoles.Hr, isActive: true);
@@ -524,7 +745,12 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
             await SeedAccountAsync("rules-reviewer", "بازبین قواعد", AppRoles.Hr, isActive: true);
     }
 
-    private async Task<Guid> SeedAccountAsync(string username, string displayName, string roleName, bool isActive)
+    private async Task<Guid> SeedAccountAsync(
+        string username,
+        string displayName,
+        string roleName,
+        bool isActive,
+        Guid? employeeId = null)
     {
         await using var db = _store.Open();
         if (!await db.Roles.AnyAsync())
@@ -545,6 +771,7 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
             AppUserId = userId,
             Username = username,
             DisplayName = displayName,
+            EmployeeId = employeeId,
             IsActive = isActive,
             CreatedAt = DateTime.UtcNow,
             PasswordHash = new byte[32],

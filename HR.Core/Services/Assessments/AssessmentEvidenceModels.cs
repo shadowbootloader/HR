@@ -29,6 +29,7 @@ namespace HR.Services.Assessments
         public string DisplayName { get; init; } = string.Empty;
         public Guid? EmployeeId { get; init; }
         public bool CanWrite { get; init; }
+        public bool CanDecideAppeals { get; init; }
         public bool CanReadDirectory { get; init; }
     }
 
@@ -39,6 +40,29 @@ namespace HR.Services.Assessments
         public EvidenceReviewerCatalog(IReadOnlyList<EvidenceReviewCandidate> candidates)
         {
             _candidates = candidates;
+        }
+
+        public bool HasAnotherAppealReviewer(Guid appellantEmployeeId, Guid? scorerEmployeeId)
+        {
+            var current = HR.Services.Auth.AuthSession.Current;
+            foreach (var candidate in _candidates)
+            {
+                if (IsCurrentAccount(candidate, current))
+                    continue;
+                if (!candidate.CanDecideAppeals)
+                    continue;
+                if (!candidate.CanReadDirectory && candidate.EmployeeId != appellantEmployeeId)
+                    continue;
+                if (candidate.EmployeeId is Guid linked
+                    && (linked == appellantEmployeeId || (scorerEmployeeId.HasValue && linked == scorerEmployeeId.Value)))
+                {
+                    continue;
+                }
+
+                return true;
+            }
+
+            return false;
         }
 
         public bool HasAnotherReviewer(Guid employeeId, string? recordedBy)

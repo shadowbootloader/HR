@@ -550,11 +550,17 @@ namespace HR.Services.Assessments
                 validUntil: draft.ValidUntil);
         }
 
-        public Task<AssessmentEvidence> ReviewEvidenceAsync(
+        public async Task<AssessmentEvidence> ReviewEvidenceAsync(
             int evidenceId,
             string verificationStatus,
             string? rejectReason = null)
-            => _evidence.VerifyEvidenceAsync(evidenceId, verificationStatus, rejectReason: rejectReason);
+        {
+            var evidence = await _evidence.VerifyEvidenceAsync(evidenceId, verificationStatus, rejectReason: rejectReason);
+            NoteWasUsed = _evidence.NoteWasUsed;
+            return evidence;
+        }
+
+        public bool NoteWasUsed { get; private set; }
 
         public async Task<PerformanceBarrierFactor> RecordBarrierFactorAsync(BarrierFactorFormDraft draft)
         {

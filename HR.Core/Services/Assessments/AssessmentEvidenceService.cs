@@ -29,13 +29,15 @@ namespace HR.Services.Assessments
         public const string InvalidSeverityMessage = "شدت عامل مانع باید بین ۱ تا ۵ باشد.";
         public const string InvalidMinimumRequiredMessage = "حداقل تعداد مدارک لازم باید بزرگ‌تر یا مساوی صفر باشد.";
         public const string SubmitterCannotReviewMessage = "ثبت‌کننده مدرک نمی‌تواند همان مدرک را تأیید یا رد کند.";
-        public const string MissingSubmitterMessage = "ثبت‌کننده این مدرک مشخص نیست؛ راستی‌آزمایی ممکن نیست.";
         public const string MissingRejectReasonMessage = "برای رد مدرک، ذکر دلیل الزامی است.";
+        public const string UnusedNoteMessage = "یادداشت ذخیره نشد؛ فقط برای رد یا بازبینی توسط ثبت‌کننده استفاده می‌شود.";
         public const string MissingSelfReviewNoteMessage = "برای بازبینی مدرک خود، ذکر یادداشت الزامی است.";
         public const string SelfReviewHintMessage = "بازبین دیگری وجود ندارد؛ برای تأیید یا رد، یادداشت الزامی است.";
         public const string UnlinkedCriterionTitle = "بدون معیار";
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
+
+        public bool NoteWasUsed { get; private set; }
 
         public AssessmentEvidenceService(IDbContextFactory<PersonnelDbContext> factory)
         {
@@ -103,6 +105,7 @@ namespace HR.Services.Assessments
             string? reviewer = null,
             string? rejectReason = null)
         {
+            NoteWasUsed = false;
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             var status = NormalizeRequired(verificationStatus, InvalidReviewStatusMessage);
             if (!EvidenceVerificationStatuses.IsReviewOutcome(status))
@@ -120,6 +123,7 @@ namespace HR.Services.Assessments
 
             EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
             var selfReview = await EnsureReviewAllowedAsync(db, evidence, rejectReason);
+            NoteWasUsed = selfReview || status == EvidenceVerificationStatuses.Rejected;
 
             var oldStatus = evidence.VerificationStatus;
             evidence.VerificationStatus = status;
@@ -565,6 +569,8 @@ namespace HR.Services.Assessments
                     EmployeeId = user.EmployeeId,
                     CanWrite = PermissionService.ResolveOne(
                         PermissionKeys.AssessmentsWrite, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
+                    CanDecideAppeals = PermissionService.ResolveOne(
+                        PermissionKeys.CareerDevelopmentWrite, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
                     CanReadDirectory = PermissionService.ResolveOne(
                         PermissionKeys.EmployeesRead, roles, rules, userOverrides, lastAdminSafety: false).Allowed
                 });
