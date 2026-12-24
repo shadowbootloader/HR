@@ -33,6 +33,7 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
 
             var employee = await db.Employees.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId && !item.IsDeleted)
@@ -63,6 +64,8 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            foreach (var id in ids)
+                EmployeeReadAccess.RequireEmployeeRecord(id);
 
             var employees = await db.Employees.AsNoTracking()
                 .Where(item => ids.Contains(item.EmployeeId) && !item.IsDeleted)
@@ -427,6 +430,7 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
 
             if (!await db.Employees.AsNoTracking().AnyAsync(item => item.EmployeeId == employeeId && !item.IsDeleted, ct))
                 throw new InvalidOperationException(MissingEmployeeMessage);
