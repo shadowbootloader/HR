@@ -161,12 +161,46 @@ namespace HR
             public Task ShowMessageAsync(string message)
                 => _app.Dispatcher.InvokeAsync(() =>
                 {
-                    MessageBox.Show(
-                        message,
-                        "پایگاه داده",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
+                    var owner = FindMessageOwner(_app);
+                    if (owner != null)
+                    {
+                        MessageBox.Show(
+                            owner,
+                            message,
+                            "پایگاه داده",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
+                    else
+                    {
+                        MessageBox.Show(
+                            message,
+                            "پایگاه داده",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
                 }).Task;
+
+            private static Window? FindMessageOwner(App app)
+            {
+                Window? login = null;
+                foreach (Window window in app.Windows)
+                {
+                    if (!IsShownWindow(window))
+                        continue;
+                    if (window.IsActive)
+                        return window;
+                    if (login == null && window is LoginWindow)
+                        login = window;
+                }
+
+                if (IsShownWindow(app.MainWindow))
+                    return app.MainWindow;
+                return login;
+            }
+
+            private static bool IsShownWindow(Window? window)
+                => window != null && window.IsLoaded && window.IsVisible;
 
             public Task CloseLoginAsync()
                 => _app.Dispatcher.InvokeAsync(() =>

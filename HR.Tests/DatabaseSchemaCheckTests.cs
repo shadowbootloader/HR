@@ -1,3 +1,5 @@
+using System.Data;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using HR.Data;
@@ -234,7 +236,6 @@ public class DatabaseSchemaCheckTests : IDisposable
         DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
         var decision = await DatabaseSchemaLogin.HandlePrepareFailureAsync();
         Assert.Equal(DatabaseSchemaLogin.ConnectionFailureMessage, decision.Message);
-        Assert.True(decision.DisableSubmit);
         Assert.False(decision.BlockSignIn);
     }
 
@@ -353,6 +354,9 @@ public class DatabaseSchemaCheckTests : IDisposable
         Assert.Contains("DatabaseSchemaCheckHost.Start(_dbContextFactory, _logger);", app, StringComparison.Ordinal);
         Assert.Contains("await AssessmentCatalogBootstrap.RunAsync(factory);", app, StringComparison.Ordinal);
         Assert.Contains("DatabaseSchemaLogin.StartWatching", app, StringComparison.Ordinal);
+        Assert.Contains("FindMessageOwner", app, StringComparison.Ordinal);
+        Assert.Contains("window.IsActive", app, StringComparison.Ordinal);
+        Assert.Contains("window.IsLoaded && window.IsVisible", app, StringComparison.Ordinal);
         Assert.Contains("DatabaseSchemaLogin.HandleSubmitGateAsync()", login, StringComparison.Ordinal);
         Assert.Contains("DatabaseSchemaLogin.HandlePrepareFailureAsync()", login, StringComparison.Ordinal);
         Assert.Contains("decision.Message", login, StringComparison.Ordinal);
@@ -562,8 +566,43 @@ public class DatabaseSchemaCheckTests : IDisposable
         var reader = new FakeSchemaReader { ProbeDefault = 208, CanObserveCatalog = true };
         var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
         Assert.Equal(DatabaseSchemaCheckStatus.Empty, result.Status);
+        Assert.False(result.EmptinessUnknown);
+        Assert.Equal(DatabaseSchemaLogin.EmptyDatabaseMessage, DatabaseSchemaLogin.MessageFor(result));
         Assert.Contains("HR/DB/DbScript.sql", DatabaseSchemaLogin.EmptyDatabaseMessage, StringComparison.Ordinal);
         Assert.DoesNotContain("DbUpgrade.sql", DatabaseSchemaLogin.EmptyDatabaseMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MetadataNotReadable_UsesUnknownEmptyMessage()
+    {
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader { ProbeDefault = 208, CanObserveCatalog = false };
+        var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
+        Assert.Equal(DatabaseSchemaCheckStatus.Outdated, result.Status);
+        Assert.True(result.EmptinessUnknown);
+        Assert.True(DatabaseSchemaLogin.BlocksSignIn(result));
+        Assert.Equal(DatabaseSchemaLogin.UnknownEmptyDatabaseMessage, DatabaseSchemaLogin.MessageFor(result));
+        Assert.Contains("HR/DB/DbUpgrade.sql", DatabaseSchemaLogin.UnknownEmptyDatabaseMessage, StringComparison.Ordinal);
+        Assert.Contains("HR/DB/DbScript.sql", DatabaseSchemaLogin.UnknownEmptyDatabaseMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EmptyCheckTimeout_UsesUnknownEmptyMessage()
+    {
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader
+        {
+            ProbeDefault = 208,
+            HoldEmptyConfirm = NewHold()
+        };
+        var result = await new DatabaseSchemaChecker(expected, reader)
+            .CheckAsync(timeout: TimeSpan.FromMilliseconds(250));
+        Assert.Equal(DatabaseSchemaCheckStatus.Outdated, result.Status);
+        Assert.True(result.EmptinessUnknown);
+        Assert.True(DatabaseSchemaLogin.BlocksSignIn(result));
+        Assert.Equal(DatabaseSchemaLogin.UnknownEmptyDatabaseMessage, DatabaseSchemaLogin.MessageFor(result));
+        Assert.NotEqual(DatabaseSchemaCheckStatus.CouldNotCheck, result.Status);
+        Assert.NotEqual(DatabaseSchemaCheckStatus.Empty, result.Status);
     }
 
     [Fact]
@@ -594,6 +633,8 @@ public class DatabaseSchemaCheckTests : IDisposable
         reader.Add("dbo", "OtherApp", "Id");
         var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
         Assert.Equal(DatabaseSchemaCheckStatus.Outdated, result.Status);
+        Assert.False(result.EmptinessUnknown);
+        Assert.Equal(DatabaseSchemaLogin.OutdatedDatabaseMessage, DatabaseSchemaLogin.MessageFor(result));
     }
 
     [Fact]
@@ -605,6 +646,20 @@ public class DatabaseSchemaCheckTests : IDisposable
         reader.ProbeErrors["dbo.AssessmentAttempt"] = 208;
         var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
         Assert.Equal(DatabaseSchemaCheckStatus.Outdated, result.Status);
+        Assert.False(result.EmptinessUnknown);
+        Assert.Equal(DatabaseSchemaLogin.OutdatedDatabaseMessage, DatabaseSchemaLogin.MessageFor(result));
+    }
+
+    [Fact]
+    public async Task SomeCoreTablesPresent_StayBehind()
+    {
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader { ProbeDefault = 208 };
+        reader.PresentProbeTables.Add("dbo.Employee");
+        var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
+        Assert.Equal(DatabaseSchemaCheckStatus.Outdated, result.Status);
+        Assert.False(result.EmptinessUnknown);
+        Assert.Equal(DatabaseSchemaLogin.OutdatedDatabaseMessage, DatabaseSchemaLogin.MessageFor(result));
     }
 
     [Fact]
@@ -635,6 +690,21 @@ public class DatabaseSchemaCheckTests : IDisposable
         Assert.Equal(DatabaseSchemaLogin.EmptyDatabaseMessage, gate.Message);
         Assert.Equal(1, ui.ShowCount);
         Assert.Equal(1, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task UnknownEmptyDatabase_BlocksSignIn_LikeBehind()
+    {
+        var ui = AttachLogin();
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader { ProbeDefault = 208, CanObserveCatalog = false };
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(gate.BlockSignIn);
+        Assert.Equal(DatabaseSchemaLogin.UnknownEmptyDatabaseMessage, gate.Message);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
+        Assert.Equal(DatabaseSchemaLogin.UnknownEmptyDatabaseMessage, ui.LastMessage);
     }
 
     [Fact]
@@ -670,6 +740,37 @@ public class DatabaseSchemaCheckTests : IDisposable
         await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
         await using (var transaction = await db.Database.BeginTransactionAsync())
         {
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task DisposedTransaction_WithLiveConnection_ClearsBusy_OnTransactionDisposed()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        var wrapper = new PreserveConnectionInterceptor();
+        await using var db = OpenWithSaveActivity(store, wrapper);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            Assert.True(DatabaseSaveActivity.IsBusy);
+            Assert.NotNull(wrapper.Last);
+            Assert.NotNull(wrapper.Last!.Connection);
+        }
+
+        Assert.NotNull(wrapper.Last);
+        Assert.NotNull(wrapper.Last!.Connection);
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_TransactionDisposedEvent_ClearsBusy_WithAppRegistration()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = OpenWithSaveActivity(store);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            Assert.True(DatabaseSaveActivity.IsBusy);
         }
 
         Assert.False(DatabaseSaveActivity.IsBusy);
@@ -996,6 +1097,16 @@ public class DatabaseSchemaCheckTests : IDisposable
         return added;
     }
 
+    [Fact]
+    public void DisposableSqlCatalog_ConvertsPersonnelDbIdToInt()
+    {
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Tests", "DisposableSqlCatalog.cs"));
+        Assert.Contains("CONVERT(int, DB_ID(@productionName))", source, StringComparison.Ordinal);
+        Assert.Contains("reader.GetInt32(4)", source, StringComparison.Ordinal);
+        Assert.Contains("SQL instance contains a Personnel catalog", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("GetInt16(4)", source, StringComparison.Ordinal);
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -1020,6 +1131,7 @@ public class DatabaseSchemaCheckTests : IDisposable
         public int? ProbeDefault { get; set; }
         public bool CanObserveCatalog { get; set; } = true;
         public bool? HasUserObjects { get; set; }
+        public HashSet<string> PresentProbeTables { get; } = new(StringComparer.OrdinalIgnoreCase);
         public int CatalogReads { get; private set; }
         public int ProbeCount { get; private set; }
 
@@ -1075,6 +1187,8 @@ public class DatabaseSchemaCheckTests : IDisposable
             var column = Regex.Match(sql, @"SELECT TOP \(0\) \[([^\]]+)\]", RegexOptions.IgnoreCase);
             Assert.True(from.Success, sql);
             var tableKey = from.Groups[1].Value + "." + from.Groups[2].Value;
+            if (PresentProbeTables.Contains(tableKey))
+                return Task.FromResult<int?>(null);
             if (ProbeErrors.TryGetValue(tableKey, out var tableError))
                 return Task.FromResult<int?>(tableError);
             if (column.Success)
@@ -1154,6 +1268,72 @@ public class DatabaseSchemaCheckTests : IDisposable
 
         public Task<PersonnelDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("factory failed");
+    }
+
+    private static OfflinePersonnelDbContext OpenWithSaveActivity(
+        SqlitePersonnelStore store,
+        params IInterceptor[] extra)
+    {
+        var builder = new DbContextOptionsBuilder<PersonnelDbContext>().UseSqlite(store.Connection);
+        if (extra.Length > 0)
+            builder.AddInterceptors(extra);
+        DatabaseSaveActivityOptions.Register(builder);
+        return new OfflinePersonnelDbContext(builder.Options);
+    }
+
+    private sealed class PreserveConnectionInterceptor : DbTransactionInterceptor
+    {
+        public DbTransaction? Last { get; private set; }
+
+        public override DbTransaction TransactionStarted(
+            DbConnection connection,
+            TransactionEndEventData eventData,
+            DbTransaction result)
+        {
+            Last = new ConnectionPreservingTransaction(result);
+            return Last;
+        }
+
+        public override ValueTask<DbTransaction> TransactionStartedAsync(
+            DbConnection connection,
+            TransactionEndEventData eventData,
+            DbTransaction result,
+            CancellationToken cancellationToken = default)
+        {
+            Last = new ConnectionPreservingTransaction(result);
+            return ValueTask.FromResult(Last);
+        }
+    }
+
+    private sealed class ConnectionPreservingTransaction : DbTransaction
+    {
+        private readonly DbTransaction _inner;
+        private readonly DbConnection _connection;
+
+        public ConnectionPreservingTransaction(DbTransaction inner)
+        {
+            _inner = inner;
+            _connection = inner.Connection ?? throw new InvalidOperationException("Transaction has no connection.");
+        }
+
+        protected override DbConnection DbConnection => _connection;
+        public override IsolationLevel IsolationLevel => _inner.IsolationLevel;
+
+        public override void Commit() => _inner.Commit();
+        public override void Rollback() => _inner.Rollback();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _inner.Dispose();
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await _inner.DisposeAsync().ConfigureAwait(false);
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
     }
 }
 

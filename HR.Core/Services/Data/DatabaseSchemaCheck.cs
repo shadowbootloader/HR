@@ -23,24 +23,30 @@ namespace HR.Services.Data
             DatabaseSchemaCheckStatus status,
             IReadOnlyList<string>? suspects = null,
             IReadOnlyList<string>? confirmedMissing = null,
-            string? detail = null)
+            string? detail = null,
+            bool emptinessUnknown = false)
         {
             Status = status;
             Suspects = suspects ?? Array.Empty<string>();
             ConfirmedMissing = confirmedMissing ?? Array.Empty<string>();
             Detail = detail;
+            EmptinessUnknown = emptinessUnknown;
         }
 
         public DatabaseSchemaCheckStatus Status { get; }
         public IReadOnlyList<string> Suspects { get; }
         public IReadOnlyList<string> ConfirmedMissing { get; }
         public string? Detail { get; }
+        public bool EmptinessUnknown { get; }
 
         public static DatabaseSchemaCheckResult UpToDate()
             => new(DatabaseSchemaCheckStatus.UpToDate);
 
-        public static DatabaseSchemaCheckResult Outdated(IReadOnlyList<string> suspects, IReadOnlyList<string> confirmed)
-            => new(DatabaseSchemaCheckStatus.Outdated, suspects, confirmed);
+        public static DatabaseSchemaCheckResult Outdated(
+            IReadOnlyList<string> suspects,
+            IReadOnlyList<string> confirmed,
+            bool emptinessUnknown = false)
+            => new(DatabaseSchemaCheckStatus.Outdated, suspects, confirmed, emptinessUnknown: emptinessUnknown);
 
         public static DatabaseSchemaCheckResult Empty(IReadOnlyList<string>? suspects = null, IReadOnlyList<string>? confirmed = null)
             => new(DatabaseSchemaCheckStatus.Empty, suspects, confirmed);
@@ -167,12 +173,19 @@ namespace HR.Services.Data
                         confirmed.Add(suspect.Name);
                         LogConfirmed(suspects, confirmed);
                         var suspectNames = suspects.Select(item => item.Name).ToArray();
-                        if (error == 208
-                            && catalog.Count == 0
-                            && await TryConfirmEmptyAsync(timeoutCts.Token, cancellationToken).ConfigureAwait(false))
+                        if (error == 208 && catalog.Count == 0)
                         {
-                            Log(LogLevel.Error, "Empty", "database has no user tables or views", suspects, confirmed);
-                            return DatabaseSchemaCheckResult.Empty(suspectNames, confirmed);
+                            var empty = await TryConfirmEmptyAsync(timeoutCts.Token, cancellationToken).ConfigureAwait(false);
+                            if (empty == EmptyConfirmResult.Empty)
+                            {
+                                Log(LogLevel.Error, "Empty", "database has no user tables or views", suspects, confirmed);
+                                return DatabaseSchemaCheckResult.Empty(suspectNames, confirmed);
+                            }
+
+                            return DatabaseSchemaCheckResult.Outdated(
+                                suspectNames,
+                                confirmed,
+                                emptinessUnknown: empty == EmptyConfirmResult.Unknown);
                         }
 
                         return DatabaseSchemaCheckResult.Outdated(suspectNames, confirmed);
@@ -209,35 +222,37 @@ namespace HR.Services.Data
             }
         }
 
-        private async Task<bool> TryConfirmEmptyAsync(
+        private async Task<EmptyConfirmResult> TryConfirmEmptyAsync(
             CancellationToken timeoutToken,
             CancellationToken callerToken)
         {
             try
             {
                 if (await _reader.HasUserTablesOrViewsAsync(timeoutToken).ConfigureAwait(false))
-                    return false;
+                    return EmptyConfirmResult.NotEmpty;
                 if (!await _reader.CanObserveCatalogAsync(timeoutToken).ConfigureAwait(false))
-                    return false;
+                    return EmptyConfirmResult.Unknown;
 
                 foreach (var table in CoreTables)
                 {
                     timeoutToken.ThrowIfCancellationRequested();
                     var sql = "SELECT TOP (0) 1 FROM " + QuoteIdentifier("dbo") + "." + QuoteIdentifier(table);
                     var error = await _reader.ProbeAsync(sql, timeoutToken).ConfigureAwait(false);
+                    if (error == null || error == 207)
+                        return EmptyConfirmResult.NotEmpty;
                     if (error != 208)
-                        return false;
+                        return EmptyConfirmResult.Unknown;
                 }
 
-                return true;
+                return EmptyConfirmResult.Empty;
             }
             catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)
             {
-                return false;
+                return EmptyConfirmResult.Unknown;
             }
             catch (Exception)
             {
-                return false;
+                return EmptyConfirmResult.Unknown;
             }
         }
 
@@ -374,6 +389,13 @@ namespace HR.Services.Data
                 _logger?.Log(level, exception, "Database schema check {Outcome}: {Message}", outcome, message);
             else
                 _logger?.Log(level, "Database schema check {Outcome}: {Message}", outcome, message);
+        }
+
+        private enum EmptyConfirmResult
+        {
+            Empty,
+            NotEmpty,
+            Unknown
         }
 
         internal sealed class SchemaSuspect
@@ -673,25 +695,23 @@ namespace HR.Services.Data
 
     public sealed class DatabaseSchemaLoginDecision
     {
-        public DatabaseSchemaLoginDecision(bool blockSignIn, bool disableSubmit, string? message)
+        public DatabaseSchemaLoginDecision(bool blockSignIn, string? message)
         {
             BlockSignIn = blockSignIn;
-            DisableSubmit = disableSubmit;
             Message = message;
         }
 
         public bool BlockSignIn { get; }
-        public bool DisableSubmit { get; }
         public string? Message { get; }
 
         public static DatabaseSchemaLoginDecision Allow()
-            => new(false, false, null);
+            => new(false, null);
 
         public static DatabaseSchemaLoginDecision Block(string message)
-            => new(true, true, message);
+            => new(true, message);
 
         public static DatabaseSchemaLoginDecision ConnectionFailure()
-            => new(false, true, DatabaseSchemaLogin.ConnectionFailureMessage);
+            => new(false, DatabaseSchemaLogin.ConnectionFailureMessage);
     }
 
     /// <summary>
@@ -713,6 +733,9 @@ namespace HR.Services.Data
 
         public const string EmptyDatabaseMessage =
             "پایگاه داده خالی است و جدول‌های سامانه هنوز ساخته نشده‌اند. مدیر سامانه باید اسکریپت HR/DB/DbScript.sql را طبق راهنمای ابتدای آن اجرا کند.";
+
+        public const string UnknownEmptyDatabaseMessage =
+            "جدول‌های سامانه پیدا نشد و معلوم نیست پایگاه داده خالی است یا نیاز به به‌روزرسانی دارد. اگر پایگاه داده از قبل داده دارد، مدیر سامانه باید ابتدا از پایگاه داده نسخه پشتیبان تهیه کند و سپس اسکریپت HR/DB/DbUpgrade.sql را اجرا کند. اگر پایگاه داده تازه و خالی است، مدیر سامانه باید اسکریپت HR/DB/DbScript.sql را طبق راهنمای ابتدای آن اجرا کند.";
 
         public const string ConnectionFailureMessage =
             "اتصال به پایگاه برقرار نشد. اسکریپت ارتقای HR/DB/DbUpgrade.sql را اجرا کنید.";
@@ -841,7 +864,9 @@ namespace HR.Services.Data
         public static string MessageFor(DatabaseSchemaCheckResult result)
             => result.Status == DatabaseSchemaCheckStatus.Empty
                 ? EmptyDatabaseMessage
-                : OutdatedDatabaseMessage;
+                : result.EmptinessUnknown
+                    ? UnknownEmptyDatabaseMessage
+                    : OutdatedDatabaseMessage;
 
         public static async Task<DatabaseSchemaLoginDecision> HandleSubmitGateAsync(TimeSpan? timeout = null)
         {
