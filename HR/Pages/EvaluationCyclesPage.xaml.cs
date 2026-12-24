@@ -249,12 +249,14 @@ namespace HR.Pages
                 {
                     var created = await _workspace.CreateAsync(draft);
                     NotificationService.Success("چرخه ثبت شد", created.Title);
+                    ShowOverlapNotice(created);
                     _eventView.SelectCycle(created.Id, created.Title);
                 }
                 else
                 {
-                    await _workspace.UpdateAsync(draft);
+                    var updated = await _workspace.UpdateAsync(draft);
                     NotificationService.Success("چرخه به‌روز شد", draft.Title);
+                    ShowOverlapNotice(updated);
                     _eventView.SelectCycle(_editingId.Value, draft.Title);
                 }
 
@@ -322,8 +324,9 @@ namespace HR.Pages
 
             try
             {
-                await _workspace.ActivateAsync(id);
+                var activated = await _workspace.ActivateAsync(id);
                 NotificationService.Success("فعال شد", title);
+                ShowOverlapNotice(activated);
                 _eventView.SelectCycle(id, title);
                 if (_editingId == id)
                     ResetForm();
@@ -334,6 +337,14 @@ namespace HR.Pages
                 FormErrorText.Text = ex.Message;
                 StatusText.Text = ex.Message;
             }
+        }
+
+        private static void ShowOverlapNotice(EvaluationCycleRecord record)
+        {
+            var message = EvaluationCycleService.FormatOverlapMessage(record);
+            if (string.IsNullOrWhiteSpace(message))
+                return;
+            NotificationService.Warning("انتصاب هم‌پوشان", message, duration: 8);
         }
 
         private async Task CloseAsync(Guid id, string title)
