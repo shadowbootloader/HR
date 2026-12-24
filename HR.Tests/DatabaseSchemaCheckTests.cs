@@ -764,6 +764,40 @@ public class DatabaseSchemaCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task Sqlite_WaitStartedDuringSaveInsideTransaction_CompletesAfterDispose()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        Task wait;
+        await using (var t = await db.Database.BeginTransactionAsync())
+        {
+            using (DatabaseSaveActivity.Enter())
+                wait = DatabaseSaveActivity.WaitUntilIdleAsync();
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+        await wait.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public async Task Sqlite_WaitStartedDuringFailedSaveInsideTransaction_CompletesAfterDispose()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        Task wait;
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            db.AppUsers.Add(NewUser("wait-dup"));
+            db.AppUsers.Add(NewUser("wait-dup"));
+            wait = DatabaseSaveActivity.WaitUntilIdleAsync();
+            await Assert.ThrowsAnyAsync<Exception>(() => db.SaveChangesAsync());
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+        await wait.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
     public async Task SubmitStartingAfterWatcherReadyCheck_DoesNotDeadlock_AndShowsOnce()
     {
         var ui = AttachLogin();

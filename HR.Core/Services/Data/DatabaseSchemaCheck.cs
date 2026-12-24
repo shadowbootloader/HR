@@ -923,31 +923,24 @@ namespace HR.Services.Data
         {
             while (true)
             {
+                Task pulse;
                 DatabaseSchemaLoginPhase phase;
                 int submit;
-                Task pulse;
                 lock (Gate)
                 {
+                    pulse = _pulse.Task;
                     phase = _phase;
                     submit = _submitCount;
-                    pulse = _pulse.Task;
                 }
 
                 if (phase == DatabaseSchemaLoginPhase.Shutdown)
                     return false;
-                if (submit > 0 || phase is DatabaseSchemaLoginPhase.None or DatabaseSchemaLoginPhase.SignedIn)
-                {
-                    await pulse.ConfigureAwait(false);
-                    continue;
-                }
+                if (submit == 0
+                    && phase is DatabaseSchemaLoginPhase.Login or DatabaseSchemaLoginPhase.MainWindow
+                    && !DatabaseSaveActivity.IsBusy)
+                    return true;
 
-                if (DatabaseSaveActivity.IsBusy)
-                {
-                    await DatabaseSaveActivity.WaitUntilIdleAsync().ConfigureAwait(false);
-                    continue;
-                }
-
-                return phase is DatabaseSchemaLoginPhase.Login or DatabaseSchemaLoginPhase.MainWindow;
+                await Task.WhenAny(pulse, Task.Delay(TimeSpan.FromMilliseconds(200))).ConfigureAwait(false);
             }
         }
 
@@ -1034,29 +1027,17 @@ namespace HR.Services.Data
         {
             while (true)
             {
+                Task pulse;
+                lock (Gate)
+                    pulse = _pulse.Task;
+
                 if (IsPresentableNow(ignoreSubmit))
                 {
                     lock (Gate)
                         return _phase != DatabaseSchemaLoginPhase.Shutdown;
                 }
 
-                DatabaseSchemaLoginPhase phase;
-                Task pulse;
-                lock (Gate)
-                {
-                    phase = _phase;
-                    pulse = _pulse.Task;
-                }
-
-                if (phase == DatabaseSchemaLoginPhase.Shutdown)
-                    return false;
-                if (DatabaseSaveActivity.IsBusy)
-                {
-                    await DatabaseSaveActivity.WaitUntilIdleAsync().ConfigureAwait(false);
-                    continue;
-                }
-
-                await pulse.ConfigureAwait(false);
+                await Task.WhenAny(pulse, Task.Delay(TimeSpan.FromMilliseconds(200))).ConfigureAwait(false);
             }
         }
 

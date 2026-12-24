@@ -13,7 +13,6 @@ namespace HR.Services.Data
         private static readonly object Gate = new();
         private static readonly HashSet<DbTransaction> Transactions = new();
         private static int _saveCount;
-        private static TaskCompletionSource _idle = Completed();
 
         public static bool IsBusy
         {
@@ -38,8 +37,6 @@ namespace HR.Services.Data
             lock (Gate)
             {
                 PruneFinished_NoLock();
-                if (_saveCount == 0 && Transactions.Count == 0)
-                    _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _saveCount++;
             }
         }
@@ -51,8 +48,6 @@ namespace HR.Services.Data
                 if (_saveCount > 0)
                     _saveCount--;
                 PruneFinished_NoLock();
-                if (_saveCount == 0 && Transactions.Count == 0)
-                    _idle.TrySetResult();
             }
         }
 
@@ -66,8 +61,6 @@ namespace HR.Services.Data
                 PruneFinished_NoLock();
                 if (IsFinished(transaction))
                     return;
-                if (_saveCount == 0 && Transactions.Count == 0)
-                    _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Transactions.Add(transaction);
             }
         }
@@ -79,8 +72,6 @@ namespace HR.Services.Data
                 if (transaction != null)
                     Transactions.Remove(transaction);
                 PruneFinished_NoLock();
-                if (_saveCount == 0 && Transactions.Count == 0)
-                    _idle.TrySetResult();
             }
         }
 
@@ -88,23 +79,14 @@ namespace HR.Services.Data
         {
             while (true)
             {
-                bool savesBusy;
-                bool transactionsBusy;
-                Task wait;
                 lock (Gate)
                 {
                     PruneFinished_NoLock();
-                    savesBusy = _saveCount > 0;
-                    transactionsBusy = Transactions.Count > 0;
-                    if (!savesBusy && !transactionsBusy)
+                    if (_saveCount == 0 && Transactions.Count == 0)
                         return;
-                    wait = _idle.Task;
                 }
 
-                if (savesBusy)
-                    await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
-                else
-                    await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -114,8 +96,6 @@ namespace HR.Services.Data
             {
                 _saveCount = 0;
                 Transactions.Clear();
-                _idle.TrySetResult();
-                _idle = Completed();
             }
         }
 
@@ -132,13 +112,6 @@ namespace HR.Services.Data
             {
                 return true;
             }
-        }
-
-        private static TaskCompletionSource Completed()
-        {
-            var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            idle.TrySetResult();
-            return idle;
         }
 
         private sealed class Releaser : IDisposable
