@@ -135,6 +135,18 @@ namespace HR.Services.Assessments
             evidence.VerificationStatus = status;
             evidence.VerifiedBy = AuthSession.ActorName;
             evidence.VerifiedAt = DateTime.UtcNow;
+            db.AssessmentEvidenceVerificationEvents.Add(new AssessmentEvidenceVerificationEvent
+            {
+                EvidenceId = evidence.Id,
+                FromStatus = oldStatus,
+                ToStatus = status,
+                Actor = evidence.VerifiedBy,
+                Reason = !selfReview && status == EvidenceVerificationStatuses.Rejected
+                    ? rejectReason!.Trim()
+                    : null,
+                SelfReviewNote = selfReview ? rejectReason!.Trim() : null,
+                OccurredAt = evidence.VerifiedAt.Value
+            });
             var evaluationType = await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId);
             var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
                 db,
@@ -179,6 +191,77 @@ namespace HR.Services.Assessments
         {
             await using var db = _factory.CreateDbContext();
             return await LoadReviewerCatalogAsync(db);
+        }
+
+        public async Task<AssessmentEvidenceHistory> GetEvidenceHistoryAsync(int evidenceId)
+        {
+            RequireEvidenceListAccess();
+            await using var db = _factory.CreateDbContext();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            RequireEvidenceListAccess();
+
+            var evidence = await db.AssessmentEvidences.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == evidenceId)
+                ?? throw new InvalidOperationException(MissingEvidenceMessage);
+
+            RequireHistoryRecordAccess(evidence.EmployeeId);
+
+            var events = await db.AssessmentEvidenceVerificationEvents.AsNoTracking()
+                .Where(item => item.EvidenceId == evidenceId)
+                .OrderBy(item => item.OccurredAt)
+                .ThenBy(item => item.Id)
+                .ToListAsync();
+
+            var evaluationType = await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId);
+            var actorNames = events.Select(item => item.Actor).ToArray();
+            var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
+                db,
+                evidence.EmployeeId,
+                evidence.AttemptId,
+                evaluationType,
+                evidence.RecordedBy,
+                evidence.VerifiedBy,
+                actorNames);
+
+            var canReview = PermissionRuntime.Has(PermissionKeys.AssessmentsWrite);
+            var rows = new List<AssessmentEvidenceHistoryEvent>(events.Count);
+            foreach (var item in events)
+            {
+                var visibleActor = VisibleHistoryActor(
+                    evidence, evaluationType, item.Actor, nameAccounts);
+                var actorNameVisible = ActorNameIsVisible(item.Actor, visibleActor);
+                var isSelfReview = !string.IsNullOrWhiteSpace(item.SelfReviewNote);
+                rows.Add(new AssessmentEvidenceHistoryEvent
+                {
+                    Id = item.Id,
+                    OccurredAt = item.OccurredAt,
+                    OccurredAtText = EvidenceExecutionUiLabels.FormatDateTime(item.OccurredAt),
+                    FromStatus = item.FromStatus,
+                    FromStatusLabel = EvidenceExecutionUiLabels.VerificationStatus(item.FromStatus),
+                    ToStatus = item.ToStatus,
+                    ToStatusLabel = EvidenceExecutionUiLabels.VerificationStatus(item.ToStatus),
+                    Actor = visibleActor,
+                    IsSelfReview = isSelfReview,
+                    SelfReviewLabel = isSelfReview
+                        ? AssessmentEvidenceHistoryMessages.SelfReviewYes
+                        : AssessmentEvidenceHistoryMessages.SelfReviewNo,
+                    Text = canReview && actorNameVisible
+                        ? (isSelfReview ? item.SelfReviewNote : item.Reason)
+                        : null
+                });
+            }
+
+            var firstFromStatus = events.Count == 0 ? null : events[0].FromStatus;
+            return new AssessmentEvidenceHistory
+            {
+                EvidenceId = evidence.Id,
+                StoredStatus = evidence.VerificationStatus,
+                EmptyMessage = AssessmentEvidenceHistoryMessages.EmptyHistoryMessage(
+                    evidence.VerificationStatus, events.Count),
+                IncompleteHistoryMessage = AssessmentEvidenceHistoryMessages.IncompleteHistoryMessage(
+                    firstFromStatus, events.Count),
+                Events = rows
+            };
         }
 
         public async Task<List<AssessmentEvidence>> ListEvidenceAsync(
@@ -541,6 +624,54 @@ namespace HR.Services.Assessments
                 return;
 
             throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+        }
+
+        private static void RequireHistoryRecordAccess(Guid employeeId)
+        {
+            if (!PermissionRuntime.Has(PermissionKeys.AssessmentsRead))
+            {
+                var selfEmployeeId = AuthSession.Current?.EmployeeId;
+                if (!selfEmployeeId.HasValue)
+                {
+                    if (EmployeeReadAccess.IsSelfScoped)
+                        throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                    throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+                }
+
+                if (employeeId != selfEmployeeId.Value)
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                return;
+            }
+
+            if (EmployeeReadAccess.IsSelfScoped)
+            {
+                var selfEmployeeId = AuthSession.Current?.EmployeeId;
+                if (!selfEmployeeId.HasValue || employeeId != selfEmployeeId.Value)
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                return;
+            }
+
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
+        }
+
+        private static string? VisibleHistoryActor(
+            AssessmentEvidence evidence,
+            string? evaluationType,
+            string? storedActor,
+            IReadOnlyList<PeerEvidenceNameAccount> accounts)
+        {
+            if (evidence.AttemptId == null)
+                return storedActor;
+            var type = string.IsNullOrWhiteSpace(evaluationType) ? EvaluationTypes.Peer : evaluationType;
+            return AssessmentAssessorRules.VisiblePeerEvidenceName(
+                type, evidence.EmployeeId, storedActor, accounts);
+        }
+
+        private static bool ActorNameIsVisible(string? storedActor, string? visibleActor)
+        {
+            if (string.IsNullOrWhiteSpace(storedActor))
+                return true;
+            return string.Equals(storedActor, visibleActor, StringComparison.Ordinal);
         }
 
         private static void RequireEvidenceByCriterionAccess(IReadOnlyList<AssessmentEvidence> evidence)
