@@ -159,6 +159,7 @@ namespace HR.Data.Entities
         public string? ReviewNotes { get; set; }
         public DateTime? ResolvedAt { get; set; }
         public string? ResolutionDecision { get; set; }
+        public DateTime? DeadlineAt { get; set; }
 
         public Employee Employee { get; set; } = null!;
         public AssessmentAttempt Attempt { get; set; } = null!;
