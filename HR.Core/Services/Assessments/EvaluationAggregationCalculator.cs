@@ -8,8 +8,10 @@ namespace HR.Services.Assessments
     /// <para>
     /// ترتیب حذف هر تلاش، اولین دلیل منطبق:
     /// نتیجه تکمیل‌نشده، ارسال‌نشده، بدون نمره، محور غیرعملکرد، نرمال‌نشدن به ۱۰۰،
-    /// نمره نامعتبر، نوع خالی، نوع ناشناخته، نوع خارج از سیاست، ارزیاب برابر ارزیابی‌شونده،
-    /// همتا بدون ارزیاب، پاسخ دیرهنگام، جایگزینی با نتیجه تازه‌تر.
+    /// نمره نامعتبر، نوع خالی، نوع ناشناخته، نوع خارج از سیاست،
+    /// خودارزیابی غیرمعتبر (ارزیاب دیگری، یا بدون ارزیاب و بدون حساب خود فرد)،
+    /// ارزیاب برابر ارزیابی‌شونده، همتا بدون ارزیاب، پاسخ دیرهنگام، جایگزینی با نتیجه تازه‌تر.
+    /// خودارزیابی نامعتبر پیش از جایگزینی حذف می‌شود تا ردیف تازه‌ترِ نامعتبر نتیجه معتبر قبلی را کنار نزند.
     /// جایگزینی آخر است تا تلاش نامعتبر تازه نتیجه معتبر قبلی را کنار نزند.
     /// </para>
     /// <para>
@@ -51,6 +53,11 @@ namespace HR.Services.Assessments
         public const string UnknownTypeLabel = "نوع ارزیابی ناشناخته است.";
         public const string TypeNotInPolicyCode = "TypeNotInPolicy";
         public const string TypeNotInPolicyLabel = "نوع ارزیابی در سیاست تجمیع نیست.";
+        public const string SelfEnteredBySomeoneElseCode = "SelfEnteredBySomeoneElse";
+        public const string SelfEnteredBySomeoneElseLabel = "خودارزیابی توسط شخص دیگری ثبت شده است.";
+        public const string SelfNoRecordedAssessorCode = "SelfNoRecordedAssessor";
+        public const string SelfNoRecordedAssessorLabel =
+            "خودارزیابی ارزیاب ثبت‌شده ندارد و باید دوباره انجام شود.";
         public const string AssessorIsSubjectCode = "AssessorIsSubject";
         public const string AssessorIsSubjectLabel = "ارزیاب همان کارمند ارزیابی‌شونده است.";
         public const string PeerAssessorUnknownCode = "PeerAssessorUnknown";
@@ -73,13 +80,16 @@ namespace HR.Services.Assessments
             AggregationPolicyVersionRecord policy,
             DateTime cycleEndDate,
             IReadOnlyList<AggregationAttemptInput> attempts,
-            IReadOnlyList<AggregationAssignmentInput> assignments)
+            IReadOnlyList<AggregationAssignmentInput> assignments,
+            IReadOnlyCollection<Guid> subjectAccountIds)
         {
             ArgumentNullException.ThrowIfNull(policy);
             ArgumentNullException.ThrowIfNull(attempts);
             ArgumentNullException.ThrowIfNull(assignments);
+            ArgumentNullException.ThrowIfNull(subjectAccountIds);
 
             AggregationPolicyRules.Validate(AggregationPolicyRules.ToDraft(policy));
+            var ownAccounts = subjectAccountIds as HashSet<Guid> ?? new HashSet<Guid>(subjectAccountIds);
 
             var sources = CanonicalSources(policy);
             var sourceSet = new HashSet<string>(sources.Select(item => item.EvaluationType), StringComparer.Ordinal);
@@ -92,7 +102,7 @@ namespace HR.Services.Assessments
             foreach (var attempt in attempts)
             {
                 ArgumentNullException.ThrowIfNull(attempt);
-                classified.Add(Classify(attempt, sourceSet, lateReject, cycleEndDate));
+                classified.Add(Classify(attempt, sourceSet, lateReject, cycleEndDate, ownAccounts));
             }
 
             ApplyLatestWins(classified);
@@ -193,12 +203,18 @@ namespace HR.Services.Assessments
             var distinctPeers = CountDistinctPeerAssessors(
                 included.Where(item => item.CanonicalType == EvaluationTypes.Peer).ToList());
 
+            ApplySelfMissingReasons(classified, sourceResults, included);
+            var warnings = BuildWarnings(classified, sourceResults, included, total != null);
+
             return new EvaluationAggregationResult
             {
                 TotalScore = total,
                 IsPublishable = publishable,
                 HasDisagreement = disagreement,
                 DistinctValidPeerAssessorCount = distinctPeers,
+                EffectiveWeights = effectiveWeights ?? new Dictionary<string, decimal>(StringComparer.Ordinal),
+                WarningCodes = warnings.Codes,
+                WarningLabels = warnings.Labels,
                 Sources = sourceResults,
                 Components = components
             };
@@ -216,7 +232,8 @@ namespace HR.Services.Assessments
             AggregationAttemptInput attempt,
             HashSet<string> sourceSet,
             bool lateReject,
-            DateTime cycleEndDate)
+            DateTime cycleEndDate,
+            HashSet<Guid> ownAccounts)
         {
             var rawType = attempt.EvaluationType;
             var classified = new ClassifiedAttempt
@@ -251,6 +268,21 @@ namespace HR.Services.Assessments
             classified.CanonicalType = canonical;
             if (!sourceSet.Contains(canonical))
                 return Exclude(classified, TypeNotInPolicyCode, TypeNotInPolicyLabel);
+
+            if (canonical == EvaluationTypes.Self)
+            {
+                var selfAssessor = NormalizeAssessor(attempt.EvaluatorEmployeeId);
+                if (selfAssessor is Guid namedSelf && namedSelf != attempt.EmployeeId)
+                    return Exclude(classified, SelfEnteredBySomeoneElseCode, SelfEnteredBySomeoneElseLabel);
+                if (selfAssessor == null)
+                {
+                    var recorder = attempt.RecordedByUserId is Guid recorded && recorded != Guid.Empty
+                        ? recorded
+                        : (Guid?)null;
+                    if (recorder == null || !ownAccounts.Contains(recorder.Value))
+                        return Exclude(classified, SelfNoRecordedAssessorCode, SelfNoRecordedAssessorLabel);
+                }
+            }
 
             var assessor = NormalizeAssessor(attempt.EvaluatorEmployeeId);
             if (canonical is EvaluationTypes.Manager or EvaluationTypes.Peer or EvaluationTypes.ThreeSixty
@@ -478,6 +510,69 @@ namespace HR.Services.Assessments
             if (canonical == EvaluationTypes.Self)
                 return null;
             return assessor;
+        }
+
+        private static void ApplySelfMissingReasons(
+            List<ClassifiedAttempt> classified,
+            List<EvaluationAggregationSourceResult> sourceResults,
+            List<ClassifiedAttempt> included)
+        {
+            var self = sourceResults.FirstOrDefault(item => item.EvaluationType == EvaluationTypes.Self);
+            if (self == null || !self.Missing)
+                return;
+            if (included.Any(item => item.CanonicalType == EvaluationTypes.Self))
+                return;
+
+            var reasons = self.MissingReasonCodes.ToList();
+            var labels = self.MissingReasonLabels.ToList();
+            if (classified.Any(item => item.ExcludeCode == SelfNoRecordedAssessorCode)
+                && !reasons.Contains(SelfNoRecordedAssessorCode))
+            {
+                reasons.Add(SelfNoRecordedAssessorCode);
+                labels.Add(SelfNoRecordedAssessorLabel);
+            }
+
+            if (classified.Any(item => item.ExcludeCode == SelfEnteredBySomeoneElseCode)
+                && !reasons.Contains(SelfEnteredBySomeoneElseCode))
+            {
+                reasons.Add(SelfEnteredBySomeoneElseCode);
+                labels.Add(SelfEnteredBySomeoneElseLabel);
+            }
+
+            self.MissingReasonCodes = reasons;
+            self.MissingReasonLabels = labels;
+        }
+
+        private static (IReadOnlyList<string> Codes, IReadOnlyList<string> Labels) BuildWarnings(
+            List<ClassifiedAttempt> classified,
+            List<EvaluationAggregationSourceResult> sourceResults,
+            List<ClassifiedAttempt> included,
+            bool hasTotal)
+        {
+            var codes = new List<string>();
+            var labels = new List<string>();
+            if (!hasTotal)
+                return (codes, labels);
+
+            var self = sourceResults.FirstOrDefault(item => item.EvaluationType == EvaluationTypes.Self);
+            if (self is not { Missing: true })
+                return (codes, labels);
+            if (included.Any(item => item.CanonicalType == EvaluationTypes.Self))
+                return (codes, labels);
+
+            if (classified.Any(item => item.ExcludeCode == SelfNoRecordedAssessorCode))
+            {
+                codes.Add(SelfNoRecordedAssessorCode);
+                labels.Add(SelfNoRecordedAssessorLabel);
+            }
+
+            if (classified.Any(item => item.ExcludeCode == SelfEnteredBySomeoneElseCode))
+            {
+                codes.Add(SelfEnteredBySomeoneElseCode);
+                labels.Add(SelfEnteredBySomeoneElseLabel);
+            }
+
+            return (codes, labels);
         }
 
         private static int SourceOrder(string? evaluationType)

@@ -47,7 +47,7 @@ public class AggregationPolicyServiceTests : IAsyncLifetime
         Assert.NotNull(published.PublishedAt);
         Assert.False(string.IsNullOrWhiteSpace(published.PublishedBy));
         Assert.Equal(AggregationPolicyScopes.All, published.EvaluationTypeScope);
-        Assert.Equal(2, published.MinPeerCount);
+        Assert.Equal(3, published.MinPeerCount);
         Assert.Equal(0m, published.MinCoveragePercent);
         Assert.Equal(AggregationMissingSourcePolicies.Fail, published.MissingSourcePolicy);
         Assert.Equal(AggregationLateResponsePolicies.Reject, published.LateResponsePolicy);
@@ -203,6 +203,8 @@ public class AggregationPolicyServiceTests : IAsyncLifetime
         await AssertMessage(AggregationPolicyRules.InvalidMissingSourcePolicyMessage, draft => draft.MissingSourcePolicy = "Zero");
         await AssertMessage(AggregationPolicyRules.InvalidLateResponsePolicyMessage, draft => draft.LateResponsePolicy = "Ignore");
         await AssertMessage(AggregationPolicyRules.PeerMinCountRequiredMessage, draft => draft.MinPeerCount = 0);
+        await AssertPublishMessage(AggregationPolicyRules.SkipPublishRefusedMessage, draft =>
+            draft.MissingSourcePolicy = AggregationMissingSourcePolicies.Skip);
         await AssertMessage(AggregationPolicyRules.PeerMinCountMustBeZeroMessage, draft =>
         {
             draft.Sources = new[]
@@ -213,6 +215,57 @@ public class AggregationPolicyServiceTests : IAsyncLifetime
         });
 
         Assert.Equal(0, await CountVersionsAsync());
+    }
+
+    [Fact]
+    public async Task Publish_LowPeerCount_RequiresConfirmation_AndRecordsIt()
+    {
+        var draft = Sample("AGG-LOW", "همتای کم");
+        draft.ConfirmLowPeerCount = false;
+        draft.MinPeerCount = 2;
+        var refused = await Assert.ThrowsAsync<LowPeerCountConfirmationRequiredException>(() =>
+            _policies.PublishVersionAsync(draft));
+        Assert.Equal(AggregationPolicyRules.LowPeerCountWarningMessage, refused.Message);
+
+        draft.MinPeerCount = 1;
+        refused = await Assert.ThrowsAsync<LowPeerCountConfirmationRequiredException>(() =>
+            _policies.PublishVersionAsync(draft));
+        Assert.Equal(AggregationPolicyRules.LowPeerCountWarningMessage, refused.Message);
+
+        draft.ConfirmLowPeerCount = true;
+        var published = await _policies.PublishVersionAsync(draft);
+        Assert.Equal(1, published.MinPeerCount);
+
+        var three = Sample("AGG-THREE", "سه همتا");
+        three.MinPeerCount = 3;
+        Assert.Equal(3, (await _policies.PublishVersionAsync(three)).MinPeerCount);
+
+        var noPeer = Sample("AGG-NOPEER", "بدون همتا");
+        noPeer.Sources = new[]
+        {
+            new AggregationPolicySourceWeightDraft { EvaluationType = EvaluationTypes.Self, WeightPercent = 100m }
+        };
+        noPeer.MinPeerCount = 0;
+        Assert.Equal(1, (await _policies.PublishVersionAsync(noPeer)).VersionNumber);
+    }
+
+    [Fact]
+    public async Task Publish_CaseInsensitiveCode_KeepsStoredCode_AndCreatesNextVersion()
+    {
+        var first = await _policies.PublishVersionAsync(Sample("AGG-1", "سیاست"));
+        var second = await _policies.PublishVersionAsync(Sample("agg-1", "سیاست"));
+        Assert.Equal(1, first.VersionNumber);
+        Assert.Equal(2, second.VersionNumber);
+        Assert.Equal("AGG-1", second.Code);
+        Assert.Equal(first.PolicyId, second.PolicyId);
+
+        var loaded = await _policies.GetPublishedAsync("Agg-1");
+        Assert.Equal(second.VersionId, loaded!.VersionId);
+        Assert.Equal("AGG-1", loaded.Code);
+
+        await using var db = _store.Open();
+        Assert.Equal(1, await db.AggregationPolicies.CountAsync());
+        Assert.Equal("AGG-1", (await db.AggregationPolicies.SingleAsync()).Code);
     }
 
     [Fact]
@@ -368,6 +421,9 @@ public class AggregationPolicyServiceTests : IAsyncLifetime
     }
 
     private async Task AssertMessage(string expected, Action<AggregationPolicyDraft> mutate)
+        => await AssertPublishMessage(expected, mutate);
+
+    private async Task AssertPublishMessage(string expected, Action<AggregationPolicyDraft> mutate)
     {
         var draft = Sample("AGG-VAL", "اعتبار");
         mutate(draft);
@@ -384,6 +440,7 @@ public class AggregationPolicyServiceTests : IAsyncLifetime
     private static AggregationPolicyDraft Sample(string code, string title)
     {
         var draft = AggregationPolicyDraft.CreateStartingDraft(code, title);
+        draft.ConfirmLowPeerCount = true;
         return draft;
     }
 

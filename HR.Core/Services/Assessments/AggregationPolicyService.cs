@@ -35,23 +35,28 @@ namespace HR.Services.Assessments
                 "Assessments.AggregationPolicy",
                 "Publish",
                 "AggregationPolicyVersion",
-                () => PublishVersionCoreAsync(draft, ct));
+                () => PublishVersionCoreAsync(draft, ct),
+                context: draft == null
+                    ? null
+                    : new Dictionary<string, string>
+                    {
+                        ["lowPeerCountWarningConfirmed"] = draft.ConfirmLowPeerCount ? "true" : "false"
+                    });
 
         public async Task<AggregationPolicyVersionRecord?> GetPublishedAsync(
             string policyCode,
             CancellationToken ct = default)
         {
             RequirePolicyAccess();
-            var code = string.IsNullOrWhiteSpace(policyCode) ? string.Empty : policyCode.Trim();
-            if (code.Length == 0)
+            var normalized = AggregationPolicyRules.NormalizeCode(policyCode);
+            if (normalized.Length == 0)
                 return null;
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             RequirePolicyAccess();
 
-            var policy = await db.AggregationPolicies.AsNoTracking()
-                .FirstOrDefaultAsync(item => item.Code == code, ct);
+            var policy = await FindPolicyByNormalizedCodeAsync(db, normalized, tracking: false, ct);
             if (policy == null)
                 return null;
 
@@ -76,7 +81,8 @@ namespace HR.Services.Assessments
             RequirePolicyAccess();
             ArgumentNullException.ThrowIfNull(draft);
             var prepared = AggregationPolicyRules.Normalize(draft);
-            AggregationPolicyRules.Validate(prepared);
+            prepared.ConfirmLowPeerCount = draft.ConfirmLowPeerCount;
+            AggregationPolicyRules.ValidateForPublish(prepared);
             CanonicalizeSources(prepared);
 
             await using var db = await _factory.CreateDbContextAsync(ct);
@@ -85,8 +91,8 @@ namespace HR.Services.Assessments
 
             var now = DateTime.UtcNow;
             var actor = AuthSession.ActorName;
-            var policy = await db.AggregationPolicies
-                .FirstOrDefaultAsync(item => item.Code == prepared.Code, ct);
+            var policy = await FindPolicyByNormalizedCodeAsync(
+                db, AggregationPolicyRules.NormalizeCode(prepared.Code), tracking: true, ct);
             if (policy == null)
             {
                 policy = new AggregationPolicy
@@ -157,6 +163,18 @@ namespace HR.Services.Assessments
             }
 
             return ToRecord(policy, version, weightRows);
+        }
+
+        private static async Task<AggregationPolicy?> FindPolicyByNormalizedCodeAsync(
+            PersonnelDbContext db,
+            string normalizedCode,
+            bool tracking,
+            CancellationToken ct)
+        {
+            var query = tracking ? db.AggregationPolicies.AsQueryable() : db.AggregationPolicies.AsNoTracking();
+            var policies = await query.ToListAsync(ct);
+            return policies.FirstOrDefault(item =>
+                AggregationPolicyRules.NormalizeCode(item.Code) == normalizedCode);
         }
 
         private static void RequirePolicyAccess()
