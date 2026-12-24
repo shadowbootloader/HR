@@ -363,7 +363,7 @@ public class RecommendationsTalentSnapshotTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TalentCaller_PassesOnlyReadableEmployeeIdsToTheReader()
+    public async Task UserWithoutDirectoryAccess_NeverReachesTheSnapshotReader()
     {
         var deptId = await SeedDepartmentAsync("محدود");
         var visible = await SeedEmployeeAsync("خود", "خوانا", deptId);
@@ -396,31 +396,103 @@ public class RecommendationsTalentSnapshotTests : IAsyncLifetime
         Assert.DoesNotContain(recorder.CommandTexts, text =>
             text.Contains("EvaluationCycleSnapshot", StringComparison.OrdinalIgnoreCase));
         Assert.All(recorder.Commands, command => Assert.DoesNotContain(hidden, command.Guids));
+    }
 
-        SignInHr();
+    [Fact]
+    public async Task DirectoryAccessRemovedAfterCompetencyProfiles_RefusesSnapshotRead()
+    {
+        var deptId = await SeedDepartmentAsync("تازه");
+        var self = await SeedEmployeeAsync("خود", "نشست", deptId);
+        var other = await SeedEmployeeAsync("دیگر", "نشست", deptId);
+        var leadership = await SeedCompetencyAsync("lead-refresh", "رهبری نشست");
+        var profile = await _profiles.CreateJobProfileAsync(SampleProfile("JP-REFRESH", "نقش نشست", deptId));
+        await _profiles.SetCompetencyRequirementsAsync(profile.Id, new[]
+        {
+            new JobProfileCompetencyRecord { CompetencyId = leadership, RequiredLevel = 5, IsCritical = true }
+        });
+        await _profiles.AssignEmployeeJobProfileAsync(self, profile.Id, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), true);
+        await _profiles.AssignEmployeeJobProfileAsync(other, profile.Id, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), true);
+        await SeedCompetencyScoreAsync(self, leadership, 40);
+        await SeedCompetencyScoreAsync(other, leadership, 35);
+        await SeedReadyAxesAsync(self, 90, 90);
+        await SeedReadyAxesAsync(other, 90, 90);
+        var cycle = await CreatePlannedCycleAsync("CY-REFRESH", "تازه سازی نشست");
+        await _cycleWorkspace.ActivateAsync(cycle.Id);
+
+        var userId = await SeedHrAccountAsync("talent-refresh", self);
+        await using (var schemaDb = _store.Open())
+            await PermissionSchema.EnsureAsync(schemaDb);
+
+        var recorder = new ParameterRecordingInterceptor();
+        var deny = new DenyDirectoryAfterTalentCompetencyInterceptor(_store, userId);
+        var workspace = new RecommendationsWorkspaceService(_store.Factory(recorder, deny));
+        AuthSession.EnableStoreRefresh();
+        PermissionRuntime.Clear();
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = userId,
+            Username = "talent-refresh",
+            DisplayName = "منابع انسانی نشست",
+            EmployeeId = self,
+            Roles = new[] { AppRoles.Hr }
+        });
+
         recorder.Clear();
-        var hr = await workspace.LoadWorkspaceAsync(new RecommendationsWorkspaceFilter { EvaluationCycleId = cycle.Id });
-        Assert.Contains(hr.TalentRecommendations, item => item.EmployeeId == visible);
-        Assert.Contains(hr.TalentRecommendations, item => item.EmployeeId == hidden);
+        var denied = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            workspace.LoadWorkspaceAsync(new RecommendationsWorkspaceFilter { EvaluationCycleId = cycle.Id }));
+        Assert.Equal(EmployeeReadAccess.SelfScopeDeniedMessage, denied.Message);
+        Assert.True(deny.Denied);
+        Assert.DoesNotContain(recorder.CommandTexts, text =>
+            text.Contains("EvaluationCycleEmployeeSnapshot", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task SoftDeletedEmployeeInSnapshot_IsNotPassedToTheReaderOrShown()
+    {
+        var deptId = await SeedDepartmentAsync("حذف");
+        var kept = await SeedEmployeeAsync("مانده", "فعال", deptId);
+        var deleted = await SeedEmployeeAsync("حذف", "شده", deptId);
+        var leadership = await SeedCompetencyAsync("lead-del", "رهبری حذف");
+        var profile = await _profiles.CreateJobProfileAsync(SampleProfile("JP-DEL", "نقش حذف", deptId));
+        await _profiles.SetCompetencyRequirementsAsync(profile.Id, new[]
+        {
+            new JobProfileCompetencyRecord { CompetencyId = leadership, RequiredLevel = 5, IsCritical = true }
+        });
+        await _profiles.AssignEmployeeJobProfileAsync(kept, profile.Id, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), true);
+        await _profiles.AssignEmployeeJobProfileAsync(deleted, profile.Id, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), true);
+        await SeedCompetencyScoreAsync(kept, leadership, 40);
+        await SeedCompetencyScoreAsync(deleted, leadership, 20);
+        await SeedReadyAxesAsync(kept, 90, 90);
+        await SeedReadyAxesAsync(deleted, 90, 90);
+        var cycle = await CreatePlannedCycleAsync("CY-DEL", "حذف نرم");
+        await _cycleWorkspace.ActivateAsync(cycle.Id);
+
+        await using (var db = _store.Open())
+        {
+            Assert.Contains(await db.EvaluationCycleEmployeeSnapshots.Select(item => item.EmployeeId).ToListAsync(), id => id == deleted);
+            var employee = await db.Employees.SingleAsync(item => item.EmployeeId == deleted);
+            employee.IsDeleted = true;
+            await db.SaveChangesAsync();
+        }
+
+        var recorder = new ParameterRecordingInterceptor();
+        var workspace = new RecommendationsWorkspaceService(_store.Factory(recorder));
+        recorder.Clear();
+        var snapshot = await workspace.LoadWorkspaceAsync(new RecommendationsWorkspaceFilter { EvaluationCycleId = cycle.Id });
+        Assert.Contains(snapshot.TalentRecommendations, item => item.EmployeeId == kept);
+        Assert.DoesNotContain(snapshot.TalentRecommendations, item => item.EmployeeId == deleted);
+        Assert.DoesNotContain(snapshot.Matches, item => item.EmployeeId == deleted);
+        Assert.DoesNotContain(snapshot.TalentRecommendations.Select(item => item.EmployeeName), name => name.Contains("حذف", StringComparison.Ordinal));
         var snapshotCommands = recorder.Commands
             .Where(item => item.Text.Contains("EvaluationCycleEmployeeSnapshot", StringComparison.OrdinalIgnoreCase))
             .ToList();
         Assert.NotEmpty(snapshotCommands);
-        var passedIds = snapshotCommands.SelectMany(item => item.Guids).ToHashSet();
-        Assert.Contains(visible, passedIds);
-        Assert.Contains(hidden, passedIds);
-
-        SignInCustom(visible, PermissionKeys.CareerDevelopmentWrite, PermissionKeys.RecommendationsWrite);
-        recorder.Clear();
-        var scoped = await workspace.LoadWorkspaceAsync(new RecommendationsWorkspaceFilter { EvaluationCycleId = cycle.Id });
-        Assert.DoesNotContain(scoped.TalentRecommendations, item => item.EmployeeId == hidden);
-        Assert.DoesNotContain(scoped.Matches, item => item.EmployeeId == hidden);
-        Assert.All(recorder.Commands, command => Assert.DoesNotContain(hidden, command.Guids));
-        Assert.DoesNotContain(scoped.TalentRecommendations.Select(item => item.EmployeeName), name => name.Contains("پنهان", StringComparison.Ordinal));
-        Assert.True(scoped.Metrics.SuccessionOpportunities <= 1);
+        Assert.All(snapshotCommands, command => Assert.DoesNotContain(deleted, command.Guids));
+        Assert.Contains(kept, snapshotCommands.SelectMany(item => item.Guids));
+        Assert.Equal(1, snapshot.Metrics.SuccessionOpportunities);
         Assert.DoesNotContain(
-            scoped.TalentRecommendations.SelectMany(item => item.Breakdowns),
-            item => item.ActualScore == 30.0);
+            snapshot.TalentRecommendations.SelectMany(item => item.Breakdowns),
+            item => item.ActualScore == 20.0);
     }
 
     [Fact]
@@ -801,6 +873,38 @@ public class RecommendationsTalentSnapshotTests : IAsyncLifetime
         return assessmentId;
     }
 
+    private async Task<Guid> SeedHrAccountAsync(string username, Guid employeeId)
+    {
+        await using var db = _store.Open();
+        if (!await db.Roles.AnyAsync())
+        {
+            db.Roles.AddRange(
+                new Role { RoleId = 1, Name = AppRoles.Admin },
+                new Role { RoleId = 2, Name = AppRoles.Hr },
+                new Role { RoleId = 3, Name = AppRoles.Viewer },
+                new Role { RoleId = 4, Name = AppRoles.DepartmentManager },
+                new Role { RoleId = 5, Name = AppRoles.Employee });
+            await db.SaveChangesAsync();
+        }
+
+        var roleId = await db.Roles.Where(item => item.Name == AppRoles.Hr).Select(item => item.RoleId).SingleAsync();
+        var userId = Guid.NewGuid();
+        db.AppUsers.Add(new AppUser
+        {
+            AppUserId = userId,
+            Username = username,
+            DisplayName = username,
+            EmployeeId = employeeId,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow,
+            PasswordHash = new byte[32],
+            PasswordSalt = new byte[16]
+        });
+        db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = roleId });
+        await db.SaveChangesAsync();
+        return userId;
+    }
+
     private static void SignInHr() => SignIn(AppRoles.Hr);
 
     private static void SignIn(string role)
@@ -830,6 +934,59 @@ public class RecommendationsTalentSnapshotTests : IAsyncLifetime
     }
 
     private sealed record StarSeed(Guid EmployeeId, Guid ProfileId, Guid CompetencyId, short DepartmentId);
+
+    private sealed class DenyDirectoryAfterTalentCompetencyInterceptor : DbCommandInterceptor
+    {
+        private readonly SqlitePersonnelStore _store;
+        private readonly Guid _userId;
+        private bool _nineBoxSeen;
+        private bool _talentCompetencySeen;
+
+        public DenyDirectoryAfterTalentCompetencyInterceptor(SqlitePersonnelStore store, Guid userId)
+        {
+            _store = store;
+            _userId = userId;
+        }
+
+        public bool Denied { get; private set; }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            MaybeDeny(command);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            MaybeDeny(command);
+            return ValueTask.FromResult(result);
+        }
+
+        private void MaybeDeny(DbCommand command)
+        {
+            var text = command.CommandText;
+            if (text.Contains("EmployeeCriticalityAssessment", StringComparison.OrdinalIgnoreCase))
+                _nineBoxSeen = true;
+            if (_nineBoxSeen && text.Contains("AssessmentAnswer", StringComparison.OrdinalIgnoreCase))
+                _talentCompetencySeen = true;
+            if (Denied || !_talentCompetencySeen || !text.Contains("\"AppUser\"", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            using var db = _store.Open();
+            db.UserPermissionOverrides.Add(new UserPermissionOverride
+            {
+                Id = Guid.NewGuid(),
+                AppUserId = _userId,
+                PermissionKey = PermissionKeys.EmployeesRead,
+                Effect = PermissionOverrideEffects.Deny,
+                UpdatedAt = DateTime.UtcNow
+            });
+            db.SaveChanges();
+            Denied = true;
+        }
+    }
 
     private sealed class ParameterRecordingInterceptor : DbCommandInterceptor
     {

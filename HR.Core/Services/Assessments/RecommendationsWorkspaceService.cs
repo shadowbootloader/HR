@@ -702,6 +702,8 @@ namespace HR.Services.Assessments
         {
             await using var db = await _factory.CreateDbContextAsync();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            foreach (var id in employeeIds)
+                EmployeeReadAccess.RequireEmployeeRecord(id);
             return await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, cycleId, employeeIds);
         }
 
