@@ -9,8 +9,5 @@ namespace HR.Services.Data
 
         public static bool ShouldYield(TimeSpan elapsed, int addedSinceYield, bool hasMore)
             => hasMore && addedSinceYield > 0 && elapsed >= BatchBudget;
-
-        public static bool HasShownText(string? text)
-            => !string.IsNullOrWhiteSpace(text);
     }
 }

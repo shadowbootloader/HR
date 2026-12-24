@@ -65,8 +65,5 @@ public class CareerTabFillTests
         Assert.False(CareerCardFill.ShouldYield(TimeSpan.FromMilliseconds(10), 4, hasMore: true));
         Assert.True(CareerCardFill.ShouldYield(TimeSpan.FromMilliseconds(40), 4, hasMore: true));
         Assert.False(CareerCardFill.ShouldYield(TimeSpan.FromMilliseconds(40), 4, hasMore: false));
-        Assert.False(CareerCardFill.HasShownText(""));
-        Assert.False(CareerCardFill.HasShownText(null));
-        Assert.True(CareerCardFill.HasShownText("مبنای نتیجه"));
     }
 }

@@ -24,7 +24,18 @@ public class CareerCardFillTests
         Assert.Contains("BindVisibleTabAsync", code);
         Assert.Contains("DispatcherPriority.Background", code);
         Assert.Contains("CareerCardFill.ShouldYield", code);
-        Assert.Contains("CareerShownText", xaml);
+        Assert.DoesNotContain("CareerShownText", xaml);
+        var cardStart = xaml.IndexOf("EmployeeCardTemplate", StringComparison.Ordinal);
+        var cardEnd = xaml.IndexOf("IdpActionItemTemplate", StringComparison.Ordinal);
+        var card = xaml.Substring(cardStart, cardEnd - cardStart);
+        Assert.DoesNotContain("ItemsControl", card);
+        foreach (var binding in new[] { "BasisLabel", "UncountedAttemptsNotice", "SelfManagerDifferenceWarning" })
+        {
+            Assert.Contains("Text=\"{Binding " + binding + "}\"", card);
+            Assert.Contains("Binding=\"{Binding " + binding + "}\" Value=\"{x:Null}\"", card);
+            Assert.Contains("Binding=\"{Binding " + binding + "}\" Value=\"\"", card);
+        }
+        Assert.Equal(6, card.Split("Visibility\" Value=\"Collapsed\"").Length - 1);
         Assert.DoesNotContain("BindNineBox();\n                BindIdps();\n                BindAppeals();", code.Replace("\r\n", "\n"));
         Assert.Contains("cell?.CountLabel", code);
         Assert.Contains("IdpPanel.Visibility = tab == \"idp\"", code);

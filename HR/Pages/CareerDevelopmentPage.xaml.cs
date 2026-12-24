@@ -104,12 +104,11 @@ namespace HR.Pages
                         await RefreshSelectedIdpContextAfterReloadAsync();
                     return;
                 }
-                if (OpenTabFill().ShouldCancelFillForReload(loadedDataUnchanged: false))
-                    _fillGeneration++;
                 _shownKey = key;
                 BindLookups();
                 BindKpis();
-                await BindVisibleTabAsync();
+                if (!OpenTabFill().IsFullyShown(tabKey))
+                    await BindVisibleTabAsync();
                 ShowTab(_tab);
                 ShowPreservedAppealAuditWarning();
                 await RefreshSelectedIdpContextAfterReloadAsync();
