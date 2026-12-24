@@ -2304,6 +2304,2263 @@ IF OBJECT_ID(N''dbo.OrgChartVersionSeat'', N''U'') IS NOT NULL
 	CREATE NONCLUSTERED INDEX [IX_OrgChartVersionSeat_JobProfileId] ON [dbo].[OrgChartVersionSeat] ([JobProfileId] ASC);
 ';
 
+
+    /****** WP-DB v1.1 additive assessment schema. Idempotent. No seed rows. FeatureEnabled stays 0. ******/
+    -- WP-DB pre-check FK target tables and key types
+    EXEC sp_executesql N'
+DECLARE @WpDbBad nvarchar(4000) = NULL;
+IF OBJECT_ID(N''dbo.Employee'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.Employee.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.Employee'') AND c.name = N''EmployeeId'' AND t.name = N''uniqueidentifier'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.Employee.EmployeeId is missing or is not uniqueidentifier.'', 16, 1);
+IF OBJECT_ID(N''dbo.AppUser'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.AppUser.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.AppUser'') AND c.name = N''AppUserId'' AND t.name = N''uniqueidentifier'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.AppUser.AppUserId is missing or is not uniqueidentifier.'', 16, 1);
+IF OBJECT_ID(N''dbo.Department'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.Department.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.Department'') AND c.name = N''DepartmentId'' AND t.name = N''smallint'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.Department.DepartmentId is missing or is not smallint.'', 16, 1);
+IF OBJECT_ID(N''dbo.AssessmentAttempt'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.AssessmentAttempt.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.AssessmentAttempt'') AND c.name = N''AttemptId'' AND t.name = N''uniqueidentifier'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.AssessmentAttempt.AttemptId is missing or is not uniqueidentifier.'', 16, 1);
+IF OBJECT_ID(N''dbo.AssessmentEvidence'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.AssessmentEvidence.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.AssessmentEvidence'') AND c.name = N''Id'' AND t.name = N''int'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.AssessmentEvidence.Id is missing or is not int.'', 16, 1);
+IF OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.EvaluationCycle.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.EvaluationCycle'') AND c.name = N''Id'' AND t.name = N''uniqueidentifier'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.EvaluationCycle.Id is missing or is not uniqueidentifier.'', 16, 1);
+IF OBJECT_ID(N''dbo.EmployeeSupplement'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.EmployeeSupplement.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.EmployeeSupplement'') AND c.name = N''EmployeeSupplementId'' AND t.name = N''uniqueidentifier'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.EmployeeSupplement.EmployeeSupplementId is missing or is not uniqueidentifier.'', 16, 1);
+IF OBJECT_ID(N''dbo.AssessmentAppeal'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.AssessmentAppeal.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.AssessmentAppeal'') AND c.name = N''Id'' AND t.name = N''int'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.AssessmentAppeal.Id is missing or is not int.'', 16, 1);
+IF OBJECT_ID(N''dbo.JobProfile'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.JobProfile.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.JobProfile'') AND c.name = N''Id'' AND t.name = N''uniqueidentifier'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.JobProfile.Id is missing or is not uniqueidentifier.'', 16, 1);
+IF OBJECT_ID(N''dbo.Competency'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.Competency.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.Competency'') AND c.name = N''Id'' AND t.name = N''uniqueidentifier'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.Competency.Id is missing or is not uniqueidentifier.'', 16, 1);
+IF OBJECT_ID(N''dbo.EmployeeJobAssignment'', N''U'') IS NULL
+    RAISERROR(N''WP-DB pre-check failed: missing table dbo.EmployeeJobAssignment.'', 16, 1);
+ELSE IF NOT EXISTS (
+    SELECT 1 FROM sys.columns c
+    INNER JOIN sys.types t ON t.user_type_id = c.user_type_id
+    WHERE c.object_id = OBJECT_ID(N''dbo.EmployeeJobAssignment'') AND c.name = N''Id'' AND t.name = N''uniqueidentifier'')
+    RAISERROR(N''WP-DB pre-check failed: dbo.EmployeeJobAssignment.Id is missing or is not uniqueidentifier.'', 16, 1);
+';
+
+    -- WP-DB table dbo.AggregationPolicy
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicy'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[AggregationPolicy](
+		[Id] [uniqueidentifier] NOT NULL,
+		[Code] [nvarchar](64) NOT NULL,
+		[Title] [nvarchar](200) NOT NULL,
+		[IsActive] [bit] NOT NULL CONSTRAINT [DF_AggregationPolicy_IsActive] DEFAULT (CAST(1 AS bit)),
+		[CreatedAt] [datetime2] NOT NULL,
+		[CreatedBy] [nvarchar](100) NULL,
+	 CONSTRAINT [PK_AggregationPolicy] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_AggregationPolicy_Code] UNIQUE NONCLUSTERED ([Code] ASC)
+	);
+END
+';
+
+    -- WP-DB table dbo.AggregationPolicyVersion
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[AggregationPolicyVersion](
+		[Id] [uniqueidentifier] NOT NULL,
+		[PolicyId] [uniqueidentifier] NOT NULL,
+		[VersionNumber] [int] NOT NULL,
+		[EvaluationTypeScope] [nvarchar](20) NOT NULL,
+		[MinPeerCount] [int] NOT NULL,
+		[MinCoveragePercent] [decimal](9, 4) NOT NULL,
+		[MissingSourcePolicy] [nvarchar](20) NOT NULL,
+		[LateResponsePolicy] [nvarchar](20) NOT NULL,
+		[DisagreementThreshold] [decimal](9, 4) NULL,
+		[PublishedAt] [datetime2] NULL,
+		[PublishedBy] [nvarchar](100) NULL,
+		[IsImmutable] [bit] NOT NULL CONSTRAINT [DF_AggregationPolicyVersion_IsImmutable] DEFAULT (CAST(0 AS bit)),
+	 CONSTRAINT [PK_AggregationPolicyVersion] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_AggregationPolicyVersion_PolicyVersion] UNIQUE NONCLUSTERED ([PolicyId] ASC, [VersionNumber] ASC),
+	 CONSTRAINT [CK_AggregationPolicyVersion_VersionNumber] CHECK ([VersionNumber] >= 1),
+	 CONSTRAINT [CK_AggregationPolicyVersion_EvaluationTypeScope] CHECK ([EvaluationTypeScope] IN (N''All'', N''Self'', N''Manager'', N''Peer'', N''ThreeSixty'', N''TechnicalExam'')),
+	 CONSTRAINT [CK_AggregationPolicyVersion_MinPeerCount] CHECK ([MinPeerCount] >= 0),
+	 CONSTRAINT [CK_AggregationPolicyVersion_MinCoveragePercent] CHECK ([MinCoveragePercent] >= 0 AND [MinCoveragePercent] <= 100),
+	 CONSTRAINT [CK_AggregationPolicyVersion_MissingSourcePolicy] CHECK ([MissingSourcePolicy] IN (N''Fail'', N''Skip'', N''Redistribute'')),
+	 CONSTRAINT [CK_AggregationPolicyVersion_LateResponsePolicy] CHECK ([LateResponsePolicy] IN (N''Reject'', N''AcceptUntilClose'')),
+	 CONSTRAINT [CK_AggregationPolicyVersion_DisagreementThreshold] CHECK ([DisagreementThreshold] IS NULL OR [DisagreementThreshold] >= 0),
+	 CONSTRAINT [FK_AggregationPolicyVersion_AggregationPolicy_PolicyId] FOREIGN KEY ([PolicyId]) REFERENCES [dbo].[AggregationPolicy] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.AggregationPolicySourceWeight
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicySourceWeight'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[AggregationPolicySourceWeight](
+		[Id] [uniqueidentifier] NOT NULL,
+		[PolicyVersionId] [uniqueidentifier] NOT NULL,
+		[EvaluationType] [nvarchar](20) NOT NULL,
+		[WeightPercent] [decimal](9, 4) NOT NULL,
+	 CONSTRAINT [PK_AggregationPolicySourceWeight] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_AggregationPolicySourceWeight_VersionType] UNIQUE NONCLUSTERED ([PolicyVersionId] ASC, [EvaluationType] ASC),
+	 CONSTRAINT [CK_AggregationPolicySourceWeight_EvaluationType] CHECK ([EvaluationType] IN (N''Self'', N''Manager'', N''Peer'', N''ThreeSixty'', N''TechnicalExam'')),
+	 CONSTRAINT [CK_AggregationPolicySourceWeight_WeightPercent] CHECK ([WeightPercent] >= 0 AND [WeightPercent] <= 100),
+	 CONSTRAINT [FK_AggregationPolicySourceWeight_AggregationPolicyVersion_PolicyVersionId] FOREIGN KEY ([PolicyVersionId]) REFERENCES [dbo].[AggregationPolicyVersion] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.JobProfileVersion
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[JobProfileVersion](
+		[Id] [uniqueidentifier] NOT NULL,
+		[JobProfileId] [uniqueidentifier] NOT NULL,
+		[VersionNumber] [int] NOT NULL,
+		[Code] [nvarchar](64) NOT NULL,
+		[Title] [nvarchar](200) NOT NULL,
+		[JobFamily] [nvarchar](32) NOT NULL,
+		[CareerTrack] [nvarchar](32) NOT NULL,
+		[Level] [int] NOT NULL,
+		[Purpose] [nvarchar](2000) NULL,
+		[Responsibilities] [nvarchar](4000) NULL,
+		[AuthorityLimits] [nvarchar](2000) NULL,
+		[DepartmentId] [smallint] NULL,
+		[PublishedAt] [datetime2] NULL,
+		[PublishedBy] [nvarchar](100) NULL,
+		[ContentHash] [nvarchar](64) NULL,
+	 CONSTRAINT [PK_JobProfileVersion] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_JobProfileVersion_ProfileVersion] UNIQUE NONCLUSTERED ([JobProfileId] ASC, [VersionNumber] ASC),
+	 CONSTRAINT [CK_JobProfileVersion_JobFamily] CHECK ([JobFamily] IN (N''Administrative'', N''Technical'', N''Operational'', N''Service'', N''Management'')),
+	 CONSTRAINT [CK_JobProfileVersion_CareerTrack] CHECK ([CareerTrack] IN (N''Specialist'', N''Management'', N''Project'')),
+	 CONSTRAINT [CK_JobProfileVersion_Level] CHECK ([Level] >= 1 AND [Level] <= 10),
+	 CONSTRAINT [CK_JobProfileVersion_VersionNumber] CHECK ([VersionNumber] >= 1),
+	 CONSTRAINT [FK_JobProfileVersion_JobProfile_JobProfileId] FOREIGN KEY ([JobProfileId]) REFERENCES [dbo].[JobProfile] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_JobProfileVersion_Department_DepartmentId] FOREIGN KEY ([DepartmentId]) REFERENCES [dbo].[Department] ([DepartmentId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.JobProfileVersionKpi
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionKpi'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[JobProfileVersionKpi](
+		[Id] [uniqueidentifier] NOT NULL,
+		[JobProfileVersionId] [uniqueidentifier] NOT NULL,
+		[SourceKpiId] [uniqueidentifier] NULL,
+		[Code] [nvarchar](64) NOT NULL,
+		[Title] [nvarchar](200) NOT NULL,
+		[Dimension] [nvarchar](32) NOT NULL,
+		[WeightPercent] [decimal](9, 4) NOT NULL,
+		[IsReverseScored] [bit] NOT NULL CONSTRAINT [DF_JobProfileVersionKpi_IsReverseScored] DEFAULT (CAST(0 AS bit)),
+		[TargetValue] [decimal](18, 4) NOT NULL,
+		[MinAcceptableValue] [decimal](18, 4) NOT NULL,
+		[MaxScoreValue] [decimal](18, 4) NOT NULL,
+		[DataSource] [nvarchar](200) NULL,
+		[MissingDataPolicy] [nvarchar](32) NOT NULL,
+	 CONSTRAINT [PK_JobProfileVersionKpi] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_JobProfileVersionKpi_VersionCode] UNIQUE NONCLUSTERED ([JobProfileVersionId] ASC, [Code] ASC),
+	 CONSTRAINT [CK_JobProfileVersionKpi_Dimension] CHECK ([Dimension] IN (N''Quantity'', N''Quality'', N''Timeliness'', N''OrganizationalImpact'')),
+	 CONSTRAINT [CK_JobProfileVersionKpi_WeightPercent] CHECK ([WeightPercent] >= 0 AND [WeightPercent] <= 100),
+	 CONSTRAINT [CK_JobProfileVersionKpi_MissingDataPolicy] CHECK ([MissingDataPolicy] IN (N''Zero'', N''Skip'', N''Fail'')),
+	 CONSTRAINT [FK_JobProfileVersionKpi_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.JobProfileVersionCompetency
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionCompetency'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[JobProfileVersionCompetency](
+		[Id] [uniqueidentifier] NOT NULL,
+		[JobProfileVersionId] [uniqueidentifier] NOT NULL,
+		[CompetencyId] [uniqueidentifier] NOT NULL,
+		[RequiredLevel] [int] NOT NULL,
+		[IsCritical] [bit] NOT NULL CONSTRAINT [DF_JobProfileVersionCompetency_IsCritical] DEFAULT (CAST(0 AS bit)),
+	 CONSTRAINT [PK_JobProfileVersionCompetency] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_JobProfileVersionCompetency_VersionCompetency] UNIQUE NONCLUSTERED ([JobProfileVersionId] ASC, [CompetencyId] ASC),
+	 CONSTRAINT [CK_JobProfileVersionCompetency_RequiredLevel] CHECK ([RequiredLevel] >= 1 AND [RequiredLevel] <= 5),
+	 CONSTRAINT [FK_JobProfileVersionCompetency_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_JobProfileVersionCompetency_Competency_CompetencyId] FOREIGN KEY ([CompetencyId]) REFERENCES [dbo].[Competency] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.EvaluationCycleSnapshot
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleSnapshot'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[EvaluationCycleSnapshot](
+		[Id] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NOT NULL,
+		[AggregationPolicyVersionId] [uniqueidentifier] NULL,
+		[TakenAt] [datetime2] NOT NULL,
+		[TakenBy] [nvarchar](100) NULL,
+	 CONSTRAINT [PK_EvaluationCycleSnapshot] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_EvaluationCycleSnapshot_EvaluationCycleId] UNIQUE NONCLUSTERED ([EvaluationCycleId] ASC),
+	 CONSTRAINT [FK_EvaluationCycleSnapshot_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationCycleSnapshot_AggregationPolicyVersion_AggregationPolicyVersionId] FOREIGN KEY ([AggregationPolicyVersionId]) REFERENCES [dbo].[AggregationPolicyVersion] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB column dbo.EvaluationCycle.LifecycleStatus
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.EvaluationCycle'', N''LifecycleStatus'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycle]
+		ADD [LifecycleStatus] [nvarchar](20) NULL;
+END
+';
+
+    -- WP-DB column dbo.EvaluationCycle.AggregationPolicyVersionId
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.EvaluationCycle'', N''AggregationPolicyVersionId'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycle]
+		ADD [AggregationPolicyVersionId] [uniqueidentifier] NULL;
+END
+';
+
+    -- WP-DB column dbo.EvaluationCycle.AppealDeadlineDays
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.EvaluationCycle'', N''AppealDeadlineDays'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycle]
+		ADD [AppealDeadlineDays] [int] NULL;
+END
+';
+
+    -- WP-DB column dbo.AssessmentAttempt.ResponseDisposition
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.AssessmentAttempt'', N''ResponseDisposition'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[AssessmentAttempt]
+		ADD [ResponseDisposition] [nvarchar](20) NULL;
+END
+';
+
+    -- WP-DB column dbo.AssessmentAttempt.RecordedByUserId
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.AssessmentAttempt'', N''RecordedByUserId'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[AssessmentAttempt]
+		ADD [RecordedByUserId] [uniqueidentifier] NULL;
+END
+';
+
+    -- WP-DB column dbo.AssessmentEvidence.EvaluationCycleId
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.AssessmentEvidence'', N''EvaluationCycleId'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidence]
+		ADD [EvaluationCycleId] [uniqueidentifier] NULL;
+END
+';
+
+    -- WP-DB column dbo.AssessmentEvidence.CriterionCode
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.AssessmentEvidence'', N''CriterionCode'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidence]
+		ADD [CriterionCode] [nvarchar](64) NULL;
+END
+';
+
+    -- WP-DB column dbo.AssessmentEvidence.ContentVersion
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.AssessmentEvidence'', N''ContentVersion'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidence]
+		ADD [ContentVersion] [int] NULL CONSTRAINT [DF_AssessmentEvidence_ContentVersion] DEFAULT ((1));
+END
+';
+
+    -- WP-DB column dbo.EmployeeSupplement.MatrixManagerEmployeeId
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.EmployeeSupplement'', N''MatrixManagerEmployeeId'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[EmployeeSupplement]
+		ADD [MatrixManagerEmployeeId] [uniqueidentifier] NULL;
+END
+';
+
+    -- WP-DB column dbo.AssessmentAppeal.DeadlineAt
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.AssessmentAppeal'', N''DeadlineAt'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[AssessmentAppeal]
+		ADD [DeadlineAt] [datetime2] NULL;
+END
+';
+
+    -- WP-DB column dbo.EvaluationCycle.SnapshotId
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.EvaluationCycle'', N''SnapshotId'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycle]
+		ADD [SnapshotId] [uniqueidentifier] NULL;
+END
+';
+
+    -- WP-DB column dbo.AssessmentEvidence.JobProfileVersionId
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.AssessmentEvidence'', N''JobProfileVersionId'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidence]
+		ADD [JobProfileVersionId] [uniqueidentifier] NULL;
+END
+';
+
+    -- WP-DB table dbo.EvaluationCycleEmployeeSnapshot
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[EvaluationCycleEmployeeSnapshot](
+		[Id] [uniqueidentifier] NOT NULL,
+		[CycleSnapshotId] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[EmployeeJobAssignmentId] [uniqueidentifier] NULL,
+		[JobProfileVersionId] [uniqueidentifier] NULL,
+		[DirectManagerEmployeeId] [uniqueidentifier] NULL,
+		[DepartmentId] [smallint] NULL,
+		[EffectiveFrom] [datetime2] NULL,
+	 CONSTRAINT [PK_EvaluationCycleEmployeeSnapshot] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_EvaluationCycleEmployeeSnapshot_SnapshotEmployee] UNIQUE NONCLUSTERED ([CycleSnapshotId] ASC, [EmployeeId] ASC),
+	 CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_EvaluationCycleSnapshot_CycleSnapshotId] FOREIGN KEY ([CycleSnapshotId]) REFERENCES [dbo].[EvaluationCycleSnapshot] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_EmployeeJobAssignment_EmployeeJobAssignmentId] FOREIGN KEY ([EmployeeJobAssignmentId]) REFERENCES [dbo].[EmployeeJobAssignment] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_Employee_DirectManagerEmployeeId] FOREIGN KEY ([DirectManagerEmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_Department_DepartmentId] FOREIGN KEY ([DepartmentId]) REFERENCES [dbo].[Department] ([DepartmentId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.EvaluationSourceResult
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[EvaluationSourceResult](
+		[Id] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NOT NULL,
+		[PolicyVersionId] [uniqueidentifier] NOT NULL,
+		[EvaluationType] [nvarchar](20) NOT NULL,
+		[Score] [float] NULL,
+		[ValidResponseCount] [int] NOT NULL,
+		[ExpectedResponseCount] [int] NOT NULL,
+		[CoveragePercent] [decimal](9, 4) NULL,
+		[MissingFlag] [bit] NOT NULL CONSTRAINT [DF_EvaluationSourceResult_MissingFlag] DEFAULT (CAST(0 AS bit)),
+		[ComputedAt] [datetime2] NOT NULL,
+	 CONSTRAINT [PK_EvaluationSourceResult] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [CK_EvaluationSourceResult_EvaluationType] CHECK ([EvaluationType] IN (N''Self'', N''Manager'', N''Peer'', N''ThreeSixty'', N''TechnicalExam'')),
+	 CONSTRAINT [CK_EvaluationSourceResult_ValidResponseCount] CHECK ([ValidResponseCount] >= 0),
+	 CONSTRAINT [CK_EvaluationSourceResult_ExpectedResponseCount] CHECK ([ExpectedResponseCount] >= 0),
+	 CONSTRAINT [CK_EvaluationSourceResult_CoveragePercent] CHECK ([CoveragePercent] IS NULL OR ([CoveragePercent] >= 0 AND [CoveragePercent] <= 100)),
+	 CONSTRAINT [FK_EvaluationSourceResult_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationSourceResult_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationSourceResult_AggregationPolicyVersion_PolicyVersionId] FOREIGN KEY ([PolicyVersionId]) REFERENCES [dbo].[AggregationPolicyVersion] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.EvaluationAggregate
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[EvaluationAggregate](
+		[Id] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NOT NULL,
+		[PolicyVersionId] [uniqueidentifier] NOT NULL,
+		[JobProfileVersionId] [uniqueidentifier] NULL,
+		[Score] [float] NULL,
+		[Status] [nvarchar](20) NOT NULL,
+		[BreakdownJson] [nvarchar](max) NULL,
+		[ComputedAt] [datetime2] NOT NULL,
+		[ComputedBy] [nvarchar](100) NULL,
+		[PreviousAggregateId] [uniqueidentifier] NULL,
+	 CONSTRAINT [PK_EvaluationAggregate] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [CK_EvaluationAggregate_Status] CHECK ([Status] IN (N''Draft'', N''Published'', N''Superseded'')),
+	 CONSTRAINT [FK_EvaluationAggregate_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationAggregate_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationAggregate_AggregationPolicyVersion_PolicyVersionId] FOREIGN KEY ([PolicyVersionId]) REFERENCES [dbo].[AggregationPolicyVersion] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationAggregate_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationAggregate_EvaluationAggregate_PreviousAggregateId] FOREIGN KEY ([PreviousAggregateId]) REFERENCES [dbo].[EvaluationAggregate] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.EvaluationAggregateComponent
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregateComponent'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[EvaluationAggregateComponent](
+		[Id] [uniqueidentifier] NOT NULL,
+		[AggregateId] [uniqueidentifier] NOT NULL,
+		[AttemptId] [uniqueidentifier] NOT NULL,
+		[EvaluationType] [nvarchar](20) NOT NULL,
+		[RawScore] [float] NULL,
+		[WeightApplied] [decimal](9, 4) NULL,
+		[Included] [bit] NOT NULL CONSTRAINT [DF_EvaluationAggregateComponent_Included] DEFAULT (CAST(1 AS bit)),
+		[ExcludeReason] [nvarchar](200) NULL,
+	 CONSTRAINT [PK_EvaluationAggregateComponent] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [CK_EvaluationAggregateComponent_EvaluationType] CHECK ([EvaluationType] IN (N''Self'', N''Manager'', N''Peer'', N''ThreeSixty'', N''TechnicalExam'')),
+	 CONSTRAINT [FK_EvaluationAggregateComponent_EvaluationAggregate_AggregateId] FOREIGN KEY ([AggregateId]) REFERENCES [dbo].[EvaluationAggregate] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvaluationAggregateComponent_AssessmentAttempt_AttemptId] FOREIGN KEY ([AttemptId]) REFERENCES [dbo].[AssessmentAttempt] ([AttemptId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.EvidenceRequirement
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirement'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[EvidenceRequirement](
+		[Id] [uniqueidentifier] NOT NULL,
+		[JobProfileVersionId] [uniqueidentifier] NULL,
+		[CompetencyId] [uniqueidentifier] NULL,
+		[KpiCode] [nvarchar](64) NULL,
+		[CriterionCode] [nvarchar](64) NOT NULL,
+		[EvidenceType] [nvarchar](32) NULL,
+		[MinimumCount] [int] NOT NULL,
+		[MaxAgeDays] [int] NULL,
+		[RequiresVerification] [bit] NOT NULL CONSTRAINT [DF_EvidenceRequirement_RequiresVerification] DEFAULT (CAST(0 AS bit)),
+		[Sensitivity] [nvarchar](32) NULL,
+	 CONSTRAINT [PK_EvidenceRequirement] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [CK_EvidenceRequirement_MinimumCount] CHECK ([MinimumCount] >= 0),
+	 CONSTRAINT [CK_EvidenceRequirement_MaxAgeDays] CHECK ([MaxAgeDays] IS NULL OR [MaxAgeDays] >= 0),
+	 CONSTRAINT [CK_EvidenceRequirement_EvidenceType] CHECK ([EvidenceType] IS NULL OR [EvidenceType] IN (N''WorkSample'', N''ProjectDeliverable'', N''MeetingMinutes'', N''Document'', N''Approval'', N''BehavioralExample'')),
+	 CONSTRAINT [FK_EvidenceRequirement_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvidenceRequirement_Competency_CompetencyId] FOREIGN KEY ([CompetencyId]) REFERENCES [dbo].[Competency] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.AssessmentEvidenceCriterionLink
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[AssessmentEvidenceCriterionLink](
+		[Id] [uniqueidentifier] NOT NULL,
+		[EvidenceId] [int] NOT NULL,
+		[CriterionCode] [nvarchar](64) NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+	 CONSTRAINT [PK_AssessmentEvidenceCriterionLink] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_AssessmentEvidenceCriterionLink_EvidenceCriterionCycle] UNIQUE NONCLUSTERED ([EvidenceId] ASC, [CriterionCode] ASC, [EvaluationCycleId] ASC),
+	 CONSTRAINT [FK_AssessmentEvidenceCriterionLink_AssessmentEvidence_EvidenceId] FOREIGN KEY ([EvidenceId]) REFERENCES [dbo].[AssessmentEvidence] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_AssessmentEvidenceCriterionLink_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_AssessmentEvidenceCriterionLink_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.AssessmentEvidenceVerificationEvent
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceVerificationEvent'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[AssessmentEvidenceVerificationEvent](
+		[Id] [int] IDENTITY(1,1) NOT NULL,
+		[EvidenceId] [int] NOT NULL,
+		[FromStatus] [nvarchar](20) NULL,
+		[ToStatus] [nvarchar](20) NOT NULL,
+		[Actor] [nvarchar](100) NULL,
+		[Reason] [nvarchar](max) NULL,
+		[SelfReviewNote] [nvarchar](max) NULL,
+		[OccurredAt] [datetime2] NOT NULL,
+	 CONSTRAINT [PK_AssessmentEvidenceVerificationEvent] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [CK_AssessmentEvidenceVerificationEvent_FromStatus] CHECK ([FromStatus] IS NULL OR [FromStatus] IN (N''Pending'', N''Verified'', N''Rejected'')),
+	 CONSTRAINT [CK_AssessmentEvidenceVerificationEvent_ToStatus] CHECK ([ToStatus] IN (N''Pending'', N''Verified'', N''Rejected'')),
+	 CONSTRAINT [FK_AssessmentEvidenceVerificationEvent_AssessmentEvidence_EvidenceId] FOREIGN KEY ([EvidenceId]) REFERENCES [dbo].[AssessmentEvidence] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.KpiObservation
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[KpiObservation](
+		[Id] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NOT NULL,
+		[JobProfileVersionId] [uniqueidentifier] NOT NULL,
+		[JobProfileVersionKpiId] [uniqueidentifier] NOT NULL,
+		[KpiCode] [nvarchar](64) NOT NULL,
+		[PeriodStart] [datetime2] NOT NULL,
+		[PeriodEnd] [datetime2] NOT NULL,
+		[RawValue] [decimal](18, 4) NULL,
+		[Unit] [nvarchar](32) NULL,
+		[NormalizedValue] [decimal](18, 4) NULL,
+		[SourceKind] [nvarchar](20) NOT NULL,
+		[SourceRef] [nvarchar](200) NULL,
+		[ObservedAt] [datetime2] NULL,
+		[RecordedAt] [datetime2] NOT NULL,
+		[RecordedBy] [nvarchar](100) NULL,
+		[Status] [nvarchar](20) NOT NULL,
+		[VerifiedBy] [nvarchar](100) NULL,
+		[VerifiedAt] [datetime2] NULL,
+	 CONSTRAINT [PK_KpiObservation] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [CK_KpiObservation_SourceKind] CHECK ([SourceKind] IN (N''Manual'', N''Import'', N''System'')),
+	 CONSTRAINT [CK_KpiObservation_Status] CHECK ([Status] IN (N''Missing'', N''PendingValidation'', N''Verified'', N''Rejected'', N''Disputed'', N''Excluded'')),
+	 CONSTRAINT [CK_KpiObservation_Period] CHECK ([PeriodStart] <= [PeriodEnd]),
+	 CONSTRAINT [FK_KpiObservation_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_KpiObservation_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_KpiObservation_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_KpiObservation_JobProfileVersionKpi_JobProfileVersionKpiId] FOREIGN KEY ([JobProfileVersionKpiId]) REFERENCES [dbo].[JobProfileVersionKpi] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.KpiObservationCorrection
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservationCorrection'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[KpiObservationCorrection](
+		[Id] [uniqueidentifier] NOT NULL,
+		[ObservationId] [uniqueidentifier] NOT NULL,
+		[PreviousRawValue] [decimal](18, 4) NULL,
+		[NewRawValue] [decimal](18, 4) NULL,
+		[Reason] [nvarchar](1000) NOT NULL,
+		[ApprovedBy] [nvarchar](100) NULL,
+		[CorrectedAt] [datetime2] NOT NULL,
+		[CorrectedBy] [nvarchar](100) NULL,
+	 CONSTRAINT [PK_KpiObservationCorrection] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [FK_KpiObservationCorrection_KpiObservation_ObservationId] FOREIGN KEY ([ObservationId]) REFERENCES [dbo].[KpiObservation] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.DecisionCommittee
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCommittee'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[DecisionCommittee](
+		[Id] [uniqueidentifier] NOT NULL,
+		[Code] [nvarchar](64) NOT NULL,
+		[Title] [nvarchar](200) NOT NULL,
+		[Quorum] [int] NOT NULL,
+		[MinApproveVotes] [int] NOT NULL,
+		[IsActive] [bit] NOT NULL CONSTRAINT [DF_DecisionCommittee_IsActive] DEFAULT (CAST(1 AS bit)),
+	 CONSTRAINT [PK_DecisionCommittee] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_DecisionCommittee_Code] UNIQUE NONCLUSTERED ([Code] ASC),
+	 CONSTRAINT [CK_DecisionCommittee_Quorum] CHECK ([Quorum] >= 1),
+	 CONSTRAINT [CK_DecisionCommittee_MinApproveVotes] CHECK ([MinApproveVotes] >= 1)
+	);
+END
+';
+
+    -- WP-DB table dbo.DecisionCommitteeMember
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCommitteeMember'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[DecisionCommitteeMember](
+		[Id] [uniqueidentifier] NOT NULL,
+		[CommitteeId] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[Role] [nvarchar](32) NOT NULL,
+		[IsActive] [bit] NOT NULL CONSTRAINT [DF_DecisionCommitteeMember_IsActive] DEFAULT (CAST(1 AS bit)),
+	 CONSTRAINT [PK_DecisionCommitteeMember] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_DecisionCommitteeMember_CommitteeEmployee] UNIQUE NONCLUSTERED ([CommitteeId] ASC, [EmployeeId] ASC),
+	 CONSTRAINT [FK_DecisionCommitteeMember_DecisionCommittee_CommitteeId] FOREIGN KEY ([CommitteeId]) REFERENCES [dbo].[DecisionCommittee] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_DecisionCommitteeMember_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.DecisionCase
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[DecisionCase](
+		[Id] [uniqueidentifier] NOT NULL,
+		[CommitteeId] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NULL,
+		[AggregateId] [uniqueidentifier] NULL,
+		[CaseType] [nvarchar](20) NOT NULL,
+		[Status] [nvarchar](20) NOT NULL,
+		[OpenedAt] [datetime2] NOT NULL,
+		[OpenedBy] [nvarchar](100) NULL,
+		[ClosedAt] [datetime2] NULL,
+	 CONSTRAINT [PK_DecisionCase] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [CK_DecisionCase_CaseType] CHECK ([CaseType] IN (N''Promotion'', N''Bonus'', N''Succession'', N''Other'')),
+	 CONSTRAINT [CK_DecisionCase_Status] CHECK ([Status] IN (N''Pending'', N''Approved'', N''Rejected'', N''Returned'')),
+	 CONSTRAINT [FK_DecisionCase_DecisionCommittee_CommitteeId] FOREIGN KEY ([CommitteeId]) REFERENCES [dbo].[DecisionCommittee] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_DecisionCase_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_DecisionCase_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_DecisionCase_EvaluationAggregate_AggregateId] FOREIGN KEY ([AggregateId]) REFERENCES [dbo].[EvaluationAggregate] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.DecisionCaseConflict
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseConflict'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[DecisionCaseConflict](
+		[Id] [uniqueidentifier] NOT NULL,
+		[CaseId] [uniqueidentifier] NOT NULL,
+		[MemberEmployeeId] [uniqueidentifier] NOT NULL,
+		[Reason] [nvarchar](1000) NOT NULL,
+		[DeclaredAt] [datetime2] NOT NULL,
+	 CONSTRAINT [PK_DecisionCaseConflict] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [FK_DecisionCaseConflict_DecisionCase_CaseId] FOREIGN KEY ([CaseId]) REFERENCES [dbo].[DecisionCase] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_DecisionCaseConflict_Employee_MemberEmployeeId] FOREIGN KEY ([MemberEmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.DecisionCaseVote
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseVote'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[DecisionCaseVote](
+		[Id] [uniqueidentifier] NOT NULL,
+		[CaseId] [uniqueidentifier] NOT NULL,
+		[MemberEmployeeId] [uniqueidentifier] NOT NULL,
+		[Vote] [nvarchar](20) NOT NULL,
+		[Reason] [nvarchar](1000) NULL,
+		[VotedAt] [datetime2] NOT NULL,
+	 CONSTRAINT [PK_DecisionCaseVote] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_DecisionCaseVote_CaseMember] UNIQUE NONCLUSTERED ([CaseId] ASC, [MemberEmployeeId] ASC),
+	 CONSTRAINT [CK_DecisionCaseVote_Vote] CHECK ([Vote] IN (N''Approve'', N''Reject'', N''Abstain'')),
+	 CONSTRAINT [FK_DecisionCaseVote_DecisionCase_CaseId] FOREIGN KEY ([CaseId]) REFERENCES [dbo].[DecisionCase] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_DecisionCaseVote_Employee_MemberEmployeeId] FOREIGN KEY ([MemberEmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.DecisionCaseMinutes
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseMinutes'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[DecisionCaseMinutes](
+		[Id] [uniqueidentifier] NOT NULL,
+		[CaseId] [uniqueidentifier] NOT NULL,
+		[Body] [nvarchar](max) NOT NULL,
+		[RecordedAt] [datetime2] NOT NULL,
+		[RecordedBy] [nvarchar](100) NULL,
+	 CONSTRAINT [PK_DecisionCaseMinutes] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [FK_DecisionCaseMinutes_DecisionCase_CaseId] FOREIGN KEY ([CaseId]) REFERENCES [dbo].[DecisionCase] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.EvaluationCycleEvent
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEvent'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[EvaluationCycleEvent](
+		[Id] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NOT NULL,
+		[FromStatus] [nvarchar](20) NULL,
+		[ToStatus] [nvarchar](20) NOT NULL,
+		[Reason] [nvarchar](1000) NULL,
+		[Actor] [nvarchar](100) NULL,
+		[OccurredAt] [datetime2] NOT NULL,
+	 CONSTRAINT [PK_EvaluationCycleEvent] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [FK_EvaluationCycleEvent_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.ShadowPayScenario
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenario'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[ShadowPayScenario](
+		[Id] [uniqueidentifier] NOT NULL,
+		[Code] [nvarchar](64) NOT NULL,
+		[Title] [nvarchar](200) NOT NULL,
+		[PolicyFingerprint] [nvarchar](128) NULL,
+		[EvaluationCycleId] [uniqueidentifier] NULL,
+		[TargetDepartmentId] [smallint] NULL,
+		[CreatedAt] [datetime2] NOT NULL,
+		[CreatedBy] [nvarchar](100) NULL,
+		[AssumptionsJson] [nvarchar](max) NULL,
+	 CONSTRAINT [PK_ShadowPayScenario] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_ShadowPayScenario_Code] UNIQUE NONCLUSTERED ([Code] ASC),
+	 CONSTRAINT [FK_ShadowPayScenario_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_ShadowPayScenario_Department_TargetDepartmentId] FOREIGN KEY ([TargetDepartmentId]) REFERENCES [dbo].[Department] ([DepartmentId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.ShadowPayScenarioEmployee
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenarioEmployee'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[ShadowPayScenarioEmployee](
+		[Id] [uniqueidentifier] NOT NULL,
+		[ScenarioId] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[InputScore] [float] NULL,
+		[InputScoreSource] [nvarchar](32) NULL,
+		[CurrentSalary] [decimal](18, 0) NULL,
+		[SimulatedTotal] [decimal](18, 0) NULL,
+		[Delta] [decimal](18, 0) NULL,
+		[BreakdownJson] [nvarchar](max) NULL,
+	 CONSTRAINT [PK_ShadowPayScenarioEmployee] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_ShadowPayScenarioEmployee_ScenarioEmployee] UNIQUE NONCLUSTERED ([ScenarioId] ASC, [EmployeeId] ASC),
+	 CONSTRAINT [CK_ShadowPayScenarioEmployee_InputScoreSource] CHECK ([InputScoreSource] IS NULL OR [InputScoreSource] IN (N''LatestAttempt'', N''PublishedAggregate'')),
+	 CONSTRAINT [FK_ShadowPayScenarioEmployee_ShadowPayScenario_ScenarioId] FOREIGN KEY ([ScenarioId]) REFERENCES [dbo].[ShadowPayScenario] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_ShadowPayScenarioEmployee_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB table dbo.AssessmentQualityFlag
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NULL
+BEGIN
+
+	CREATE TABLE [dbo].[AssessmentQualityFlag](
+		[Id] [uniqueidentifier] NOT NULL,
+		[AttemptId] [uniqueidentifier] NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NULL,
+		[FlagType] [nvarchar](32) NOT NULL,
+		[Detail] [nvarchar](2000) NULL,
+		[Status] [nvarchar](20) NOT NULL,
+		[CreatedAt] [datetime2] NOT NULL,
+		[ResolvedAt] [datetime2] NULL,
+		[ResolvedBy] [nvarchar](100) NULL,
+		[ResolutionReason] [nvarchar](1000) NULL,
+	 CONSTRAINT [PK_AssessmentQualityFlag] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [FK_AssessmentQualityFlag_AssessmentAttempt_AttemptId] FOREIGN KEY ([AttemptId]) REFERENCES [dbo].[AssessmentAttempt] ([AttemptId]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_AssessmentQualityFlag_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_AssessmentQualityFlag_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-DB FK FK_EvaluationCycle_AggregationPolicyVersion_AggregationPolicyVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.EvaluationCycle'', N''AggregationPolicyVersionId'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycle_AggregationPolicyVersion_AggregationPolicyVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycle''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycle] WITH CHECK
+		ADD CONSTRAINT [FK_EvaluationCycle_AggregationPolicyVersion_AggregationPolicyVersionId] FOREIGN KEY ([AggregationPolicyVersionId]) REFERENCES [dbo].[AggregationPolicyVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB FK FK_AssessmentAttempt_AppUser_RecordedByUserId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentAttempt'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AppUser'', N''U'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.AssessmentAttempt'', N''RecordedByUserId'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentAttempt_AppUser_RecordedByUserId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentAttempt''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentAttempt] WITH CHECK
+		ADD CONSTRAINT [FK_AssessmentAttempt_AppUser_RecordedByUserId] FOREIGN KEY ([RecordedByUserId]) REFERENCES [dbo].[AppUser] ([AppUserId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB FK FK_AssessmentEvidence_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidence'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.AssessmentEvidence'', N''EvaluationCycleId'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentEvidence_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentEvidence''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidence] WITH CHECK
+		ADD CONSTRAINT [FK_AssessmentEvidence_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB FK FK_EmployeeSupplement_Employee_MatrixManagerEmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EmployeeSupplement'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.EmployeeSupplement'', N''MatrixManagerEmployeeId'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EmployeeSupplement_Employee_MatrixManagerEmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.EmployeeSupplement''))
+BEGIN
+	ALTER TABLE [dbo].[EmployeeSupplement] WITH CHECK
+		ADD CONSTRAINT [FK_EmployeeSupplement_Employee_MatrixManagerEmployeeId] FOREIGN KEY ([MatrixManagerEmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB FK FK_EvaluationCycle_EvaluationCycleSnapshot_SnapshotId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycleSnapshot'', N''U'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.EvaluationCycle'', N''SnapshotId'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycle_EvaluationCycleSnapshot_SnapshotId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycle''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycle] WITH CHECK
+		ADD CONSTRAINT [FK_EvaluationCycle_EvaluationCycleSnapshot_SnapshotId] FOREIGN KEY ([SnapshotId]) REFERENCES [dbo].[EvaluationCycleSnapshot] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB FK FK_AssessmentEvidence_JobProfileVersion_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidence'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.AssessmentEvidence'', N''JobProfileVersionId'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentEvidence_JobProfileVersion_JobProfileVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentEvidence''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidence] WITH CHECK
+		ADD CONSTRAINT [FK_AssessmentEvidence_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB check CK_EvaluationCycle_LifecycleStatus
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvaluationCycle_LifecycleStatus'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycle''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycle] WITH CHECK
+		ADD CONSTRAINT [CK_EvaluationCycle_LifecycleStatus] CHECK ([LifecycleStatus] IS NULL OR [LifecycleStatus] IN (N''Draft'', N''Open'', N''Submitted'', N''UnderReview'', N''Calibrating'', N''Appealed'', N''Finalized'', N''Superseded'', N''Cancelled''));
+END
+';
+
+    -- WP-DB check CK_EvaluationCycle_AppealDeadlineDays
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvaluationCycle_AppealDeadlineDays'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycle''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycle] WITH CHECK
+		ADD CONSTRAINT [CK_EvaluationCycle_AppealDeadlineDays] CHECK ([AppealDeadlineDays] IS NULL OR [AppealDeadlineDays] >= 0);
+END
+';
+
+    -- WP-DB check CK_AssessmentEvidence_ContentVersion
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidence'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AssessmentEvidence_ContentVersion'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentEvidence''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidence] WITH CHECK
+		ADD CONSTRAINT [CK_AssessmentEvidence_ContentVersion] CHECK ([ContentVersion] IS NULL OR [ContentVersion] >= 1);
+END
+';
+
+    -- WP-DB index IX_EvaluationCycle_AggregationPolicyVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationCycle_AggregationPolicyVersionId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycle''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationCycle_AggregationPolicyVersionId] ON [dbo].[EvaluationCycle] ([AggregationPolicyVersionId] ASC);
+';
+
+    -- WP-DB index IX_EvaluationCycle_SnapshotId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationCycle_SnapshotId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycle''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationCycle_SnapshotId] ON [dbo].[EvaluationCycle] ([SnapshotId] ASC);
+';
+
+    -- WP-DB index IX_AssessmentAttempt_RecordedByUserId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentAttempt'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentAttempt_RecordedByUserId'' AND object_id = OBJECT_ID(N''dbo.AssessmentAttempt''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentAttempt_RecordedByUserId] ON [dbo].[AssessmentAttempt] ([RecordedByUserId] ASC);
+';
+
+    -- WP-DB index IX_AssessmentEvidence_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidence'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentEvidence_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.AssessmentEvidence''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentEvidence_EvaluationCycleId] ON [dbo].[AssessmentEvidence] ([EvaluationCycleId] ASC);
+';
+
+    -- WP-DB index IX_AssessmentEvidence_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidence'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentEvidence_JobProfileVersionId'' AND object_id = OBJECT_ID(N''dbo.AssessmentEvidence''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentEvidence_JobProfileVersionId] ON [dbo].[AssessmentEvidence] ([JobProfileVersionId] ASC);
+';
+
+    -- WP-DB index IX_EmployeeSupplement_MatrixManagerEmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EmployeeSupplement'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EmployeeSupplement_MatrixManagerEmployeeId'' AND object_id = OBJECT_ID(N''dbo.EmployeeSupplement''))
+	CREATE NONCLUSTERED INDEX [IX_EmployeeSupplement_MatrixManagerEmployeeId] ON [dbo].[EmployeeSupplement] ([MatrixManagerEmployeeId] ASC);
+';
+
+    -- WP-DB index IX_JobProfileVersion_DepartmentId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_JobProfileVersion_DepartmentId'' AND object_id = OBJECT_ID(N''dbo.JobProfileVersion''))
+	CREATE NONCLUSTERED INDEX [IX_JobProfileVersion_DepartmentId] ON [dbo].[JobProfileVersion] ([DepartmentId] ASC);
+';
+
+    -- WP-DB index IX_JobProfileVersionCompetency_CompetencyId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionCompetency'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_JobProfileVersionCompetency_CompetencyId'' AND object_id = OBJECT_ID(N''dbo.JobProfileVersionCompetency''))
+	CREATE NONCLUSTERED INDEX [IX_JobProfileVersionCompetency_CompetencyId] ON [dbo].[JobProfileVersionCompetency] ([CompetencyId] ASC);
+';
+
+    -- WP-DB index IX_EvaluationCycleSnapshot_AggregationPolicyVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleSnapshot'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationCycleSnapshot_AggregationPolicyVersionId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycleSnapshot''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationCycleSnapshot_AggregationPolicyVersionId] ON [dbo].[EvaluationCycleSnapshot] ([AggregationPolicyVersionId] ASC);
+';
+
+    -- WP-DB index IX_EvaluationCycleEmployeeSnapshot_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationCycleEmployeeSnapshot_EmployeeId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationCycleEmployeeSnapshot_EmployeeId] ON [dbo].[EvaluationCycleEmployeeSnapshot] ([EmployeeId] ASC);
+';
+
+    -- WP-DB index IX_EvaluationSourceResult_EmployeeCycle
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationSourceResult_EmployeeCycle'' AND object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationSourceResult_EmployeeCycle] ON [dbo].[EvaluationSourceResult] ([EmployeeId] ASC, [EvaluationCycleId] ASC);
+';
+
+    -- WP-DB index IX_EvaluationAggregate_EmployeeCycle
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationAggregate_EmployeeCycle'' AND object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationAggregate_EmployeeCycle] ON [dbo].[EvaluationAggregate] ([EmployeeId] ASC, [EvaluationCycleId] ASC);
+';
+
+    -- WP-DB index IX_EvaluationAggregate_Status
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationAggregate_Status'' AND object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationAggregate_Status] ON [dbo].[EvaluationAggregate] ([Status] ASC);
+';
+
+    -- WP-DB index IX_EvaluationAggregateComponent_AggregateId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregateComponent'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationAggregateComponent_AggregateId'' AND object_id = OBJECT_ID(N''dbo.EvaluationAggregateComponent''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationAggregateComponent_AggregateId] ON [dbo].[EvaluationAggregateComponent] ([AggregateId] ASC);
+';
+
+    -- WP-DB index IX_EvaluationAggregateComponent_AttemptId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregateComponent'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationAggregateComponent_AttemptId'' AND object_id = OBJECT_ID(N''dbo.EvaluationAggregateComponent''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationAggregateComponent_AttemptId] ON [dbo].[EvaluationAggregateComponent] ([AttemptId] ASC);
+';
+
+    -- WP-DB index IX_EvidenceRequirement_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirement'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvidenceRequirement_JobProfileVersionId'' AND object_id = OBJECT_ID(N''dbo.EvidenceRequirement''))
+	CREATE NONCLUSTERED INDEX [IX_EvidenceRequirement_JobProfileVersionId] ON [dbo].[EvidenceRequirement] ([JobProfileVersionId] ASC);
+';
+
+    -- WP-DB index IX_EvidenceRequirement_CompetencyId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirement'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvidenceRequirement_CompetencyId'' AND object_id = OBJECT_ID(N''dbo.EvidenceRequirement''))
+	CREATE NONCLUSTERED INDEX [IX_EvidenceRequirement_CompetencyId] ON [dbo].[EvidenceRequirement] ([CompetencyId] ASC);
+';
+
+    -- WP-DB index IX_AssessmentEvidenceCriterionLink_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentEvidenceCriterionLink_EmployeeId'' AND object_id = OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentEvidenceCriterionLink_EmployeeId] ON [dbo].[AssessmentEvidenceCriterionLink] ([EmployeeId] ASC);
+';
+
+    -- WP-DB index IX_AssessmentEvidenceVerificationEvent_EvidenceId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceVerificationEvent'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentEvidenceVerificationEvent_EvidenceId'' AND object_id = OBJECT_ID(N''dbo.AssessmentEvidenceVerificationEvent''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentEvidenceVerificationEvent_EvidenceId] ON [dbo].[AssessmentEvidenceVerificationEvent] ([EvidenceId] ASC);
+';
+
+    -- WP-DB index IX_KpiObservation_EmployeeCycle
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_KpiObservation_EmployeeCycle'' AND object_id = OBJECT_ID(N''dbo.KpiObservation''))
+	CREATE NONCLUSTERED INDEX [IX_KpiObservation_EmployeeCycle] ON [dbo].[KpiObservation] ([EmployeeId] ASC, [EvaluationCycleId] ASC);
+';
+
+    -- WP-DB index IX_KpiObservation_Status
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_KpiObservation_Status'' AND object_id = OBJECT_ID(N''dbo.KpiObservation''))
+	CREATE NONCLUSTERED INDEX [IX_KpiObservation_Status] ON [dbo].[KpiObservation] ([Status] ASC);
+';
+
+    -- WP-DB index IX_KpiObservationCorrection_ObservationId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservationCorrection'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_KpiObservationCorrection_ObservationId'' AND object_id = OBJECT_ID(N''dbo.KpiObservationCorrection''))
+	CREATE NONCLUSTERED INDEX [IX_KpiObservationCorrection_ObservationId] ON [dbo].[KpiObservationCorrection] ([ObservationId] ASC);
+';
+
+    -- WP-DB index IX_DecisionCase_Status
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCase_Status'' AND object_id = OBJECT_ID(N''dbo.DecisionCase''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCase_Status] ON [dbo].[DecisionCase] ([Status] ASC);
+';
+
+    -- WP-DB index IX_DecisionCase_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCase_EmployeeId'' AND object_id = OBJECT_ID(N''dbo.DecisionCase''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCase_EmployeeId] ON [dbo].[DecisionCase] ([EmployeeId] ASC);
+';
+
+    -- WP-DB index IX_DecisionCaseConflict_CaseId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseConflict'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCaseConflict_CaseId'' AND object_id = OBJECT_ID(N''dbo.DecisionCaseConflict''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCaseConflict_CaseId] ON [dbo].[DecisionCaseConflict] ([CaseId] ASC);
+';
+
+    -- WP-DB index IX_DecisionCaseMinutes_CaseId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseMinutes'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCaseMinutes_CaseId'' AND object_id = OBJECT_ID(N''dbo.DecisionCaseMinutes''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCaseMinutes_CaseId] ON [dbo].[DecisionCaseMinutes] ([CaseId] ASC);
+';
+
+    -- WP-DB index IX_EvaluationCycleEvent_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEvent'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationCycleEvent_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycleEvent''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationCycleEvent_EvaluationCycleId] ON [dbo].[EvaluationCycleEvent] ([EvaluationCycleId] ASC);
+';
+
+    -- WP-DB index IX_AssessmentQualityFlag_Status
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentQualityFlag_Status'' AND object_id = OBJECT_ID(N''dbo.AssessmentQualityFlag''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentQualityFlag_Status] ON [dbo].[AssessmentQualityFlag] ([Status] ASC);
+';
+
+    -- WP-DB index IX_AssessmentQualityFlag_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentQualityFlag_EmployeeId'' AND object_id = OBJECT_ID(N''dbo.AssessmentQualityFlag''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentQualityFlag_EmployeeId] ON [dbo].[AssessmentQualityFlag] ([EmployeeId] ASC);
+';
+
+    -- WP-DB repair unique UX_AggregationPolicy_Code
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicy'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_AggregationPolicy_Code'' AND object_id = OBJECT_ID(N''dbo.AggregationPolicy''))
+	ALTER TABLE [dbo].[AggregationPolicy] ADD CONSTRAINT [UX_AggregationPolicy_Code] UNIQUE NONCLUSTERED ([Code] ASC);
+';
+
+    -- WP-DB repair unique UX_AggregationPolicyVersion_PolicyVersion
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_AggregationPolicyVersion_PolicyVersion'' AND object_id = OBJECT_ID(N''dbo.AggregationPolicyVersion''))
+	ALTER TABLE [dbo].[AggregationPolicyVersion] ADD CONSTRAINT [UX_AggregationPolicyVersion_PolicyVersion] UNIQUE NONCLUSTERED ([PolicyId] ASC, [VersionNumber] ASC);
+';
+
+    -- WP-DB repair check CK_AggregationPolicyVersion_VersionNumber
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AggregationPolicyVersion_VersionNumber'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicyVersion''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicyVersion] WITH CHECK ADD CONSTRAINT [CK_AggregationPolicyVersion_VersionNumber] CHECK ([VersionNumber] >= 1);
+END
+';
+
+    -- WP-DB repair check CK_AggregationPolicyVersion_EvaluationTypeScope
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AggregationPolicyVersion_EvaluationTypeScope'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicyVersion''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicyVersion] WITH CHECK ADD CONSTRAINT [CK_AggregationPolicyVersion_EvaluationTypeScope] CHECK ([EvaluationTypeScope] IN (N''All'', N''Self'', N''Manager'', N''Peer'', N''ThreeSixty'', N''TechnicalExam''));
+END
+';
+
+    -- WP-DB repair check CK_AggregationPolicyVersion_MinPeerCount
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AggregationPolicyVersion_MinPeerCount'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicyVersion''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicyVersion] WITH CHECK ADD CONSTRAINT [CK_AggregationPolicyVersion_MinPeerCount] CHECK ([MinPeerCount] >= 0);
+END
+';
+
+    -- WP-DB repair check CK_AggregationPolicyVersion_MinCoveragePercent
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AggregationPolicyVersion_MinCoveragePercent'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicyVersion''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicyVersion] WITH CHECK ADD CONSTRAINT [CK_AggregationPolicyVersion_MinCoveragePercent] CHECK ([MinCoveragePercent] >= 0 AND [MinCoveragePercent] <= 100);
+END
+';
+
+    -- WP-DB repair check CK_AggregationPolicyVersion_MissingSourcePolicy
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AggregationPolicyVersion_MissingSourcePolicy'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicyVersion''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicyVersion] WITH CHECK ADD CONSTRAINT [CK_AggregationPolicyVersion_MissingSourcePolicy] CHECK ([MissingSourcePolicy] IN (N''Fail'', N''Skip'', N''Redistribute''));
+END
+';
+
+    -- WP-DB repair check CK_AggregationPolicyVersion_LateResponsePolicy
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AggregationPolicyVersion_LateResponsePolicy'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicyVersion''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicyVersion] WITH CHECK ADD CONSTRAINT [CK_AggregationPolicyVersion_LateResponsePolicy] CHECK ([LateResponsePolicy] IN (N''Reject'', N''AcceptUntilClose''));
+END
+';
+
+    -- WP-DB repair check CK_AggregationPolicyVersion_DisagreementThreshold
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AggregationPolicyVersion_DisagreementThreshold'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicyVersion''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicyVersion] WITH CHECK ADD CONSTRAINT [CK_AggregationPolicyVersion_DisagreementThreshold] CHECK ([DisagreementThreshold] IS NULL OR [DisagreementThreshold] >= 0);
+END
+';
+
+    -- WP-DB repair FK FK_AggregationPolicyVersion_AggregationPolicy_PolicyId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AggregationPolicy'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AggregationPolicyVersion_AggregationPolicy_PolicyId'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicyVersion''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicyVersion] WITH CHECK ADD CONSTRAINT [FK_AggregationPolicyVersion_AggregationPolicy_PolicyId] FOREIGN KEY ([PolicyId]) REFERENCES [dbo].[AggregationPolicy] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_AggregationPolicySourceWeight_VersionType
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicySourceWeight'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_AggregationPolicySourceWeight_VersionType'' AND object_id = OBJECT_ID(N''dbo.AggregationPolicySourceWeight''))
+	ALTER TABLE [dbo].[AggregationPolicySourceWeight] ADD CONSTRAINT [UX_AggregationPolicySourceWeight_VersionType] UNIQUE NONCLUSTERED ([PolicyVersionId] ASC, [EvaluationType] ASC);
+';
+
+    -- WP-DB repair check CK_AggregationPolicySourceWeight_EvaluationType
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicySourceWeight'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AggregationPolicySourceWeight_EvaluationType'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicySourceWeight''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicySourceWeight] WITH CHECK ADD CONSTRAINT [CK_AggregationPolicySourceWeight_EvaluationType] CHECK ([EvaluationType] IN (N''Self'', N''Manager'', N''Peer'', N''ThreeSixty'', N''TechnicalExam''));
+END
+';
+
+    -- WP-DB repair check CK_AggregationPolicySourceWeight_WeightPercent
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicySourceWeight'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AggregationPolicySourceWeight_WeightPercent'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicySourceWeight''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicySourceWeight] WITH CHECK ADD CONSTRAINT [CK_AggregationPolicySourceWeight_WeightPercent] CHECK ([WeightPercent] >= 0 AND [WeightPercent] <= 100);
+END
+';
+
+    -- WP-DB repair FK FK_AggregationPolicySourceWeight_AggregationPolicyVersion_PolicyVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AggregationPolicySourceWeight'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AggregationPolicySourceWeight_AggregationPolicyVersion_PolicyVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.AggregationPolicySourceWeight''))
+BEGIN
+	ALTER TABLE [dbo].[AggregationPolicySourceWeight] WITH CHECK ADD CONSTRAINT [FK_AggregationPolicySourceWeight_AggregationPolicyVersion_PolicyVersionId] FOREIGN KEY ([PolicyVersionId]) REFERENCES [dbo].[AggregationPolicyVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_JobProfileVersion_ProfileVersion
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_JobProfileVersion_ProfileVersion'' AND object_id = OBJECT_ID(N''dbo.JobProfileVersion''))
+	ALTER TABLE [dbo].[JobProfileVersion] ADD CONSTRAINT [UX_JobProfileVersion_ProfileVersion] UNIQUE NONCLUSTERED ([JobProfileId] ASC, [VersionNumber] ASC);
+';
+
+    -- WP-DB repair check CK_JobProfileVersion_JobFamily
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_JobProfileVersion_JobFamily'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersion''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersion] WITH CHECK ADD CONSTRAINT [CK_JobProfileVersion_JobFamily] CHECK ([JobFamily] IN (N''Administrative'', N''Technical'', N''Operational'', N''Service'', N''Management''));
+END
+';
+
+    -- WP-DB repair check CK_JobProfileVersion_CareerTrack
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_JobProfileVersion_CareerTrack'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersion''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersion] WITH CHECK ADD CONSTRAINT [CK_JobProfileVersion_CareerTrack] CHECK ([CareerTrack] IN (N''Specialist'', N''Management'', N''Project''));
+END
+';
+
+    -- WP-DB repair check CK_JobProfileVersion_Level
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_JobProfileVersion_Level'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersion''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersion] WITH CHECK ADD CONSTRAINT [CK_JobProfileVersion_Level] CHECK ([Level] >= 1 AND [Level] <= 10);
+END
+';
+
+    -- WP-DB repair check CK_JobProfileVersion_VersionNumber
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_JobProfileVersion_VersionNumber'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersion''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersion] WITH CHECK ADD CONSTRAINT [CK_JobProfileVersion_VersionNumber] CHECK ([VersionNumber] >= 1);
+END
+';
+
+    -- WP-DB repair FK FK_JobProfileVersion_JobProfile_JobProfileId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.JobProfile'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_JobProfileVersion_JobProfile_JobProfileId'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersion''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersion] WITH CHECK ADD CONSTRAINT [FK_JobProfileVersion_JobProfile_JobProfileId] FOREIGN KEY ([JobProfileId]) REFERENCES [dbo].[JobProfile] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_JobProfileVersion_Department_DepartmentId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Department'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_JobProfileVersion_Department_DepartmentId'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersion''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersion] WITH CHECK ADD CONSTRAINT [FK_JobProfileVersion_Department_DepartmentId] FOREIGN KEY ([DepartmentId]) REFERENCES [dbo].[Department] ([DepartmentId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_JobProfileVersionKpi_VersionCode
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionKpi'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_JobProfileVersionKpi_VersionCode'' AND object_id = OBJECT_ID(N''dbo.JobProfileVersionKpi''))
+	ALTER TABLE [dbo].[JobProfileVersionKpi] ADD CONSTRAINT [UX_JobProfileVersionKpi_VersionCode] UNIQUE NONCLUSTERED ([JobProfileVersionId] ASC, [Code] ASC);
+';
+
+    -- WP-DB repair check CK_JobProfileVersionKpi_Dimension
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionKpi'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_JobProfileVersionKpi_Dimension'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersionKpi''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersionKpi] WITH CHECK ADD CONSTRAINT [CK_JobProfileVersionKpi_Dimension] CHECK ([Dimension] IN (N''Quantity'', N''Quality'', N''Timeliness'', N''OrganizationalImpact''));
+END
+';
+
+    -- WP-DB repair check CK_JobProfileVersionKpi_WeightPercent
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionKpi'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_JobProfileVersionKpi_WeightPercent'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersionKpi''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersionKpi] WITH CHECK ADD CONSTRAINT [CK_JobProfileVersionKpi_WeightPercent] CHECK ([WeightPercent] >= 0 AND [WeightPercent] <= 100);
+END
+';
+
+    -- WP-DB repair check CK_JobProfileVersionKpi_MissingDataPolicy
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionKpi'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_JobProfileVersionKpi_MissingDataPolicy'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersionKpi''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersionKpi] WITH CHECK ADD CONSTRAINT [CK_JobProfileVersionKpi_MissingDataPolicy] CHECK ([MissingDataPolicy] IN (N''Zero'', N''Skip'', N''Fail''));
+END
+';
+
+    -- WP-DB repair FK FK_JobProfileVersionKpi_JobProfileVersion_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionKpi'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_JobProfileVersionKpi_JobProfileVersion_JobProfileVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersionKpi''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersionKpi] WITH CHECK ADD CONSTRAINT [FK_JobProfileVersionKpi_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_JobProfileVersionCompetency_VersionCompetency
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionCompetency'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_JobProfileVersionCompetency_VersionCompetency'' AND object_id = OBJECT_ID(N''dbo.JobProfileVersionCompetency''))
+	ALTER TABLE [dbo].[JobProfileVersionCompetency] ADD CONSTRAINT [UX_JobProfileVersionCompetency_VersionCompetency] UNIQUE NONCLUSTERED ([JobProfileVersionId] ASC, [CompetencyId] ASC);
+';
+
+    -- WP-DB repair check CK_JobProfileVersionCompetency_RequiredLevel
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionCompetency'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_JobProfileVersionCompetency_RequiredLevel'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersionCompetency''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersionCompetency] WITH CHECK ADD CONSTRAINT [CK_JobProfileVersionCompetency_RequiredLevel] CHECK ([RequiredLevel] >= 1 AND [RequiredLevel] <= 5);
+END
+';
+
+    -- WP-DB repair FK FK_JobProfileVersionCompetency_JobProfileVersion_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionCompetency'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_JobProfileVersionCompetency_JobProfileVersion_JobProfileVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersionCompetency''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersionCompetency] WITH CHECK ADD CONSTRAINT [FK_JobProfileVersionCompetency_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_JobProfileVersionCompetency_Competency_CompetencyId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionCompetency'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Competency'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_JobProfileVersionCompetency_Competency_CompetencyId'' AND parent_object_id = OBJECT_ID(N''dbo.JobProfileVersionCompetency''))
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersionCompetency] WITH CHECK ADD CONSTRAINT [FK_JobProfileVersionCompetency_Competency_CompetencyId] FOREIGN KEY ([CompetencyId]) REFERENCES [dbo].[Competency] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_EvaluationCycleSnapshot_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleSnapshot'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_EvaluationCycleSnapshot_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycleSnapshot''))
+	ALTER TABLE [dbo].[EvaluationCycleSnapshot] ADD CONSTRAINT [UX_EvaluationCycleSnapshot_EvaluationCycleId] UNIQUE NONCLUSTERED ([EvaluationCycleId] ASC);
+';
+
+    -- WP-DB repair FK FK_EvaluationCycleSnapshot_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleSnapshot'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycleSnapshot_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycleSnapshot''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycleSnapshot] WITH CHECK ADD CONSTRAINT [FK_EvaluationCycleSnapshot_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationCycleSnapshot_AggregationPolicyVersion_AggregationPolicyVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleSnapshot'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycleSnapshot_AggregationPolicyVersion_AggregationPolicyVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycleSnapshot''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycleSnapshot] WITH CHECK ADD CONSTRAINT [FK_EvaluationCycleSnapshot_AggregationPolicyVersion_AggregationPolicyVersionId] FOREIGN KEY ([AggregationPolicyVersionId]) REFERENCES [dbo].[AggregationPolicyVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_EvaluationCycleEmployeeSnapshot_SnapshotEmployee
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_EvaluationCycleEmployeeSnapshot_SnapshotEmployee'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+	ALTER TABLE [dbo].[EvaluationCycleEmployeeSnapshot] ADD CONSTRAINT [UX_EvaluationCycleEmployeeSnapshot_SnapshotEmployee] UNIQUE NONCLUSTERED ([CycleSnapshotId] ASC, [EmployeeId] ASC);
+';
+
+    -- WP-DB repair FK FK_EvaluationCycleEmployeeSnapshot_EvaluationCycleSnapshot_CycleSnapshotId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycleSnapshot'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycleEmployeeSnapshot_EvaluationCycleSnapshot_CycleSnapshotId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycleEmployeeSnapshot] WITH CHECK ADD CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_EvaluationCycleSnapshot_CycleSnapshotId] FOREIGN KEY ([CycleSnapshotId]) REFERENCES [dbo].[EvaluationCycleSnapshot] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationCycleEmployeeSnapshot_Employee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycleEmployeeSnapshot_Employee_EmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycleEmployeeSnapshot] WITH CHECK ADD CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationCycleEmployeeSnapshot_EmployeeJobAssignment_EmployeeJobAssignmentId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EmployeeJobAssignment'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycleEmployeeSnapshot_EmployeeJobAssignment_EmployeeJobAssignmentId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycleEmployeeSnapshot] WITH CHECK ADD CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_EmployeeJobAssignment_EmployeeJobAssignmentId] FOREIGN KEY ([EmployeeJobAssignmentId]) REFERENCES [dbo].[EmployeeJobAssignment] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationCycleEmployeeSnapshot_JobProfileVersion_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycleEmployeeSnapshot_JobProfileVersion_JobProfileVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycleEmployeeSnapshot] WITH CHECK ADD CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationCycleEmployeeSnapshot_Employee_DirectManagerEmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycleEmployeeSnapshot_Employee_DirectManagerEmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycleEmployeeSnapshot] WITH CHECK ADD CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_Employee_DirectManagerEmployeeId] FOREIGN KEY ([DirectManagerEmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationCycleEmployeeSnapshot_Department_DepartmentId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Department'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycleEmployeeSnapshot_Department_DepartmentId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycleEmployeeSnapshot] WITH CHECK ADD CONSTRAINT [FK_EvaluationCycleEmployeeSnapshot_Department_DepartmentId] FOREIGN KEY ([DepartmentId]) REFERENCES [dbo].[Department] ([DepartmentId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair check CK_EvaluationSourceResult_EvaluationType
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvaluationSourceResult_EvaluationType'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationSourceResult] WITH CHECK ADD CONSTRAINT [CK_EvaluationSourceResult_EvaluationType] CHECK ([EvaluationType] IN (N''Self'', N''Manager'', N''Peer'', N''ThreeSixty'', N''TechnicalExam''));
+END
+';
+
+    -- WP-DB repair check CK_EvaluationSourceResult_ValidResponseCount
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvaluationSourceResult_ValidResponseCount'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationSourceResult] WITH CHECK ADD CONSTRAINT [CK_EvaluationSourceResult_ValidResponseCount] CHECK ([ValidResponseCount] >= 0);
+END
+';
+
+    -- WP-DB repair check CK_EvaluationSourceResult_ExpectedResponseCount
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvaluationSourceResult_ExpectedResponseCount'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationSourceResult] WITH CHECK ADD CONSTRAINT [CK_EvaluationSourceResult_ExpectedResponseCount] CHECK ([ExpectedResponseCount] >= 0);
+END
+';
+
+    -- WP-DB repair check CK_EvaluationSourceResult_CoveragePercent
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvaluationSourceResult_CoveragePercent'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationSourceResult] WITH CHECK ADD CONSTRAINT [CK_EvaluationSourceResult_CoveragePercent] CHECK ([CoveragePercent] IS NULL OR ([CoveragePercent] >= 0 AND [CoveragePercent] <= 100));
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationSourceResult_Employee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationSourceResult_Employee_EmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationSourceResult] WITH CHECK ADD CONSTRAINT [FK_EvaluationSourceResult_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationSourceResult_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationSourceResult_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationSourceResult] WITH CHECK ADD CONSTRAINT [FK_EvaluationSourceResult_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationSourceResult_AggregationPolicyVersion_PolicyVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationSourceResult_AggregationPolicyVersion_PolicyVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationSourceResult] WITH CHECK ADD CONSTRAINT [FK_EvaluationSourceResult_AggregationPolicyVersion_PolicyVersionId] FOREIGN KEY ([PolicyVersionId]) REFERENCES [dbo].[AggregationPolicyVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair check CK_EvaluationAggregate_Status
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvaluationAggregate_Status'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregate] WITH CHECK ADD CONSTRAINT [CK_EvaluationAggregate_Status] CHECK ([Status] IN (N''Draft'', N''Published'', N''Superseded''));
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationAggregate_Employee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationAggregate_Employee_EmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregate] WITH CHECK ADD CONSTRAINT [FK_EvaluationAggregate_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationAggregate_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationAggregate_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregate] WITH CHECK ADD CONSTRAINT [FK_EvaluationAggregate_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationAggregate_AggregationPolicyVersion_PolicyVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AggregationPolicyVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationAggregate_AggregationPolicyVersion_PolicyVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregate] WITH CHECK ADD CONSTRAINT [FK_EvaluationAggregate_AggregationPolicyVersion_PolicyVersionId] FOREIGN KEY ([PolicyVersionId]) REFERENCES [dbo].[AggregationPolicyVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationAggregate_JobProfileVersion_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationAggregate_JobProfileVersion_JobProfileVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregate] WITH CHECK ADD CONSTRAINT [FK_EvaluationAggregate_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationAggregate_EvaluationAggregate_PreviousAggregateId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationAggregate_EvaluationAggregate_PreviousAggregateId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregate] WITH CHECK ADD CONSTRAINT [FK_EvaluationAggregate_EvaluationAggregate_PreviousAggregateId] FOREIGN KEY ([PreviousAggregateId]) REFERENCES [dbo].[EvaluationAggregate] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair check CK_EvaluationAggregateComponent_EvaluationType
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregateComponent'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvaluationAggregateComponent_EvaluationType'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationAggregateComponent''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregateComponent] WITH CHECK ADD CONSTRAINT [CK_EvaluationAggregateComponent_EvaluationType] CHECK ([EvaluationType] IN (N''Self'', N''Manager'', N''Peer'', N''ThreeSixty'', N''TechnicalExam''));
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationAggregateComponent_EvaluationAggregate_AggregateId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregateComponent'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationAggregateComponent_EvaluationAggregate_AggregateId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationAggregateComponent''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregateComponent] WITH CHECK ADD CONSTRAINT [FK_EvaluationAggregateComponent_EvaluationAggregate_AggregateId] FOREIGN KEY ([AggregateId]) REFERENCES [dbo].[EvaluationAggregate] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationAggregateComponent_AssessmentAttempt_AttemptId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregateComponent'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AssessmentAttempt'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationAggregateComponent_AssessmentAttempt_AttemptId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationAggregateComponent''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregateComponent] WITH CHECK ADD CONSTRAINT [FK_EvaluationAggregateComponent_AssessmentAttempt_AttemptId] FOREIGN KEY ([AttemptId]) REFERENCES [dbo].[AssessmentAttempt] ([AttemptId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair check CK_EvidenceRequirement_MinimumCount
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirement'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvidenceRequirement_MinimumCount'' AND parent_object_id = OBJECT_ID(N''dbo.EvidenceRequirement''))
+BEGIN
+	ALTER TABLE [dbo].[EvidenceRequirement] WITH CHECK ADD CONSTRAINT [CK_EvidenceRequirement_MinimumCount] CHECK ([MinimumCount] >= 0);
+END
+';
+
+    -- WP-DB repair check CK_EvidenceRequirement_MaxAgeDays
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirement'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvidenceRequirement_MaxAgeDays'' AND parent_object_id = OBJECT_ID(N''dbo.EvidenceRequirement''))
+BEGIN
+	ALTER TABLE [dbo].[EvidenceRequirement] WITH CHECK ADD CONSTRAINT [CK_EvidenceRequirement_MaxAgeDays] CHECK ([MaxAgeDays] IS NULL OR [MaxAgeDays] >= 0);
+END
+';
+
+    -- WP-DB repair check CK_EvidenceRequirement_EvidenceType
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirement'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_EvidenceRequirement_EvidenceType'' AND parent_object_id = OBJECT_ID(N''dbo.EvidenceRequirement''))
+BEGIN
+	ALTER TABLE [dbo].[EvidenceRequirement] WITH CHECK ADD CONSTRAINT [CK_EvidenceRequirement_EvidenceType] CHECK ([EvidenceType] IS NULL OR [EvidenceType] IN (N''WorkSample'', N''ProjectDeliverable'', N''MeetingMinutes'', N''Document'', N''Approval'', N''BehavioralExample''));
+END
+';
+
+    -- WP-DB repair FK FK_EvidenceRequirement_JobProfileVersion_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirement'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvidenceRequirement_JobProfileVersion_JobProfileVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.EvidenceRequirement''))
+BEGIN
+	ALTER TABLE [dbo].[EvidenceRequirement] WITH CHECK ADD CONSTRAINT [FK_EvidenceRequirement_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvidenceRequirement_Competency_CompetencyId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirement'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Competency'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvidenceRequirement_Competency_CompetencyId'' AND parent_object_id = OBJECT_ID(N''dbo.EvidenceRequirement''))
+BEGIN
+	ALTER TABLE [dbo].[EvidenceRequirement] WITH CHECK ADD CONSTRAINT [FK_EvidenceRequirement_Competency_CompetencyId] FOREIGN KEY ([CompetencyId]) REFERENCES [dbo].[Competency] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_AssessmentEvidenceCriterionLink_EvidenceCriterionCycle
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_AssessmentEvidenceCriterionLink_EvidenceCriterionCycle'' AND object_id = OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink''))
+	ALTER TABLE [dbo].[AssessmentEvidenceCriterionLink] ADD CONSTRAINT [UX_AssessmentEvidenceCriterionLink_EvidenceCriterionCycle] UNIQUE NONCLUSTERED ([EvidenceId] ASC, [CriterionCode] ASC, [EvaluationCycleId] ASC);
+';
+
+    -- WP-DB repair FK FK_AssessmentEvidenceCriterionLink_AssessmentEvidence_EvidenceId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AssessmentEvidence'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentEvidenceCriterionLink_AssessmentEvidence_EvidenceId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidenceCriterionLink] WITH CHECK ADD CONSTRAINT [FK_AssessmentEvidenceCriterionLink_AssessmentEvidence_EvidenceId] FOREIGN KEY ([EvidenceId]) REFERENCES [dbo].[AssessmentEvidence] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_AssessmentEvidenceCriterionLink_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentEvidenceCriterionLink_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidenceCriterionLink] WITH CHECK ADD CONSTRAINT [FK_AssessmentEvidenceCriterionLink_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_AssessmentEvidenceCriterionLink_Employee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentEvidenceCriterionLink_Employee_EmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidenceCriterionLink] WITH CHECK ADD CONSTRAINT [FK_AssessmentEvidenceCriterionLink_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair check CK_AssessmentEvidenceVerificationEvent_FromStatus
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceVerificationEvent'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AssessmentEvidenceVerificationEvent_FromStatus'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentEvidenceVerificationEvent''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidenceVerificationEvent] WITH CHECK ADD CONSTRAINT [CK_AssessmentEvidenceVerificationEvent_FromStatus] CHECK ([FromStatus] IS NULL OR [FromStatus] IN (N''Pending'', N''Verified'', N''Rejected''));
+END
+';
+
+    -- WP-DB repair check CK_AssessmentEvidenceVerificationEvent_ToStatus
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceVerificationEvent'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_AssessmentEvidenceVerificationEvent_ToStatus'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentEvidenceVerificationEvent''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidenceVerificationEvent] WITH CHECK ADD CONSTRAINT [CK_AssessmentEvidenceVerificationEvent_ToStatus] CHECK ([ToStatus] IN (N''Pending'', N''Verified'', N''Rejected''));
+END
+';
+
+    -- WP-DB repair FK FK_AssessmentEvidenceVerificationEvent_AssessmentEvidence_EvidenceId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceVerificationEvent'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AssessmentEvidence'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentEvidenceVerificationEvent_AssessmentEvidence_EvidenceId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentEvidenceVerificationEvent''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentEvidenceVerificationEvent] WITH CHECK ADD CONSTRAINT [FK_AssessmentEvidenceVerificationEvent_AssessmentEvidence_EvidenceId] FOREIGN KEY ([EvidenceId]) REFERENCES [dbo].[AssessmentEvidence] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair check CK_KpiObservation_SourceKind
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_KpiObservation_SourceKind'' AND parent_object_id = OBJECT_ID(N''dbo.KpiObservation''))
+BEGIN
+	ALTER TABLE [dbo].[KpiObservation] WITH CHECK ADD CONSTRAINT [CK_KpiObservation_SourceKind] CHECK ([SourceKind] IN (N''Manual'', N''Import'', N''System''));
+END
+';
+
+    -- WP-DB repair check CK_KpiObservation_Status
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_KpiObservation_Status'' AND parent_object_id = OBJECT_ID(N''dbo.KpiObservation''))
+BEGIN
+	ALTER TABLE [dbo].[KpiObservation] WITH CHECK ADD CONSTRAINT [CK_KpiObservation_Status] CHECK ([Status] IN (N''Missing'', N''PendingValidation'', N''Verified'', N''Rejected'', N''Disputed'', N''Excluded''));
+END
+';
+
+    -- WP-DB repair check CK_KpiObservation_Period
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_KpiObservation_Period'' AND parent_object_id = OBJECT_ID(N''dbo.KpiObservation''))
+BEGIN
+	ALTER TABLE [dbo].[KpiObservation] WITH CHECK ADD CONSTRAINT [CK_KpiObservation_Period] CHECK ([PeriodStart] <= [PeriodEnd]);
+END
+';
+
+    -- WP-DB repair FK FK_KpiObservation_Employee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_KpiObservation_Employee_EmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.KpiObservation''))
+BEGIN
+	ALTER TABLE [dbo].[KpiObservation] WITH CHECK ADD CONSTRAINT [FK_KpiObservation_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_KpiObservation_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_KpiObservation_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.KpiObservation''))
+BEGIN
+	ALTER TABLE [dbo].[KpiObservation] WITH CHECK ADD CONSTRAINT [FK_KpiObservation_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_KpiObservation_JobProfileVersion_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.JobProfileVersion'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_KpiObservation_JobProfileVersion_JobProfileVersionId'' AND parent_object_id = OBJECT_ID(N''dbo.KpiObservation''))
+BEGIN
+	ALTER TABLE [dbo].[KpiObservation] WITH CHECK ADD CONSTRAINT [FK_KpiObservation_JobProfileVersion_JobProfileVersionId] FOREIGN KEY ([JobProfileVersionId]) REFERENCES [dbo].[JobProfileVersion] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_KpiObservation_JobProfileVersionKpi_JobProfileVersionKpiId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.JobProfileVersionKpi'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_KpiObservation_JobProfileVersionKpi_JobProfileVersionKpiId'' AND parent_object_id = OBJECT_ID(N''dbo.KpiObservation''))
+BEGIN
+	ALTER TABLE [dbo].[KpiObservation] WITH CHECK ADD CONSTRAINT [FK_KpiObservation_JobProfileVersionKpi_JobProfileVersionKpiId] FOREIGN KEY ([JobProfileVersionKpiId]) REFERENCES [dbo].[JobProfileVersionKpi] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_KpiObservationCorrection_KpiObservation_ObservationId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservationCorrection'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_KpiObservationCorrection_KpiObservation_ObservationId'' AND parent_object_id = OBJECT_ID(N''dbo.KpiObservationCorrection''))
+BEGIN
+	ALTER TABLE [dbo].[KpiObservationCorrection] WITH CHECK ADD CONSTRAINT [FK_KpiObservationCorrection_KpiObservation_ObservationId] FOREIGN KEY ([ObservationId]) REFERENCES [dbo].[KpiObservation] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_DecisionCommittee_Code
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCommittee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_DecisionCommittee_Code'' AND object_id = OBJECT_ID(N''dbo.DecisionCommittee''))
+	ALTER TABLE [dbo].[DecisionCommittee] ADD CONSTRAINT [UX_DecisionCommittee_Code] UNIQUE NONCLUSTERED ([Code] ASC);
+';
+
+    -- WP-DB repair check CK_DecisionCommittee_Quorum
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCommittee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_DecisionCommittee_Quorum'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCommittee''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCommittee] WITH CHECK ADD CONSTRAINT [CK_DecisionCommittee_Quorum] CHECK ([Quorum] >= 1);
+END
+';
+
+    -- WP-DB repair unique UX_DecisionCommitteeMember_CommitteeEmployee
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCommitteeMember'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_DecisionCommitteeMember_CommitteeEmployee'' AND object_id = OBJECT_ID(N''dbo.DecisionCommitteeMember''))
+	ALTER TABLE [dbo].[DecisionCommitteeMember] ADD CONSTRAINT [UX_DecisionCommitteeMember_CommitteeEmployee] UNIQUE NONCLUSTERED ([CommitteeId] ASC, [EmployeeId] ASC);
+';
+
+    -- WP-DB repair FK FK_DecisionCommitteeMember_DecisionCommittee_CommitteeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCommitteeMember'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.DecisionCommittee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCommitteeMember_DecisionCommittee_CommitteeId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCommitteeMember''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCommitteeMember] WITH CHECK ADD CONSTRAINT [FK_DecisionCommitteeMember_DecisionCommittee_CommitteeId] FOREIGN KEY ([CommitteeId]) REFERENCES [dbo].[DecisionCommittee] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCommitteeMember_Employee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCommitteeMember'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCommitteeMember_Employee_EmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCommitteeMember''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCommitteeMember] WITH CHECK ADD CONSTRAINT [FK_DecisionCommitteeMember_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair check CK_DecisionCase_CaseType
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_DecisionCase_CaseType'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCase''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCase] WITH CHECK ADD CONSTRAINT [CK_DecisionCase_CaseType] CHECK ([CaseType] IN (N''Promotion'', N''Bonus'', N''Succession'', N''Other''));
+END
+';
+
+    -- WP-DB repair check CK_DecisionCase_Status
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_DecisionCase_Status'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCase''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCase] WITH CHECK ADD CONSTRAINT [CK_DecisionCase_Status] CHECK ([Status] IN (N''Pending'', N''Approved'', N''Rejected'', N''Returned''));
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCase_DecisionCommittee_CommitteeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.DecisionCommittee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCase_DecisionCommittee_CommitteeId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCase''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCase] WITH CHECK ADD CONSTRAINT [FK_DecisionCase_DecisionCommittee_CommitteeId] FOREIGN KEY ([CommitteeId]) REFERENCES [dbo].[DecisionCommittee] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCase_Employee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCase_Employee_EmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCase''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCase] WITH CHECK ADD CONSTRAINT [FK_DecisionCase_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCase_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCase_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCase''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCase] WITH CHECK ADD CONSTRAINT [FK_DecisionCase_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCase_EvaluationAggregate_AggregateId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCase_EvaluationAggregate_AggregateId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCase''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCase] WITH CHECK ADD CONSTRAINT [FK_DecisionCase_EvaluationAggregate_AggregateId] FOREIGN KEY ([AggregateId]) REFERENCES [dbo].[EvaluationAggregate] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCaseConflict_DecisionCase_CaseId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseConflict'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCaseConflict_DecisionCase_CaseId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCaseConflict''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCaseConflict] WITH CHECK ADD CONSTRAINT [FK_DecisionCaseConflict_DecisionCase_CaseId] FOREIGN KEY ([CaseId]) REFERENCES [dbo].[DecisionCase] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCaseConflict_Employee_MemberEmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseConflict'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCaseConflict_Employee_MemberEmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCaseConflict''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCaseConflict] WITH CHECK ADD CONSTRAINT [FK_DecisionCaseConflict_Employee_MemberEmployeeId] FOREIGN KEY ([MemberEmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_DecisionCaseVote_CaseMember
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseVote'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_DecisionCaseVote_CaseMember'' AND object_id = OBJECT_ID(N''dbo.DecisionCaseVote''))
+	ALTER TABLE [dbo].[DecisionCaseVote] ADD CONSTRAINT [UX_DecisionCaseVote_CaseMember] UNIQUE NONCLUSTERED ([CaseId] ASC, [MemberEmployeeId] ASC);
+';
+
+    -- WP-DB repair check CK_DecisionCaseVote_Vote
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseVote'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_DecisionCaseVote_Vote'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCaseVote''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCaseVote] WITH CHECK ADD CONSTRAINT [CK_DecisionCaseVote_Vote] CHECK ([Vote] IN (N''Approve'', N''Reject'', N''Abstain''));
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCaseVote_DecisionCase_CaseId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseVote'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCaseVote_DecisionCase_CaseId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCaseVote''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCaseVote] WITH CHECK ADD CONSTRAINT [FK_DecisionCaseVote_DecisionCase_CaseId] FOREIGN KEY ([CaseId]) REFERENCES [dbo].[DecisionCase] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCaseVote_Employee_MemberEmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseVote'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCaseVote_Employee_MemberEmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCaseVote''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCaseVote] WITH CHECK ADD CONSTRAINT [FK_DecisionCaseVote_Employee_MemberEmployeeId] FOREIGN KEY ([MemberEmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_DecisionCaseMinutes_DecisionCase_CaseId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseMinutes'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_DecisionCaseMinutes_DecisionCase_CaseId'' AND parent_object_id = OBJECT_ID(N''dbo.DecisionCaseMinutes''))
+BEGIN
+	ALTER TABLE [dbo].[DecisionCaseMinutes] WITH CHECK ADD CONSTRAINT [FK_DecisionCaseMinutes_DecisionCase_CaseId] FOREIGN KEY ([CaseId]) REFERENCES [dbo].[DecisionCase] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_EvaluationCycleEvent_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEvent'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_EvaluationCycleEvent_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.EvaluationCycleEvent''))
+BEGIN
+	ALTER TABLE [dbo].[EvaluationCycleEvent] WITH CHECK ADD CONSTRAINT [FK_EvaluationCycleEvent_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_ShadowPayScenario_Code
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenario'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_ShadowPayScenario_Code'' AND object_id = OBJECT_ID(N''dbo.ShadowPayScenario''))
+	ALTER TABLE [dbo].[ShadowPayScenario] ADD CONSTRAINT [UX_ShadowPayScenario_Code] UNIQUE NONCLUSTERED ([Code] ASC);
+';
+
+    -- WP-DB repair FK FK_ShadowPayScenario_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenario'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_ShadowPayScenario_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.ShadowPayScenario''))
+BEGIN
+	ALTER TABLE [dbo].[ShadowPayScenario] WITH CHECK ADD CONSTRAINT [FK_ShadowPayScenario_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_ShadowPayScenario_Department_TargetDepartmentId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenario'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Department'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_ShadowPayScenario_Department_TargetDepartmentId'' AND parent_object_id = OBJECT_ID(N''dbo.ShadowPayScenario''))
+BEGIN
+	ALTER TABLE [dbo].[ShadowPayScenario] WITH CHECK ADD CONSTRAINT [FK_ShadowPayScenario_Department_TargetDepartmentId] FOREIGN KEY ([TargetDepartmentId]) REFERENCES [dbo].[Department] ([DepartmentId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair unique UX_ShadowPayScenarioEmployee_ScenarioEmployee
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenarioEmployee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''UX_ShadowPayScenarioEmployee_ScenarioEmployee'' AND object_id = OBJECT_ID(N''dbo.ShadowPayScenarioEmployee''))
+	ALTER TABLE [dbo].[ShadowPayScenarioEmployee] ADD CONSTRAINT [UX_ShadowPayScenarioEmployee_ScenarioEmployee] UNIQUE NONCLUSTERED ([ScenarioId] ASC, [EmployeeId] ASC);
+';
+
+    -- WP-DB repair check CK_ShadowPayScenarioEmployee_InputScoreSource
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenarioEmployee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N''CK_ShadowPayScenarioEmployee_InputScoreSource'' AND parent_object_id = OBJECT_ID(N''dbo.ShadowPayScenarioEmployee''))
+BEGIN
+	ALTER TABLE [dbo].[ShadowPayScenarioEmployee] WITH CHECK ADD CONSTRAINT [CK_ShadowPayScenarioEmployee_InputScoreSource] CHECK ([InputScoreSource] IS NULL OR [InputScoreSource] IN (N''LatestAttempt'', N''PublishedAggregate''));
+END
+';
+
+    -- WP-DB repair FK FK_ShadowPayScenarioEmployee_ShadowPayScenario_ScenarioId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenarioEmployee'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.ShadowPayScenario'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_ShadowPayScenarioEmployee_ShadowPayScenario_ScenarioId'' AND parent_object_id = OBJECT_ID(N''dbo.ShadowPayScenarioEmployee''))
+BEGIN
+	ALTER TABLE [dbo].[ShadowPayScenarioEmployee] WITH CHECK ADD CONSTRAINT [FK_ShadowPayScenarioEmployee_ShadowPayScenario_ScenarioId] FOREIGN KEY ([ScenarioId]) REFERENCES [dbo].[ShadowPayScenario] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_ShadowPayScenarioEmployee_Employee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenarioEmployee'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_ShadowPayScenarioEmployee_Employee_EmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.ShadowPayScenarioEmployee''))
+BEGIN
+	ALTER TABLE [dbo].[ShadowPayScenarioEmployee] WITH CHECK ADD CONSTRAINT [FK_ShadowPayScenarioEmployee_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_AssessmentQualityFlag_AssessmentAttempt_AttemptId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.AssessmentAttempt'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentQualityFlag_AssessmentAttempt_AttemptId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentQualityFlag''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentQualityFlag] WITH CHECK ADD CONSTRAINT [FK_AssessmentQualityFlag_AssessmentAttempt_AttemptId] FOREIGN KEY ([AttemptId]) REFERENCES [dbo].[AssessmentAttempt] ([AttemptId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_AssessmentQualityFlag_Employee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.Employee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentQualityFlag_Employee_EmployeeId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentQualityFlag''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentQualityFlag] WITH CHECK ADD CONSTRAINT [FK_AssessmentQualityFlag_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB repair FK FK_AssessmentQualityFlag_EvaluationCycle_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NOT NULL
+   AND OBJECT_ID(N''dbo.EvaluationCycle'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N''FK_AssessmentQualityFlag_EvaluationCycle_EvaluationCycleId'' AND parent_object_id = OBJECT_ID(N''dbo.AssessmentQualityFlag''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentQualityFlag] WITH CHECK ADD CONSTRAINT [FK_AssessmentQualityFlag_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION;
+END
+';
+
+    -- WP-DB EF FK index IX_EvaluationSourceResult_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationSourceResult_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationSourceResult_EvaluationCycleId] ON [dbo].[EvaluationSourceResult] ([EvaluationCycleId] ASC);
+';
+
+    -- WP-DB EF FK index IX_EvaluationSourceResult_PolicyVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationSourceResult'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationSourceResult_PolicyVersionId'' AND object_id = OBJECT_ID(N''dbo.EvaluationSourceResult''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationSourceResult_PolicyVersionId] ON [dbo].[EvaluationSourceResult] ([PolicyVersionId] ASC);
+';
+
+    -- WP-DB EF FK index IX_EvaluationAggregate_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationAggregate_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationAggregate_EvaluationCycleId] ON [dbo].[EvaluationAggregate] ([EvaluationCycleId] ASC);
+';
+
+    -- WP-DB EF FK index IX_EvaluationAggregate_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationAggregate_JobProfileVersionId'' AND object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationAggregate_JobProfileVersionId] ON [dbo].[EvaluationAggregate] ([JobProfileVersionId] ASC);
+';
+
+    -- WP-DB EF FK index IX_EvaluationAggregate_PolicyVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationAggregate_PolicyVersionId'' AND object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationAggregate_PolicyVersionId] ON [dbo].[EvaluationAggregate] ([PolicyVersionId] ASC);
+';
+
+    -- WP-DB EF FK index IX_EvaluationAggregate_PreviousAggregateId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationAggregate'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationAggregate_PreviousAggregateId'' AND object_id = OBJECT_ID(N''dbo.EvaluationAggregate''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationAggregate_PreviousAggregateId] ON [dbo].[EvaluationAggregate] ([PreviousAggregateId] ASC);
+';
+
+    -- WP-DB EF FK index IX_EvaluationCycleEmployeeSnapshot_DepartmentId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationCycleEmployeeSnapshot_DepartmentId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationCycleEmployeeSnapshot_DepartmentId] ON [dbo].[EvaluationCycleEmployeeSnapshot] ([DepartmentId] ASC);
+';
+
+    -- WP-DB EF FK index IX_EvaluationCycleEmployeeSnapshot_DirectManagerEmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationCycleEmployeeSnapshot_DirectManagerEmployeeId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationCycleEmployeeSnapshot_DirectManagerEmployeeId] ON [dbo].[EvaluationCycleEmployeeSnapshot] ([DirectManagerEmployeeId] ASC);
+';
+
+    -- WP-DB EF FK index IX_EvaluationCycleEmployeeSnapshot_EmployeeJobAssignmentId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationCycleEmployeeSnapshot_EmployeeJobAssignmentId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationCycleEmployeeSnapshot_EmployeeJobAssignmentId] ON [dbo].[EvaluationCycleEmployeeSnapshot] ([EmployeeJobAssignmentId] ASC);
+';
+
+    -- WP-DB EF FK index IX_EvaluationCycleEmployeeSnapshot_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvaluationCycleEmployeeSnapshot_JobProfileVersionId'' AND object_id = OBJECT_ID(N''dbo.EvaluationCycleEmployeeSnapshot''))
+	CREATE NONCLUSTERED INDEX [IX_EvaluationCycleEmployeeSnapshot_JobProfileVersionId] ON [dbo].[EvaluationCycleEmployeeSnapshot] ([JobProfileVersionId] ASC);
+';
+
+    -- WP-DB EF FK index IX_AssessmentEvidenceCriterionLink_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentEvidenceCriterionLink_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.AssessmentEvidenceCriterionLink''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentEvidenceCriterionLink_EvaluationCycleId] ON [dbo].[AssessmentEvidenceCriterionLink] ([EvaluationCycleId] ASC);
+';
+
+    -- WP-DB EF FK index IX_KpiObservation_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_KpiObservation_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.KpiObservation''))
+	CREATE NONCLUSTERED INDEX [IX_KpiObservation_EvaluationCycleId] ON [dbo].[KpiObservation] ([EvaluationCycleId] ASC);
+';
+
+    -- WP-DB EF FK index IX_KpiObservation_JobProfileVersionId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_KpiObservation_JobProfileVersionId'' AND object_id = OBJECT_ID(N''dbo.KpiObservation''))
+	CREATE NONCLUSTERED INDEX [IX_KpiObservation_JobProfileVersionId] ON [dbo].[KpiObservation] ([JobProfileVersionId] ASC);
+';
+
+    -- WP-DB EF FK index IX_KpiObservation_JobProfileVersionKpiId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.KpiObservation'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_KpiObservation_JobProfileVersionKpiId'' AND object_id = OBJECT_ID(N''dbo.KpiObservation''))
+	CREATE NONCLUSTERED INDEX [IX_KpiObservation_JobProfileVersionKpiId] ON [dbo].[KpiObservation] ([JobProfileVersionKpiId] ASC);
+';
+
+    -- WP-DB EF FK index IX_DecisionCommitteeMember_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCommitteeMember'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCommitteeMember_EmployeeId'' AND object_id = OBJECT_ID(N''dbo.DecisionCommitteeMember''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCommitteeMember_EmployeeId] ON [dbo].[DecisionCommitteeMember] ([EmployeeId] ASC);
+';
+
+    -- WP-DB EF FK index IX_DecisionCase_AggregateId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCase_AggregateId'' AND object_id = OBJECT_ID(N''dbo.DecisionCase''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCase_AggregateId] ON [dbo].[DecisionCase] ([AggregateId] ASC);
+';
+
+    -- WP-DB EF FK index IX_DecisionCase_CommitteeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCase_CommitteeId'' AND object_id = OBJECT_ID(N''dbo.DecisionCase''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCase_CommitteeId] ON [dbo].[DecisionCase] ([CommitteeId] ASC);
+';
+
+    -- WP-DB EF FK index IX_DecisionCase_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCase'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCase_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.DecisionCase''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCase_EvaluationCycleId] ON [dbo].[DecisionCase] ([EvaluationCycleId] ASC);
+';
+
+    -- WP-DB EF FK index IX_DecisionCaseConflict_MemberEmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseConflict'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCaseConflict_MemberEmployeeId'' AND object_id = OBJECT_ID(N''dbo.DecisionCaseConflict''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCaseConflict_MemberEmployeeId] ON [dbo].[DecisionCaseConflict] ([MemberEmployeeId] ASC);
+';
+
+    -- WP-DB EF FK index IX_DecisionCaseVote_MemberEmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.DecisionCaseVote'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_DecisionCaseVote_MemberEmployeeId'' AND object_id = OBJECT_ID(N''dbo.DecisionCaseVote''))
+	CREATE NONCLUSTERED INDEX [IX_DecisionCaseVote_MemberEmployeeId] ON [dbo].[DecisionCaseVote] ([MemberEmployeeId] ASC);
+';
+
+    -- WP-DB EF FK index IX_ShadowPayScenario_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenario'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_ShadowPayScenario_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.ShadowPayScenario''))
+	CREATE NONCLUSTERED INDEX [IX_ShadowPayScenario_EvaluationCycleId] ON [dbo].[ShadowPayScenario] ([EvaluationCycleId] ASC);
+';
+
+    -- WP-DB EF FK index IX_ShadowPayScenario_TargetDepartmentId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenario'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_ShadowPayScenario_TargetDepartmentId'' AND object_id = OBJECT_ID(N''dbo.ShadowPayScenario''))
+	CREATE NONCLUSTERED INDEX [IX_ShadowPayScenario_TargetDepartmentId] ON [dbo].[ShadowPayScenario] ([TargetDepartmentId] ASC);
+';
+
+    -- WP-DB EF FK index IX_ShadowPayScenarioEmployee_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.ShadowPayScenarioEmployee'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_ShadowPayScenarioEmployee_EmployeeId'' AND object_id = OBJECT_ID(N''dbo.ShadowPayScenarioEmployee''))
+	CREATE NONCLUSTERED INDEX [IX_ShadowPayScenarioEmployee_EmployeeId] ON [dbo].[ShadowPayScenarioEmployee] ([EmployeeId] ASC);
+';
+
+    -- WP-DB EF FK index IX_AssessmentQualityFlag_AttemptId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentQualityFlag_AttemptId'' AND object_id = OBJECT_ID(N''dbo.AssessmentQualityFlag''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentQualityFlag_AttemptId] ON [dbo].[AssessmentQualityFlag] ([AttemptId] ASC);
+';
+
+    -- WP-DB EF FK index IX_AssessmentQualityFlag_EvaluationCycleId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentQualityFlag_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.AssessmentQualityFlag''))
+	CREATE NONCLUSTERED INDEX [IX_AssessmentQualityFlag_EvaluationCycleId] ON [dbo].[AssessmentQualityFlag] ([EvaluationCycleId] ASC);
+';
+
     COMMIT TRANSACTION;
     PRINT N'HR database upgrade completed successfully on [' + @TargetDb + N'].';
 END TRY

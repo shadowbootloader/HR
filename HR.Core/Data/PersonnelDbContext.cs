@@ -154,6 +154,33 @@ namespace HR.Data
         public DbSet<UserPermissionOverride> UserPermissionOverrides => Set<UserPermissionOverride>();
         public DbSet<PermissionAuditLog> PermissionAuditLogs => Set<PermissionAuditLog>();
 
+        public DbSet<AggregationPolicy> AggregationPolicies => Set<AggregationPolicy>();
+        public DbSet<AggregationPolicyVersion> AggregationPolicyVersions => Set<AggregationPolicyVersion>();
+        public DbSet<AggregationPolicySourceWeight> AggregationPolicySourceWeights => Set<AggregationPolicySourceWeight>();
+        public DbSet<EvaluationSourceResult> EvaluationSourceResults => Set<EvaluationSourceResult>();
+        public DbSet<EvaluationAggregate> EvaluationAggregates => Set<EvaluationAggregate>();
+        public DbSet<EvaluationAggregateComponent> EvaluationAggregateComponents => Set<EvaluationAggregateComponent>();
+        public DbSet<JobProfileVersion> JobProfileVersions => Set<JobProfileVersion>();
+        public DbSet<JobProfileVersionKpi> JobProfileVersionKpis => Set<JobProfileVersionKpi>();
+        public DbSet<JobProfileVersionCompetency> JobProfileVersionCompetencies => Set<JobProfileVersionCompetency>();
+        public DbSet<EvaluationCycleSnapshot> EvaluationCycleSnapshots => Set<EvaluationCycleSnapshot>();
+        public DbSet<EvaluationCycleEmployeeSnapshot> EvaluationCycleEmployeeSnapshots => Set<EvaluationCycleEmployeeSnapshot>();
+        public DbSet<EvidenceRequirement> EvidenceRequirements => Set<EvidenceRequirement>();
+        public DbSet<AssessmentEvidenceCriterionLink> AssessmentEvidenceCriterionLinks => Set<AssessmentEvidenceCriterionLink>();
+        public DbSet<AssessmentEvidenceVerificationEvent> AssessmentEvidenceVerificationEvents => Set<AssessmentEvidenceVerificationEvent>();
+        public DbSet<KpiObservation> KpiObservations => Set<KpiObservation>();
+        public DbSet<KpiObservationCorrection> KpiObservationCorrections => Set<KpiObservationCorrection>();
+        public DbSet<DecisionCommittee> DecisionCommittees => Set<DecisionCommittee>();
+        public DbSet<DecisionCommitteeMember> DecisionCommitteeMembers => Set<DecisionCommitteeMember>();
+        public DbSet<DecisionCase> DecisionCases => Set<DecisionCase>();
+        public DbSet<DecisionCaseConflict> DecisionCaseConflicts => Set<DecisionCaseConflict>();
+        public DbSet<DecisionCaseVote> DecisionCaseVotes => Set<DecisionCaseVote>();
+        public DbSet<DecisionCaseMinutes> DecisionCaseMinutes => Set<DecisionCaseMinutes>();
+        public DbSet<EvaluationCycleEvent> EvaluationCycleEvents => Set<EvaluationCycleEvent>();
+        public DbSet<ShadowPayScenario> ShadowPayScenarios => Set<ShadowPayScenario>();
+        public DbSet<ShadowPayScenarioEmployee> ShadowPayScenarioEmployees => Set<ShadowPayScenarioEmployee>();
+        public DbSet<AssessmentQualityFlag> AssessmentQualityFlags => Set<AssessmentQualityFlag>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
 
@@ -288,6 +315,8 @@ namespace HR.Data
 
                 entity.HasOne(e => e.Department).WithMany(d => d.Employees).HasForeignKey(e => e.DepartmentId).OnDelete(DeleteBehavior.NoAction);
                 entity.HasOne(e => e.DirectManager).WithMany().HasForeignKey(e => e.DirectManagerEmployeeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(e => e.MatrixManager).WithMany().HasForeignKey(e => e.MatrixManagerEmployeeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasIndex(e => e.MatrixManagerEmployeeId).HasDatabaseName("IX_EmployeeSupplement_MatrixManagerEmployeeId");
                 entity.HasOne(e => e.InsuranceType).WithMany().HasForeignKey(e => e.InsuranceTypeId);
                 entity.HasOne(e => e.CooperationType).WithMany().HasForeignKey(e => e.CooperationTypeId);
             });
@@ -787,14 +816,17 @@ namespace HR.Data
                 entity.Property(e => e.EvaluationType).HasMaxLength(20).IsRequired().HasDefaultValue(EvaluationTypes.Self);
                 entity.Property(e => e.AttemptNumber).HasDefaultValue(1);
                 entity.Property(e => e.ValidUntil).HasColumnType("datetime2");
+                entity.Property(e => e.ResponseDisposition).HasMaxLength(20);
                 entity.HasIndex(e => e.ProjectId).HasDatabaseName("IX_AssessmentAttempt_ProjectId");
                 entity.HasIndex(e => e.EvaluationCycleId).HasDatabaseName("IX_AssessmentAttempt_EvaluationCycleId");
                 entity.HasIndex(e => e.EvaluatorEmployeeId).HasDatabaseName("IX_AssessmentAttempt_EvaluatorEmployeeId");
+                entity.HasIndex(e => e.RecordedByUserId).HasDatabaseName("IX_AssessmentAttempt_RecordedByUserId");
                 entity.HasOne(e => e.Assessment).WithMany(a => a.Attempts).HasForeignKey(e => e.AssessmentId).OnDelete(DeleteBehavior.NoAction);
                 entity.HasOne(e => e.Employee).WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasOne(e => e.Project).WithMany().HasForeignKey(e => e.ProjectId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(e => e.EvaluatorEmployee).WithMany().HasForeignKey(e => e.EvaluatorEmployeeId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(e => e.EvaluationCycle).WithMany(c => c.Attempts).HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne<AppUser>().WithMany().HasForeignKey(e => e.RecordedByUserId).OnDelete(DeleteBehavior.NoAction);
             });
 
             modelBuilder.Entity<AssessmentAnswer>(entity =>
@@ -942,6 +974,7 @@ namespace HR.Data
             ConfigureJobProfiles(modelBuilder);
             ConfigureGovernanceAndIdp(modelBuilder);
             ConfigureRecoveryJournal(modelBuilder);
+            ConfigureAssessmentSchema(modelBuilder);
         }
 
         private static void ConfigureProjects(ModelBuilder modelBuilder)
@@ -1051,6 +1084,9 @@ namespace HR.Data
                     table.HasCheckConstraint(
                         "CK_AssessmentEvidence_VerificationStatus",
                         "[VerificationStatus] IN (N'Pending', N'Verified', N'Rejected')");
+                    table.HasCheckConstraint(
+                        "CK_AssessmentEvidence_ContentVersion",
+                        "[ContentVersion] IS NULL OR [ContentVersion] >= 1");
                 });
                 entity.HasKey(e => e.Id);
                 entity.Property(e => e.EvidenceType).HasMaxLength(32).IsRequired();
@@ -1064,14 +1100,26 @@ namespace HR.Data
                 entity.Property(e => e.VerifiedBy).HasMaxLength(100);
                 entity.Property(e => e.VerifiedAt).HasColumnType("datetime2");
                 entity.Property(e => e.ValidUntil).HasColumnType("datetime2");
+                entity.Property(e => e.CriterionCode).HasMaxLength(64);
+                entity.Property(e => e.ContentVersion).HasDefaultValue(1);
                 entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_AssessmentEvidence_EmployeeId");
                 entity.HasIndex(e => e.AttemptId).HasDatabaseName("IX_AssessmentEvidence_AttemptId");
                 entity.HasIndex(e => e.ProjectId).HasDatabaseName("IX_AssessmentEvidence_ProjectId");
                 entity.HasIndex(e => e.CompetencyId).HasDatabaseName("IX_AssessmentEvidence_CompetencyId");
                 entity.HasIndex(e => e.VerificationStatus).HasDatabaseName("IX_AssessmentEvidence_VerificationStatus");
+                entity.HasIndex(e => e.EvaluationCycleId).HasDatabaseName("IX_AssessmentEvidence_EvaluationCycleId");
+                entity.HasIndex(e => e.JobProfileVersionId).HasDatabaseName("IX_AssessmentEvidence_JobProfileVersionId");
                 entity.HasOne(e => e.Employee)
                     .WithMany()
                     .HasForeignKey(e => e.EmployeeId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationCycle>()
+                    .WithMany()
+                    .HasForeignKey(e => e.EvaluationCycleId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<JobProfileVersion>()
+                    .WithMany()
+                    .HasForeignKey(e => e.JobProfileVersionId)
                     .OnDelete(DeleteBehavior.NoAction);
                 entity.HasOne(e => e.Attempt)
                     .WithMany()
@@ -1137,6 +1185,12 @@ namespace HR.Data
                     table.HasCheckConstraint(
                         "CK_EvaluationCycle_Dates",
                         "[StartDate] <= [EndDate]");
+                    table.HasCheckConstraint(
+                        "CK_EvaluationCycle_LifecycleStatus",
+                        "[LifecycleStatus] IS NULL OR [LifecycleStatus] IN (N'Draft', N'Open', N'Submitted', N'UnderReview', N'Calibrating', N'Appealed', N'Finalized', N'Superseded', N'Cancelled')");
+                    table.HasCheckConstraint(
+                        "CK_EvaluationCycle_AppealDeadlineDays",
+                        "[AppealDeadlineDays] IS NULL OR [AppealDeadlineDays] >= 0");
                 });
                 entity.HasKey(e => e.Id);
                 entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
@@ -1147,8 +1201,19 @@ namespace HR.Data
                 entity.Property(e => e.IsActive).HasDefaultValue(true).IsRequired();
                 entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
                 entity.Property(e => e.CreatedBy).HasMaxLength(100);
+                entity.Property(e => e.LifecycleStatus).HasMaxLength(20);
                 entity.HasIndex(e => e.Code).IsUnique().HasDatabaseName("UX_EvaluationCycle_Code");
                 entity.HasIndex(e => e.Status).HasDatabaseName("IX_EvaluationCycle_Status");
+                entity.HasIndex(e => e.AggregationPolicyVersionId).HasDatabaseName("IX_EvaluationCycle_AggregationPolicyVersionId");
+                entity.HasIndex(e => e.SnapshotId).HasDatabaseName("IX_EvaluationCycle_SnapshotId");
+                entity.HasOne<AggregationPolicyVersion>()
+                    .WithMany()
+                    .HasForeignKey(e => e.AggregationPolicyVersionId)
+                    .OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationCycleSnapshot>()
+                    .WithMany()
+                    .HasForeignKey(e => e.SnapshotId)
+                    .OnDelete(DeleteBehavior.NoAction);
             });
 
             modelBuilder.Entity<AttemptDimensionScore>(entity =>
@@ -1550,6 +1615,7 @@ namespace HR.Data
                 entity.Property(e => e.ReviewNotes).HasMaxLength(1000);
                 entity.Property(e => e.ResolvedAt).HasColumnType("datetime2");
                 entity.Property(e => e.ResolutionDecision).HasMaxLength(500);
+                entity.Property(e => e.DeadlineAt).HasColumnType("datetime2");
                 entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_AssessmentAppeal_EmployeeId");
                 entity.HasIndex(e => e.AttemptId).HasDatabaseName("IX_AssessmentAppeal_AttemptId");
                 entity.HasIndex(e => e.ReviewerEmployeeId).HasDatabaseName("IX_AssessmentAppeal_ReviewerEmployeeId");
@@ -1792,6 +1858,527 @@ namespace HR.Data
                     .WithMany()
                     .HasForeignKey(e => e.ItemId)
                     .OnDelete(DeleteBehavior.NoAction);
+            });
+        }
+
+        /// <summary>
+        /// Additive v1.1 assessment schema. New foreign keys use NO ACTION so existing
+        /// employee, user, cycle, evidence, attempt, and job-profile deletes keep today's behavior
+        /// while the new tables are unused.
+        /// </summary>
+        private static void ConfigureAssessmentSchema(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<AggregationPolicy>(entity =>
+            {
+                entity.ToTable("AggregationPolicy");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.IsActive).HasDefaultValue(true).IsRequired();
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.CreatedBy).HasMaxLength(100);
+                entity.HasIndex(e => e.Code).IsUnique().HasDatabaseName("UX_AggregationPolicy_Code");
+            });
+
+            modelBuilder.Entity<AggregationPolicyVersion>(entity =>
+            {
+                entity.ToTable("AggregationPolicyVersion", table =>
+                {
+                    table.HasCheckConstraint("CK_AggregationPolicyVersion_VersionNumber", "[VersionNumber] >= 1");
+                    table.HasCheckConstraint(
+                        "CK_AggregationPolicyVersion_EvaluationTypeScope",
+                        "[EvaluationTypeScope] IN (N'All', N'Self', N'Manager', N'Peer', N'ThreeSixty', N'TechnicalExam')");
+                    table.HasCheckConstraint("CK_AggregationPolicyVersion_MinPeerCount", "[MinPeerCount] >= 0");
+                    table.HasCheckConstraint(
+                        "CK_AggregationPolicyVersion_MinCoveragePercent",
+                        "[MinCoveragePercent] >= 0 AND [MinCoveragePercent] <= 100");
+                    table.HasCheckConstraint(
+                        "CK_AggregationPolicyVersion_MissingSourcePolicy",
+                        "[MissingSourcePolicy] IN (N'Fail', N'Skip', N'Redistribute')");
+                    table.HasCheckConstraint(
+                        "CK_AggregationPolicyVersion_LateResponsePolicy",
+                        "[LateResponsePolicy] IN (N'Reject', N'AcceptUntilClose')");
+                    table.HasCheckConstraint(
+                        "CK_AggregationPolicyVersion_DisagreementThreshold",
+                        "[DisagreementThreshold] IS NULL OR [DisagreementThreshold] >= 0");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.EvaluationTypeScope).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.MinCoveragePercent).HasColumnType("decimal(9,4)");
+                entity.Property(e => e.MissingSourcePolicy).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.LateResponsePolicy).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.DisagreementThreshold).HasColumnType("decimal(9,4)");
+                entity.Property(e => e.PublishedAt).HasColumnType("datetime2");
+                entity.Property(e => e.PublishedBy).HasMaxLength(100);
+                entity.Property(e => e.IsImmutable).HasDefaultValue(false).IsRequired();
+                entity.HasIndex(e => new { e.PolicyId, e.VersionNumber })
+                    .IsUnique()
+                    .HasDatabaseName("UX_AggregationPolicyVersion_PolicyVersion");
+                entity.HasOne<AggregationPolicy>()
+                    .WithMany()
+                    .HasForeignKey(e => e.PolicyId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<AggregationPolicySourceWeight>(entity =>
+            {
+                entity.ToTable("AggregationPolicySourceWeight", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_AggregationPolicySourceWeight_EvaluationType",
+                        "[EvaluationType] IN (N'Self', N'Manager', N'Peer', N'ThreeSixty', N'TechnicalExam')");
+                    table.HasCheckConstraint(
+                        "CK_AggregationPolicySourceWeight_WeightPercent",
+                        "[WeightPercent] >= 0 AND [WeightPercent] <= 100");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.EvaluationType).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.WeightPercent).HasColumnType("decimal(9,4)");
+                entity.HasIndex(e => new { e.PolicyVersionId, e.EvaluationType })
+                    .IsUnique()
+                    .HasDatabaseName("UX_AggregationPolicySourceWeight_VersionType");
+                entity.HasOne<AggregationPolicyVersion>()
+                    .WithMany()
+                    .HasForeignKey(e => e.PolicyVersionId)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<EvaluationSourceResult>(entity =>
+            {
+                entity.ToTable("EvaluationSourceResult", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_EvaluationSourceResult_EvaluationType",
+                        "[EvaluationType] IN (N'Self', N'Manager', N'Peer', N'ThreeSixty', N'TechnicalExam')");
+                    table.HasCheckConstraint("CK_EvaluationSourceResult_ValidResponseCount", "[ValidResponseCount] >= 0");
+                    table.HasCheckConstraint("CK_EvaluationSourceResult_ExpectedResponseCount", "[ExpectedResponseCount] >= 0");
+                    table.HasCheckConstraint(
+                        "CK_EvaluationSourceResult_CoveragePercent",
+                        "[CoveragePercent] IS NULL OR ([CoveragePercent] >= 0 AND [CoveragePercent] <= 100)");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.EvaluationType).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.CoveragePercent).HasColumnType("decimal(9,4)");
+                entity.Property(e => e.ComputedAt).HasColumnType("datetime2").IsRequired();
+                entity.HasIndex(e => new { e.EmployeeId, e.EvaluationCycleId })
+                    .HasDatabaseName("IX_EvaluationSourceResult_EmployeeCycle");
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<AggregationPolicyVersion>().WithMany().HasForeignKey(e => e.PolicyVersionId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<EvaluationAggregate>(entity =>
+            {
+                entity.ToTable("EvaluationAggregate", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_EvaluationAggregate_Status",
+                        "[Status] IN (N'Draft', N'Published', N'Superseded')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.ComputedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.ComputedBy).HasMaxLength(100);
+                entity.HasIndex(e => new { e.EmployeeId, e.EvaluationCycleId })
+                    .HasDatabaseName("IX_EvaluationAggregate_EmployeeCycle");
+                entity.HasIndex(e => e.Status).HasDatabaseName("IX_EvaluationAggregate_Status");
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<AggregationPolicyVersion>().WithMany().HasForeignKey(e => e.PolicyVersionId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<JobProfileVersion>().WithMany().HasForeignKey(e => e.JobProfileVersionId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationAggregate>().WithMany().HasForeignKey(e => e.PreviousAggregateId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<EvaluationAggregateComponent>(entity =>
+            {
+                entity.ToTable("EvaluationAggregateComponent", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_EvaluationAggregateComponent_EvaluationType",
+                        "[EvaluationType] IN (N'Self', N'Manager', N'Peer', N'ThreeSixty', N'TechnicalExam')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.EvaluationType).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.WeightApplied).HasColumnType("decimal(9,4)");
+                entity.Property(e => e.Included).HasDefaultValue(true).IsRequired();
+                entity.Property(e => e.ExcludeReason).HasMaxLength(200);
+                entity.HasIndex(e => e.AggregateId).HasDatabaseName("IX_EvaluationAggregateComponent_AggregateId");
+                entity.HasIndex(e => e.AttemptId).HasDatabaseName("IX_EvaluationAggregateComponent_AttemptId");
+                entity.HasOne<EvaluationAggregate>().WithMany().HasForeignKey(e => e.AggregateId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<AssessmentAttempt>().WithMany().HasForeignKey(e => e.AttemptId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<JobProfileVersion>(entity =>
+            {
+                entity.ToTable("JobProfileVersion", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_JobProfileVersion_JobFamily",
+                        "[JobFamily] IN (N'Administrative', N'Technical', N'Operational', N'Service', N'Management')");
+                    table.HasCheckConstraint(
+                        "CK_JobProfileVersion_CareerTrack",
+                        "[CareerTrack] IN (N'Specialist', N'Management', N'Project')");
+                    table.HasCheckConstraint("CK_JobProfileVersion_Level", "[Level] >= 1 AND [Level] <= 10");
+                    table.HasCheckConstraint("CK_JobProfileVersion_VersionNumber", "[VersionNumber] >= 1");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.JobFamily).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.CareerTrack).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.Purpose).HasMaxLength(2000);
+                entity.Property(e => e.Responsibilities).HasMaxLength(4000);
+                entity.Property(e => e.AuthorityLimits).HasMaxLength(2000);
+                entity.Property(e => e.PublishedAt).HasColumnType("datetime2");
+                entity.Property(e => e.PublishedBy).HasMaxLength(100);
+                entity.Property(e => e.ContentHash).HasMaxLength(64);
+                entity.HasIndex(e => new { e.JobProfileId, e.VersionNumber })
+                    .IsUnique()
+                    .HasDatabaseName("UX_JobProfileVersion_ProfileVersion");
+                entity.HasIndex(e => e.DepartmentId).HasDatabaseName("IX_JobProfileVersion_DepartmentId");
+                entity.HasOne<JobProfile>().WithMany().HasForeignKey(e => e.JobProfileId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Department>().WithMany().HasForeignKey(e => e.DepartmentId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<JobProfileVersionKpi>(entity =>
+            {
+                entity.ToTable("JobProfileVersionKpi", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_JobProfileVersionKpi_Dimension",
+                        "[Dimension] IN (N'Quantity', N'Quality', N'Timeliness', N'OrganizationalImpact')");
+                    table.HasCheckConstraint(
+                        "CK_JobProfileVersionKpi_WeightPercent",
+                        "[WeightPercent] >= 0 AND [WeightPercent] <= 100");
+                    table.HasCheckConstraint(
+                        "CK_JobProfileVersionKpi_MissingDataPolicy",
+                        "[MissingDataPolicy] IN (N'Zero', N'Skip', N'Fail')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.Dimension).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.WeightPercent).HasColumnType("decimal(9,4)");
+                entity.Property(e => e.TargetValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.MinAcceptableValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.MaxScoreValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.DataSource).HasMaxLength(200);
+                entity.Property(e => e.MissingDataPolicy).HasMaxLength(32).IsRequired();
+                entity.HasIndex(e => new { e.JobProfileVersionId, e.Code })
+                    .IsUnique()
+                    .HasDatabaseName("UX_JobProfileVersionKpi_VersionCode");
+                entity.HasOne<JobProfileVersion>().WithMany().HasForeignKey(e => e.JobProfileVersionId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<JobProfileVersionCompetency>(entity =>
+            {
+                entity.ToTable("JobProfileVersionCompetency", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_JobProfileVersionCompetency_RequiredLevel",
+                        "[RequiredLevel] >= 1 AND [RequiredLevel] <= 5");
+                });
+                entity.HasKey(e => e.Id);
+                entity.HasIndex(e => new { e.JobProfileVersionId, e.CompetencyId })
+                    .IsUnique()
+                    .HasDatabaseName("UX_JobProfileVersionCompetency_VersionCompetency");
+                entity.HasIndex(e => e.CompetencyId).HasDatabaseName("IX_JobProfileVersionCompetency_CompetencyId");
+                entity.HasOne<JobProfileVersion>().WithMany().HasForeignKey(e => e.JobProfileVersionId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Competency>().WithMany().HasForeignKey(e => e.CompetencyId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<EvaluationCycleSnapshot>(entity =>
+            {
+                entity.ToTable("EvaluationCycleSnapshot");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.TakenAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.TakenBy).HasMaxLength(100);
+                entity.HasIndex(e => e.EvaluationCycleId).IsUnique().HasDatabaseName("UX_EvaluationCycleSnapshot_EvaluationCycleId");
+                entity.HasIndex(e => e.AggregationPolicyVersionId).HasDatabaseName("IX_EvaluationCycleSnapshot_AggregationPolicyVersionId");
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<AggregationPolicyVersion>().WithMany().HasForeignKey(e => e.AggregationPolicyVersionId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<EvaluationCycleEmployeeSnapshot>(entity =>
+            {
+                entity.ToTable("EvaluationCycleEmployeeSnapshot");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.EffectiveFrom).HasColumnType("datetime2");
+                entity.HasIndex(e => new { e.CycleSnapshotId, e.EmployeeId })
+                    .IsUnique()
+                    .HasDatabaseName("UX_EvaluationCycleEmployeeSnapshot_SnapshotEmployee");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_EvaluationCycleEmployeeSnapshot_EmployeeId");
+                entity.HasOne<EvaluationCycleSnapshot>().WithMany().HasForeignKey(e => e.CycleSnapshotId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EmployeeJobAssignment>().WithMany().HasForeignKey(e => e.EmployeeJobAssignmentId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<JobProfileVersion>().WithMany().HasForeignKey(e => e.JobProfileVersionId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.DirectManagerEmployeeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Department>().WithMany().HasForeignKey(e => e.DepartmentId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<EvidenceRequirement>(entity =>
+            {
+                entity.ToTable("EvidenceRequirement", table =>
+                {
+                    table.HasCheckConstraint("CK_EvidenceRequirement_MinimumCount", "[MinimumCount] >= 0");
+                    table.HasCheckConstraint(
+                        "CK_EvidenceRequirement_MaxAgeDays",
+                        "[MaxAgeDays] IS NULL OR [MaxAgeDays] >= 0");
+                    table.HasCheckConstraint(
+                        "CK_EvidenceRequirement_EvidenceType",
+                        "[EvidenceType] IS NULL OR [EvidenceType] IN (N'WorkSample', N'ProjectDeliverable', N'MeetingMinutes', N'Document', N'Approval', N'BehavioralExample')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.KpiCode).HasMaxLength(64);
+                entity.Property(e => e.CriterionCode).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.EvidenceType).HasMaxLength(32);
+                entity.Property(e => e.Sensitivity).HasMaxLength(32);
+                entity.HasIndex(e => e.JobProfileVersionId).HasDatabaseName("IX_EvidenceRequirement_JobProfileVersionId");
+                entity.HasIndex(e => e.CompetencyId).HasDatabaseName("IX_EvidenceRequirement_CompetencyId");
+                entity.HasOne<JobProfileVersion>().WithMany().HasForeignKey(e => e.JobProfileVersionId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Competency>().WithMany().HasForeignKey(e => e.CompetencyId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<AssessmentEvidenceCriterionLink>(entity =>
+            {
+                entity.ToTable("AssessmentEvidenceCriterionLink");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.CriterionCode).HasMaxLength(64).IsRequired();
+                entity.HasIndex(e => new { e.EvidenceId, e.CriterionCode, e.EvaluationCycleId })
+                    .IsUnique()
+                    .HasDatabaseName("UX_AssessmentEvidenceCriterionLink_EvidenceCriterionCycle");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_AssessmentEvidenceCriterionLink_EmployeeId");
+                entity.HasOne<AssessmentEvidence>().WithMany().HasForeignKey(e => e.EvidenceId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<AssessmentEvidenceVerificationEvent>(entity =>
+            {
+                entity.ToTable("AssessmentEvidenceVerificationEvent", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_AssessmentEvidenceVerificationEvent_FromStatus",
+                        "[FromStatus] IS NULL OR [FromStatus] IN (N'Pending', N'Verified', N'Rejected')");
+                    table.HasCheckConstraint(
+                        "CK_AssessmentEvidenceVerificationEvent_ToStatus",
+                        "[ToStatus] IN (N'Pending', N'Verified', N'Rejected')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.FromStatus).HasMaxLength(20);
+                entity.Property(e => e.ToStatus).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.Actor).HasMaxLength(100);
+                entity.Property(e => e.OccurredAt).HasColumnType("datetime2").IsRequired();
+                entity.HasIndex(e => e.EvidenceId).HasDatabaseName("IX_AssessmentEvidenceVerificationEvent_EvidenceId");
+                entity.HasOne<AssessmentEvidence>().WithMany().HasForeignKey(e => e.EvidenceId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<KpiObservation>(entity =>
+            {
+                entity.ToTable("KpiObservation", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_KpiObservation_SourceKind",
+                        "[SourceKind] IN (N'Manual', N'Import', N'System')");
+                    table.HasCheckConstraint(
+                        "CK_KpiObservation_Status",
+                        "[Status] IN (N'Missing', N'PendingValidation', N'Verified', N'Rejected', N'Disputed', N'Excluded')");
+                    table.HasCheckConstraint("CK_KpiObservation_Period", "[PeriodStart] <= [PeriodEnd]");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.KpiCode).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.PeriodStart).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.PeriodEnd).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.RawValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.Unit).HasMaxLength(32);
+                entity.Property(e => e.NormalizedValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.SourceKind).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.SourceRef).HasMaxLength(200);
+                entity.Property(e => e.ObservedAt).HasColumnType("datetime2");
+                entity.Property(e => e.RecordedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.RecordedBy).HasMaxLength(100);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.VerifiedBy).HasMaxLength(100);
+                entity.Property(e => e.VerifiedAt).HasColumnType("datetime2");
+                entity.HasIndex(e => new { e.EmployeeId, e.EvaluationCycleId })
+                    .HasDatabaseName("IX_KpiObservation_EmployeeCycle");
+                entity.HasIndex(e => e.Status).HasDatabaseName("IX_KpiObservation_Status");
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<JobProfileVersion>().WithMany().HasForeignKey(e => e.JobProfileVersionId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<JobProfileVersionKpi>().WithMany().HasForeignKey(e => e.JobProfileVersionKpiId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<KpiObservationCorrection>(entity =>
+            {
+                entity.ToTable("KpiObservationCorrection");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.PreviousRawValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.NewRawValue).HasColumnType("decimal(18,4)");
+                entity.Property(e => e.Reason).HasMaxLength(1000).IsRequired();
+                entity.Property(e => e.ApprovedBy).HasMaxLength(100);
+                entity.Property(e => e.CorrectedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.CorrectedBy).HasMaxLength(100);
+                entity.HasIndex(e => e.ObservationId).HasDatabaseName("IX_KpiObservationCorrection_ObservationId");
+                entity.HasOne<KpiObservation>().WithMany().HasForeignKey(e => e.ObservationId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<DecisionCommittee>(entity =>
+            {
+                entity.ToTable("DecisionCommittee", table =>
+                {
+                    table.HasCheckConstraint("CK_DecisionCommittee_Quorum", "[Quorum] >= 1");
+                    table.HasCheckConstraint("CK_DecisionCommittee_MinApproveVotes", "[MinApproveVotes] >= 1");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.IsActive).HasDefaultValue(true).IsRequired();
+                entity.HasIndex(e => e.Code).IsUnique().HasDatabaseName("UX_DecisionCommittee_Code");
+            });
+
+            modelBuilder.Entity<DecisionCommitteeMember>(entity =>
+            {
+                entity.ToTable("DecisionCommitteeMember");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Role).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.IsActive).HasDefaultValue(true).IsRequired();
+                entity.HasIndex(e => new { e.CommitteeId, e.EmployeeId })
+                    .IsUnique()
+                    .HasDatabaseName("UX_DecisionCommitteeMember_CommitteeEmployee");
+                entity.HasOne<DecisionCommittee>().WithMany().HasForeignKey(e => e.CommitteeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<DecisionCase>(entity =>
+            {
+                entity.ToTable("DecisionCase", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_DecisionCase_CaseType",
+                        "[CaseType] IN (N'Promotion', N'Bonus', N'Succession', N'Other')");
+                    table.HasCheckConstraint(
+                        "CK_DecisionCase_Status",
+                        "[Status] IN (N'Pending', N'Approved', N'Rejected', N'Returned')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.CaseType).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.OpenedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.OpenedBy).HasMaxLength(100);
+                entity.Property(e => e.ClosedAt).HasColumnType("datetime2");
+                entity.HasIndex(e => e.Status).HasDatabaseName("IX_DecisionCase_Status");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_DecisionCase_EmployeeId");
+                entity.HasOne<DecisionCommittee>().WithMany().HasForeignKey(e => e.CommitteeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationAggregate>().WithMany().HasForeignKey(e => e.AggregateId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<DecisionCaseConflict>(entity =>
+            {
+                entity.ToTable("DecisionCaseConflict");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Reason).HasMaxLength(1000).IsRequired();
+                entity.Property(e => e.DeclaredAt).HasColumnType("datetime2").IsRequired();
+                entity.HasIndex(e => e.CaseId).HasDatabaseName("IX_DecisionCaseConflict_CaseId");
+                entity.HasOne<DecisionCase>().WithMany().HasForeignKey(e => e.CaseId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.MemberEmployeeId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<DecisionCaseVote>(entity =>
+            {
+                entity.ToTable("DecisionCaseVote", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_DecisionCaseVote_Vote",
+                        "[Vote] IN (N'Approve', N'Reject', N'Abstain')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Vote).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.Reason).HasMaxLength(1000);
+                entity.Property(e => e.VotedAt).HasColumnType("datetime2").IsRequired();
+                entity.HasIndex(e => new { e.CaseId, e.MemberEmployeeId })
+                    .IsUnique()
+                    .HasDatabaseName("UX_DecisionCaseVote_CaseMember");
+                entity.HasOne<DecisionCase>().WithMany().HasForeignKey(e => e.CaseId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.MemberEmployeeId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<DecisionCaseMinutes>(entity =>
+            {
+                entity.ToTable("DecisionCaseMinutes");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Body).IsRequired();
+                entity.Property(e => e.RecordedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.RecordedBy).HasMaxLength(100);
+                entity.HasIndex(e => e.CaseId).HasDatabaseName("IX_DecisionCaseMinutes_CaseId");
+                entity.HasOne<DecisionCase>().WithMany().HasForeignKey(e => e.CaseId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<EvaluationCycleEvent>(entity =>
+            {
+                entity.ToTable("EvaluationCycleEvent");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.FromStatus).HasMaxLength(20);
+                entity.Property(e => e.ToStatus).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.Reason).HasMaxLength(1000);
+                entity.Property(e => e.Actor).HasMaxLength(100);
+                entity.Property(e => e.OccurredAt).HasColumnType("datetime2").IsRequired();
+                entity.HasIndex(e => e.EvaluationCycleId).HasDatabaseName("IX_EvaluationCycleEvent_EvaluationCycleId");
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<ShadowPayScenario>(entity =>
+            {
+                entity.ToTable("ShadowPayScenario");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.PolicyFingerprint).HasMaxLength(128);
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.CreatedBy).HasMaxLength(100);
+                entity.HasIndex(e => e.Code).IsUnique().HasDatabaseName("UX_ShadowPayScenario_Code");
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Department>().WithMany().HasForeignKey(e => e.TargetDepartmentId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<ShadowPayScenarioEmployee>(entity =>
+            {
+                entity.ToTable("ShadowPayScenarioEmployee", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_ShadowPayScenarioEmployee_InputScoreSource",
+                        "[InputScoreSource] IS NULL OR [InputScoreSource] IN (N'LatestAttempt', N'PublishedAggregate')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.InputScoreSource).HasMaxLength(32);
+                entity.Property(e => e.CurrentSalary).HasColumnType("decimal(18,0)");
+                entity.Property(e => e.SimulatedTotal).HasColumnType("decimal(18,0)");
+                entity.Property(e => e.Delta).HasColumnType("decimal(18,0)");
+                entity.HasIndex(e => new { e.ScenarioId, e.EmployeeId })
+                    .IsUnique()
+                    .HasDatabaseName("UX_ShadowPayScenarioEmployee_ScenarioEmployee");
+                entity.HasOne<ShadowPayScenario>().WithMany().HasForeignKey(e => e.ScenarioId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<AssessmentQualityFlag>(entity =>
+            {
+                entity.ToTable("AssessmentQualityFlag");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.FlagType).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.Detail).HasMaxLength(2000);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.CreatedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.ResolvedAt).HasColumnType("datetime2");
+                entity.Property(e => e.ResolvedBy).HasMaxLength(100);
+                entity.Property(e => e.ResolutionReason).HasMaxLength(1000);
+                entity.HasIndex(e => e.Status).HasDatabaseName("IX_AssessmentQualityFlag_Status");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_AssessmentQualityFlag_EmployeeId");
+                entity.HasOne<AssessmentAttempt>().WithMany().HasForeignKey(e => e.AttemptId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
             });
         }
     }

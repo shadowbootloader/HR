@@ -3,6 +3,11 @@
 ###############################################################################
 * text=auto
 
+# Preserve SQL script encodings and line endings. DbScript.sql is UTF-16 LE;
+# DbUpgrade.sql is UTF-8 with LF.
+HR/DB/DbScript.sql binary
+HR/DB/DbUpgrade.sql text eol=lf
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #

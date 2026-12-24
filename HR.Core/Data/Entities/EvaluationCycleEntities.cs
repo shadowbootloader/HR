@@ -97,6 +97,10 @@ namespace HR.Data.Entities
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; }
         public string? CreatedBy { get; set; }
+        public string? LifecycleStatus { get; set; }
+        public Guid? AggregationPolicyVersionId { get; set; }
+        public int? AppealDeadlineDays { get; set; }
+        public Guid? SnapshotId { get; set; }
 
         public ICollection<AssessmentAssignment> Assignments { get; set; } = new List<AssessmentAssignment>();
         public ICollection<AssessmentAttempt> Attempts { get; set; } = new List<AssessmentAttempt>();

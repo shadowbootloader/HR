@@ -34,6 +34,8 @@ namespace HR.Services.Assessments
         public const string MissingSelfReviewNoteMessage = "برای بازبینی مدرک خود، ذکر یادداشت الزامی است.";
         public const string SelfReviewHintMessage = "بازبین دیگری وجود ندارد؛ برای تأیید یا رد، یادداشت الزامی است.";
         public const string SelfReviewAuditUnconfirmedMessage = "بازبینی ذخیره نشد؛ ثبت آن در گزارش رمزنگاری‌شده تأیید نشد.";
+        public const string SelfReviewAuditLoggingDisabledMessage = "بازبینی ذخیره نشد؛ ثبت گزارش رمزنگاری‌شده خاموش است. مدیر سیستم باید ثبت گزارش را روشن کند.";
+        public const string SelfReviewAuditMissingPublicKeyMessage = "بازبینی ذخیره نشد؛ کلید عمومی گزارش رمزنگاری‌شده تنظیم نشده است. مدیر سیستم باید کلید گزارش را تنظیم کند.";
         public const string UnlinkedCriterionTitle = "بدون معیار";
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
@@ -69,6 +71,7 @@ namespace HR.Services.Assessments
             EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await EnsureEmployeeAsync(db, employeeId);
             await EnsureAttemptForEmployeeAsync(db, attemptId, employeeId);
+            var evaluationType = await LoadAttemptEvaluationTypeAsync(db, attemptId);
             await EnsureProjectAsync(db, projectId);
             await EnsureCompetencyAsync(db, competencyId);
 
@@ -97,7 +100,7 @@ namespace HR.Services.Assessments
 
             db.AssessmentEvidences.Add(evidence);
             await db.SaveChangesAsync();
-            return evidence;
+            return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType);
         }
 
         public async Task<AssessmentEvidence> VerifyEvidenceAsync(
@@ -130,11 +133,12 @@ namespace HR.Services.Assessments
             evidence.VerificationStatus = status;
             evidence.VerifiedBy = AuthSession.ActorName;
             evidence.VerifiedAt = DateTime.UtcNow;
+            var evaluationType = await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId);
             if (selfReview)
             {
                 await SaveSelfReviewAsync(db, evidence, oldStatus, status, rejectReason!);
                 NoteWasUsed = true;
-                return evidence;
+                return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType);
             }
 
             await db.SaveChangesAsync();
@@ -159,7 +163,7 @@ namespace HR.Services.Assessments
                 });
             }
 
-            return evidence;
+            return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType);
         }
 
         public async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync()
@@ -169,6 +173,20 @@ namespace HR.Services.Assessments
         }
 
         public async Task<List<AssessmentEvidence>> ListEvidenceAsync(
+            Guid? employeeId = null,
+            Guid? attemptId = null,
+            int? projectId = null,
+            Guid? competencyId = null,
+            string? verificationStatus = null)
+        {
+            var rows = await ListEvidenceUnmaskedAsync(
+                employeeId, attemptId, projectId, competencyId, verificationStatus);
+            await using var db = _factory.CreateDbContext();
+            await AssessmentAssessorRules.MaskEvidenceListAsync(db, rows);
+            return rows;
+        }
+
+        internal async Task<List<AssessmentEvidence>> ListEvidenceUnmaskedAsync(
             Guid? employeeId = null,
             Guid? attemptId = null,
             int? projectId = null,
@@ -578,7 +596,7 @@ namespace HR.Services.Assessments
             {
                 await tx.RollbackAsync();
                 WriteSelfReviewNotSavedAudit(evidence.Id, savedKnownFalse: true);
-                throw new InvalidOperationException(SelfReviewAuditUnconfirmedMessage);
+                throw new InvalidOperationException(SelfReviewUnconfirmedMessage());
             }
 
             try
@@ -590,6 +608,27 @@ namespace HR.Services.Assessments
                 WriteSelfReviewNotSavedAudit(evidence.Id, savedKnownFalse: false);
                 throw;
             }
+        }
+
+        private static string SelfReviewUnconfirmedMessage()
+        {
+            try
+            {
+                var logger = EncryptedAudit.Current;
+                if (logger == null)
+                    return SelfReviewAuditUnconfirmedMessage;
+
+                var status = logger.GetStatus();
+                if (!status.Enabled)
+                    return SelfReviewAuditLoggingDisabledMessage;
+                if (!status.HasPublicKey)
+                    return SelfReviewAuditMissingPublicKeyMessage;
+            }
+            catch (Exception)
+            {
+            }
+
+            return SelfReviewAuditUnconfirmedMessage;
         }
 
         private static void WriteSelfReviewNotSavedAudit(int evidenceId, bool savedKnownFalse)
@@ -716,6 +755,15 @@ namespace HR.Services.Assessments
             {
                 throw new InvalidOperationException(MissingEmployeeMessage);
             }
+        }
+
+        private static async Task<string?> LoadAttemptEvaluationTypeAsync(PersonnelDbContext db, Guid? attemptId)
+        {
+            if (attemptId is not Guid id)
+                return null;
+
+            var types = await AssessmentAssessorRules.LoadAttemptEvaluationTypesAsync(db, new[] { id });
+            return types.TryGetValue(id, out var evaluationType) ? evaluationType : null;
         }
 
         private static async Task EnsureAttemptForEmployeeAsync(

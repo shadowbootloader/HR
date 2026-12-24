@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Text.RegularExpressions;
+using Microsoft.Data.SqlClient;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
@@ -195,6 +196,381 @@ public class SqlUpgradeAndCompensationRegressionTests
             cols.Add(added.Column);
         }
         AssertCoversEf(ef, upgraded, "old schema plus DbUpgrade.sql");
+    }
+
+    [SkippableFact]
+    public async Task SqlUpgrade_AppliedTwice_KeepsSalaryAndScores_LeavesNewColumnsNull_AndFeatureDisabled()
+    {
+        Skip.If(
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(SqlFixtureSafety.LegacyConnectionVariable)),
+            "HR_TEST_SQL is unset; SQL upgrade regression is skipped.");
+
+        var fixture = new SqlServerFixture();
+        await fixture.InitializeAsync();
+        Skip.IfNot(fixture.IsAvailable, fixture.SkipReason ?? "SQL fixture is not available.");
+        SqlFixtureSafety.AssertTestConnectionString(fixture.TestConnection, SqlFixtureSafety.LegacyDatabasePrefix);
+        Assert.DoesNotContain("Personnel", fixture.TestConnection, StringComparison.OrdinalIgnoreCase);
+
+        try
+        {
+            var salary = 123456789m;
+            var score = 81.5d;
+            var employeeId = Guid.NewGuid();
+            var assessmentId = Guid.NewGuid();
+            var attemptId = Guid.NewGuid();
+            var profileId = Guid.NewGuid();
+            var kpiId = Guid.NewGuid();
+            var kpiWeight = 37.5000m;
+            var kpiTarget = 12.2500m;
+            var kpiMin = 4.0000m;
+            var kpiMax = 20.0000m;
+            await SeedSalaryAndScoreAsync(
+                fixture.TestConnection,
+                employeeId,
+                assessmentId,
+                attemptId,
+                profileId,
+                kpiId,
+                salary,
+                score,
+                kpiWeight,
+                kpiTarget,
+                kpiMin,
+                kpiMax);
+
+            await DropWpDbObjectsAsync(fixture.TestConnection);
+            await AssertWpDbObjectsAreGoneAsync(fixture.TestConnection);
+
+            await ExecuteUpgradeAsync(fixture.TestConnection);
+            await AssertUpgradeStateAsync(
+                fixture.TestConnection, employeeId, attemptId, kpiId, salary, score, kpiWeight, kpiTarget, kpiMin, kpiMax);
+
+            await ExecuteUpgradeAsync(fixture.TestConnection);
+            await AssertUpgradeStateAsync(
+                fixture.TestConnection, employeeId, attemptId, kpiId, salary, score, kpiWeight, kpiTarget, kpiMin, kpiMax);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static async Task DropWpDbObjectsAsync(string connectionString)
+    {
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(connectionString);
+        await connection.OpenAsync();
+        var sql = """
+            DECLARE @sql nvarchar(max) = N'';
+            SELECT @sql += N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(fk.parent_object_id)) + N'.' + QUOTENAME(OBJECT_NAME(fk.parent_object_id))
+                + N' DROP CONSTRAINT ' + QUOTENAME(fk.name) + N';'
+            FROM sys.foreign_keys fk
+            WHERE OBJECT_NAME(fk.parent_object_id) IN (
+                    N'AggregationPolicy', N'AggregationPolicyVersion', N'AggregationPolicySourceWeight',
+                    N'EvaluationSourceResult', N'EvaluationAggregate', N'EvaluationAggregateComponent',
+                    N'JobProfileVersion', N'JobProfileVersionKpi', N'JobProfileVersionCompetency',
+                    N'EvaluationCycleSnapshot', N'EvaluationCycleEmployeeSnapshot', N'EvidenceRequirement',
+                    N'AssessmentEvidenceCriterionLink', N'AssessmentEvidenceVerificationEvent',
+                    N'KpiObservation', N'KpiObservationCorrection', N'DecisionCommittee',
+                    N'DecisionCommitteeMember', N'DecisionCase', N'DecisionCaseConflict',
+                    N'DecisionCaseVote', N'DecisionCaseMinutes', N'EvaluationCycleEvent',
+                    N'ShadowPayScenario', N'ShadowPayScenarioEmployee', N'AssessmentQualityFlag')
+               OR OBJECT_NAME(fk.referenced_object_id) IN (
+                    N'AggregationPolicy', N'AggregationPolicyVersion', N'AggregationPolicySourceWeight',
+                    N'EvaluationSourceResult', N'EvaluationAggregate', N'EvaluationAggregateComponent',
+                    N'JobProfileVersion', N'JobProfileVersionKpi', N'JobProfileVersionCompetency',
+                    N'EvaluationCycleSnapshot', N'EvaluationCycleEmployeeSnapshot', N'EvidenceRequirement',
+                    N'AssessmentEvidenceCriterionLink', N'AssessmentEvidenceVerificationEvent',
+                    N'KpiObservation', N'KpiObservationCorrection', N'DecisionCommittee',
+                    N'DecisionCommitteeMember', N'DecisionCase', N'DecisionCaseConflict',
+                    N'DecisionCaseVote', N'DecisionCaseMinutes', N'EvaluationCycleEvent',
+                    N'ShadowPayScenario', N'ShadowPayScenarioEmployee', N'AssessmentQualityFlag')
+               OR fk.name IN (
+                    N'FK_EvaluationCycle_AggregationPolicyVersion_AggregationPolicyVersionId',
+                    N'FK_EvaluationCycle_EvaluationCycleSnapshot_SnapshotId',
+                    N'FK_AssessmentAttempt_AppUser_RecordedByUserId',
+                    N'FK_AssessmentEvidence_EvaluationCycle_EvaluationCycleId',
+                    N'FK_AssessmentEvidence_JobProfileVersion_JobProfileVersionId',
+                    N'FK_EmployeeSupplement_Employee_MatrixManagerEmployeeId');
+            IF LEN(@sql) > 0 EXEC sp_executesql @sql;
+
+            DECLARE @tables TABLE (Name sysname);
+            INSERT INTO @tables (Name) VALUES
+                (N'AssessmentQualityFlag'), (N'ShadowPayScenarioEmployee'), (N'ShadowPayScenario'),
+                (N'EvaluationCycleEvent'), (N'DecisionCaseMinutes'), (N'DecisionCaseVote'),
+                (N'DecisionCaseConflict'), (N'DecisionCase'), (N'DecisionCommitteeMember'),
+                (N'DecisionCommittee'), (N'KpiObservationCorrection'), (N'KpiObservation'),
+                (N'AssessmentEvidenceVerificationEvent'), (N'AssessmentEvidenceCriterionLink'),
+                (N'EvidenceRequirement'), (N'EvaluationAggregateComponent'), (N'EvaluationAggregate'),
+                (N'EvaluationSourceResult'), (N'EvaluationCycleEmployeeSnapshot'),
+                (N'EvaluationCycleSnapshot'), (N'JobProfileVersionCompetency'),
+                (N'JobProfileVersionKpi'), (N'JobProfileVersion'),
+                (N'AggregationPolicySourceWeight'), (N'AggregationPolicyVersion'), (N'AggregationPolicy');
+            DECLARE @name sysname;
+            DECLARE c CURSOR FOR SELECT Name FROM @tables;
+            OPEN c;
+            FETCH NEXT FROM c INTO @name;
+            WHILE @@FETCH_STATUS = 0
+            BEGIN
+                IF OBJECT_ID(N'dbo.' + @name, N'U') IS NOT NULL
+                    EXEC(N'DROP TABLE [dbo].[' + @name + N']');
+                FETCH NEXT FROM c INTO @name;
+            END
+            CLOSE c; DEALLOCATE c;
+
+            DECLARE @drop nvarchar(max) = N'';
+            SELECT @drop += N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(parent_object_id)) + N'.' + QUOTENAME(OBJECT_NAME(parent_object_id))
+                + N' DROP CONSTRAINT ' + QUOTENAME(name) + N';'
+            FROM sys.check_constraints
+            WHERE name IN (
+                N'CK_EvaluationCycle_LifecycleStatus',
+                N'CK_EvaluationCycle_AppealDeadlineDays',
+                N'CK_AssessmentEvidence_ContentVersion');
+            SELECT @drop += N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(parent_object_id)) + N'.' + QUOTENAME(OBJECT_NAME(parent_object_id))
+                + N' DROP CONSTRAINT ' + QUOTENAME(name) + N';'
+            FROM sys.default_constraints
+            WHERE name = N'DF_AssessmentEvidence_ContentVersion';
+            SELECT @drop += N'DROP INDEX ' + QUOTENAME(i.name) + N' ON ' + QUOTENAME(OBJECT_SCHEMA_NAME(i.object_id)) + N'.' + QUOTENAME(OBJECT_NAME(i.object_id)) + N';'
+            FROM sys.indexes i
+            WHERE i.name IN (
+                N'IX_EvaluationCycle_AggregationPolicyVersionId',
+                N'IX_EvaluationCycle_SnapshotId',
+                N'IX_AssessmentAttempt_RecordedByUserId',
+                N'IX_AssessmentEvidence_EvaluationCycleId',
+                N'IX_AssessmentEvidence_JobProfileVersionId',
+                N'IX_EmployeeSupplement_MatrixManagerEmployeeId');
+            IF LEN(@drop) > 0 EXEC sp_executesql @drop;
+
+            IF COL_LENGTH(N'dbo.EvaluationCycle', N'SnapshotId') IS NOT NULL ALTER TABLE dbo.EvaluationCycle DROP COLUMN SnapshotId;
+            IF COL_LENGTH(N'dbo.EvaluationCycle', N'LifecycleStatus') IS NOT NULL ALTER TABLE dbo.EvaluationCycle DROP COLUMN LifecycleStatus;
+            IF COL_LENGTH(N'dbo.EvaluationCycle', N'AggregationPolicyVersionId') IS NOT NULL ALTER TABLE dbo.EvaluationCycle DROP COLUMN AggregationPolicyVersionId;
+            IF COL_LENGTH(N'dbo.EvaluationCycle', N'AppealDeadlineDays') IS NOT NULL ALTER TABLE dbo.EvaluationCycle DROP COLUMN AppealDeadlineDays;
+            IF COL_LENGTH(N'dbo.AssessmentAttempt', N'ResponseDisposition') IS NOT NULL ALTER TABLE dbo.AssessmentAttempt DROP COLUMN ResponseDisposition;
+            IF COL_LENGTH(N'dbo.AssessmentAttempt', N'RecordedByUserId') IS NOT NULL ALTER TABLE dbo.AssessmentAttempt DROP COLUMN RecordedByUserId;
+            IF COL_LENGTH(N'dbo.AssessmentEvidence', N'EvaluationCycleId') IS NOT NULL ALTER TABLE dbo.AssessmentEvidence DROP COLUMN EvaluationCycleId;
+            IF COL_LENGTH(N'dbo.AssessmentEvidence', N'JobProfileVersionId') IS NOT NULL ALTER TABLE dbo.AssessmentEvidence DROP COLUMN JobProfileVersionId;
+            IF COL_LENGTH(N'dbo.AssessmentEvidence', N'CriterionCode') IS NOT NULL ALTER TABLE dbo.AssessmentEvidence DROP COLUMN CriterionCode;
+            IF COL_LENGTH(N'dbo.AssessmentEvidence', N'ContentVersion') IS NOT NULL ALTER TABLE dbo.AssessmentEvidence DROP COLUMN ContentVersion;
+            IF COL_LENGTH(N'dbo.EmployeeSupplement', N'MatrixManagerEmployeeId') IS NOT NULL ALTER TABLE dbo.EmployeeSupplement DROP COLUMN MatrixManagerEmployeeId;
+            IF COL_LENGTH(N'dbo.AssessmentAppeal', N'DeadlineAt') IS NOT NULL ALTER TABLE dbo.AssessmentAppeal DROP COLUMN DeadlineAt;
+            """;
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task SeedSalaryAndScoreAsync(
+        string connectionString,
+        Guid employeeId,
+        Guid assessmentId,
+        Guid attemptId,
+        Guid profileId,
+        Guid kpiId,
+        decimal salary,
+        double score,
+        decimal kpiWeight,
+        decimal kpiTarget,
+        decimal kpiMin,
+        decimal kpiMax)
+    {
+        await using var db = new PersonnelDbContext(new DbContextOptionsBuilder<PersonnelDbContext>()
+            .UseSqlServer(connectionString, sql => sql.UseHierarchyId())
+            .Options);
+
+        // Fixture schema skips operational INSERT batches, but keeps lookup seeds.
+        // Gender 2, MaritalStatus 1, InsuranceType 1, and CooperationType 1 are in DbScript.sql.
+        Assert.True(await db.Genders.AnyAsync(item => item.GenderId == 2));
+        Assert.True(await db.MaritalStatuses.AnyAsync(item => item.MaritalStatusId == 1));
+        Assert.True(await db.InsuranceTypes.AnyAsync(item => item.InsuranceTypeId == 1));
+        Assert.True(await db.CooperationTypes.AnyAsync(item => item.CooperationTypeId == 1));
+
+        var digits = new string(employeeId.ToString("N").Where(char.IsDigit).ToArray());
+        var nationalCode = ("0099" + digits + "000000").Substring(0, 10);
+
+        db.Employees.Add(new Employee
+        {
+            EmployeeId = employeeId,
+            FirstName = "ارتقا",
+            LastName = "حقوق",
+            FatherName = "آزمون",
+            NationalCode = nationalCode,
+            BirthCertificateNumber = "1",
+            BirthDate = new DateTime(1990, 1, 1),
+            IssueDate = new DateTime(1990, 1, 2),
+            Email = nationalCode + "@example.com",
+            InsuranceNumber = "1234567890",
+            ChildrenCount = 0,
+            IsDeleted = false,
+            GenderId = 2,
+            MaritalStatusId = 1,
+            MilitaryStatusId = null,
+            ExemptionTypeId = null,
+            ExemptionReasonId = null
+        });
+        db.EmployeeSupplements.Add(new EmployeeSupplement
+        {
+            EmployeeSupplementId = Guid.NewGuid(),
+            EmployeeId = employeeId,
+            PositionTitle = "کارشناس",
+            PersonnelCode = "UPG-" + employeeId.ToString("N")[..6],
+            InsuranceTypeId = 1,
+            CooperationTypeId = 1,
+            StartDate = new DateTime(2020, 1, 1),
+            Salary = salary
+        });
+        db.Assessments.Add(new Assessment
+        {
+            AssessmentId = assessmentId,
+            Code = "upg-" + assessmentId.ToString("N")[..8],
+            Title = "ارتقا",
+            Category = "عمومی",
+            ScoringMode = "weightedSum",
+            CreatedAt = DateTime.UtcNow
+        });
+        db.AssessmentAttempts.Add(new AssessmentAttempt
+        {
+            AttemptId = attemptId,
+            AssessmentId = assessmentId,
+            EmployeeId = employeeId,
+            Status = "Completed",
+            StartedAt = DateTime.UtcNow,
+            SubmittedAt = DateTime.UtcNow,
+            TotalScore = score
+        });
+        db.JobProfiles.Add(new JobProfile
+        {
+            Id = profileId,
+            Code = "upg-" + profileId.ToString("N")[..8],
+            Title = "شناسنامه ارتقا",
+            JobFamily = JobFamilies.Administrative,
+            CareerTrack = CareerTracks.Specialist,
+            Level = 1,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        db.JobProfileKpis.Add(new JobProfileKpi
+        {
+            Id = kpiId,
+            JobProfileId = profileId,
+            Code = "KPI1",
+            Title = "شاخص ارتقا",
+            Dimension = JobProfileKpiDimensions.Quantity,
+            WeightPercent = kpiWeight,
+            TargetValue = kpiTarget,
+            MinAcceptableValue = kpiMin,
+            MaxScoreValue = kpiMax,
+            MissingDataPolicy = JobProfileMissingDataPolicies.Zero
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task AssertWpDbObjectsAreGoneAsync(string connectionString)
+    {
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT
+                CASE WHEN OBJECT_ID(N'dbo.AggregationPolicy', N'U') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN OBJECT_ID(N'dbo.JobProfileVersion', N'U') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN OBJECT_ID(N'dbo.EvaluationCycleSnapshot', N'U') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN OBJECT_ID(N'dbo.KpiObservation', N'U') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN OBJECT_ID(N'dbo.AssessmentEvidenceVerificationEvent', N'U') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN COL_LENGTH(N'dbo.AssessmentAttempt', N'RecordedByUserId') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN COL_LENGTH(N'dbo.AssessmentAttempt', N'ResponseDisposition') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN COL_LENGTH(N'dbo.EmployeeSupplement', N'MatrixManagerEmployeeId') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN COL_LENGTH(N'dbo.EvaluationCycle', N'SnapshotId') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN COL_LENGTH(N'dbo.AssessmentEvidence', N'ContentVersion') IS NULL THEN 0 ELSE 1 END
+              + CASE WHEN COL_LENGTH(N'dbo.AssessmentAppeal', N'DeadlineAt') IS NULL THEN 0 ELSE 1 END
+            """;
+        Assert.Equal(0, Convert.ToInt32(await command.ExecuteScalarAsync()));
+    }
+
+    private static async Task ExecuteUpgradeAsync(string connectionString)
+    {
+        var script = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "DB", "DbUpgrade.sql"));
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(connectionString);
+        await connection.OpenAsync();
+        foreach (var batch in SplitUpgradeBatches(script))
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = batch;
+            command.CommandTimeout = 120;
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    private static IEnumerable<string> SplitUpgradeBatches(string script)
+    {
+        var parts = Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        foreach (var part in parts)
+        {
+            if (!string.IsNullOrWhiteSpace(part))
+                yield return part;
+        }
+    }
+
+    private static async Task AssertUpgradeStateAsync(
+        string connectionString,
+        Guid employeeId,
+        Guid attemptId,
+        Guid kpiId,
+        decimal salary,
+        double score,
+        decimal kpiWeight,
+        decimal kpiTarget,
+        decimal kpiMin,
+        decimal kpiMax)
+    {
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(connectionString);
+        await connection.OpenAsync();
+
+        await using (var salaryCmd = connection.CreateCommand())
+        {
+            salaryCmd.CommandText = "SELECT Salary FROM dbo.EmployeeSupplement WHERE EmployeeId = @id";
+            salaryCmd.Parameters.Add(new Microsoft.Data.SqlClient.SqlParameter("@id", employeeId));
+            Assert.Equal(salary, Convert.ToDecimal(await salaryCmd.ExecuteScalarAsync()));
+        }
+
+        await using (var scoreCmd = connection.CreateCommand())
+        {
+            scoreCmd.CommandText = "SELECT TotalScore FROM dbo.AssessmentAttempt WHERE AttemptId = @id";
+            scoreCmd.Parameters.Add(new Microsoft.Data.SqlClient.SqlParameter("@id", attemptId));
+            Assert.Equal(score, Convert.ToDouble(await scoreCmd.ExecuteScalarAsync()));
+        }
+
+        await using (var kpiCmd = connection.CreateCommand())
+        {
+            kpiCmd.CommandText = """
+                SELECT WeightPercent, TargetValue, MinAcceptableValue, MaxScoreValue
+                FROM dbo.JobProfileKpi
+                WHERE Id = @id
+                """;
+            kpiCmd.Parameters.Add(new Microsoft.Data.SqlClient.SqlParameter("@id", kpiId));
+            await using var reader = await kpiCmd.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(kpiWeight, reader.GetDecimal(0));
+            Assert.Equal(kpiTarget, reader.GetDecimal(1));
+            Assert.Equal(kpiMin, reader.GetDecimal(2));
+            Assert.Equal(kpiMax, reader.GetDecimal(3));
+        }
+
+        await using (var nullCmd = connection.CreateCommand())
+        {
+            nullCmd.CommandText = """
+                SELECT
+                    (SELECT COUNT(*) FROM dbo.AssessmentAttempt WHERE AttemptId = @attempt AND (ResponseDisposition IS NOT NULL OR RecordedByUserId IS NOT NULL))
+                  + (SELECT COUNT(*) FROM dbo.EmployeeSupplement WHERE EmployeeId = @employee AND MatrixManagerEmployeeId IS NOT NULL)
+                """;
+            nullCmd.Parameters.Add(new Microsoft.Data.SqlClient.SqlParameter("@attempt", attemptId));
+            nullCmd.Parameters.Add(new Microsoft.Data.SqlClient.SqlParameter("@employee", employeeId));
+            Assert.Equal(0, Convert.ToInt32(await nullCmd.ExecuteScalarAsync()));
+        }
+
+        await using (var featureCmd = connection.CreateCommand())
+        {
+            featureCmd.CommandText = "SELECT FeatureEnabled FROM dbo.DocumentStorageControl WHERE Id = 1";
+            Assert.False(Convert.ToBoolean(await featureCmd.ExecuteScalarAsync()));
+        }
     }
 
     [Fact]

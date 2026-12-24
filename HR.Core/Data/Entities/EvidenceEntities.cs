@@ -117,6 +117,10 @@ namespace HR.Data.Entities
         public string? VerifiedBy { get; set; }
         public DateTime? VerifiedAt { get; set; }
         public DateTime? ValidUntil { get; set; }
+        public Guid? EvaluationCycleId { get; set; }
+        public Guid? JobProfileVersionId { get; set; }
+        public string? CriterionCode { get; set; }
+        public int? ContentVersion { get; set; }
 
         public Employee Employee { get; set; } = null!;
         public AssessmentAttempt? Attempt { get; set; }

@@ -18,11 +18,13 @@ namespace HR.Data.Entities
         public string PersonnelCode { get; set; } = string.Empty;
         public short? DepartmentId { get; set; }
         public Guid? DirectManagerEmployeeId { get; set; }
+        public Guid? MatrixManagerEmployeeId { get; set; }
 
         // Navigation
         public Employee Employee { get; set; } = null!;
         public Department? Department { get; set; }
         public Employee? DirectManager { get; set; }
+        public Employee? MatrixManager { get; set; }
         public InsuranceType InsuranceType { get; set; } = null!;
         public CooperationType CooperationType { get; set; } = null!;
         public BankAccount? BankAccount { get; set; }
