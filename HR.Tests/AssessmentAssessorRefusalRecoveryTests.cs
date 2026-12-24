@@ -31,6 +31,7 @@ public class AssessmentAssessorRefusalRecoveryTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        AssessmentAttemptPersistence.AfterUnmatchedReplayLookupForTests = null;
         EncryptedAudit.ResetForTests();
         AuthSession.ResetForTests();
         await _store.DisposeAsync();
@@ -309,6 +310,7 @@ public class AssessmentAssessorRefusalRecoveryTests : IAsyncLifetime
         }
 
         Assert.Equal(1, audit.Entries.Count(item => item.Operation == "SelfEnteredForAnother" && item.Outcome == "success"));
+        Assert.Equal(1, audit.Entries.Count(item => item.Operation == "SaveAttempt" && item.Outcome == "success"));
 
         var path = Path.Combine(Path.GetTempPath(), "hr-replay-" + Guid.NewGuid().ToString("N") + ".db");
         try
@@ -336,10 +338,173 @@ public class AssessmentAssessorRefusalRecoveryTests : IAsyncLifetime
             Assert.Equal(1, await read.AssessmentAttempts.CountAsync(item => item.AttemptId == concurrentId));
             Assert.Equal(1, concurrentAudit.Entries.Count(item =>
                 item.Operation == "SelfEnteredForAnother" && item.Outcome == "success"));
+            Assert.Equal(1, concurrentAudit.Entries.Count(item =>
+                item.Operation == "SaveAttempt" && item.Outcome == "success"));
         }
         finally
         {
             TryDelete(path);
+        }
+    }
+
+    [Fact]
+    public async Task RepeatSave_WritesOneSuccessAudit_OnBothServices_AndStillLogsFailures()
+    {
+        var employeeId = await SeedEmployeeAsync("کارمند", "ممیزی‌تکرار", "کارشناس");
+        var hrId = await SeedEmployeeAsync("منبع", "انسانی", "کارشناس");
+        await SeedScaleAssessmentAsync("keep-audit-both");
+        SignIn(AppRoles.Hr, hrId);
+
+        var audit = new ConfirmingAuditLogger();
+        EncryptedAudit.Current = audit;
+        var attemptId = Guid.NewGuid();
+        var startedAt = new DateTime(2026, 6, 6, 8, 0, 0, DateTimeKind.Utc);
+        var save = ScaleAttempt(employeeId, "keep-audit-both", 5, EvaluationTypes.Self, null, attemptId, startedAt);
+
+        await using (var db = _store.Open())
+        {
+            var service = new AssessmentService(db);
+            Assert.Equal(attemptId, await service.SaveAttemptAsync(save));
+            Assert.Equal(attemptId, await service.SaveAttemptAsync(save));
+        }
+
+        var execution = new AssessmentExecutionService(_store.Factory());
+        var executionId = Guid.NewGuid();
+        var executionSave = new ContextualAttemptSave
+        {
+            EvaluationType = EvaluationTypes.Self,
+            Attempt = ScaleAttempt(employeeId, "keep-audit-both", 6, EvaluationTypes.Self, null, executionId, startedAt.AddMinutes(2))
+        };
+        Assert.Equal(executionId, await execution.SubmitAttemptWithContextAsync(executionSave));
+        Assert.Equal(executionId, await execution.SubmitAttemptWithContextAsync(executionSave));
+
+        Assert.Equal(1, audit.Entries.Count(item => item.Operation == "SaveAttempt" && item.Outcome == "success"));
+        Assert.Equal(1, audit.Entries.Count(item => item.Operation == "SubmitAttemptWithContext" && item.Outcome == "success"));
+        Assert.Equal(2, audit.Entries.Count(item => item.Operation == "SelfEnteredForAnother" && item.Outcome == "success"));
+
+        var mismatched = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AssessmentService(_store.Open()).SaveAttemptAsync(ScaleAttempt(
+                hrId, "keep-audit-both", 5, EvaluationTypes.Self, null, attemptId, startedAt)));
+        Assert.Equal(AssessmentAttemptPersistence.MismatchedAttemptIdMessage, mismatched.Message);
+        Assert.Contains(audit.Entries, item =>
+            item.Operation == "SaveAttempt" && item.Outcome == "failure"
+            && item.Message == AssessmentAttemptPersistence.MismatchedAttemptIdMessage);
+
+        var refusedId = Guid.NewGuid();
+        var strangerId = await SeedEmployeeAsync("غریبه", "ممیزی", "کارشناس");
+        var refused = ScaleAttempt(employeeId, "keep-audit-both", 7, EvaluationTypes.Manager, strangerId, refusedId, startedAt.AddMinutes(4));
+        await using (var db = _store.Open())
+        {
+            var service = new AssessmentService(db);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveAttemptAsync(refused));
+            var managerId = await SeedEmployeeAsync("مدیر", "ممیزی", "مدیر");
+            await SetDirectManagerAsync(employeeId, managerId);
+            refused.EvaluatorEmployeeId = managerId;
+            Assert.Equal(refusedId, await service.SaveAttemptAsync(refused));
+        }
+
+        Assert.Equal(1, audit.Entries.Count(item => item.Operation == "SaveAttempt" && item.Outcome == "failure"
+            && item.Message == AssessmentAssessorRules.ManagerAssessorInvalidMessage));
+        Assert.Equal(2, audit.Entries.Count(item => item.Operation == "SaveAttempt" && item.Outcome == "success"));
+    }
+
+    [Fact]
+    public async Task RepeatSave_AfterTheFirstLookup_ReturnsTheCommittedResult_OnBothServices()
+    {
+        var employeeId = await SeedEmployeeAsync("کارمند", "دروازه", "کارشناس");
+        var hrId = await SeedEmployeeAsync("منبع", "انسانی", "کارشناس");
+        await SeedScaleAssessmentAsync("keep-gate", maxAttempts: 1);
+        SignIn(AppRoles.Hr, hrId);
+
+        var attemptId = Guid.NewGuid();
+        var startedAt = new DateTime(2026, 6, 7, 9, 0, 0, DateTimeKind.Utc);
+        var save = ScaleAttempt(employeeId, "keep-gate", 5, EvaluationTypes.Self, null, attemptId, startedAt);
+
+        AssessmentAttemptPersistence.AfterUnmatchedReplayLookupForTests = async () =>
+        {
+            AssessmentAttemptPersistence.AfterUnmatchedReplayLookupForTests = null;
+            await using var first = _store.Open();
+            await new AssessmentService(first).SaveAttemptAsync(save);
+        };
+
+        await using (var second = _store.Open())
+        {
+            var replayed = await new AssessmentService(second).SaveAttemptAsync(save);
+            Assert.Equal(attemptId, replayed);
+            Assert.Equal(1, await second.AssessmentAttempts.CountAsync());
+        }
+
+        var executionId = Guid.NewGuid();
+        var executionSave = new ContextualAttemptSave
+        {
+            EvaluationType = EvaluationTypes.Self,
+            Attempt = ScaleAttempt(employeeId, "keep-gate", 6, EvaluationTypes.Self, null, executionId, startedAt.AddMinutes(3))
+        };
+        await SeedScaleAssessmentAsync("keep-gate-exec", maxAttempts: 1);
+        executionSave.Attempt.AssessmentCode = "keep-gate-exec";
+
+        AssessmentAttemptPersistence.AfterUnmatchedReplayLookupForTests = async () =>
+        {
+            AssessmentAttemptPersistence.AfterUnmatchedReplayLookupForTests = null;
+            await new AssessmentExecutionService(_store.Factory()).SubmitAttemptWithContextAsync(executionSave);
+        };
+
+        var executionReplay = await new AssessmentExecutionService(_store.Factory())
+            .SubmitAttemptWithContextAsync(executionSave);
+        Assert.Equal(executionId, executionReplay);
+        await using var read = _store.Open();
+        Assert.Equal(1, await read.AssessmentAttempts.CountAsync(item => item.AttemptId == executionId));
+    }
+
+    [Fact]
+    public async Task RepeatSave_MatchesTheAssessorThatWasStored_AndRefusesADifferentOne()
+    {
+        var employeeId = await SeedEmployeeAsync("کارمند", "بازنویسی", "کارشناس");
+        var managerId = await SeedEmployeeAsync("مدیر", "اصلی", "مدیر");
+        var otherManagerId = await SeedEmployeeAsync("مدیر", "دیگر", "مدیر");
+        await SetDirectManagerAsync(employeeId, managerId);
+        await SeedScaleAssessmentAsync("keep-tech-own");
+        await SeedScaleAssessmentAsync("keep-hr-self");
+        await SeedScaleAssessmentAsync("keep-stale-repeat");
+        SignIn(AppRoles.Hr, employeeId);
+
+        var startedAt = new DateTime(2026, 6, 8, 10, 0, 0, DateTimeKind.Utc);
+        var techId = Guid.NewGuid();
+        var tech = ScaleAttempt(employeeId, "keep-tech-own", 5, EvaluationTypes.TechnicalExam, employeeId, techId, startedAt);
+        await using (var db = _store.Open())
+        {
+            var service = new AssessmentService(db);
+            Assert.Equal(techId, await service.SaveAttemptAsync(tech));
+            Assert.Equal(techId, await service.SaveAttemptAsync(tech));
+            Assert.Null((await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == techId)).EvaluatorEmployeeId);
+        }
+
+        SignIn(AppRoles.Hr, employeeId);
+        var selfId = Guid.NewGuid();
+        var selfResult = ScaleAttempt(employeeId, "keep-hr-self", 6, EvaluationTypes.Manager, managerId, selfId, startedAt.AddMinutes(1));
+        await using (var db = _store.Open())
+        {
+            var service = new AssessmentService(db);
+            Assert.Equal(selfId, await service.SaveAttemptAsync(selfResult));
+            Assert.Equal(selfId, await service.SaveAttemptAsync(selfResult));
+            Assert.Null((await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == selfId)).EvaluatorEmployeeId);
+        }
+
+        var hrId = await SeedEmployeeAsync("منبع", "انسانی", "کارشناس");
+        SignIn(AppRoles.Hr, hrId);
+        var staleId = Guid.NewGuid();
+        var stale = ScaleAttempt(employeeId, "keep-stale-repeat", 7, EvaluationTypes.Manager, managerId, staleId, startedAt.AddMinutes(2));
+        await using (var db = _store.Open())
+        {
+            var service = new AssessmentService(db);
+            Assert.Equal(staleId, await service.SaveAttemptAsync(stale));
+            await SetDirectManagerAsync(employeeId, otherManagerId);
+            Assert.Equal(staleId, await service.SaveAttemptAsync(stale));
+
+            var other = ScaleAttempt(employeeId, "keep-stale-repeat", 7, EvaluationTypes.Manager, otherManagerId, staleId, startedAt.AddMinutes(2));
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveAttemptAsync(other));
+            Assert.Equal(AssessmentAttemptPersistence.MismatchedAttemptIdMessage, refused.Message);
+            Assert.Equal(managerId, (await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == staleId)).EvaluatorEmployeeId);
         }
     }
 

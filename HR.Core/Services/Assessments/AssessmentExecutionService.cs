@@ -108,14 +108,18 @@ namespace HR.Services.Assessments
         }
 
         public Task<Guid> SubmitAttemptWithContextAsync(ContextualAttemptSave save)
-            => EncryptedAudit.WatchAsync(
+            => EncryptedAudit.WatchOutcomeAsync(
                 "Assessments.Attempt",
                 "SubmitAttemptWithContext",
                 "AssessmentAttempt",
-                () => SubmitAttemptWithContextCoreAsync(save),
+                async () =>
+                {
+                    var outcome = await SubmitAttemptWithContextCoreAsync(save);
+                    return (outcome.AttemptId, !outcome.Replayed);
+                },
                 save?.Attempt?.EmployeeId.ToString());
 
-        private async Task<Guid> SubmitAttemptWithContextCoreAsync(ContextualAttemptSave save)
+        private async Task<(Guid AttemptId, bool Replayed)> SubmitAttemptWithContextCoreAsync(ContextualAttemptSave save)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             ArgumentNullException.ThrowIfNull(save);
@@ -136,16 +140,27 @@ namespace HR.Services.Assessments
 
             var replayId = await AssessmentAttemptPersistence.FindReplayAttemptIdAsync(db, save.Attempt, context);
             if (replayId is Guid existingId)
-                return existingId;
+                return (existingId, true);
 
-            await AssessmentAttemptPersistence.ValidateContextAsync(
-                db, context, save.Attempt.EmployeeId, requireActiveProjectMembership: context.ProjectId != null, forRecording: true);
-            context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(db, save.Attempt.EmployeeId, context);
+            AssessmentAttempt attempt;
+            try
+            {
+                await AssessmentAttemptPersistence.ValidateContextAsync(
+                    db, context, save.Attempt.EmployeeId, requireActiveProjectMembership: context.ProjectId != null, forRecording: true);
+                context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(db, save.Attempt.EmployeeId, context);
 
-            var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(db, save.Attempt.AssessmentCode);
-            var submittedAt = save.Attempt.SubmittedAt == default ? DateTime.UtcNow : save.Attempt.SubmittedAt;
-            var attempt = await AssessmentAttemptPersistence.BuildAttemptAsync(
-                db, assessment, save.Attempt, context, submittedAt);
+                var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(db, save.Attempt.AssessmentCode);
+                var submittedAt = save.Attempt.SubmittedAt == default ? DateTime.UtcNow : save.Attempt.SubmittedAt;
+                attempt = await AssessmentAttemptPersistence.BuildAttemptAsync(
+                    db, assessment, save.Attempt, context, submittedAt);
+            }
+            catch (Exception)
+            {
+                var recovered = await AssessmentAttemptPersistence.TryFindMatchingReplayAttemptIdAsync(db, save.Attempt, context);
+                if (recovered is Guid recoveredId)
+                    return (recoveredId, true);
+                throw;
+            }
 
             await using var transaction = await db.Database.BeginTransactionAsync();
             try
@@ -155,23 +170,18 @@ namespace HR.Services.Assessments
                 await db.SaveChangesAsync();
                 await transaction.CommitAsync();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 await transaction.RollbackAsync();
                 AssessmentAttemptPersistence.DiscardAttemptGraph(db, attempt);
-                if (AssessmentAttemptPersistence.NormalizeAttemptId(save.Attempt.AttemptId) != null
-                    && (ex is DbUpdateException || AssessmentAttemptPersistence.IsPrimaryKeyConflict(ex)))
-                {
-                    var recovered = await AssessmentAttemptPersistence.FindReplayAttemptIdAsync(db, save.Attempt, context);
-                    if (recovered is Guid recoveredId)
-                        return recoveredId;
-                }
-
+                var recovered = await AssessmentAttemptPersistence.TryFindMatchingReplayAttemptIdAsync(db, save.Attempt, context);
+                if (recovered is Guid recoveredId)
+                    return (recoveredId, true);
                 throw;
             }
 
             LastRecordingAuditWarning = await AssessmentAssessorRules.ConfirmCommittedRecordingAuditAsync(attempt);
-            return attempt.AttemptId;
+            return (attempt.AttemptId, false);
         }
 
         public async Task<int> ExpireOverdueAssignmentsAsync(DateTime? now = null)

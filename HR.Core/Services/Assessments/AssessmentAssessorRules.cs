@@ -133,18 +133,16 @@ namespace HR.Services.Assessments
             var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
             var hrOrAdmin = IsHrOrAdmin(AuthSession.Current?.Roles);
 
-            if (evaluationType == EvaluationTypes.TechnicalExam
-                && actorEmployeeId == employeeId)
+            if (evaluationType == EvaluationTypes.Self
+                && evaluatorId is Guid namedSelf
+                && namedSelf != employeeId)
             {
-                evaluatorId = null;
+                throw new InvalidOperationException(SelfAssessorInvalidMessage);
             }
-            else if (evaluationType == EvaluationTypes.Self)
-            {
-                if (evaluatorId is Guid namedSelf && namedSelf != employeeId)
-                    throw new InvalidOperationException(SelfAssessorInvalidMessage);
-                evaluatorId = actorEmployeeId == employeeId ? employeeId : null;
-            }
-            else if (!hrOrAdmin)
+
+            if (evaluationType != EvaluationTypes.Self
+                && !(evaluationType == EvaluationTypes.TechnicalExam && actorEmployeeId == employeeId)
+                && !hrOrAdmin)
             {
                 if (actorEmployeeId == null)
                     throw new InvalidOperationException(UnlinkedAccountMessage);
@@ -152,11 +150,12 @@ namespace HR.Services.Assessments
                     throw new InvalidOperationException(MustNameSelfAssessorMessage);
             }
 
-            if (IsSelfRecordedHrResult(evaluationType, employeeId, actorEmployeeId, hrOrAdmin))
+            evaluatorId = AssessorThatWouldBeStored(employeeId, evaluationType, evaluatorId);
+
+            if (IsSelfRecordedHrResult(evaluationType, employeeId, actorEmployeeId, hrOrAdmin)
+                && await HasAnotherResultRecorderAsync(db, employeeId, evaluationType))
             {
-                if (await HasAnotherResultRecorderAsync(db, employeeId, evaluationType))
-                    throw new InvalidOperationException(SelfResultDeniedMessage);
-                evaluatorId = null;
+                throw new InvalidOperationException(SelfResultDeniedMessage);
             }
 
             if (evaluatorId is Guid named)
@@ -631,6 +630,28 @@ namespace HR.Services.Assessments
             }
 
             return peers;
+        }
+
+        /// <summary>
+        /// ارزیابی که در صورت مجاز بودن ثبت ذخیره می‌شود. صلاحیت دوباره بررسی نمی‌شود.
+        /// </summary>
+        public static Guid? AssessorThatWouldBeStored(
+            Guid employeeId,
+            string? evaluationType,
+            Guid? evaluatorEmployeeId)
+        {
+            var type = EvaluationTypes.Normalize(evaluationType);
+            var evaluatorId = NormalizeId(evaluatorEmployeeId);
+            var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
+            var hrOrAdmin = IsHrOrAdmin(AuthSession.Current?.Roles);
+
+            if (type == EvaluationTypes.TechnicalExam && actorEmployeeId == employeeId)
+                return null;
+            if (type == EvaluationTypes.Self)
+                return actorEmployeeId == employeeId ? employeeId : null;
+            if (IsSelfRecordedHrResult(type, employeeId, actorEmployeeId, hrOrAdmin))
+                return null;
+            return evaluatorId;
         }
 
         public static async Task<bool> IsEligibleAssessorAsync(

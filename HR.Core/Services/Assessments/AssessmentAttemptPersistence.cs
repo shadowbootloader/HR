@@ -239,6 +239,8 @@ namespace HR.Services.Assessments
                 attemptEntry.State = EntityState.Detached;
         }
 
+        internal static Func<Task>? AfterUnmatchedReplayLookupForTests;
+
         public static Guid? NormalizeAttemptId(Guid? attemptId)
             => attemptId is Guid id && id != Guid.Empty ? id : null;
 
@@ -259,12 +261,40 @@ namespace HR.Services.Assessments
                 .Include(item => item.Assessment)
                 .FirstOrDefaultAsync(item => item.AttemptId == attemptId.Value);
             if (existing == null)
+            {
+                if (AfterUnmatchedReplayLookupForTests != null)
+                    await AfterUnmatchedReplayLookupForTests();
                 return null;
+            }
 
             if (!MatchesCallerAttempt(existing, save.EmployeeId, save.AssessmentCode, context))
                 throw new InvalidOperationException(MismatchedAttemptIdMessage);
 
             return existing.AttemptId;
+        }
+
+        public static async Task<Guid?> TryFindMatchingReplayAttemptIdAsync(
+            PersonnelDbContext db,
+            AttemptSave save,
+            AttemptExecutionContext context)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            ArgumentNullException.ThrowIfNull(save);
+            ArgumentNullException.ThrowIfNull(context);
+
+            var attemptId = NormalizeAttemptId(save.AttemptId);
+            if (attemptId == null)
+                return null;
+
+            var existing = await db.AssessmentAttempts.AsNoTracking()
+                .Include(item => item.Assessment)
+                .FirstOrDefaultAsync(item => item.AttemptId == attemptId.Value);
+            if (existing == null)
+                return null;
+
+            return MatchesCallerAttempt(existing, save.EmployeeId, save.AssessmentCode, context)
+                ? existing.AttemptId
+                : null;
         }
 
         public static bool MatchesCallerAttempt(
@@ -290,15 +320,17 @@ namespace HR.Services.Assessments
             if (EvaluationTypes.Normalize(existing.EvaluationType) != EvaluationTypes.Normalize(context.EvaluationType))
                 return false;
 
+            var storedAssessor = AssessmentAssessorRules.AssessorThatWouldBeStored(
+                employeeId, context.EvaluationType, context.EvaluatorEmployeeId);
             if (EvaluationTypes.Normalize(context.EvaluationType) == EvaluationTypes.Self)
             {
                 return SelfAssessorsMatch(
                     existing.EvaluatorEmployeeId,
-                    context.EvaluatorEmployeeId,
+                    storedAssessor,
                     employeeId);
             }
 
-            return existing.EvaluatorEmployeeId == context.EvaluatorEmployeeId;
+            return existing.EvaluatorEmployeeId == storedAssessor;
         }
 
         public static bool IsPrimaryKeyConflict(Exception exception)
