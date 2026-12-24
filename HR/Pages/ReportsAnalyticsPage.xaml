@@ -245,9 +245,11 @@
                     </Border>
 
                     <Border Style="{StaticResource Card}" Padding="12" Margin="0,0,0,14">
-                        <DockPanel>
-                            <TextBlock DockPanel.Dock="Top" Text="پوشش شایستگی تیم و خلاصه دپارتمان" FontSize="20" FontWeight="Bold" Margin="4,0,4,10"/>
-                            <TextBlock x:Name="CoverageEmptyText" DockPanel.Dock="Top"
+                        <StackPanel>
+                            <TextBlock Text="پوشش شایستگی تیم و خلاصه دپارتمان" FontSize="20" FontWeight="Bold" Margin="4,0,4,10"/>
+                            <TextBlock x:Name="CoverageManagerCompareNoticeText" Text=""
+                                       Foreground="#94A3B8" Margin="4,0,4,8" TextWrapping="Wrap" Visibility="Collapsed"/>
+                            <TextBlock x:Name="CoverageEmptyText"
                                        Text="پوشش شایستگی برای این فیلتر موجود نیست."
                                        Foreground="#94A3B8" Margin="4,0,4,8" Visibility="Collapsed"/>
                             <ItemsControl x:Name="CoverageItems">
@@ -289,7 +291,18 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                        </DockPanel>
+                            <ItemsControl x:Name="ManagerScoreWarningItems" Margin="4,8,4,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Line}" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock x:Name="CoverageManagerScoreInsufficientText" Text=""
+                                       Foreground="#94A3B8" Margin="4,8,4,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                            <TextBlock x:Name="CoverageManagerScoreNeutralText" Text=""
+                                       Foreground="#94A3B8" Margin="4,8,4,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                        </StackPanel>
                     </Border>
 
                     <Grid Margin="0,0,0,14">

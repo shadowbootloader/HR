@@ -13,6 +13,7 @@ namespace HR.Pages
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private bool _bootstrap;
         private bool _closed;
+        private bool _closeWhenShown;
 
         public LoginWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -20,7 +21,16 @@ namespace HR.Pages
             _dbContextFactory = dbContextFactory;
             _auth = new AuthService(dbContextFactory);
             InitializeComponent();
-            Loaded += async (_, _) => await PrepareAsync();
+            Loaded += async (_, _) =>
+            {
+                if (_closeWhenShown)
+                {
+                    CloseForSchemaCheck();
+                    return;
+                }
+
+                await PrepareAsync();
+            };
             Closed += (_, _) =>
             {
                 _closed = true;
@@ -32,6 +42,12 @@ namespace HR.Pages
         {
             if (_closed)
                 return;
+
+            if (!IsVisible)
+            {
+                _closeWhenShown = true;
+                return;
+            }
 
             try
             {

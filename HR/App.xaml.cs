@@ -24,6 +24,7 @@ namespace HR
         private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
         private IEncryptedAuditLogger? _auditLogger;
         private ILogger? _logger;
+        private LoginWindow? _schemaLoginWindow;
 
         public IServiceProvider? Services { get; private set; }
         /// <summary>فونت پیش‌فرض همه‌ی متن‌ها: B Nazanin از منابع برنامه.</summary>
@@ -109,9 +110,19 @@ namespace HR
             var factory = _dbContextFactory
                 ?? throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
             var login = new LoginWindow(factory);
+            _schemaLoginWindow = login;
             DatabaseSchemaLogin.NotifyLoginShown();
             StartupTiming.Mark("login-shown");
-            var accepted = login.ShowDialog() == true;
+            bool accepted;
+            try
+            {
+                accepted = login.ShowDialog() == true;
+            }
+            finally
+            {
+                if (ReferenceEquals(_schemaLoginWindow, login))
+                    _schemaLoginWindow = null;
+            }
             if (!accepted)
             {
                 DatabaseSchemaLogin.NotifyShutdown();
@@ -161,16 +172,56 @@ namespace HR
             public Task ShowMessageAsync(string message)
                 => _app.Dispatcher.InvokeAsync(() =>
                 {
-                    MessageBox.Show(
-                        message,
-                        "پایگاه داده",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
+                    var owner = FindMessageOwner(_app);
+                    if (owner != null)
+                    {
+                        MessageBox.Show(
+                            owner,
+                            message,
+                            "پایگاه داده",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
+                    else
+                    {
+                        MessageBox.Show(
+                            message,
+                            "پایگاه داده",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
                 }).Task;
+
+            private static Window? FindMessageOwner(App app)
+            {
+                Window? login = null;
+                foreach (Window window in app.Windows)
+                {
+                    if (!IsShownWindow(window))
+                        continue;
+                    if (window.IsActive)
+                        return window;
+                    if (login == null && window is LoginWindow)
+                        login = window;
+                }
+
+                if (IsShownWindow(app.MainWindow))
+                    return app.MainWindow;
+                return login;
+            }
+
+            private static bool IsShownWindow(Window? window)
+                => window != null && window.IsLoaded && window.IsVisible;
 
             public Task CloseLoginAsync()
                 => _app.Dispatcher.InvokeAsync(() =>
                 {
+                    if (_app._schemaLoginWindow != null)
+                    {
+                        _app._schemaLoginWindow.CloseForSchemaCheck();
+                        return;
+                    }
+
                     foreach (Window window in _app.Windows)
                     {
                         if (window is LoginWindow login)
