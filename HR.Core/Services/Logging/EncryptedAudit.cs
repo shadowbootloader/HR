@@ -133,6 +133,61 @@ namespace HR.Services.Logging
             }
         }
 
+        /// <summary>
+        /// مثل <see cref="WatchAsync{T}"/> است، با این تفاوت که موفقیت فقط وقتی نوشته می‌شود که کار <c>RecordSuccess</c> را درست برگرداند.
+        /// شکست و رد دسترسی مثل قبل ثبت می‌شوند.
+        /// </summary>
+        public static async Task<T> WatchOutcomeAsync<T>(
+            string category,
+            string operation,
+            string entityType,
+            Func<Task<(T Result, bool RecordSuccess)>> work,
+            string? entityId = null,
+            IReadOnlyDictionary<string, string>? context = null)
+        {
+            ArgumentNullException.ThrowIfNull(work);
+            var started = Stopwatch.GetTimestamp();
+            try
+            {
+                var outcome = await work().ConfigureAwait(false);
+                if (outcome.RecordSuccess)
+                {
+                    Write(new EncryptedAuditWrite
+                    {
+                        Level = "Information",
+                        Category = category,
+                        Operation = operation,
+                        EntityType = entityType,
+                        EntityId = entityId,
+                        DurationMs = ElapsedMs(started),
+                        Outcome = "success",
+                        Context = context
+                    });
+                }
+
+                return outcome.Result;
+            }
+            catch (Exception ex)
+            {
+                Write(new EncryptedAuditWrite
+                {
+                    Level = ex is UnauthorizedAccessException ? "Warning" : "Error",
+                    Category = category,
+                    Operation = operation,
+                    EntityType = entityType,
+                    EntityId = entityId,
+                    DurationMs = ElapsedMs(started),
+                    Outcome = ex is UnauthorizedAccessException ? "denied" : "failure",
+                    Message = ex.Message,
+                    Exception = ex,
+                    Context = context,
+                    ActorUser = AuthSession.Current?.Username,
+                    ActorRole = AuthSession.Current?.RoleLabel
+                });
+                throw;
+            }
+        }
+
         public static async Task WatchAsync(
             string category,
             string operation,
