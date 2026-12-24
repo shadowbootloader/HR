@@ -625,6 +625,57 @@ public class AssessmentAssessorRulesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task NonHr_CannotBypassStrictRule_ByNamingTheRealManager()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var realManagerId = await SeedEmployeeAsync();
+        var otherManagerId = await SeedEmployeeAsync();
+        await SetDirectManagerAsync(employeeId, realManagerId);
+        await SeedScaleAssessmentAsync("s05-name-self");
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+
+        SignIn(AppRoles.DepartmentManager);
+        await AssertRefusedNamingRealManagerAsync(service, employeeId, realManagerId, AssessmentAssessorRules.UnlinkedAccountMessage);
+
+        SignIn(AppRoles.DepartmentManager, otherManagerId);
+        await AssertRefusedNamingRealManagerAsync(service, employeeId, realManagerId, AssessmentAssessorRules.MustNameSelfAssessorMessage);
+
+        Assert.True(audit.Entries.Count(item => item.Operation == "EnsureRecordingAllowed" && item.Outcome == "failure") >= 2);
+        Assert.True(audit.Entries.Count(item => item.Operation == "SaveAttempt" && item.Outcome == "failure") >= 2);
+        Assert.True(audit.Entries.Count(item => item.Operation == "SubmitAttemptWithContext" && item.Outcome == "failure") >= 2);
+        Assert.Equal(0, await db.AssessmentAttempts.CountAsync());
+
+        SignIn(AppRoles.Hr);
+        var saved = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "s05-name-self", 6, EvaluationTypes.Manager, realManagerId));
+        Assert.Equal(realManagerId, (await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == saved)).EvaluatorEmployeeId);
+    }
+
+    [Fact]
+    public async Task Self_NamingSomeoneElse_IsRefused_AndNamingTheEmployeeForAnotherPersonSavesNone()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var otherId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("s05-self-name");
+        SignIn(AppRoles.Hr);
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SaveAttemptAsync(ScaleAttempt(employeeId, "s05-self-name", 5, EvaluationTypes.Self, otherId)));
+        Assert.Equal(AssessmentAssessorRules.SelfAssessorInvalidMessage, refused.Message);
+
+        var saved = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "s05-self-name", 6, EvaluationTypes.Self, employeeId));
+        Assert.Null((await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == saved)).EvaluatorEmployeeId);
+        Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
     public async Task Case5_UnlinkedHr_SavesWithoutAssessor()
     {
         var employeeId = await SeedEmployeeAsync();
@@ -878,6 +929,32 @@ public class AssessmentAssessorRulesTests : IAsyncLifetime
         var saved = await service.SaveAttemptAsync(ScaleAttempt(
             employeeId, "s05-loop", 5, EvaluationTypes.Manager, null));
         Assert.Null((await write.AssessmentAttempts.SingleAsync(item => item.AttemptId == saved)).EvaluatorEmployeeId);
+    }
+
+    private async Task AssertRefusedNamingRealManagerAsync(
+        AssessmentService service,
+        Guid employeeId,
+        Guid realManagerId,
+        string expectedMessage)
+    {
+        var before = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.EnsureRecordingAllowedAsync(
+                employeeId, "s05-name-self", null, EvaluationTypes.Manager, realManagerId));
+        Assert.Equal(expectedMessage, before.Message);
+
+        var save = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SaveAttemptAsync(ScaleAttempt(
+                employeeId, "s05-name-self", 5, EvaluationTypes.Manager, realManagerId)));
+        Assert.Equal(expectedMessage, save.Message);
+
+        var submit = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _execution.SubmitAttemptWithContextAsync(new ContextualAttemptSave
+            {
+                EvaluationType = EvaluationTypes.Manager,
+                EvaluatorEmployeeId = realManagerId,
+                Attempt = ScaleAttempt(employeeId, "s05-name-self", 5, EvaluationTypes.Manager, realManagerId)
+            }));
+        Assert.Equal(expectedMessage, submit.Message);
     }
 
     private async Task<PeerSeed> SeedPeerResultAsync()

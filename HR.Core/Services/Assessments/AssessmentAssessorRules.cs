@@ -27,6 +27,8 @@ namespace HR.Services.Assessments
             "حساب شما به کارمند وصل نیست؛ ارزیاب این ارزیابی ثبت نمی‌شود.";
         public const string IneligibleHrNotice =
             "شما برای این نوع ارزیابی واجد شرایط نیستید؛ ارزیاب ثبت نمی‌شود.";
+        public const string MustNameSelfAssessorMessage =
+            "فقط می‌توانید خودتان را به‌عنوان ارزیاب ثبت کنید.";
 
         public static bool IsHrOrAdmin(IEnumerable<string>? roles)
             => AppRoles.CanManagePeople(roles);
@@ -127,7 +129,16 @@ namespace HR.Services.Assessments
             }
             else if (evaluationType == EvaluationTypes.Self)
             {
+                if (evaluatorId is Guid namedSelf && namedSelf != employeeId)
+                    throw new InvalidOperationException(SelfAssessorInvalidMessage);
                 evaluatorId = actorEmployeeId == employeeId ? employeeId : null;
+            }
+            else if (!hrOrAdmin)
+            {
+                if (actorEmployeeId == null)
+                    throw new InvalidOperationException(UnlinkedAccountMessage);
+                if (evaluatorId is Guid namedOther && namedOther != actorEmployeeId.Value)
+                    throw new InvalidOperationException(MustNameSelfAssessorMessage);
             }
 
             if (evaluatorId is Guid named)
@@ -139,8 +150,6 @@ namespace HR.Services.Assessments
                 && !(evaluationType == EvaluationTypes.TechnicalExam && actorEmployeeId == employeeId)
                 && !hrOrAdmin)
             {
-                if (actorEmployeeId == null)
-                    throw new InvalidOperationException(UnlinkedAccountMessage);
                 throw new InvalidOperationException(EmptyAssessorDeniedMessage);
             }
 
