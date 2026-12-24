@@ -43,11 +43,10 @@ namespace HR.Services.Assessments
             if (IsHrOrAdmin())
                 return true;
 
-            var type = EvaluationTypes.Normalize(evaluationType);
-            if (!EvaluationTypes.IsDefined(type) || type == EvaluationTypes.Peer)
+            if (AssessmentAssessorRules.TreatsEvaluationTypeAsPeer(evaluationType))
                 return false;
 
-            return await CanRecordTypeAsync(db, employeeId, type);
+            return await CanRecordTypeAsync(db, employeeId, evaluationType);
         }
 
         public static async Task<bool> CanRecordTypeAsync(

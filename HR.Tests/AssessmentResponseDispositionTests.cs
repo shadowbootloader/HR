@@ -647,6 +647,39 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         Assert.Empty(await service.ListNonResponsesAsync(employeeId));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task BlankEvaluationType_HiddenFromDepartmentManagerAndAssessedEmployee_VisibleToHr(string storedType)
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var managerId = await SeedEmployeeAsync();
+        await SetDirectManagerAsync(employeeId, managerId);
+        var assessmentId = await SeedScaleAssessmentAsync("disp-blank-" + storedType.Length);
+        await SeedStoredTypeAsync(employeeId, assessmentId, storedType);
+
+        await using var db = _store.Open();
+        var stored = await db.AssessmentAttempts.SingleAsync(item => item.EmployeeId == employeeId);
+        Assert.Equal(storedType, stored.EvaluationType);
+
+        var service = new AssessmentService(db);
+        SignIn(AppRoles.Hr);
+        var hr = Assert.Single(await service.ListNonResponsesAsync(employeeId));
+        Assert.Equal(storedType, hr.EvaluationType);
+        Assert.Equal(
+            "مقیاس ثبت · نوع ارزیابی نامشخص · پاسخی دریافت نشده · " + hr.RecordedAt.ToString("yyyy/MM/dd"),
+            AssessmentNonResponseUi.FormatListRow(hr.Title, hr.DispositionLabel, hr.RecordedAt, hr.EvaluationType));
+
+        SignIn(AppRoles.DepartmentManager, managerId);
+        Assert.Empty(await service.ListNonResponsesAsync(employeeId));
+
+        SignIn(AppRoles.Hr, employeeId);
+        Assert.Empty(await service.ListNonResponsesAsync(employeeId));
+
+        SignIn(AppRoles.Admin, employeeId);
+        Assert.Empty(await service.ListNonResponsesAsync(employeeId));
+    }
+
     [Fact]
     public async Task HiddenPeerNonResponse_DoesNotLeakThroughReplayOrDuplicateMessages()
     {
@@ -1211,6 +1244,9 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
     }
 
     private async Task SeedUnknownTypeAsync(Guid employeeId, Guid assessmentId)
+        => await SeedStoredTypeAsync(employeeId, assessmentId, "Mystery");
+
+    private async Task SeedStoredTypeAsync(Guid employeeId, Guid assessmentId, string evaluationType)
     {
         await using var db = _store.Open();
         db.AssessmentAttempts.Add(new AssessmentAttempt
@@ -1232,7 +1268,7 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         await db.Database.ExecuteSqlRawAsync("PRAGMA ignore_check_constraints = ON;");
         await db.Database.ExecuteSqlRawAsync(
             "UPDATE AssessmentAttempt SET EvaluationType = {0} WHERE EmployeeId = {1}",
-            "Mystery",
+            evaluationType,
             employeeId);
         await db.Database.ExecuteSqlRawAsync("PRAGMA ignore_check_constraints = OFF;");
     }
