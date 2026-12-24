@@ -610,15 +610,7 @@ namespace HR.Services.Assessments
                             .Select(item => new DimensionWeightRow(item.AssessmentId, item.Key, item.Weight))
                             .ToListAsync();
 
-                    var storedAnswers = await db.AssessmentAnswers.AsNoTracking()
-                        .Where(item => readableAttemptIds.Contains(item.AttemptId))
-                        .Select(item => new StoredAnswerRow(
-                            item.AttemptId,
-                            item.Question.DimensionKey,
-                            item.Question.CountsTowardTotal,
-                            item.Question.Weight,
-                            item.Question.QuestionType))
-                        .ToListAsync();
+                    var storedAnswers = await LoadStoredAnswersAsync(db, readableAttemptIds);
 
                     latest = CombineStoredCompetencyScores(
                         dimensionScores,
@@ -651,6 +643,24 @@ namespace HR.Services.Assessments
             }
 
             return new CompetencyScoreLoad(fallbackRows, storedReadable.LeftOut);
+        }
+
+        private static async Task<List<StoredAnswerRow>> LoadStoredAnswersAsync(
+            PersonnelDbContext db,
+            IReadOnlyList<Guid> readableAttemptIds)
+        {
+            if (readableAttemptIds.Count == 0)
+                return new List<StoredAnswerRow>();
+
+            return await db.AssessmentAnswers.AsNoTracking()
+                .Where(item => readableAttemptIds.Contains(item.AttemptId))
+                .Select(item => new StoredAnswerRow(
+                    item.AttemptId,
+                    item.Question.DimensionKey,
+                    item.Question.CountsTowardTotal,
+                    item.Question.Weight,
+                    item.Question.QuestionType))
+                .ToListAsync();
         }
 
         private static Dictionary<(Guid EmployeeId, Guid CompetencyId), CompetencyScoreRow> CombineStoredCompetencyScores(
@@ -1246,11 +1256,13 @@ namespace HR.Services.Assessments
             var readableManagerAttempts = managerAttempts
                 .Where(item => readable.Ids.Contains(item.EmployeeId))
                 .ToList();
+            var storedAnswers = await LoadStoredAnswersAsync(db, readableAttemptIds);
             var latest = CombineStoredCompetencyScores(
                 dimensionScores,
                 dimensionWeights,
                 readableManagerAttempts,
-                employees);
+                employees,
+                storedAnswers);
 
             return latest.Values
                 .GroupBy(item => item.EmployeeId)
