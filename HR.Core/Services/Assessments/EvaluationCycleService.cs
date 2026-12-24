@@ -59,6 +59,7 @@ namespace HR.Services.Assessments
                 CreatedBy = AuthSession.ActorName
             };
             db.EvaluationCycles.Add(entity);
+            EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus: null, entity.Status);
             await db.SaveChangesAsync();
             return ToRecord(entity);
         }
@@ -87,12 +88,15 @@ namespace HR.Services.Assessments
             if (await CodeTakenAsync(db, prepared.Code, entity.Id))
                 throw new InvalidOperationException(DuplicateCodeMessage);
 
+            var fromStatus = entity.Status;
             entity.Code = prepared.Code;
             entity.Title = prepared.Title;
             entity.StartDate = prepared.StartDate;
             entity.EndDate = prepared.EndDate;
             entity.Status = prepared.Status;
             entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
+            if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
+                EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
             await db.SaveChangesAsync();
             return ToRecord(entity);
         }
@@ -115,8 +119,11 @@ namespace HR.Services.Assessments
             if (EvaluationCycleStatuses.IsClosed(entity.Status) && !entity.IsActive)
                 throw new InvalidOperationException(AlreadyClosedMessage);
 
+            var fromStatus = entity.Status;
             entity.Status = EvaluationCycleStatuses.Closed;
             entity.IsActive = false;
+            if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
+                EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
             await db.SaveChangesAsync();
             return ToRecord(entity);
         }

@@ -669,6 +669,7 @@ namespace HR.Services.Ai
             CancellationToken cancellationToken)
         {
             var attempts = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.Status == "Completed" && item.TotalScore != null)
                 .Select(item => new AxisAttemptScore(item.EmployeeId, item.AssessmentId, item.TotalScore!.Value))
                 .ToListAsync(cancellationToken)

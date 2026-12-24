@@ -258,6 +258,7 @@ namespace HR.Services.Assessments
             var assignmentQuery = db.AssessmentAssignments.AsNoTracking()
                 .Where(item => item.ProjectId == projectId);
             var attemptQuery = db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.ProjectId == projectId);
 
             if (EmployeeReadAccess.IsSelfScoped)

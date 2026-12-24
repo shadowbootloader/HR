@@ -652,6 +652,7 @@ namespace HR.Services.Assessments
 
             var code = RecommendationUiLabels.RetentionAssessmentCode;
             var rows = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => employeeIds.Contains(item.EmployeeId) && item.SubmittedAt != null)
                 .Select(item => new
                 {

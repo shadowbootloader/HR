@@ -252,6 +252,7 @@ namespace HR.Services.Assessments
                 .ToListAsync();
 
             var attemptQuery = db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Include(a => a.Assessment)
                 .AsQueryable();
             if (selfScoped)
@@ -575,6 +576,9 @@ namespace HR.Services.Assessments
         }
 
         public bool NoteWasUsed { get; private set; }
+
+        public Task<AssessmentEvidenceHistory> GetEvidenceHistoryAsync(int evidenceId)
+            => _evidence.GetEvidenceHistoryAsync(evidenceId);
 
         public async Task<PerformanceBarrierFactor> RecordBarrierFactorAsync(BarrierFactorFormDraft draft)
         {
