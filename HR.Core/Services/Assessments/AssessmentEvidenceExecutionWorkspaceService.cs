@@ -334,7 +334,7 @@ namespace HR.Services.Assessments
                 .Distinct()
                 .ToArray();
             var attemptTypes = await AssessmentAssessorRules.LoadAttemptEvaluationTypesAsync(db, attemptIds);
-            var nameAccounts = await AssessmentAssessorRules.LoadActiveAccountsForEvidenceNamesIfNeededAsync(
+            var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
                 db, rawEvidence, attemptTypes);
             var filteredEvidence = ApplyEvidenceSearch(rawEvidence, evidenceFilter.SearchText, employeeNames)
                 .Select(e => ToEvidenceRow(e, canManage, employeeNames, now, currentActor, currentUsername, reviewers, attemptTypes, nameAccounts))

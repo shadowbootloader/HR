@@ -57,7 +57,7 @@ namespace HR.Services.Assessments
         }
 
         public static bool ShouldHidePeerAssessor(string? evaluationType, Guid assessedEmployeeId, Guid? assessorEmployeeId)
-            => EvaluationTypes.Normalize(evaluationType) == EvaluationTypes.Peer
+            => TreatsEvaluationTypeAsPeer(evaluationType)
                 && assessorEmployeeId is Guid id
                 && id != Guid.Empty
                 && !CanSeePeerAssessor(assessedEmployeeId, assessorEmployeeId);
@@ -120,7 +120,7 @@ namespace HR.Services.Assessments
             return assignment;
         }
 
-        internal static bool TreatsEvidenceNamesAsPeer(string? evaluationType)
+        internal static bool TreatsEvaluationTypeAsPeer(string? evaluationType)
         {
             if (string.IsNullOrWhiteSpace(evaluationType))
                 return true;
@@ -136,7 +136,7 @@ namespace HR.Services.Assessments
         {
             if (string.IsNullOrWhiteSpace(storedName))
                 return storedName;
-            if (!TreatsEvidenceNamesAsPeer(evaluationType))
+            if (!TreatsEvaluationTypeAsPeer(evaluationType))
                 return storedName;
             return CanSeePeerEvidenceName(assessedEmployeeId, storedName, accounts)
                 ? storedName
@@ -187,7 +187,7 @@ namespace HR.Services.Assessments
                 return;
 
             var types = await LoadAttemptEvaluationTypesAsync(db, attemptIds);
-            var accounts = await LoadActiveAccountsForEvidenceNamesIfNeededAsync(db, rows, types);
+            var accounts = await LoadAccountsForEvidenceNamesIfNeededAsync(db, rows, types);
 
             foreach (var row in rows)
             {
@@ -199,7 +199,7 @@ namespace HR.Services.Assessments
             }
         }
 
-        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadActiveAccountsForEvidenceNamesIfNeededAsync(
+        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadAccountsForEvidenceNamesIfNeededAsync(
             PersonnelDbContext db,
             Guid assessedEmployeeId,
             Guid? attemptId,
@@ -208,12 +208,12 @@ namespace HR.Services.Assessments
             string? verifiedBy)
         {
             ArgumentNullException.ThrowIfNull(db);
-            if (!NeedsActiveAccountsForEvidenceName(assessedEmployeeId, attemptId, evaluationType, recordedBy, verifiedBy))
+            if (!NeedsAccountsForEvidenceName(assessedEmployeeId, attemptId, evaluationType, recordedBy, verifiedBy))
                 return Array.Empty<PeerEvidenceNameAccount>();
-            return await LoadActiveAccountsForEvidenceNamesAsync(db);
+            return await LoadAccountsForEvidenceNamesAsync(db);
         }
 
-        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadActiveAccountsForEvidenceNamesIfNeededAsync(
+        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadAccountsForEvidenceNamesIfNeededAsync(
             PersonnelDbContext db,
             IReadOnlyList<AssessmentEvidence> rows,
             IReadOnlyDictionary<Guid, string> types)
@@ -226,22 +226,21 @@ namespace HR.Services.Assessments
                 if (row.AttemptId is not Guid attemptId)
                     continue;
                 types.TryGetValue(attemptId, out var evaluationType);
-                if (NeedsActiveAccountsForEvidenceName(
+                if (NeedsAccountsForEvidenceName(
                     row.EmployeeId, attemptId, evaluationType, row.RecordedBy, row.VerifiedBy))
                 {
-                    return await LoadActiveAccountsForEvidenceNamesAsync(db);
+                    return await LoadAccountsForEvidenceNamesAsync(db);
                 }
             }
 
             return Array.Empty<PeerEvidenceNameAccount>();
         }
 
-        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadActiveAccountsForEvidenceNamesAsync(
+        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadAccountsForEvidenceNamesAsync(
             PersonnelDbContext db)
         {
             ArgumentNullException.ThrowIfNull(db);
             return await db.AppUsers.AsNoTracking()
-                .Where(item => item.IsActive)
                 .Select(item => new PeerEvidenceNameAccount
                 {
                     UserId = item.AppUserId,
@@ -251,7 +250,7 @@ namespace HR.Services.Assessments
                 .ToListAsync();
         }
 
-        private static bool NeedsActiveAccountsForEvidenceName(
+        private static bool NeedsAccountsForEvidenceName(
             Guid assessedEmployeeId,
             Guid? attemptId,
             string? evaluationType,
@@ -267,7 +266,7 @@ namespace HR.Services.Assessments
                 return false;
             if (IsHrOrAdmin(current.Roles))
                 return false;
-            if (!TreatsEvidenceNamesAsPeer(evaluationType))
+            if (!TreatsEvaluationTypeAsPeer(evaluationType))
                 return false;
             return !string.IsNullOrWhiteSpace(recordedBy) || !string.IsNullOrWhiteSpace(verifiedBy);
         }

@@ -74,7 +74,7 @@ namespace HR.Services.Assessments
             var evaluationType = await LoadAttemptEvaluationTypeAsync(db, attemptId);
             await EnsureProjectAsync(db, projectId);
             await EnsureCompetencyAsync(db, competencyId);
-            var nameAccounts = await AssessmentAssessorRules.LoadActiveAccountsForEvidenceNamesIfNeededAsync(
+            var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
                 db, employeeId, attemptId, evaluationType, AuthSession.ActorName, verifiedBy: null);
 
             var recordedAt = DateTime.UtcNow;
@@ -136,7 +136,7 @@ namespace HR.Services.Assessments
             evidence.VerifiedBy = AuthSession.ActorName;
             evidence.VerifiedAt = DateTime.UtcNow;
             var evaluationType = await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId);
-            var nameAccounts = await AssessmentAssessorRules.LoadActiveAccountsForEvidenceNamesIfNeededAsync(
+            var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
                 db,
                 evidence.EmployeeId,
                 evidence.AttemptId,

@@ -10,7 +10,7 @@ namespace HR.Tests;
 
 /// <summary>
 /// Peer evidence names stay visible to a non-HR viewer only when the stored text
-/// uniquely identifies that viewer's active account. SQLite is not SQL Server.
+/// uniquely identifies that viewer's account. SQLite is not SQL Server.
 /// </summary>
 [Collection("AuthSession")]
 [Trait("Category", "BehavioralSqlite")]
@@ -195,7 +195,7 @@ public class PeerEvidenceAmbiguousNameTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task InactiveMatchingAccount_DoesNotHideUniqueOwnName()
+    public async Task DeactivatedMatchingAccount_HidesRecordedByAndVerifiedBy()
     {
         var seeded = await SeedPeerAttemptAsync();
         var mine = await SeedAccountAsync("peer-active-owner", UniqueDisplay, AppRoles.DepartmentManager);
@@ -204,24 +204,62 @@ public class PeerEvidenceAmbiguousNameTests : IAsyncLifetime
 
         var recorded = await _service.RecordEvidenceAsync(
             seeded.EmployeeId, EvidenceTypes.Document, "ثبت با حساب غیرفعال", seeded.AttemptId);
-        Assert.Equal(UniqueDisplay, recorded.RecordedBy);
+        Assert.Equal(Hidden, recorded.RecordedBy);
+        await AssertStoredNamesAsync(recorded.Id, UniqueDisplay, verifiedBy: null);
 
         var listed = Assert.Single(
             await _service.ListEvidenceAsync(employeeId: seeded.EmployeeId, attemptId: seeded.AttemptId));
-        Assert.Equal(UniqueDisplay, listed.RecordedBy);
-        await AssertWorkspaceNamesAsync(seeded.EmployeeId, recorded.Id, UniqueDisplay, "—");
+        Assert.Equal(Hidden, listed.RecordedBy);
+        await AssertWorkspaceNamesAsync(seeded.EmployeeId, recorded.Id, Hidden, "—");
 
         var reviewer = await SeedAccountAsync("peer-active-reviewer", "بازبین فعال", AppRoles.DepartmentManager);
         await SeedAccountAsync("peer-inactive-reviewer", "بازبین فعال", AppRoles.Viewer, isActive: false);
+        SignInHr();
+        var pending = await _service.RecordEvidenceAsync(
+            seeded.EmployeeId, EvidenceTypes.Document, "بازبینی با حساب غیرفعال", seeded.AttemptId);
         SignInAccount(reviewer, "peer-active-reviewer", "بازبین فعال", AppRoles.DepartmentManager);
-        var verified = await _service.VerifyEvidenceAsync(recorded.Id, EvidenceVerificationStatuses.Verified);
-        Assert.Equal("بازبین فعال", verified.VerifiedBy);
-        await AssertStoredNamesAsync(recorded.Id, UniqueDisplay, "بازبین فعال");
-        await AssertWorkspaceNamesAsync(seeded.EmployeeId, recorded.Id, Hidden, "بازبین فعال");
+        var verified = await _service.VerifyEvidenceAsync(pending.Id, EvidenceVerificationStatuses.Verified);
+        Assert.Equal(Hidden, verified.VerifiedBy);
+        await AssertStoredNamesAsync(pending.Id, "منابع انسانی", "بازبین فعال");
+
+        var listedAfterVerify = Assert.Single(
+            await _service.ListEvidenceAsync(employeeId: seeded.EmployeeId, attemptId: seeded.AttemptId),
+            item => item.Id == pending.Id);
+        Assert.Equal(Hidden, listedAfterVerify.VerifiedBy);
+        await AssertWorkspaceNamesAsync(seeded.EmployeeId, pending.Id, Hidden, Hidden);
     }
 
     [Fact]
-    public async Task SessionNameWithoutActiveAccount_OrWithoutUserId_IsHidden()
+    public async Task DeactivatedUsernameEqualsMyDisplayName_HidesTheName()
+    {
+        var seeded = await SeedPeerAttemptAsync();
+        var mine = await SeedAccountAsync("peer-display-live", "cross-inactive", AppRoles.DepartmentManager);
+        await SeedAccountAsync("cross-inactive", "دیگری غیرفعال", AppRoles.Viewer, isActive: false);
+        await InsertVerifiedEvidenceAsync(seeded, recordedBy: "cross-inactive", verifiedBy: "cross-inactive");
+
+        SignInAccount(mine, "peer-display-live", "cross-inactive", AppRoles.DepartmentManager);
+        var listed = Assert.Single(
+            await _service.ListEvidenceAsync(employeeId: seeded.EmployeeId, attemptId: seeded.AttemptId));
+        Assert.Equal(Hidden, listed.RecordedBy);
+        Assert.Equal(Hidden, listed.VerifiedBy);
+        await AssertWorkspaceNamesAsync(seeded.EmployeeId, listed.Id, Hidden, Hidden);
+
+        var recorded = await _service.RecordEvidenceAsync(
+            seeded.EmployeeId, EvidenceTypes.Document, "ثبت نام کاربری غیرفعال", seeded.AttemptId);
+        Assert.Equal(Hidden, recorded.RecordedBy);
+        await AssertStoredNamesAsync(recorded.Id, "cross-inactive", verifiedBy: null);
+
+        SignInHr();
+        var pending = await _service.RecordEvidenceAsync(
+            seeded.EmployeeId, EvidenceTypes.Document, "بازبینی نام کاربری غیرفعال", seeded.AttemptId);
+        SignInAccount(mine, "peer-display-live", "cross-inactive", AppRoles.DepartmentManager);
+        var verified = await _service.VerifyEvidenceAsync(pending.Id, EvidenceVerificationStatuses.Verified);
+        Assert.Equal(Hidden, verified.VerifiedBy);
+        await AssertStoredNamesAsync(pending.Id, "منابع انسانی", "cross-inactive");
+    }
+
+    [Fact]
+    public async Task SessionNameWithoutMatchingAccount_OrWithoutUserId_IsHidden()
     {
         var seeded = await SeedPeerAttemptAsync();
         SignInNamed("peer-no-account", UniqueDisplay, AppRoles.DepartmentManager, Guid.NewGuid());
@@ -437,7 +475,7 @@ public class PeerEvidenceAmbiguousNameTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ListWithManyPeerRows_LoadsActiveAccountsAtMostOnce()
+    public async Task ListWithManyPeerRows_LoadsAccountsAtMostOnce()
     {
         var seeded = await SeedPeerAttemptAsync();
         var mine = await SeedAccountAsync("peer-count-owner", UniqueDisplay, AppRoles.DepartmentManager);
