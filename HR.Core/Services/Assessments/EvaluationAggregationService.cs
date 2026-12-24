@@ -872,19 +872,65 @@ namespace HR.Services.Assessments
 
         private static async Task<bool> HasOtherPublisherAsync(PersonnelDbContext db, Guid employeeId)
         {
-            var catalog = await AssessmentEvidenceService.LoadReviewerCatalogAsync(db);
-            foreach (var candidate in catalog.OtherAccountsThatCanWrite(employeeId))
+            var users = await db.AppUsers.AsNoTracking()
+                .Include(item => item.Roles).ThenInclude(link => link.Role)
+                .Where(item => item.IsActive)
+                .ToListAsync();
+
+            List<RolePermissionRule> rules;
+            List<UserPermissionOverride> overrides;
+            try
             {
-                if (candidate.IsHrOrAdmin && candidate.CanDecideAppeals)
-                    return true;
+                rules = await db.RolePermissionRules.AsNoTracking().ToListAsync();
+                overrides = await db.UserPermissionOverrides.AsNoTracking().ToListAsync();
+            }
+            catch (Exception)
+            {
+                rules = new List<RolePermissionRule>();
+                overrides = new List<UserPermissionOverride>();
             }
 
-            // LoadReviewerCatalogAsync already keeps only active accounts.
-            // OtherAccountsThatCanWrite is the shared account source; publish still
-            // requires HR/Admin and CareerDevelopment.Write.
+            var current = AuthSession.Current;
+            foreach (var user in users)
+            {
+                if (IsCurrentAccount(user, current))
+                    continue;
+                if (user.EmployeeId == employeeId)
+                    continue;
+
+                var roles = user.Roles
+                    .Select(link => link.Role.Name)
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .ToArray();
+                if (!HasPublishRole(roles))
+                    continue;
+
+                var userOverrides = overrides.Where(item => item.AppUserId == user.AppUserId).ToList();
+                if (!PermissionService.ResolveOne(
+                        PublishPermission, roles, rules, userOverrides, lastAdminSafety: false).Allowed)
+                {
+                    continue;
+                }
+
+                return true;
+            }
 
             return false;
         }
+
+        private static bool IsCurrentAccount(AppUser user, CurrentUser? current)
+        {
+            if (current == null)
+                return false;
+            if (current.UserId != Guid.Empty && user.AppUserId == current.UserId)
+                return true;
+            return string.Equals(user.Username, current.Username, StringComparison.Ordinal);
+        }
+
+        internal const string PublishPermission = PermissionKeys.CareerDevelopmentWrite;
+
+        internal static bool HasPublishRole(IEnumerable<string>? roles)
+            => AppRoles.CanManagePeople(roles);
 
         private static bool IsDepartmentManagerAudience()
         {
@@ -907,8 +953,8 @@ namespace HR.Services.Assessments
 
         private static void RequireComputeAccess()
         {
-            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
-            if (!AppRoles.CanManagePeople(AuthSession.Current?.Roles))
+            AccessGuard.RequirePermission(PublishPermission);
+            if (!HasPublishRole(AuthSession.Current?.Roles))
             {
                 var denied = new UnauthorizedAccessException(RoleDeniedMessage);
                 EncryptedAudit.AccessDenied("EvaluationAggregationService.RequireComputeAccess", denied);

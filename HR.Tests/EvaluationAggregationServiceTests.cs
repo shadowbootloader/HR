@@ -636,6 +636,122 @@ public class EvaluationAggregationServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SelfPublish_OtherHrWithoutEmployeesRead_IsRefused_AndStaysDraft()
+    {
+        var world = await SeedWorldAsync(peerCount: 3, minPeers: 3);
+        var selfHr = await SeedAccountAsync("hr-self-read", AppRoles.Hr, world.EmployeeId);
+        var otherHr = await SeedAccountAsync("hr-other-read", AppRoles.Hr, employeeId: null);
+        await DenyPermissionAsync(otherHr, PermissionKeys.EmployeesRead);
+        SignInAccount(selfHr, "hr-self-read", AppRoles.Hr, world.EmployeeId);
+
+        var draft = await _aggregation.ComputeAsync(world.CycleId, world.EmployeeId);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _aggregation.PublishAsync(draft.AggregateId));
+        Assert.Equal(EvaluationAggregationService.SelfPublishDeniedMessage, error.Message);
+
+        await using var db = _store.Open();
+        Assert.Equal(EvaluationAggregateStatuses.Draft,
+            (await db.EvaluationAggregates.SingleAsync(item => item.Id == draft.AggregateId)).Status);
+    }
+
+    [Fact]
+    public async Task SelfPublish_OtherHrWithoutAssessmentsWrite_IsRefused_AndThatAccountCanPublish()
+    {
+        var world = await SeedWorldAsync(peerCount: 3, minPeers: 3);
+        var selfHr = await SeedAccountAsync("hr-self-assess", AppRoles.Hr, world.EmployeeId);
+        var otherHr = await SeedAccountAsync("hr-other-assess", AppRoles.Hr, employeeId: null);
+        await DenyPermissionAsync(otherHr, PermissionKeys.AssessmentsWrite);
+        SignInAccount(selfHr, "hr-self-assess", AppRoles.Hr, world.EmployeeId);
+
+        var draft = await _aggregation.ComputeAsync(world.CycleId, world.EmployeeId);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _aggregation.PublishAsync(draft.AggregateId));
+        Assert.Equal(EvaluationAggregationService.SelfPublishDeniedMessage, error.Message);
+
+        SignInAccount(otherHr, "hr-other-assess", AppRoles.Hr, employeeId: null);
+        var published = await _aggregation.PublishAsync(draft.AggregateId);
+        Assert.Equal(EvaluationAggregateStatuses.Published, published.Aggregate.Status);
+        Assert.Null(published.Notice);
+    }
+
+    [Fact]
+    public async Task SelfPublish_InactiveOrSameEmployeeHr_DoesNotCount()
+    {
+        var inactiveWorld = await SeedWorldAsync(peerCount: 3, minPeers: 3, codeSuffix: "I");
+        var inactiveSelf = await SeedAccountAsync("hr-self-inact", AppRoles.Hr, inactiveWorld.EmployeeId);
+        var inactiveOther = await SeedAccountAsync("hr-other-inact", AppRoles.Hr, employeeId: null);
+        await using (var db = _store.Open())
+        {
+            var user = await db.AppUsers.SingleAsync(item => item.AppUserId == inactiveOther);
+            user.IsActive = false;
+            await db.SaveChangesAsync();
+        }
+
+        SignInAccount(inactiveSelf, "hr-self-inact", AppRoles.Hr, inactiveWorld.EmployeeId);
+        var inactiveDraft = await _aggregation.ComputeAsync(inactiveWorld.CycleId, inactiveWorld.EmployeeId);
+        var inactivePublished = await _aggregation.PublishAsync(inactiveDraft.AggregateId);
+        Assert.Equal(EvaluationAggregationService.SelfPublishNotice, inactivePublished.Notice);
+
+        await using (var db = _store.Open())
+        {
+            foreach (var user in await db.AppUsers.ToListAsync())
+                user.IsActive = false;
+            await db.SaveChangesAsync();
+        }
+
+        var linkedWorld = await SeedWorldAsync(peerCount: 3, minPeers: 3, codeSuffix: "L");
+        var linkedSelf = await SeedAccountAsync("hr-self-link", AppRoles.Hr, linkedWorld.EmployeeId);
+        await SeedAccountAsync("hr-other-link", AppRoles.Hr, linkedWorld.EmployeeId);
+        SignInAccount(linkedSelf, "hr-self-link", AppRoles.Hr, linkedWorld.EmployeeId);
+        var linkedDraft = await _aggregation.ComputeAsync(linkedWorld.CycleId, linkedWorld.EmployeeId);
+        var linkedPublished = await _aggregation.PublishAsync(linkedDraft.AggregateId);
+        Assert.Equal(EvaluationAggregationService.SelfPublishNotice, linkedPublished.Notice);
+    }
+
+    [Fact]
+    public async Task DepartmentManagerView_HidesPeerIdentityAndAttemptIds()
+    {
+        var world = await SeedWorldAsync(peerCount: 3, minPeers: 3);
+        var draft = await _aggregation.ComputeAsync(world.CycleId, world.EmployeeId);
+        await _aggregation.PublishAsync(draft.AggregateId);
+        await using (var db = _store.Open())
+        {
+            db.AssessmentAppeals.Add(new AssessmentAppeal
+            {
+                EmployeeId = world.EmployeeId,
+                AttemptId = draft.Components.First(item => item.Included).AttemptId,
+                Reason = "اعتراض",
+                Status = AppealStatuses.Submitted,
+                SubmittedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        SignIn(AppRoles.DepartmentManager);
+        var manager = Assert.IsType<EvaluationAggregateManagerView>(
+            await _aggregation.GetPublishedAsync(world.CycleId, world.EmployeeId));
+        var json = JsonSerializer.Serialize(manager);
+        Assert.DoesNotContain("همتا", json, StringComparison.Ordinal);
+        foreach (var peerId in world.PeerIds)
+            Assert.DoesNotContain(peerId.ToString(), json, StringComparison.OrdinalIgnoreCase);
+        foreach (var component in draft.Components)
+            Assert.DoesNotContain(component.AttemptId.ToString(), json, StringComparison.OrdinalIgnoreCase);
+
+        var compute = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _aggregation.ComputeAsync(world.CycleId, world.EmployeeId));
+        var publish = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _aggregation.PublishAsync(draft.AggregateId));
+        var readiness = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _aggregation.GetReadinessAsync(world.CycleId));
+        foreach (var message in new[] { compute.Message, publish.Message, readiness.Message })
+        {
+            Assert.DoesNotContain("همتا", message, StringComparison.Ordinal);
+            foreach (var peerId in world.PeerIds)
+                Assert.DoesNotContain(peerId.ToString(), message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
     public async Task SelfPublish_OtherHrWithoutCareerWrite_DoesNotBlock()
     {
         var world = await SeedWorldAsync(peerCount: 3, minPeers: 3);
@@ -979,6 +1095,34 @@ public class EvaluationAggregationServiceTests : IAsyncLifetime
 
         user.EmployeeId = employeeId;
         await db.SaveChangesAsync();
+    }
+
+    private async Task DenyPermissionAsync(Guid userId, string permissionKey)
+    {
+        await EnsurePermissionSchemaAsync();
+        await using var db = _store.Open();
+        db.UserPermissionOverrides.Add(new UserPermissionOverride
+        {
+            Id = Guid.NewGuid(),
+            AppUserId = userId,
+            PermissionKey = permissionKey,
+            Effect = PermissionOverrideEffects.Deny,
+            UpdatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private static void SignInAccount(Guid userId, string username, string role, Guid? employeeId)
+    {
+        PermissionRuntime.Clear();
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = userId,
+            Username = username,
+            DisplayName = username,
+            EmployeeId = employeeId,
+            Roles = new[] { role }
+        });
     }
 
     private async Task EnsurePermissionSchemaAsync()
