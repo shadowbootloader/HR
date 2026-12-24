@@ -241,17 +241,7 @@ namespace HR.Services.Assessments
                         item.DimensionKey))
                     .ToListAsync();
 
-            var storedAnswers = attemptIds.Length == 0
-                ? new List<StoredDimensionAnswerRule.StoredAnswer>()
-                : await db.AssessmentAnswers.AsNoTracking()
-                    .Where(item => attemptIds.Contains(item.AttemptId))
-                    .Select(item => new StoredDimensionAnswerRule.StoredAnswer(
-                        item.AttemptId,
-                        item.Question.DimensionKey,
-                        item.Question.CountsTowardTotal,
-                        item.Question.Weight,
-                        item.Question.QuestionType))
-                    .ToListAsync();
+            var storedAnswers = await StoredDimensionAnswerRule.LoadAsync(db, attemptIds);
             var answerIndex = StoredDimensionAnswerRule.Index(storedAnswers);
             dimensionScores = dimensionScores
                 .Where(item => !StoredDimensionAnswerRule.LeaveOutDimension(

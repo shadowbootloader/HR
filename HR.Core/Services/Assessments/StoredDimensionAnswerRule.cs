@@ -1,3 +1,6 @@
+using HR.Data;
+using Microsoft.EntityFrameworkCore;
+
 namespace HR.Services.Assessments
 {
     /// <summary>
@@ -16,6 +19,24 @@ namespace HR.Services.Assessments
         internal readonly record struct IndexResult(
             HashSet<Guid> AttemptsWithAnswers,
             HashSet<(Guid AttemptId, string DimensionKey)> AnsweredDimensions);
+
+        internal static async Task<List<StoredAnswer>> LoadAsync(
+            PersonnelDbContext db,
+            IReadOnlyList<Guid> attemptIds)
+        {
+            if (attemptIds.Count == 0)
+                return new List<StoredAnswer>();
+
+            return await db.AssessmentAnswers.AsNoTracking()
+                .Where(item => attemptIds.Contains(item.AttemptId))
+                .Select(item => new StoredAnswer(
+                    item.AttemptId,
+                    item.Question.DimensionKey,
+                    item.Question.CountsTowardTotal,
+                    item.Question.Weight,
+                    item.Question.QuestionType))
+                .ToListAsync();
+        }
 
         internal static IndexResult Index(IEnumerable<StoredAnswer> answers)
         {
