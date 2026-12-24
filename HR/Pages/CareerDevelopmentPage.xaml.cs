@@ -34,6 +34,11 @@ namespace HR.Pages
         private bool _reloadQueued;
         private readonly SearchDebounce _searchDebounce = new();
         private string? _shownKey;
+        private string? _nineBoxShownKey;
+        private string? _idpShownKey;
+        private string? _appealShownKey;
+        private readonly Dictionary<int, string> _boxShownKeys = new();
+        private string? _insufficientShownKey;
 
         public CareerDevelopmentPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -74,9 +79,7 @@ namespace HR.Pages
                 _shownKey = key;
                 BindLookups();
                 BindKpis();
-                BindNineBox();
-                BindIdps();
-                BindAppeals();
+                BindVisibleTab();
                 ShowTab(_tab);
                 ShowPreservedAppealAuditWarning();
             }
@@ -88,6 +91,11 @@ namespace HR.Pages
                     _idps = null;
                     _appeals = null;
                     _shownKey = null;
+                    _nineBoxShownKey = null;
+                    _idpShownKey = null;
+                    _appealShownKey = null;
+                    _boxShownKeys.Clear();
+                    _insufficientShownKey = null;
                     BindKpis();
                     ClearDeniedCareerView();
                     if (IdpGapFormState.ShouldClearFormOnReloadError(unauthorizedAccess: true))
@@ -244,15 +252,60 @@ namespace HR.Pages
             BindBox(8, Box8Items, Box8Count);
             BindBox(9, Box9Items, Box9Count);
 
-            InsufficientItems.ItemsSource = _nineBox.InsufficientData;
+            var insufficientKey = DisplayedPageComparison.NineBoxKey(new NineBoxGridSnapshot
+            {
+                InsufficientData = _nineBox.InsufficientData
+            });
+            if (insufficientKey != _insufficientShownKey)
+            {
+                _insufficientShownKey = insufficientKey;
+                InsufficientItems.ItemsSource = _nineBox.InsufficientData;
+            }
             InsufficientEmptyText.Visibility = _nineBox.InsufficientData.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void BindVisibleTab()
+        {
+            if (_tab == "idp")
+            {
+                var key = DisplayedPageComparison.IdpKey(_idps);
+                if (key == _idpShownKey)
+                    return;
+                _idpShownKey = key;
+                BindIdps();
+                return;
+            }
+
+            if (_tab == "appeals")
+            {
+                var key = DisplayedPageComparison.AppealKey(_appeals);
+                if (key == _appealShownKey)
+                    return;
+                _appealShownKey = key;
+                BindAppeals();
+                return;
+            }
+
+            var nineBoxKey = DisplayedPageComparison.NineBoxKey(_nineBox);
+            if (nineBoxKey == _nineBoxShownKey)
+                return;
+            _nineBoxShownKey = nineBoxKey;
+            var offset = NineBoxScroll?.VerticalOffset ?? 0;
+            BindNineBox();
+            NineBoxScroll?.ScrollToVerticalOffset(offset);
         }
 
         private void BindBox(int boxNumber, ItemsControl items, TextBlock countText)
         {
             var cell = _nineBox?.Boxes.FirstOrDefault(item => item.BoxNumber == boxNumber);
-            items.ItemsSource = cell?.Employees;
+            var key = cell == null
+                ? ""
+                : DisplayedPageComparison.NineBoxKey(new NineBoxGridSnapshot { Boxes = [cell] });
             countText.Text = (cell?.CountLabel ?? CareerDevelopmentUiLabels.ToPersianDigits(0)) + " نفر";
+            if (_boxShownKeys.TryGetValue(boxNumber, out var shown) && shown == key)
+                return;
+            _boxShownKeys[boxNumber] = key;
+            items.ItemsSource = cell?.Employees;
         }
 
         private void BindIdps()
@@ -333,6 +386,7 @@ namespace HR.Pages
             _tab = tab;
             ShowTab(tab);
             ApplyManageVisibility(_idps?.CanManage == true);
+            BindVisibleTab();
             await ReloadAsync();
         }
 
