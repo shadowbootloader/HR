@@ -46,6 +46,13 @@ namespace HR.Services.Assessments
                 .ToListAsync(ct);
             var versions = await db.JobProfileVersions.AsNoTracking()
                 .Where(item => ids.Contains(item.JobProfileId))
+                .Select(item => new
+                {
+                    item.Id,
+                    item.JobProfileId,
+                    item.VersionNumber,
+                    item.ContentHash
+                })
                 .ToListAsync(ct);
 
             var profileById = profiles.ToDictionary(item => item.Id);

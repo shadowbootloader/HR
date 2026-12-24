@@ -285,6 +285,80 @@ public class JobProfileVersionServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public void ContentHash_ChangesForEveryCopiedContentField_AndIgnoresNonContentFields()
+    {
+        var profile = SampleLiveProfile();
+        profile.CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        profile.CreatedBy = "سازنده";
+        profile.UpdatedAt = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+        profile.UpdatedBy = "ویرایشگر";
+        var kpi = SampleLiveKpi(profile.Id, "QTY", 100m);
+        var competency = SampleLiveCompetency(
+            profile.Id,
+            Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            3,
+            true);
+        var baseline = HashOf(profile, kpi, competency);
+
+        AssertCopiedFieldsChangeHash(
+            typeof(JobProfileVersion),
+            CloneLiveProfile(profile),
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                nameof(JobProfileVersion.Id),
+                nameof(JobProfileVersion.JobProfileId),
+                nameof(JobProfileVersion.VersionNumber),
+                nameof(JobProfileVersion.PublishedAt),
+                nameof(JobProfileVersion.PublishedBy),
+                nameof(JobProfileVersion.ContentHash)
+            },
+            mutated => HashOf((JobProfile)mutated, kpi, competency),
+            baseline);
+
+        AssertCopiedFieldsChangeHash(
+            typeof(JobProfileVersionKpi),
+            CloneLiveKpi(kpi),
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                nameof(JobProfileVersionKpi.Id),
+                nameof(JobProfileVersionKpi.JobProfileVersionId),
+                nameof(JobProfileVersionKpi.SourceKpiId)
+            },
+            mutated => HashOf(profile, (JobProfileKpi)mutated, competency),
+            baseline);
+
+        AssertCopiedFieldsChangeHash(
+            typeof(JobProfileVersionCompetency),
+            CloneLiveCompetency(competency),
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                nameof(JobProfileVersionCompetency.Id),
+                nameof(JobProfileVersionCompetency.JobProfileVersionId)
+            },
+            mutated => HashOf(profile, kpi, (JobProfileCompetency)mutated),
+            baseline);
+
+        var inactive = CloneLiveProfile(profile);
+        inactive.IsActive = !profile.IsActive;
+        Assert.Equal(baseline, HashOf(inactive, kpi, competency));
+
+        var stamped = CloneLiveProfile(profile);
+        stamped.CreatedAt = profile.CreatedAt.AddDays(3);
+        stamped.CreatedBy = "سازنده دیگر";
+        stamped.UpdatedAt = profile.UpdatedAt!.Value.AddDays(3);
+        stamped.UpdatedBy = "ویرایشگر دیگر";
+        Assert.Equal(baseline, HashOf(stamped, kpi, competency));
+
+        var kpiRowId = CloneLiveKpi(kpi);
+        kpiRowId.Id = Guid.NewGuid();
+        Assert.Equal(baseline, HashOf(profile, kpiRowId, competency));
+
+        var requirementRowId = CloneLiveCompetency(competency);
+        requirementRowId.Id = Guid.NewGuid();
+        Assert.Equal(baseline, HashOf(profile, kpi, requirementRowId));
+    }
+
+    [Fact]
     public void ContentHash_DiffersWhenTextCrossesAFieldBoundary_AndWhenNullVersusEmpty()
     {
         var left = SampleLiveProfile();
@@ -486,6 +560,107 @@ public class JobProfileVersionServiceTests : IAsyncLifetime
 
         await using var db = _store.Open();
         Assert.Equal(0, await db.JobProfileVersions.CountAsync());
+    }
+
+    private static string HashOf(JobProfile profile, JobProfileKpi kpi, JobProfileCompetency competency)
+        => JobProfileVersionContentHash.Compute(profile, new[] { kpi }, new[] { competency });
+
+    private static void AssertCopiedFieldsChangeHash(
+        Type versionType,
+        object liveTemplate,
+        HashSet<string> skip,
+        Func<object, string> hashAfterChange,
+        string baseline)
+    {
+        foreach (var versionProperty in versionType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (skip.Contains(versionProperty.Name))
+                continue;
+
+            var liveProperty = liveTemplate.GetType().GetProperty(versionProperty.Name);
+            Assert.NotNull(liveProperty);
+            Assert.True(liveProperty!.CanWrite, versionProperty.Name);
+
+            var mutated = CloneLive(liveTemplate);
+            liveProperty.SetValue(mutated, ChangedValue(liveProperty.PropertyType, liveProperty.GetValue(mutated), versionProperty.Name));
+            Assert.NotEqual(baseline, hashAfterChange(mutated));
+        }
+    }
+
+    private static object CloneLive(object source)
+        => source switch
+        {
+            JobProfile profile => CloneLiveProfile(profile),
+            JobProfileKpi kpi => CloneLiveKpi(kpi),
+            JobProfileCompetency competency => CloneLiveCompetency(competency),
+            _ => throw new InvalidOperationException("Unknown live type: " + source.GetType().FullName)
+        };
+
+    private static JobProfile CloneLiveProfile(JobProfile source)
+        => new()
+        {
+            Id = source.Id,
+            Code = source.Code,
+            Title = source.Title,
+            JobFamily = source.JobFamily,
+            CareerTrack = source.CareerTrack,
+            Level = source.Level,
+            Purpose = source.Purpose,
+            Responsibilities = source.Responsibilities,
+            AuthorityLimits = source.AuthorityLimits,
+            DepartmentId = source.DepartmentId,
+            IsActive = source.IsActive,
+            CreatedAt = source.CreatedAt,
+            CreatedBy = source.CreatedBy,
+            UpdatedAt = source.UpdatedAt,
+            UpdatedBy = source.UpdatedBy
+        };
+
+    private static JobProfileKpi CloneLiveKpi(JobProfileKpi source)
+        => new()
+        {
+            Id = source.Id,
+            JobProfileId = source.JobProfileId,
+            Code = source.Code,
+            Title = source.Title,
+            Dimension = source.Dimension,
+            WeightPercent = source.WeightPercent,
+            IsReverseScored = source.IsReverseScored,
+            TargetValue = source.TargetValue,
+            MinAcceptableValue = source.MinAcceptableValue,
+            MaxScoreValue = source.MaxScoreValue,
+            DataSource = source.DataSource,
+            MissingDataPolicy = source.MissingDataPolicy
+        };
+
+    private static JobProfileCompetency CloneLiveCompetency(JobProfileCompetency source)
+        => new()
+        {
+            Id = source.Id,
+            JobProfileId = source.JobProfileId,
+            CompetencyId = source.CompetencyId,
+            RequiredLevel = source.RequiredLevel,
+            IsCritical = source.IsCritical
+        };
+
+    private static object ChangedValue(Type type, object? current, string propertyName)
+    {
+        var underlying = Nullable.GetUnderlyingType(type) ?? type;
+        if (underlying == typeof(string))
+            return (current as string ?? string.Empty) + "-changed";
+        if (underlying == typeof(int))
+            return ((int?)current ?? 0) + 1;
+        if (underlying == typeof(short))
+            return (short)(((short?)current ?? 0) + 1);
+        if (underlying == typeof(bool))
+            return current is not true;
+        if (underlying == typeof(decimal))
+            return ((decimal?)current ?? 0m) + 1m;
+        if (underlying == typeof(Guid))
+            return Guid.NewGuid();
+
+        Assert.Fail("The hash coverage test does not know how to change " + propertyName + " of type " + type.FullName + ".");
+        return current!;
     }
 
     private static void AssertCopiedProfileFields(JobProfile live, JobProfileVersion version)
