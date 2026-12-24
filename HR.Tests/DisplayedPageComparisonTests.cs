@@ -17,6 +17,9 @@ public class DisplayedPageComparisonTests
         Assert.NotEqual(baseline, Department("مالی", "علی رضایی", 4, "غیرفعال", "logo.png", canAdd: true));
         Assert.NotEqual(baseline, Department("مالی", "علی رضایی", 4, "فعال", "other.png", canAdd: true));
         Assert.NotEqual(baseline, Department("مالی", "علی رضایی", 4, "فعال", "logo.png", canAdd: false));
+        Assert.NotEqual(
+            Department("مالی:فروش", "علی", 4, "فعال", "logo.png", canAdd: true),
+            Department("مالی", "فروش:علی", 4, "فعال", "logo.png", canAdd: true));
     }
 
     [Fact]
@@ -51,6 +54,7 @@ public class DisplayedPageComparisonTests
         Assert.NotEqual(baseline, Career(canManage: false));
         Assert.NotEqual(baseline, Career(appealStatus: "پذیرفته"));
         Assert.NotEqual(baseline, Career(appealReason: "نمره"));
+        Assert.NotEqual(baseline, Career(attemptLabel: "آزمون تازه"));
     }
 
     private static string Department(string name, string manager, int members, string status, string logo, bool canAdd)
@@ -115,7 +119,8 @@ public class DisplayedPageComparisonTests
         string targetRole = "کارشناس",
         bool canManage = true,
         string appealStatus = "ثبت‌شده",
-        string appealReason = "اعتراض")
+        string appealReason = "اعتراض",
+        string attemptLabel = "ارزیابی قبلی")
     {
         var card = new NineBoxEmployeeCard
         {
@@ -167,6 +172,15 @@ public class DisplayedPageComparisonTests
                     StatusLabel = appealStatus,
                     ReasonPreview = appealReason,
                     CanManage = canManage
+                }
+            ],
+            Attempts =
+            [
+                new CareerAttemptOption
+                {
+                    AttemptId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"),
+                    EmployeeId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+                    Label = attemptLabel
                 }
             ]
         };

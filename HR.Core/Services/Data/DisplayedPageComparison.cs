@@ -26,7 +26,7 @@ namespace HR.Services.Data
     {
         public static string DepartmentsKey(IReadOnlyList<DepartmentCardValues> cards, bool canAdd)
         {
-            var rows = string.Join(";", cards.Select(card => string.Join(":",
+            var rows = cards.Select(card => Join(
                 card.Id,
                 card.Name,
                 card.Manager,
@@ -40,8 +40,8 @@ namespace HR.Services.Data
                 card.IconKind,
                 card.StatusCircle,
                 card.StatusBackground,
-                card.StatusForeground)));
-            return (canAdd ? "add" : "no-add") + "|" + rows;
+                card.StatusForeground));
+            return Join(canAdd, JoinRows(rows));
         }
 
         public static string OrgChartKey(
@@ -50,11 +50,11 @@ namespace HR.Services.Data
             bool vacantOnly,
             string vacancyKey)
         {
-            var departments = string.Join(";", snapshot.Departments.Select(item => string.Join(":",
+            var departments = JoinRows(snapshot.Departments.Select(item => Join(
                 item.Id, item.Title, item.ParentId, item.ManagerId, item.ManagerName, item.LogoPath)));
-            var people = string.Join(";", snapshot.People.Select(item => string.Join(":",
+            var people = JoinRows(snapshot.People.Select(item => Join(
                 item.EmployeeId, item.DepartmentId, item.Name, item.Position, item.IsDeleted, item.PhotoPath)));
-            var positions = string.Join(";", snapshot.Positions.Select(item => string.Join(":",
+            var positions = JoinRows(snapshot.Positions.Select(item => Join(
                 item.Id,
                 item.DepartmentId,
                 item.Title,
@@ -65,7 +65,7 @@ namespace HR.Services.Data
                 item.OccupantPhotoPath,
                 item.SortOrder,
                 item.IsVacant)));
-            return departments + "#" + people + "#" + positions + "|" + viewMode + "|" + vacantOnly + "|" + vacancyKey;
+            return Join(departments, people, positions, viewMode, vacantOnly, vacancyKey);
         }
 
         public static string CareerKey(
@@ -78,64 +78,73 @@ namespace HR.Services.Data
         {
             var boxes = nineBox == null
                 ? ""
-                : string.Join(";", nineBox.Boxes.Select(box =>
-                    box.BoxNumber + ":" + box.Count + ":" + box.LabelFa + ":" + box.GuidanceFa + ":" +
-                    string.Join(",", box.Employees.Select(CardKey))));
+                : JoinRows(nineBox.Boxes.Select(box => Join(
+                    box.BoxNumber, box.Count, box.LabelFa, box.GuidanceFa, JoinRows(box.Employees.Select(CardKey)))));
             var insufficient = nineBox == null
                 ? ""
-                : string.Join(";", nineBox.InsufficientData.Select(CardKey));
+                : JoinRows(nineBox.InsufficientData.Select(CardKey));
             var talent = nineBox == null
                 ? ""
-                : nineBox.CanViewTalent + ":" + nineBox.CanManage + ":" + nineBox.AccessMessage + ":" +
-                  nineBox.GovernanceDisclaimerFa + ":" + nineBox.Metrics.PlacedCountLabel + ":" +
-                  nineBox.Metrics.InsufficientDataCountLabel + ":" +
-                  string.Join(",", nineBox.Cycles.Select(item => item.Id + ":" + item.Label)) + ":" +
-                  string.Join(",", nineBox.Departments.Select(item => item.DepartmentId + ":" + item.Label)) + ":" +
-                  string.Join(",", nineBox.Employees.Select(item => item.EmployeeId + ":" + item.Name));
+                : Join(
+                    nineBox.CanViewTalent,
+                    nineBox.CanManage,
+                    nineBox.AccessMessage,
+                    nineBox.GovernanceDisclaimerFa,
+                    nineBox.Metrics.PlacedCountLabel,
+                    nineBox.Metrics.InsufficientDataCountLabel,
+                    JoinRows(nineBox.Cycles.Select(item => Join(item.Id, item.Label))),
+                    JoinRows(nineBox.Departments.Select(item => Join(item.DepartmentId, item.Label))),
+                    JoinRows(nineBox.Employees.Select(item => Join(item.EmployeeId, item.Name))));
             var plans = idps == null
                 ? ""
-                : idps.CanManage + ":" + idps.CatalogIsEmpty + ":" + idps.Metrics.ActiveIdpCountLabel + ":" +
-                  string.Join(";", idps.Plans.Select(plan => string.Join(":",
-                      plan.Id,
-                      plan.EmployeeName,
-                      plan.CycleLabel,
-                      plan.TargetRoleTitle,
-                      plan.CareerTrackLabel,
-                      plan.ReadinessLabel,
-                      plan.Status,
-                      plan.StatusLabel,
-                      plan.ActionSummary,
-                      plan.CanManage,
-                      plan.ReadinessBasisLabel,
-                      plan.UncountedAttemptsNotice,
-                      plan.SelfManagerDifferenceWarning,
-                      string.Join(",", plan.ActionItems.Select(item => item.Description + "/" + item.ActionType + "/" + item.Status)))));
+                : Join(
+                    idps.CanManage,
+                    idps.CatalogIsEmpty,
+                    idps.Metrics.ActiveIdpCountLabel,
+                    JoinRows(idps.Plans.Select(plan => Join(
+                        plan.Id,
+                        plan.EmployeeName,
+                        plan.CycleLabel,
+                        plan.TargetRoleTitle,
+                        plan.CareerTrackLabel,
+                        plan.ReadinessLabel,
+                        plan.Status,
+                        plan.StatusLabel,
+                        plan.ActionSummary,
+                        plan.CanManage,
+                        plan.ReadinessBasisLabel,
+                        plan.UncountedAttemptsNotice,
+                        plan.SelfManagerDifferenceWarning,
+                        JoinRows(plan.ActionItems.Select(item => Join(item.Description, item.ActionType, item.Status)))))));
             var appealRows = appeals == null
                 ? ""
-                : appeals.CanManage + ":" + appeals.CanSubmitAppeal + ":" + appeals.Metrics.OpenAppealCountLabel + ":" +
-                  string.Join(";", appeals.Appeals.Select(appeal => string.Join(":",
-                      appeal.Id,
-                      appeal.EmployeeName,
-                      appeal.ScoreLabel,
-                      appeal.ReasonPreview,
-                      appeal.Status,
-                      appeal.StatusLabel,
-                      appeal.SubmittedLabel,
-                      appeal.ReviewerLabel,
-                      appeal.ScorerStatusLabel,
-                      appeal.ReviewBlockedReason,
-                      appeal.SelfReviewHint,
-                      appeal.CanManage,
-                      appeal.CanAssignReviewer,
-                      appeal.CanResolve))) + "#" +
-                  string.Join(";", appeals.History.Select(row => string.Join(":",
-                      row.Id, row.KindLabel, row.ScoreChangeLabel, row.Reason, row.ChangedBy, row.ApprovedBy, row.ChangedAtLabel)));
-            return tab + "|" + idpStatusFilter + "|" + appealStatusFilter + "|" + talent + "|" + boxes + "|" +
-                   insufficient + "|" + plans + "|" + appealRows;
+                : Join(
+                    appeals.CanManage,
+                    appeals.CanSubmitAppeal,
+                    appeals.Metrics.OpenAppealCountLabel,
+                    JoinRows(appeals.Appeals.Select(appeal => Join(
+                        appeal.Id,
+                        appeal.EmployeeName,
+                        appeal.ScoreLabel,
+                        appeal.ReasonPreview,
+                        appeal.Status,
+                        appeal.StatusLabel,
+                        appeal.SubmittedLabel,
+                        appeal.ReviewerLabel,
+                        appeal.ScorerStatusLabel,
+                        appeal.ReviewBlockedReason,
+                        appeal.SelfReviewHint,
+                        appeal.CanManage,
+                        appeal.CanAssignReviewer,
+                        appeal.CanResolve))),
+                    JoinRows(appeals.History.Select(row => Join(
+                        row.Id, row.KindLabel, row.ScoreChangeLabel, row.Reason, row.ChangedBy, row.ApprovedBy, row.ChangedAtLabel))),
+                    JoinRows(appeals.Attempts.Select(attempt => Join(attempt.AttemptId, attempt.EmployeeId, attempt.Label))));
+            return Join(tab, idpStatusFilter, appealStatusFilter, talent, boxes, insufficient, plans, appealRows);
         }
 
         private static string CardKey(NineBoxEmployeeCard card)
-            => string.Join(":",
+            => Join(
                 card.EmployeeId,
                 card.EmployeeName,
                 card.DepartmentLabel,
@@ -150,5 +159,17 @@ namespace HR.Services.Data
                 card.UncountedAttemptsNotice,
                 card.SelfManagerDifferenceWarning,
                 card.InsufficientReason);
+
+        private static string Join(params object?[] values)
+            => string.Concat(values.Select(Token));
+
+        private static string JoinRows(IEnumerable<string> rows)
+            => string.Concat(rows.Select(Token));
+
+        private static string Token(object? value)
+        {
+            var text = value?.ToString() ?? "";
+            return text.Length.ToString() + ":" + text;
+        }
     }
 }

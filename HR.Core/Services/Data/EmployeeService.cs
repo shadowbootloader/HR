@@ -141,9 +141,9 @@ namespace HR.Services.Data
                     DepartmentLogo = e.Supplement != null && e.Supplement.Department != null ? e.Supplement.Department.LogoPath : null,
                     OnLeave = e.Leaves.Any(leave => !leave.IsCancelled && leave.StartDate.Date <= today && leave.EndDate.Date >= today),
                     PhotoPath = e.PersonFiles
-                        .Where(file => file.FileType != null && file.FileType.Title.Contains("عکس") && file.FileAddress != null && file.FileAddress != "" && file.FileAddress != "—")
+                        .Where(file => file.FileType != null && file.FileType.Title.Contains("عکس") && file.FileAddress != null && file.FileAddress.Trim() != "" && file.FileAddress.Trim() != "—")
                         .OrderBy(file => file.PersonFileId)
-                        .Select(file => file.FileAddress)
+                        .Select(file => file.FileAddress!.Trim())
                         .FirstOrDefault()
                 })
                 .ToListAsync();
