@@ -1,11 +1,29 @@
 namespace HR.Services.Assessments
 {
+    public enum EvaluationCyclePageLoadTrigger
+    {
+        PageOpen,
+        FilterChange,
+        Selection,
+        SavedChange
+    }
+
+    public sealed class EvaluationCycleEventLoadPlan
+    {
+        public bool LoadList { get; init; }
+        public bool LoadNotices { get; init; }
+        public bool LoadHistory { get; init; }
+        public int NoticeLoadCount => LoadNotices ? 1 : 0;
+        public int HistoryLoadCount => LoadHistory ? 1 : 0;
+    }
+
     /// <summary>
     /// Display state for cycle history and recent-change notices, without WPF.
     /// </summary>
     public sealed class EvaluationCycleEventViewState
     {
         public Guid? SelectedCycleId { get; private set; }
+        public string? SelectedCycleTitle { get; private set; }
         public int HistoryGeneration { get; private set; }
         public int NoticeGeneration { get; private set; }
         public int AccessEpoch { get; private set; }
@@ -17,10 +35,119 @@ namespace HR.Services.Assessments
         public bool NoticeLoading { get; private set; }
         public bool KeepHistoryWhileLoading { get; private set; }
         public bool KeepNoticesWhileLoading { get; private set; }
+        public bool AccessLost { get; private set; }
+        public bool ShowHistoryHint
+            => SelectedCycleId == null && string.IsNullOrWhiteSpace(HistoryErrorText);
+
+        private bool _pendingList;
+        private bool _pendingNotices;
+        private bool _pendingHistory;
+
+        public bool HasPendingWork => _pendingList || _pendingNotices || _pendingHistory;
+
+        public EvaluationCycleEventLoadPlan Plan(EvaluationCyclePageLoadTrigger trigger)
+            => trigger switch
+            {
+                EvaluationCyclePageLoadTrigger.PageOpen => new()
+                {
+                    LoadList = true,
+                    LoadNotices = true,
+                    LoadHistory = SelectedCycleId != null
+                },
+                EvaluationCyclePageLoadTrigger.FilterChange => new()
+                {
+                    LoadList = true
+                },
+                EvaluationCyclePageLoadTrigger.Selection => new()
+                {
+                    LoadHistory = SelectedCycleId != null
+                },
+                EvaluationCyclePageLoadTrigger.SavedChange => new()
+                {
+                    LoadList = true,
+                    LoadNotices = true,
+                    LoadHistory = SelectedCycleId != null
+                },
+                _ => new()
+            };
+
+        public void Accumulate(EvaluationCycleEventLoadPlan plan)
+        {
+            ArgumentNullException.ThrowIfNull(plan);
+            _pendingList |= plan.LoadList;
+            _pendingNotices |= plan.LoadNotices;
+            _pendingHistory |= plan.LoadHistory;
+        }
+
+        public bool ConsumePendingList()
+        {
+            var pending = _pendingList;
+            _pendingList = false;
+            return pending;
+        }
+
+        public EvaluationCycleEventLoadPlan ConsumePendingFollowUp()
+        {
+            var plan = new EvaluationCycleEventLoadPlan
+            {
+                LoadNotices = _pendingNotices,
+                LoadHistory = _pendingHistory && SelectedCycleId != null
+            };
+            _pendingNotices = false;
+            _pendingHistory = false;
+            return plan;
+        }
+
+        public void ClearPending()
+        {
+            _pendingList = false;
+            _pendingNotices = false;
+            _pendingHistory = false;
+        }
+
+        public void SelectCycle(Guid cycleId, string? title)
+        {
+            if (cycleId == Guid.Empty)
+                return;
+
+            if (SelectedCycleId != cycleId)
+            {
+                History = null;
+                HistoryErrorText = null;
+                HistoryLoading = false;
+                KeepHistoryWhileLoading = false;
+                HistoryGeneration++;
+            }
+
+            SelectedCycleId = cycleId;
+            SelectedCycleTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+        }
+
+        public void SyncSelectedTitle(string? title)
+        {
+            if (SelectedCycleId == null)
+            {
+                SelectedCycleTitle = null;
+                return;
+            }
+
+            SelectedCycleTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+        }
+
+        public void NoteListLoadSucceeded()
+        {
+            if (!AccessLost)
+                return;
+
+            AccessLost = false;
+            HistoryErrorText = null;
+            NoticeErrorText = null;
+        }
 
         public void Clear()
         {
             SelectedCycleId = null;
+            SelectedCycleTitle = null;
             History = null;
             Notices = null;
             HistoryErrorText = null;
@@ -36,7 +163,9 @@ namespace HR.Services.Assessments
         public void NoteAccessLost(string? refusalText = null)
         {
             AccessEpoch++;
+            AccessLost = true;
             Clear();
+            ClearPending();
             if (!string.IsNullOrWhiteSpace(refusalText))
             {
                 HistoryErrorText = refusalText;
@@ -47,6 +176,7 @@ namespace HR.Services.Assessments
         public void ClearSelection()
         {
             SelectedCycleId = null;
+            SelectedCycleTitle = null;
             History = null;
             HistoryErrorText = null;
             HistoryLoading = false;

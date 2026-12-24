@@ -510,6 +510,8 @@
             <Border Grid.Column="2" Style="{StaticResource Card}" Padding="12" MaxHeight="240">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Top" Text="سابقه وضعیت چرخه" FontSize="16" FontWeight="Bold" Margin="4,0,4,8"/>
+                    <TextBlock x:Name="HistoryCycleTitleText" DockPanel.Dock="Top" Foreground="#67E8F9" FontWeight="SemiBold"
+                               Margin="4,0,4,8" TextWrapping="Wrap" Visibility="Collapsed"/>
                     <TextBlock x:Name="HistoryHintText" DockPanel.Dock="Top" Text="یک چرخه را از فهرست انتخاب کنید."
                                Foreground="#94A3B8" Margin="4,0,4,8" TextWrapping="Wrap"/>
                     <TextBlock x:Name="HistoryLoadingText" DockPanel.Dock="Top" Text="در حال بارگذاری سابقه چرخه..."

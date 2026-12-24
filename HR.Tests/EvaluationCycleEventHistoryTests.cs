@@ -450,6 +450,106 @@ public class EvaluationCycleEventHistoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public void LoadPlan_CountsHistoryAndNoticeLoadsPerTrigger()
+    {
+        var state = new EvaluationCycleEventViewState();
+
+        var pageOpen = state.Plan(EvaluationCyclePageLoadTrigger.PageOpen);
+        Assert.True(pageOpen.LoadList);
+        Assert.Equal(1, pageOpen.NoticeLoadCount);
+        Assert.Equal(0, pageOpen.HistoryLoadCount);
+
+        var filter = state.Plan(EvaluationCyclePageLoadTrigger.FilterChange);
+        Assert.True(filter.LoadList);
+        Assert.Equal(0, filter.NoticeLoadCount);
+        Assert.Equal(0, filter.HistoryLoadCount);
+
+        var cycleId = Guid.NewGuid();
+        state.SelectCycle(cycleId, "دوره انتخاب");
+        var selection = state.Plan(EvaluationCyclePageLoadTrigger.Selection);
+        Assert.False(selection.LoadList);
+        Assert.Equal(0, selection.NoticeLoadCount);
+        Assert.Equal(1, selection.HistoryLoadCount);
+
+        var saved = state.Plan(EvaluationCyclePageLoadTrigger.SavedChange);
+        Assert.True(saved.LoadList);
+        Assert.Equal(1, saved.NoticeLoadCount);
+        Assert.Equal(1, saved.HistoryLoadCount);
+
+        state.ClearSelection();
+        var savedWithoutSelection = state.Plan(EvaluationCyclePageLoadTrigger.SavedChange);
+        Assert.Equal(1, savedWithoutSelection.NoticeLoadCount);
+        Assert.Equal(0, savedWithoutSelection.HistoryLoadCount);
+    }
+
+    [Fact]
+    public void QueuedReload_KeepsPendingNoticeAndHistoryRefresh()
+    {
+        var state = new EvaluationCycleEventViewState();
+        var cycleId = Guid.NewGuid();
+
+        state.Accumulate(state.Plan(EvaluationCyclePageLoadTrigger.PageOpen));
+        Assert.True(state.ConsumePendingList());
+        state.Accumulate(state.Plan(EvaluationCyclePageLoadTrigger.FilterChange));
+        Assert.True(state.HasPendingWork);
+        Assert.True(state.ConsumePendingList());
+        var afterFilterQueue = state.ConsumePendingFollowUp();
+        Assert.Equal(1, afterFilterQueue.NoticeLoadCount);
+        Assert.Equal(0, afterFilterQueue.HistoryLoadCount);
+
+        state.SelectCycle(cycleId, "دوره صف");
+        state.Accumulate(state.Plan(EvaluationCyclePageLoadTrigger.PageOpen));
+        Assert.True(state.ConsumePendingList());
+        state.Accumulate(state.Plan(EvaluationCyclePageLoadTrigger.SavedChange));
+        Assert.True(state.ConsumePendingList());
+        var afterSavedQueue = state.ConsumePendingFollowUp();
+        Assert.Equal(1, afterSavedQueue.NoticeLoadCount);
+        Assert.Equal(1, afterSavedQueue.HistoryLoadCount);
+        Assert.False(state.HasPendingWork);
+    }
+
+    [Fact]
+    public void SelectedCycleTitle_FollowsSelectionRenameAndClear()
+    {
+        var state = new EvaluationCycleEventViewState();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        state.SelectCycle(first, "عنوان اول");
+        Assert.Equal(first, state.SelectedCycleId);
+        Assert.Equal("عنوان اول", state.SelectedCycleTitle);
+
+        state.SelectCycle(second, "عنوان دوم");
+        Assert.Equal(second, state.SelectedCycleId);
+        Assert.Equal("عنوان دوم", state.SelectedCycleTitle);
+
+        state.SyncSelectedTitle("عنوان دوم ویرایش");
+        Assert.Equal("عنوان دوم ویرایش", state.SelectedCycleTitle);
+
+        state.ClearSelection();
+        Assert.Null(state.SelectedCycleId);
+        Assert.Null(state.SelectedCycleTitle);
+    }
+
+    [Fact]
+    public void SuccessfulListLoad_ClearsRefusalText_AndHintStaysHiddenWhileRefused()
+    {
+        var state = new EvaluationCycleEventViewState();
+        Assert.True(state.ShowHistoryHint);
+
+        state.NoteAccessLost(Denied);
+        Assert.Equal(Denied, state.HistoryErrorText);
+        Assert.False(state.ShowHistoryHint);
+        Assert.Null(state.SelectedCycleId);
+
+        state.NoteListLoadSucceeded();
+        Assert.Null(state.HistoryErrorText);
+        Assert.Null(state.NoticeErrorText);
+        Assert.True(state.ShowHistoryHint);
+        Assert.False(state.AccessLost);
+    }
+
+    [Fact]
     public async Task ScoresNineBoxAndRecommendations_StayIdentical_AfterEventWritesAndReads()
     {
         var employeeId = await SeedScoredEmployeeAsync();
@@ -483,7 +583,12 @@ public class EvaluationCycleEventHistoryTests : IAsyncLifetime
         var main = File.ReadAllText(Path.Combine(root, "HR", "Pages", "MainWindow.xaml.cs"));
 
         Assert.Contains("سابقه وضعیت چرخه", xaml);
+        Assert.Contains("HistoryCycleTitleText", xaml);
         Assert.Contains("تغییرات اخیر چرخه‌ها", xaml);
+        Assert.Contains("EvaluationCyclePageLoadTrigger.PageOpen", code);
+        Assert.Contains("EvaluationCyclePageLoadTrigger.FilterChange", code);
+        Assert.Contains("EvaluationCyclePageLoadTrigger.Selection", code);
+        Assert.Contains("EvaluationCyclePageLoadTrigger.SavedChange", code);
         Assert.Contains("برای این چرخه سابقه‌ای ثبت نشده است.", xaml);
         Assert.Contains("Mode=OneWay", xaml);
         Assert.DoesNotContain("خوانده‌نشده", xaml);
