@@ -238,6 +238,8 @@ namespace HR.Data.Entities
         public Guid? EvaluationCycleId { get; set; }
         public int AttemptNumber { get; set; } = 1;
         public DateTime? ValidUntil { get; set; }
+        public string? ResponseDisposition { get; set; }
+        public Guid? RecordedByUserId { get; set; }
         public Assessment Assessment { get; set; } = null!;
         public Employee Employee { get; set; } = null!;
         public Project? Project { get; set; }
