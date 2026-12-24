@@ -314,7 +314,7 @@ namespace HR.Services.Assessments
 
             // 2. Evidence (via AssessmentEvidenceService + search filter)
             var effectiveEvidenceEmployeeId = selfScoped ? selfEmployeeId : evidenceFilter.EmployeeId;
-            var rawEvidence = await _evidence.ListEvidenceAsync(
+            var rawEvidence = await _evidence.ListEvidenceUnmaskedAsync(
                 employeeId: effectiveEvidenceEmployeeId,
                 verificationStatus: string.IsNullOrWhiteSpace(evidenceFilter.VerificationStatus)
                     || string.Equals(evidenceFilter.VerificationStatus, EvidenceExecutionUiLabels.AllFilter, StringComparison.Ordinal)
@@ -328,8 +328,14 @@ namespace HR.Services.Assessments
             var currentActor = AuthSession.ActorName;
             var currentUsername = AuthSession.Current?.Username;
             var reviewers = await _evidence.LoadReviewerCatalogAsync();
+            var attemptIds = rawEvidence
+                .Where(item => item.AttemptId.HasValue)
+                .Select(item => item.AttemptId!.Value)
+                .Distinct()
+                .ToArray();
+            var attemptTypes = await AssessmentAssessorRules.LoadAttemptEvaluationTypesAsync(db, attemptIds);
             var filteredEvidence = ApplyEvidenceSearch(rawEvidence, evidenceFilter.SearchText, employeeNames)
-                .Select(e => ToEvidenceRow(e, canManage, employeeNames, now, currentActor, currentUsername, reviewers))
+                .Select(e => ToEvidenceRow(e, canManage, employeeNames, now, currentActor, currentUsername, reviewers, attemptTypes))
                 .ToList();
             var criterionGroups = await BuildCriterionEvidenceGroupsAsync(db, rawEvidence, now);
 
@@ -863,7 +869,8 @@ namespace HR.Services.Assessments
             DateTime now,
             string currentActor,
             string? currentUsername,
-            EvidenceReviewerCatalog reviewers)
+            EvidenceReviewerCatalog reviewers,
+            IReadOnlyDictionary<Guid, string> attemptTypes)
         {
             var effective = EvidenceVerificationStatuses.EffectiveStatus(
                 item.VerificationStatus, item.ValidUntil, now);
@@ -873,6 +880,20 @@ namespace HR.Services.Assessments
             var anotherReviewer = reviewers.HasAnotherReviewer(item.EmployeeId, item.RecordedBy);
             var blocked = canManage && isPending && submittedByCurrentUser && anotherReviewer;
             var selfReview = canManage && isPending && submittedByCurrentUser && !anotherReviewer;
+            string? evaluationType = null;
+            if (item.AttemptId is Guid attemptId
+                && (!attemptTypes.TryGetValue(attemptId, out evaluationType)
+                    || string.IsNullOrWhiteSpace(evaluationType)))
+            {
+                evaluationType = EvaluationTypes.Peer;
+            }
+
+            var recordedBy = item.AttemptId == null
+                ? item.RecordedBy
+                : AssessmentAssessorRules.VisiblePeerEvidenceName(evaluationType, item.EmployeeId, item.RecordedBy);
+            var verifiedBy = item.AttemptId == null
+                ? item.VerifiedBy
+                : AssessmentAssessorRules.VisiblePeerEvidenceName(evaluationType, item.EmployeeId, item.VerifiedBy);
 
             return new EvidenceRowItem
             {
@@ -889,8 +910,8 @@ namespace HR.Services.Assessments
                 StatusForeground = fg,
                 StatusBackground = bg,
                 RecordedAtText = EvidenceExecutionUiLabels.FormatDate(item.RecordedAt),
-                RecordedBy = item.RecordedBy ?? "—",
-                VerifiedBy = item.VerifiedBy ?? "—",
+                RecordedBy = recordedBy ?? "—",
+                VerifiedBy = verifiedBy ?? "—",
                 CanVerify = canManage && isPending && !blocked,
                 CanReject = canManage && isPending && !blocked,
                 ReviewBlockedReason = blocked ? AssessmentEvidenceService.SubmitterCannotReviewMessage : string.Empty,

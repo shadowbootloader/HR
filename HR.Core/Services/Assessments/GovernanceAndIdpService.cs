@@ -440,6 +440,8 @@ namespace HR.Services.Assessments
                 .FirstOrDefaultAsync(e => e.EmployeeId == request.EmployeeId && !e.IsDeleted, ct)
                 ?? throw new InvalidOperationException("کارمند مورد نظر یافت نشد.");
 
+            EmployeeReadAccess.RequireEmployeeRecord(employee.EmployeeId);
+
             string? cycleTitle = null;
             if (request.EvaluationCycleId.HasValue)
             {
@@ -503,6 +505,8 @@ namespace HR.Services.Assessments
                 .FirstOrDefaultAsync(p => p.Id == request.PlanId, ct)
                 ?? throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
 
+            EmployeeReadAccess.RequireEmployeeRecord(plan.EmployeeId);
+
             plan.ReadinessLevel = readinessLevel;
             if (normalizedStatus != null)
                 plan.Status = normalizedStatus;
@@ -557,6 +561,8 @@ namespace HR.Services.Assessments
                     .ThenInclude(i => i.Competency)
                 .FirstOrDefaultAsync(p => p.Id == request.PlanId, ct)
                 ?? throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
+
+            EmployeeReadAccess.RequireEmployeeRecord(plan.EmployeeId);
 
             string? cycleTitle = plan.EvaluationCycle?.Title;
             if (request.EvaluationCycleId.HasValue)
@@ -624,11 +630,28 @@ namespace HR.Services.Assessments
             var successCriteria = NormalizeOptional(input.SuccessCriteria, 500);
             var effectivenessNote = NormalizeOptional(input.EffectivenessNote, 1000);
 
-            var planExists = await db.IndividualDevelopmentPlans
-                .AsNoTracking()
-                .AnyAsync(p => p.Id == input.PlanId, ct);
-            if (!planExists)
-                throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
+            IndividualDevelopmentPlan plan;
+            IdpActionItem? existingItem = null;
+            if (input.Id <= 0)
+            {
+                plan = await db.IndividualDevelopmentPlans
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.Id == input.PlanId, ct)
+                    ?? throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
+            }
+            else
+            {
+                existingItem = await db.IdpActionItems
+                    .FirstOrDefaultAsync(i => i.Id == input.Id && i.PlanId == input.PlanId, ct)
+                    ?? throw new InvalidOperationException("اقدام توسعه‌ای مورد نظر در این برنامه یافت نشد.");
+
+                plan = await db.IndividualDevelopmentPlans
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.Id == existingItem.PlanId, ct)
+                    ?? throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
+            }
+
+            EmployeeReadAccess.RequireEmployeeRecord(plan.EmployeeId);
 
             Competency? competency = null;
             if (input.CompetencyId.HasValue)
@@ -640,7 +663,7 @@ namespace HR.Services.Assessments
             }
 
             IdpActionItem entity;
-            if (input.Id <= 0)
+            if (existingItem == null)
             {
                 entity = new IdpActionItem
                 {
@@ -660,10 +683,7 @@ namespace HR.Services.Assessments
             }
             else
             {
-                entity = await db.IdpActionItems
-                    .FirstOrDefaultAsync(i => i.Id == input.Id && i.PlanId == input.PlanId, ct)
-                    ?? throw new InvalidOperationException("اقدام توسعه‌ای مورد نظر در این برنامه یافت نشد.");
-
+                entity = existingItem;
                 entity.CompetencyId = input.CompetencyId;
                 entity.CurrentLevel = input.CurrentLevel;
                 entity.TargetLevel = input.TargetLevel;
@@ -843,8 +863,11 @@ namespace HR.Services.Assessments
 
             var entity = await db.IdpActionItems
                 .Include(i => i.Competency)
+                .Include(i => i.Plan)
                 .FirstOrDefaultAsync(i => i.Id == actionItemId, ct)
                 ?? throw new InvalidOperationException("اقدام توسعه‌ای مورد نظر یافت نشد.");
+
+            EmployeeReadAccess.RequireEmployeeRecord(entity.Plan.EmployeeId);
 
             entity.Status = IdpActionStatuses.Completed;
             entity.EffectivenessNote = NormalizeOptional(effectivenessNote, 1000);

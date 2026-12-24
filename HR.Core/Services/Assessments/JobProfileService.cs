@@ -559,6 +559,8 @@ namespace HR.Services.Assessments
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            foreach (var id in ids)
+                EmployeeReadAccess.RequireEmployeeRecord(id);
 
             var when = asOf ?? DateTime.UtcNow;
             var assignments = await db.EmployeeJobAssignments.AsNoTracking()
