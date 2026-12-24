@@ -71,6 +71,8 @@ namespace HR.Pages
                 if (key == _shownKey)
                 {
                     ShowPreservedAppealAuditWarning();
+                    if (IdpProgressBarrierViewState.ShouldRefreshAfterUnchangedPageReload)
+                        await RefreshSelectedIdpContextAfterReloadAsync();
                     return;
                 }
                 _shownKey = key;
@@ -92,12 +94,12 @@ namespace HR.Pages
                     _appeals = null;
                     _shownKey = null;
                     BindKpis();
-                    ClearDeniedCareerView();
+                    ClearDeniedCareerView(ex.Message);
                     if (IdpGapFormState.ShouldClearFormOnReloadError(unauthorizedAccess: true))
                     {
                         _gapForm.NoteAccessLost();
                         ResetIdpForm();
-                        ClearIdpContext(accessLost: true);
+                        ClearIdpContext(accessLost: true, refusalText: ex.Message);
                     }
                 }
 
@@ -222,11 +224,11 @@ namespace HR.Pages
             KpiOpenAppeals.Text = _appeals?.Metrics.OpenAppealCountLabel ?? CareerDevelopmentUiLabels.ToPersianDigits(0);
         }
 
-        private void ClearDeniedCareerView()
+        private void ClearDeniedCareerView(string? refusalText = null)
         {
             foreach (var items in new[] { Box1Items, Box2Items, Box3Items, Box4Items, Box5Items, Box6Items, Box7Items, Box8Items, Box9Items, InsufficientItems, IdpItems, AppealItems, CalibrationHistoryItems })
                 items.ItemsSource = null;
-            ClearIdpContext(accessLost: true);
+            ClearIdpContext(accessLost: true, refusalText: refusalText);
             TalentDeniedState.Visibility = Visibility.Visible;
             TalentDeniedText.Text = CareerDevelopmentUiLabels.ConfidentialTalentMessage;
         }
@@ -411,7 +413,24 @@ namespace HR.Pages
             }
         }
 
-        private void NewIdp_Click(object sender, RoutedEventArgs e) => ResetIdpForm();
+        private void NewIdp_Click(object sender, RoutedEventArgs e)
+        {
+            ResetIdpForm();
+            ClearSelectedPlanForNewForm();
+        }
+
+        private void ClearSelectedPlanForNewForm()
+        {
+            _selectedIdpId = null;
+            _idpContext.NoteNewPlanForm();
+            ApplyIdpContextToUi();
+            var remainingEmployee = (IdpEmployeeCombo.SelectedItem as CareerEmployeeOption)?.EmployeeId ?? Guid.Empty;
+            if (remainingEmployee != Guid.Empty)
+            {
+                _idpContext.NoteEmployeeOnlySelection(remainingEmployee);
+                _ = LoadIdpContextAsync(planId: null, remainingEmployee);
+            }
+        }
 
         private void ResetIdpForm()
         {
@@ -447,7 +466,11 @@ namespace HR.Pages
             _gapForm.EmployeeChanged(employeeId);
             ApplyGapFormToUi();
             if (_editingIdpId == null && employeeId != Guid.Empty)
+            {
+                _selectedIdpId = null;
+                _idpContext.NoteEmployeeOnlySelection(employeeId);
                 _ = LoadIdpContextAsync(planId: null, employeeId);
+            }
         }
 
         private async void LoadIdpGaps_Click(object sender, RoutedEventArgs e)
@@ -746,7 +769,11 @@ namespace HR.Pages
 
                 if (await StopIfSaveLeftFormAsync(session, accessEpoch, createdNow, planSavedThisClick, typedAction, actionSaved || string.IsNullOrWhiteSpace(typedAction), targetRole, null))
                     return;
+                var savedPlanId = saved.Id;
+                var savedEmployeeId = saved.EmployeeId;
                 ResetIdpForm();
+                if (_idpContext.TrySelectSavedPlan(savedPlanId, savedEmployeeId, saveStillOnCurrentForm: true))
+                    _selectedIdpId = savedPlanId;
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -1076,15 +1103,17 @@ namespace HR.Pages
 
         private async Task RefreshSelectedIdpContextAfterReloadAsync()
         {
-            if (_selectedIdpId is int planId)
+            var planId = _idpContext.SelectedPlanId ?? _selectedIdpId;
+            if (planId is int selectedPlanId)
             {
-                var row = _idps?.Plans.FirstOrDefault(item => item.Id == planId);
+                var row = _idps?.Plans.FirstOrDefault(item => item.Id == selectedPlanId);
                 if (row == null)
                 {
                     ClearIdpContext(accessLost: false);
                     return;
                 }
 
+                _selectedIdpId = row.Id;
                 await LoadIdpContextAsync(row.Id, row.EmployeeId);
                 return;
             }
@@ -1112,7 +1141,7 @@ namespace HR.Pages
                     return;
                 if (ex is UnauthorizedAccessException)
                 {
-                    ClearIdpContext(accessLost: true);
+                    ClearIdpContext(accessLost: true, refusalText: ex.Message);
                     ApplyIdpContextToUi();
                     return;
                 }
@@ -1123,11 +1152,11 @@ namespace HR.Pages
             }
         }
 
-        private void ClearIdpContext(bool accessLost)
+        private void ClearIdpContext(bool accessLost, string? refusalText = null)
         {
             _selectedIdpId = null;
             if (accessLost)
-                _idpContext.NoteAccessLost();
+                _idpContext.NoteAccessLost(refusalText);
             else
                 _idpContext.Clear();
             ApplyIdpContextToUi();
@@ -1144,7 +1173,9 @@ namespace HR.Pages
             {
                 IdpContextBody.Visibility = Visibility.Collapsed;
                 IdpContextOnlyText.Visibility = Visibility.Collapsed;
-                IdpContextHintText.Visibility = Visibility.Visible;
+                IdpContextHintText.Visibility = string.IsNullOrWhiteSpace(_idpContext.ErrorText)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
                 IdpContextHintText.Text = _idpContext.IsLoading
                     ? "در حال بارگذاری زمینه برنامه و موانع..."
                     : IdpProgressBarrierLabels.SelectPlanOrEmployee;

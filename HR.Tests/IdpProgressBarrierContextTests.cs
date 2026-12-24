@@ -122,7 +122,8 @@ public class IdpProgressBarrierContextTests : IAsyncLifetime
 
         var none = IdpProgressBarrierContext.Build(PlanRequest(planCycle, "جاری", new DateTime(2026, 12, 31), cycles));
         Assert.False(none.HasNextCycle);
-        Assert.Contains(IdpProgressBarrierLabels.NoNextCycle, none.CycleContextLabel, StringComparison.Ordinal);
+        Assert.Equal(IdpProgressBarrierLabels.NoNextCycle, none.CycleContextLabel);
+        Assert.DoesNotContain(IdpProgressBarrierLabels.PlanBelongsToEarlierCycle, none.CycleContextLabel, StringComparison.Ordinal);
         Assert.True(none.HasPlan);
 
         var noCycle = IdpProgressBarrierContext.Build(new IdpProgressBarrierBuildRequest
@@ -412,6 +413,153 @@ public class IdpProgressBarrierContextTests : IAsyncLifetime
         Assert.Null(state.Snapshot);
         Assert.Equal("خواندن انجام نشد.", state.ErrorText);
         Assert.DoesNotContain("۰", state.ErrorText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UnchangedPageReload_RefreshesSelectedContext_AndKeepsSameSelectionOnScreen()
+    {
+        Assert.True(IdpProgressBarrierViewState.ShouldRefreshAfterUnchangedPageReload);
+
+        var state = new IdpProgressBarrierViewState();
+        var employee = Guid.NewGuid();
+        var first = Snapshot(11, employee, "همان");
+        var generation = state.BeginLoad(11, employee);
+        Assert.True(state.TryApply(generation, state.AccessEpoch, 11, employee, first));
+
+        var refresh = state.BeginLoad(11, employee);
+        Assert.True(state.KeepContentWhileLoading);
+        Assert.Same(first, state.Snapshot);
+        Assert.True(state.IsLoading);
+
+        var updated = Snapshot(11, employee, "تازه");
+        Assert.True(state.TryApply(refresh, state.AccessEpoch, 11, employee, updated));
+        Assert.Same(updated, state.Snapshot);
+
+        var other = Guid.NewGuid();
+        state.BeginLoad(22, other);
+        Assert.False(state.KeepContentWhileLoading);
+        Assert.Null(state.Snapshot);
+    }
+
+    [Fact]
+    public void NextCycle_UnknownEndDate_DoesNotGuessALaterCycle()
+    {
+        var planCycle = Guid.NewGuid();
+        var snapshot = IdpProgressBarrierContext.Build(new IdpProgressBarrierBuildRequest
+        {
+            PlanId = 8,
+            EmployeeId = Guid.NewGuid(),
+            PlanStatus = IdpStatuses.Active,
+            PlanCycleId = planCycle,
+            PlanCycleTitle = "چرخه برنامه",
+            PlanCycleEndDate = null,
+            Cycles =
+            [
+                new() { Id = Guid.NewGuid(), Title = "بعدی", StartDate = new DateTime(2026, 4, 1), EndDate = new DateTime(2026, 6, 30) }
+            ],
+            Today = DateTime.Today,
+            CanViewBarriers = true
+        });
+
+        Assert.True(snapshot.PlanHasCycle);
+        Assert.False(snapshot.HasNextCycle);
+        Assert.Equal(IdpProgressBarrierLabels.PlanCycleEndUnknown, snapshot.CycleContextLabel);
+        Assert.DoesNotContain(IdpProgressBarrierLabels.PlanBelongsToEarlierCycle, snapshot.CycleContextLabel, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Barriers_UnknownPlanCycle_DoesNotCallACycledBarrierOther()
+    {
+        var otherCycle = Guid.NewGuid();
+        var noPlan = IdpProgressBarrierContext.Build(new IdpProgressBarrierBuildRequest
+        {
+            EmployeeId = Guid.NewGuid(),
+            Today = DateTime.Today,
+            CanViewBarriers = true,
+            Barriers = [Barrier(1, otherCycle, "چرخه دیگر", BarrierFactorCategories.External, resolved: false)]
+        });
+        Assert.Equal(IdpProgressBarrierLabels.NoPlanSelectedForBarriers, noPlan.BarrierSectionLabel);
+        Assert.Equal(IdpProgressBarrierLabels.BarrierPlanCycleRelationUnknown, Assert.Single(noPlan.Barriers).CycleScopeLabel);
+        Assert.DoesNotContain(IdpProgressBarrierLabels.BarrierOtherCycle, noPlan.Barriers[0].CycleScopeLabel, StringComparison.Ordinal);
+
+        var noCycle = IdpProgressBarrierContext.Build(new IdpProgressBarrierBuildRequest
+        {
+            PlanId = 6,
+            EmployeeId = Guid.NewGuid(),
+            PlanStatus = IdpStatuses.Active,
+            Today = DateTime.Today,
+            CanViewBarriers = true,
+            Barriers = [Barrier(2, otherCycle, "چرخه دیگر", BarrierFactorCategories.Resource, resolved: false)]
+        });
+        Assert.Equal(IdpProgressBarrierLabels.PlanCycleUnknownForBarriers, noCycle.BarrierSectionLabel);
+        Assert.Equal(IdpProgressBarrierLabels.BarrierPlanCycleRelationUnknown, Assert.Single(noCycle.Barriers).CycleScopeLabel);
+    }
+
+    [Fact]
+    public void Barriers_OtherCyclesOnly_DoesNotSayNoneRecorded()
+    {
+        var planCycle = Guid.NewGuid();
+        var snapshot = IdpProgressBarrierContext.Build(new IdpProgressBarrierBuildRequest
+        {
+            PlanId = 7,
+            EmployeeId = Guid.NewGuid(),
+            PlanStatus = IdpStatuses.Active,
+            PlanCycleId = planCycle,
+            PlanCycleTitle = "چرخه برنامه",
+            PlanCycleEndDate = new DateTime(2026, 3, 31),
+            Today = DateTime.Today,
+            CanViewBarriers = true,
+            Barriers =
+            [
+                Barrier(3, Guid.NewGuid(), "چرخه دیگر", BarrierFactorCategories.External, resolved: false),
+                Barrier(4, Guid.NewGuid(), "چرخه سوم", BarrierFactorCategories.Process, resolved: true)
+            ]
+        });
+
+        Assert.Empty(snapshot.Barriers);
+        Assert.NotEqual(IdpProgressBarrierLabels.NoBarrierRecorded, snapshot.BarrierEmptyLabel);
+        Assert.Contains(IdpProgressBarrierLabels.NoBarrierForPlanCycle, snapshot.BarrierEmptyLabel, StringComparison.Ordinal);
+        Assert.Contains(IdpProgressBarrierLabels.OtherCycleBarriersExist(2), snapshot.BarrierEmptyLabel, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NewFormAndEmployeeOnly_ClearSelectedPlan_LateSaveDoesNotReselect()
+    {
+        var state = new IdpProgressBarrierViewState();
+        var employeeA = Guid.NewGuid();
+        var employeeB = Guid.NewGuid();
+        var generation = state.BeginLoad(11, employeeA);
+        Assert.True(state.TryApply(generation, state.AccessEpoch, 11, employeeA, Snapshot(11, employeeA, "الف")));
+        Assert.Equal(11, state.SelectedPlanId);
+
+        state.NoteNewPlanForm();
+        Assert.Null(state.SelectedPlanId);
+        Assert.Null(state.Snapshot);
+
+        state.NoteEmployeeOnlySelection(employeeB);
+        Assert.Null(state.SelectedPlanId);
+        Assert.Equal(employeeB, state.SelectedEmployeeId);
+
+        Assert.False(state.TrySelectSavedPlan(33, employeeB, saveStillOnCurrentForm: false));
+        Assert.Null(state.SelectedPlanId);
+
+        Assert.True(state.TrySelectSavedPlan(33, employeeB, saveStillOnCurrentForm: true));
+        Assert.Equal(33, state.SelectedPlanId);
+        Assert.Equal(employeeB, state.SelectedEmployeeId);
+    }
+
+    [Fact]
+    public void AccessLoss_ClearsData_AndKeepsRefusalText()
+    {
+        var state = new IdpProgressBarrierViewState();
+        var employee = Guid.NewGuid();
+        var generation = state.BeginLoad(4, employee);
+        Assert.True(state.TryApply(generation, state.AccessEpoch, 4, employee, Snapshot(4, employee, "خود")));
+
+        state.NoteAccessLost(EmployeeReadAccess.SelfScopeDeniedMessage);
+        Assert.Null(state.Snapshot);
+        Assert.Equal(EmployeeReadAccess.SelfScopeDeniedMessage, state.ErrorText);
+        Assert.Null(state.SelectedPlanId);
     }
 
     private static IdpProgressBarrierBuildRequest PlanRequest(

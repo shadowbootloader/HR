@@ -12,6 +12,7 @@ namespace HR.Services.Assessments
             "این برنامه متعلق به چرخه قبلی است و فقط زمینه چرخه بعد است.";
         public const string PlanHasNoCycle = "برای این برنامه چرخه‌ای ثبت نشده است.";
         public const string NoNextCycle = "چرخه بعدی پس از پایان چرخه این برنامه یافت نشد.";
+        public const string PlanCycleEndUnknown = "تاریخ پایان چرخه این برنامه نامشخص است.";
         public const string NoPlanSelected = "برنامه‌ای انتخاب نشده است.";
         public const string NoActionRecorded = "اقدامی ثبت نشده است.";
         public const string NoCountingAction = "اقدام قابل شمارشی ثبت نشده است.";
@@ -19,14 +20,20 @@ namespace HR.Services.Assessments
         public const string OverdueOpen = "اقدام باز با سررسید گذشته";
         public const string OnTimeOpen = "اقدام باز در مهلت";
         public const string NoBarrierRecorded = "مانعی ثبت نشده است.";
+        public const string NoBarrierForPlanCycle = "برای چرخه این برنامه مانعی ثبت نشده است.";
         public const string CycleUnknown = "نامشخص";
         public const string BarrierInPlanCycle = "مانع چرخه همین برنامه";
         public const string BarrierWithoutCycle = "مانع بدون چرخه";
         public const string BarrierOtherCycle = "مانع چرخه دیگر";
+        public const string BarrierPlanCycleRelationUnknown =
+            "ارتباط این مانع با چرخه برنامه نامشخص است";
         public const string BarriersHidden =
             "نمایش موانع برای این حساب در صفحه شواهد و موانع امروز ممکن نیست.";
         public const string PlanCycleUnknownForBarriers =
             "چرخه برنامه نامشخص است؛ موانع ثبت‌شده این کارمند نمایش داده می‌شود.";
+        public const string NoPlanSelectedForBarriers =
+            "برنامه‌ای انتخاب نشده است؛ موانع ثبت‌شده این کارمند نمایش داده می‌شود.";
+        public const string LoadingKeep = "در حال به‌روزرسانی زمینه برنامه و موانع...";
         public const string LoadFailed = "بارگذاری زمینه برنامه و موانع انجام نشد.";
         public const string Resolved = "برطرف‌شده";
         public const string StillOpen = "فعال";
@@ -48,6 +55,10 @@ namespace HR.Services.Assessments
 
         public static string Severity(int severity)
             => "شدت " + CareerDevelopmentUiLabels.ToPersianDigits(severity) + " از ۵";
+
+        public static string OtherCycleBarriersExist(int count)
+            => CareerDevelopmentUiLabels.ToPersianDigits(count)
+                + " مانع در چرخه‌های دیگر ثبت شده است.";
     }
 
     public sealed class IdpProgressActionInput
@@ -177,16 +188,17 @@ namespace HR.Services.Assessments
                 cycleContext = IdpProgressBarrierLabels.PlanHasNoCycle;
                 nextCycleLabel = IdpProgressBarrierLabels.CycleUnknown;
             }
+            else if (request.PlanCycleEndDate is not DateTime planCycleEnd)
+            {
+                cycleContext = IdpProgressBarrierLabels.PlanCycleEndUnknown;
+                nextCycleLabel = IdpProgressBarrierLabels.CycleUnknown;
+            }
             else
             {
-                nextCycle = request.PlanCycleEndDate is DateTime end
-                    ? FindNextCycle(end, request.Cycles)
-                    : null;
+                nextCycle = FindNextCycle(planCycleEnd, request.Cycles);
                 if (nextCycle == null)
                 {
-                    cycleContext = IdpProgressBarrierLabels.PlanBelongsToEarlierCycle
-                        + " "
-                        + IdpProgressBarrierLabels.NoNextCycle;
+                    cycleContext = IdpProgressBarrierLabels.NoNextCycle;
                     nextCycleLabel = IdpProgressBarrierLabels.NoNextCycle;
                 }
                 else
@@ -358,6 +370,10 @@ namespace HR.Services.Assessments
                     item.EvaluationCycleId == planCycleId || item.EvaluationCycleId == null);
                 section = "موانع چرخه برنامه و موانع بدون چرخه";
             }
+            else if (!hasPlan)
+            {
+                section = IdpProgressBarrierLabels.NoPlanSelectedForBarriers;
+            }
             else
             {
                 section = IdpProgressBarrierLabels.PlanCycleUnknownForBarriers;
@@ -366,18 +382,33 @@ namespace HR.Services.Assessments
             var rows = scoped
                 .OrderBy(item => item.RecordedAt)
                 .ThenBy(item => item.Id)
-                .Select(item => ToBarrierRow(item, request.PlanCycleId, planHasCycle))
+                .Select(item => ToBarrierRow(item, request.PlanCycleId, hasPlan, planHasCycle))
                 .ToList();
 
-            return (
-                section,
-                rows.Count == 0 ? IdpProgressBarrierLabels.NoBarrierRecorded : string.Empty,
-                rows);
+            string empty = string.Empty;
+            if (rows.Count == 0)
+            {
+                if (request.Barriers.Count == 0)
+                    empty = IdpProgressBarrierLabels.NoBarrierRecorded;
+                else if (hasPlan && planHasCycle)
+                {
+                    var otherCycleCount = request.Barriers.Count(item =>
+                        item.EvaluationCycleId.HasValue && item.EvaluationCycleId != request.PlanCycleId);
+                    empty = IdpProgressBarrierLabels.NoBarrierForPlanCycle
+                        + " "
+                        + IdpProgressBarrierLabels.OtherCycleBarriersExist(otherCycleCount);
+                }
+                else
+                    empty = IdpProgressBarrierLabels.NoBarrierRecorded;
+            }
+
+            return (section, empty, rows);
         }
 
         private static IdpBarrierContextRow ToBarrierRow(
             IdpProgressBarrierFactorInput item,
             Guid? planCycleId,
+            bool hasPlan,
             bool planHasCycle)
         {
             var cycleKnown = item.EvaluationCycleId.HasValue;
@@ -388,8 +419,10 @@ namespace HR.Services.Assessments
                 : IdpProgressBarrierLabels.CycleUnknown;
 
             string scope;
-            if (!planHasCycle)
-                scope = cycleKnown ? IdpProgressBarrierLabels.BarrierOtherCycle : IdpProgressBarrierLabels.BarrierWithoutCycle;
+            if (!hasPlan || !planHasCycle)
+                scope = cycleKnown
+                    ? IdpProgressBarrierLabels.BarrierPlanCycleRelationUnknown
+                    : IdpProgressBarrierLabels.BarrierWithoutCycle;
             else if (!cycleKnown)
                 scope = IdpProgressBarrierLabels.BarrierWithoutCycle;
             else if (item.EvaluationCycleId == planCycleId)
