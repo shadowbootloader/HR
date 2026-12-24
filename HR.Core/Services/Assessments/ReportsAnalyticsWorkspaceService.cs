@@ -70,9 +70,10 @@ namespace HR.Services.Assessments
                 selectedCycleId,
                 selectedDepartmentId,
                 competencyScoresLimited);
-            var targets = await LoadCompetencyTargetsAsync(db, employeeIds);
-
-            var gaps = BuildGaps(employees, competencyScores, targets, selectedDepartmentId);
+            var targetLoad = await LoadCompetencyTargetsForReportAsync(db, employeeIds, selectedCycleId);
+            var gapScores = ExcludeSnapshotEmployeesWithoutJobProfile(competencyScores, targetLoad.ExcludedEmployeeIds);
+            var gaps = BuildGaps(employees, gapScores, targetLoad, selectedDepartmentId);
+            var snapshotNotice = BuildGapSnapshotNotice(targetLoad, competencyScores);
             var coverage = BuildCoverage(
                 employees,
                 attempts,
@@ -140,6 +141,9 @@ namespace HR.Services.Assessments
                 HighPotentialCount = highPotential,
                 ActiveProjectCount = activeProjects,
                 CompetencyAccessNotice = competencyAccessNotice,
+                GapSnapshotNotice = snapshotNotice.Combined,
+                GapSnapshotNoProfileNotice = snapshotNotice.NoProfile,
+                GapSnapshotLateJoinerNotice = snapshotNotice.LateJoiner,
                 ManagerScoreCompareNotice = managerScoreCompare.CompareNotice,
                 ManagerScoreWarnings = managerScoreCompare.Warnings,
                 ManagerScoreInsufficientNotice = managerScoreCompare.InsufficientNotice,
@@ -168,6 +172,10 @@ namespace HR.Services.Assessments
 
             if (!string.IsNullOrWhiteSpace(snapshot.CompetencyAccessNotice))
                 builder.AppendLine(Csv("شکاف", "دسترسی", snapshot.CompetencyAccessNotice, string.Empty));
+            if (!string.IsNullOrWhiteSpace(snapshot.GapSnapshotNoProfileNotice))
+                builder.AppendLine(Csv("شکاف", "اسنپ‌شات", snapshot.GapSnapshotNoProfileNotice, string.Empty));
+            if (!string.IsNullOrWhiteSpace(snapshot.GapSnapshotLateJoinerNotice))
+                builder.AppendLine(Csv("شکاف", "اسنپ‌شات", snapshot.GapSnapshotLateJoinerNotice, string.Empty));
 
             builder.AppendLine("شکاف,شایستگی,دپارتمان,میانگین,هدف,شکاف,شدت,تعداد ارزیابی‌شده,تعداد زیر هدف");
             foreach (var gap in snapshot.Gaps)
@@ -274,9 +282,14 @@ namespace HR.Services.Assessments
             builder.AppendLine("شکاف‌های شایستگی");
             if (!string.IsNullOrWhiteSpace(snapshot.CompetencyAccessNotice))
                 builder.AppendLine("- " + snapshot.CompetencyAccessNotice);
+            if (!string.IsNullOrWhiteSpace(snapshot.GapSnapshotNoProfileNotice))
+                builder.AppendLine("- " + snapshot.GapSnapshotNoProfileNotice);
+            if (!string.IsNullOrWhiteSpace(snapshot.GapSnapshotLateJoinerNotice))
+                builder.AppendLine("- " + snapshot.GapSnapshotLateJoinerNotice);
             if (snapshot.Gaps.Count == 0)
             {
-                builder.AppendLine("- " + ReportsAnalyticsUiLabels.EmptyGaps);
+                if (string.IsNullOrWhiteSpace(snapshot.GapSnapshotNotice))
+                    builder.AppendLine("- " + ReportsAnalyticsUiLabels.EmptyGaps);
             }
             else
             {
@@ -365,6 +378,9 @@ namespace HR.Services.Assessments
                 HighPotentialCount = snapshot.HighPotentialCount,
                 ActiveProjectCount = snapshot.ActiveProjectCount,
                 CompetencyAccessNotice = snapshot.CompetencyAccessNotice,
+                GapSnapshotNotice = snapshot.GapSnapshotNotice,
+                GapSnapshotNoProfileNotice = snapshot.GapSnapshotNoProfileNotice,
+                GapSnapshotLateJoinerNotice = snapshot.GapSnapshotLateJoinerNotice,
                 ManagerScoreCompareNotice = snapshot.ManagerScoreCompareNotice,
                 ManagerScoreWarnings = snapshot.ManagerScoreWarnings,
                 ManagerScoreInsufficientNotice = snapshot.ManagerScoreInsufficientNotice,
@@ -851,12 +867,100 @@ namespace HR.Services.Assessments
             return map;
         }
 
+        private static async Task<CompetencyTargetLoad> LoadCompetencyTargetsForReportAsync(
+            PersonnelDbContext db,
+            IReadOnlyList<Guid> employeeIds,
+            Guid? cycleId)
+        {
+            if (cycleId is not Guid selectedCycleId)
+                return CompetencyTargetLoad.FromLive(await LoadCompetencyTargetsAsync(db, employeeIds));
+
+            var snapshot = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(
+                db,
+                selectedCycleId,
+                employeeIds);
+            if (!snapshot.HasSnapshot)
+                return CompetencyTargetLoad.FromLive(await LoadCompetencyTargetsAsync(db, employeeIds));
+
+            var map = new Dictionary<(Guid, string), CompetencyTarget>();
+            var excluded = new HashSet<Guid>();
+            var lateJoiners = new HashSet<Guid>();
+            var liveIds = new List<Guid>();
+            foreach (var employeeId in employeeIds)
+            {
+                if (!snapshot.Employees.TryGetValue(employeeId, out var answer)
+                    || answer.Kind == EvaluationCycleEmployeeSnapshotReadKind.NotInSnapshot
+                    || answer.Kind == EvaluationCycleEmployeeSnapshotReadKind.CycleHasNoSnapshot)
+                {
+                    lateJoiners.Add(employeeId);
+                    liveIds.Add(employeeId);
+                    continue;
+                }
+
+                if (answer.Kind == EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithoutJobProfile)
+                {
+                    excluded.Add(employeeId);
+                    continue;
+                }
+
+                foreach (var requirement in answer.Requirements)
+                {
+                    if (string.IsNullOrWhiteSpace(requirement.Code))
+                        continue;
+                    map[(employeeId, requirement.Code.Trim())] = new CompetencyTarget(
+                        Math.Clamp(requirement.RequiredLevel, 1, 5) * 20.0,
+                        requirement.IsCritical);
+                }
+            }
+
+            if (liveIds.Count > 0)
+            {
+                var live = await LoadCompetencyTargetsAsync(db, liveIds);
+                foreach (var pair in live)
+                    map[pair.Key] = pair.Value;
+            }
+
+            return new CompetencyTargetLoad(map, excluded, lateJoiners);
+        }
+
+        private static IReadOnlyList<CompetencyScoreRow> ExcludeSnapshotEmployeesWithoutJobProfile(
+            IReadOnlyList<CompetencyScoreRow> scores,
+            IReadOnlySet<Guid> excludedEmployeeIds)
+        {
+            if (excludedEmployeeIds.Count == 0 || scores.Count == 0)
+                return scores;
+            return scores.Where(item => !excludedEmployeeIds.Contains(item.EmployeeId)).ToList();
+        }
+
+        private static GapSnapshotNotice BuildGapSnapshotNotice(
+            CompetencyTargetLoad targetLoad,
+            IReadOnlyList<CompetencyScoreRow> scores)
+        {
+            if (targetLoad.ExcludedEmployeeIds.Count == 0 && targetLoad.LateJoinerIds.Count == 0)
+                return GapSnapshotNotice.Empty;
+
+            var scored = scores.Select(item => item.EmployeeId).ToHashSet();
+            var noProfileCount = targetLoad.ExcludedEmployeeIds.Count(scored.Contains);
+            var lateJoinerCount = targetLoad.LateJoinerIds.Count(scored.Contains);
+            var noProfile = noProfileCount == 0
+                ? string.Empty
+                : ReportsAnalyticsUiLabels.ToPersianDigits(noProfileCount)
+                    + ReportsAnalyticsUiLabels.SnapshotNoJobProfileNoticeSuffix;
+            var lateJoiner = lateJoinerCount == 0
+                ? string.Empty
+                : ReportsAnalyticsUiLabels.ToPersianDigits(lateJoinerCount)
+                    + ReportsAnalyticsUiLabels.SnapshotLateJoinerNoticeSuffix;
+            var combined = string.Join(" ", new[] { noProfile, lateJoiner }.Where(item => item.Length > 0));
+            return new GapSnapshotNotice(combined, noProfile, lateJoiner);
+        }
+
         private static IReadOnlyList<ReportsCompetencyGapRow> BuildGaps(
             IReadOnlyList<EmployeeScopeRow> employees,
             IReadOnlyList<CompetencyScoreRow> scores,
-            IReadOnlyDictionary<(Guid EmployeeId, string Code), CompetencyTarget> targets,
+            CompetencyTargetLoad targetLoad,
             short? departmentId)
         {
+            var targets = targetLoad.Targets;
             if (scores.Count == 0)
                 return Array.Empty<ReportsCompetencyGapRow>();
 
@@ -920,6 +1024,8 @@ namespace HR.Services.Assessments
                     GapLabel = ReportsAnalyticsUiLabels.FormatScore(gap),
                     AssessedCountLabel = ReportsAnalyticsUiLabels.ToPersianDigits(assessed),
                     BelowTargetCountLabel = ReportsAnalyticsUiLabels.ToPersianDigits(below),
+                    SnapshotBasisLabel = LateJoinerRowLabel(group, targetLoad.LateJoinerIds),
+                    HasSnapshotBasisLabel = group.Select(item => item.EmployeeId).Any(targetLoad.LateJoinerIds.Contains),
                     SeverityForeground = tone.Foreground,
                     SeverityBackground = tone.Background,
                     SeverityBorder = tone.Border
@@ -1410,7 +1516,32 @@ namespace HR.Services.Assessments
             double Weight,
             string? QuestionType);
 
+        private static string LateJoinerRowLabel(
+            IEnumerable<CompetencyScoreRow> group,
+            IReadOnlySet<Guid> lateJoinerIds)
+        {
+            var count = group.Select(item => item.EmployeeId).Distinct().Count(lateJoinerIds.Contains);
+            return count == 0
+                ? string.Empty
+                : ReportsAnalyticsUiLabels.ToPersianDigits(count) + ReportsAnalyticsUiLabels.SnapshotLateJoinerRowSuffix;
+        }
+
         private sealed record CompetencyTarget(double TargetScore, bool IsCritical);
+
+        private sealed record CompetencyTargetLoad(
+            IReadOnlyDictionary<(Guid EmployeeId, string Code), CompetencyTarget> Targets,
+            IReadOnlySet<Guid> ExcludedEmployeeIds,
+            IReadOnlySet<Guid> LateJoinerIds)
+        {
+            public static CompetencyTargetLoad FromLive(
+                IReadOnlyDictionary<(Guid EmployeeId, string Code), CompetencyTarget> targets)
+                => new(targets, new HashSet<Guid>(), new HashSet<Guid>());
+        }
+
+        private sealed record GapSnapshotNotice(string Combined, string NoProfile, string LateJoiner)
+        {
+            public static GapSnapshotNotice Empty { get; } = new(string.Empty, string.Empty, string.Empty);
+        }
 
         private sealed record CompetencyScoreLoad(IReadOnlyList<CompetencyScoreRow> Rows, bool EmployeesLeftOut)
         {

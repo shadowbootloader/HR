@@ -309,7 +309,7 @@ public class ReportsUnansweredDimensionScoreTests : IAsyncLifetime
                 Title = "دوره بعد بی‌پاسخ",
                 StartDate = new DateTime(2026, 1, 1),
                 EndDate = new DateTime(2026, 12, 31),
-                Status = EvaluationCycleStatuses.Active,
+                Status = EvaluationCycleStatuses.Planned,
                 IsActive = true
             });
             return new Seeded(employeeId, published.AssessmentId, published.Code, cycle.Id, competencyId);

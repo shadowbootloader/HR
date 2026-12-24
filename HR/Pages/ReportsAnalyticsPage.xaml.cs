@@ -79,7 +79,13 @@ namespace HR.Pages
             GapAccessNoticeText.Visibility = string.IsNullOrWhiteSpace(snapshot.CompetencyAccessNotice)
                 ? Visibility.Collapsed
                 : Visibility.Visible;
-            GapEmptyText.Visibility = snapshot.Gaps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            GapSnapshotNoticeText.Text = snapshot.GapSnapshotNotice;
+            GapSnapshotNoticeText.Visibility = string.IsNullOrWhiteSpace(snapshot.GapSnapshotNotice)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            GapEmptyText.Visibility = snapshot.Gaps.Count == 0 && string.IsNullOrWhiteSpace(snapshot.GapSnapshotNotice)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             CoverageEmptyText.Visibility = snapshot.Coverage.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             CoverageManagerCompareNoticeText.Text = snapshot.ManagerScoreCompareNotice;
             CoverageManagerCompareNoticeText.Visibility = string.IsNullOrWhiteSpace(snapshot.ManagerScoreCompareNotice)

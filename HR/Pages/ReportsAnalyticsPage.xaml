@@ -205,6 +205,8 @@
                             </DockPanel>
                             <TextBlock x:Name="GapAccessNoticeText" Text=""
                                        Foreground="#FBBF24" Margin="4,0,4,8" TextWrapping="Wrap" Visibility="Collapsed"/>
+                            <TextBlock x:Name="GapSnapshotNoticeText" Text=""
+                                       Foreground="#FBBF24" Margin="4,0,4,8" TextWrapping="Wrap" Visibility="Collapsed"/>
                             <TextBlock x:Name="GapEmptyText" Text="شکاف شایستگی در محدوده فعلی ثبت نشده است."
                                        Foreground="#94A3B8" Margin="4,0,4,8" Visibility="Collapsed"/>
                             <ItemsControl x:Name="GapItems">
@@ -234,6 +236,19 @@
                                                         <Run Text="{Binding AssessedCountLabel}"/>
                                                         <Run Text=" · زیر هدف "/>
                                                         <Run Text="{Binding BelowTargetCountLabel}"/>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding SnapshotBasisLabel}"
+                                                               Foreground="#FBBF24" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasSnapshotBasisLabel}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
                                                     </TextBlock>
                                                 </StackPanel>
                                             </DockPanel>

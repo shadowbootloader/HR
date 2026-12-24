@@ -202,7 +202,7 @@ public class ReportsRepeatedAttemptScoreTests : IAsyncLifetime
             Title = "دوره تلاش تکراری",
             StartDate = new DateTime(2026, 1, 1),
             EndDate = new DateTime(2026, 3, 31),
-            Status = EvaluationCycleStatuses.Active,
+            Status = EvaluationCycleStatuses.Planned,
             IsActive = true
         });
         return cycle.Id;

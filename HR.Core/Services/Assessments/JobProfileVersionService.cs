@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
@@ -20,13 +21,43 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        public Task<JobProfileVersionRecord> PublishAsync(Guid jobProfileId, CancellationToken ct = default)
-            => EncryptedAudit.WatchAsync(
-                "Assessments.JobProfile",
-                "Publish",
-                "JobProfileVersion",
-                () => PublishCoreAsync(jobProfileId, ct),
-                jobProfileId.ToString());
+        public async Task<JobProfileVersionRecord> PublishAsync(Guid jobProfileId, CancellationToken ct = default)
+        {
+            var started = Stopwatch.GetTimestamp();
+            try
+            {
+                var result = await PublishCoreAsync(jobProfileId, ct);
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Level = "Information",
+                    Category = "Assessments.JobProfile",
+                    Operation = result.Created ? "Publish" : "Reuse",
+                    EntityType = "JobProfileVersion",
+                    EntityId = jobProfileId.ToString(),
+                    DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                    Outcome = "success"
+                });
+                return result;
+            }
+            catch (Exception ex)
+            {
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Level = ex is UnauthorizedAccessException ? "Warning" : "Error",
+                    Category = "Assessments.JobProfile",
+                    Operation = "Publish",
+                    EntityType = "JobProfileVersion",
+                    EntityId = jobProfileId.ToString(),
+                    DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                    Outcome = ex is UnauthorizedAccessException ? "denied" : "failure",
+                    Message = ex.Message,
+                    Exception = ex,
+                    ActorUser = AuthSession.Current?.Username,
+                    ActorRole = AuthSession.Current?.RoleLabel
+                });
+                throw;
+            }
+        }
 
         private async Task<JobProfileVersionRecord> PublishCoreAsync(Guid jobProfileId, CancellationToken ct)
         {
