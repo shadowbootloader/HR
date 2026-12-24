@@ -529,7 +529,10 @@ namespace HR.Services.Assessments
         public async Task<IReadOnlyList<AttemptSummary>> PendingAsync(Guid employeeId, DateTime? today = null)
         {
             AccessGuard.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             var day = (today ?? DateTime.Today).Date;
             var rows = await Db.AssessmentAssignments.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId && !item.Employee.IsDeleted)
@@ -1222,7 +1225,10 @@ namespace HR.Services.Assessments
         public async Task<IReadOnlyList<AttemptSummary>> HistoryAsync(Guid employeeId, bool includeSelfAssessment = false)
         {
             AccessGuard.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             var query = Db.AssessmentAttempts
                 .AsNoTracking()
                 .WhereCompletedResult()
