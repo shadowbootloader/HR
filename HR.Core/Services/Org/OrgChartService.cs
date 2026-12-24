@@ -50,7 +50,7 @@ namespace HR.Services.Org
             if (ensureHeadquarters)
                 await new DepartmentService(Db).EnsureHeadquartersAsync();
 
-            var graphs = await LoadGraphsAsync();
+            var graphs = await LoadChartGraphsAsync();
             ApplyReadPolicy(graphs);
             return Map(graphs);
         }
@@ -75,6 +75,42 @@ namespace HR.Services.Org
         {
             if (_ownsContext)
                 _owned?.Dispose();
+        }
+
+        private async Task<OrgChartRedactedGraphs> LoadChartGraphsAsync()
+        {
+            var departments = await Db.Departments
+                .Include(department => department.Manager)
+                .AsNoTracking()
+                .ToListAsync();
+
+            var people = await Db.EmployeeSupplements
+                .Include(item => item.Employee)
+                    .ThenInclude(employee => employee.PersonFiles)
+                        .ThenInclude(file => file.FileType)
+                .AsNoTracking()
+                .AsSplitQuery()
+                .ToListAsync();
+
+            foreach (var person in people)
+                person.Employee.Supplement ??= person;
+
+            var positions = await Db.OrgPositions
+                .Include(item => item.JobProfile)
+                .Include(item => item.Occupant)
+                    .ThenInclude(occupant => occupant!.PersonFiles)
+                        .ThenInclude(file => file.FileType)
+                .Where(item => item.IsActive)
+                .AsNoTracking()
+                .AsSplitQuery()
+                .ToListAsync();
+
+            return new OrgChartRedactedGraphs
+            {
+                Departments = departments,
+                People = people,
+                Positions = positions
+            };
         }
 
         private async Task<OrgChartRedactedGraphs> LoadGraphsAsync()

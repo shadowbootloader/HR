@@ -2,6 +2,7 @@
 using System.Windows.Controls;
 using HR.Data;
 using HR.Services;
+using HR.Services.Data;
 using HR.Services.Org;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Win32;
@@ -14,6 +15,7 @@ namespace HR.Pages
 
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private bool _reloadInProgress;
+        private string? _shownKey;
         private OrgChartSnapshot? _snapshot;
         private Guid? _focusSeatId;
 
@@ -38,9 +40,18 @@ namespace HR.Pages
                 using var orgChart = new OrgChartService(_dbContextFactory);
                 var snapshot = await orgChart.LoadAsync(ensureHeadquarters: true);
                 _snapshot = snapshot;
+                var vacancyKey = await BindVacanciesAsync();
+                var key = DisplayedPageComparison.OrgChartKey(
+                    snapshot,
+                    CurrentViewMode().ToString(),
+                    VacantOnly.IsChecked == true,
+                    vacancyKey);
+                if (key == _shownKey)
+                    return;
+
+                _shownKey = key;
                 BindDepartments(snapshot);
                 ShowTree();
-                await BindVacanciesAsync();
                 if (_focusSeatId is Guid focus)
                     Board.Highlight(focus);
             }
@@ -82,7 +93,7 @@ namespace HR.Pages
                 DepartmentPick.SelectedIndex = 0;
         }
 
-        private async Task BindVacanciesAsync()
+        private async Task<string> BindVacanciesAsync()
         {
             try
             {
@@ -96,6 +107,9 @@ namespace HR.Pages
                 DepartmentVacancyList.DisplayMemberPath = nameof(DeptVacancyPick.Label);
                 VacancyList.ItemsSource = board.Vacancies.Select(item => new VacancyPick(item)).ToList();
                 VacancyList.DisplayMemberPath = nameof(VacancyPick.Label);
+                return board.OrganizationLabel + "#" +
+                       string.Join(";", board.Departments.Select(item => item.DepartmentId + ":" + item.DepartmentTitle + ":" + item.CountLabel)) + "#" +
+                       string.Join(";", board.Vacancies.Select(item => item.SeatId + ":" + item.DepartmentTitle + ":" + item.Title + ":" + item.ReportsToTitle));
             }
             catch (Exception ex)
             {
@@ -103,6 +117,7 @@ namespace HR.Pages
                 VacancyStatus.Text = ex.Message;
                 DepartmentVacancyList.ItemsSource = null;
                 VacancyList.ItemsSource = null;
+                return "error:" + ex.Message;
             }
         }
 

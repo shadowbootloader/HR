@@ -7,6 +7,7 @@ using HR.Data.Entities;
 using HR.Services;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
@@ -32,6 +33,7 @@ namespace HR.Pages
         private bool _busy;
         private bool _reloadQueued;
         private readonly SearchDebounce _searchDebounce = new();
+        private string? _shownKey;
 
         public CareerDevelopmentPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -63,6 +65,13 @@ namespace HR.Pages
                 _idps = await _workspace.LoadIdpsAsync(ReadIdpFilter());
                 _appeals = await _workspace.LoadAppealsAsync(ReadAppealFilter());
                 ApplyManageVisibility(_idps.CanManage);
+                var key = DisplayedPageComparison.CareerKey(_tab, _idpStatusFilter, _appealStatusFilter, _nineBox, _idps, _appeals);
+                if (key == _shownKey)
+                {
+                    ShowPreservedAppealAuditWarning();
+                    return;
+                }
+                _shownKey = key;
                 BindLookups();
                 BindKpis();
                 BindNineBox();
@@ -73,6 +82,16 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
+                if (ex is UnauthorizedAccessException)
+                {
+                    _nineBox = null;
+                    _idps = null;
+                    _appeals = null;
+                    _shownKey = null;
+                    BindKpis();
+                    ClearDeniedCareerView();
+                }
+
                 StatusText.Text = ex.Message;
                 ShowPreservedAppealAuditWarning();
             }
@@ -188,6 +207,14 @@ namespace HR.Pages
                 : CareerDevelopmentUiLabels.ToPersianDigits(0);
             KpiActiveIdp.Text = _idps?.Metrics.ActiveIdpCountLabel ?? CareerDevelopmentUiLabels.ToPersianDigits(0);
             KpiOpenAppeals.Text = _appeals?.Metrics.OpenAppealCountLabel ?? CareerDevelopmentUiLabels.ToPersianDigits(0);
+        }
+
+        private void ClearDeniedCareerView()
+        {
+            foreach (var items in new[] { Box1Items, Box2Items, Box3Items, Box4Items, Box5Items, Box6Items, Box7Items, Box8Items, Box9Items, InsufficientItems, IdpItems, AppealItems, CalibrationHistoryItems })
+                items.ItemsSource = null;
+            TalentDeniedState.Visibility = Visibility.Visible;
+            TalentDeniedText.Text = CareerDevelopmentUiLabels.ConfidentialTalentMessage;
         }
 
         private void BindNineBox()
