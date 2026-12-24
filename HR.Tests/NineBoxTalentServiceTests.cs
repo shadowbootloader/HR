@@ -207,6 +207,58 @@ public class NineBoxTalentServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task EvaluateNineBoxAsync_LastPerformanceAttemptInCycle_FeedsTheScore()
+    {
+        // WP-L01 is expected to rewrite these tests deliberately.
+        var empId = await SeedEmployeeAsync("آخر", "چرخه");
+        var cycleA = await SeedEvaluationCycleAsync("CYC-LAST-A", "دوره آخر الف");
+        var cycleB = await SeedEvaluationCycleAsync("CYC-LAST-B", "دوره آخر ب");
+        var performanceId = await SeedAssessmentAsync("perf-last", EvaluationAxes.Performance);
+        var potentialId = await SeedAssessmentAsync("pot-last", EvaluationAxes.Potential);
+        await SeedSubmittedAttemptAsync(performanceId, empId, 20, CycleAt(1), cycleA);
+        await SeedSubmittedAttemptAsync(performanceId, empId, 80, CycleAt(2), cycleA);
+        await SeedSubmittedAttemptAsync(performanceId, empId, 95, CycleAt(3), cycleA);
+        await SeedSubmittedAttemptAsync(performanceId, empId, 85, CycleAt(4), cycleB);
+        await SeedSubmittedAttemptAsync(potentialId, empId, 90, CycleAt(5), cycleB);
+
+        var placement = await _talent.EvaluateNineBoxAsync(empId);
+
+        Assert.Equal(90, placement.PerformanceScore);
+        Assert.Equal(2, placement.PerformanceView.ValidCycleCount);
+        Assert.Equal(4, placement.PerformanceView.ValidAttemptCount);
+        Assert.NotEqual(70, placement.PerformanceScore);
+        Assert.NotEqual(52.5, placement.PerformanceScore);
+        Assert.Equal(PlacementStatus.Placed, placement.PlacementStatus);
+    }
+
+    [Fact]
+    public async Task EvaluateNineBoxAsync_EqualSubmittedAt_KeepsHigherAttemptId()
+    {
+        // WP-L01 is expected to rewrite these tests deliberately.
+        var empId = await SeedEmployeeAsync("گره", "شناسه");
+        var cycleA = await SeedEvaluationCycleAsync("CYC-TIE-A", "دوره گره الف");
+        var cycleB = await SeedEvaluationCycleAsync("CYC-TIE-B", "دوره گره ب");
+        var performanceId = await SeedAssessmentAsync("perf-tie", EvaluationAxes.Performance);
+        var potentialId = await SeedAssessmentAsync("pot-tie", EvaluationAxes.Potential);
+        var submittedAt = CycleAt(1);
+        var lowerId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var higherId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
+        Assert.True(lowerId.CompareTo(higherId) < 0);
+        await SeedSubmittedAttemptAsync(performanceId, empId, 20, submittedAt, cycleA, lowerId);
+        await SeedSubmittedAttemptAsync(performanceId, empId, 90, submittedAt, cycleA, higherId);
+        await SeedSubmittedAttemptAsync(performanceId, empId, 80, CycleAt(2), cycleB);
+        await SeedSubmittedAttemptAsync(potentialId, empId, 90, CycleAt(3), cycleB);
+
+        var placement = await _talent.EvaluateNineBoxAsync(empId);
+
+        Assert.Equal(85, placement.PerformanceScore);
+        Assert.Equal(2, placement.PerformanceView.ValidCycleCount);
+        Assert.NotEqual(50, placement.PerformanceScore);
+        Assert.NotEqual(63.33, placement.PerformanceScore);
+        Assert.Equal(PlacementStatus.Placed, placement.PlacementStatus);
+    }
+
+    [Fact]
     public async Task EvaluateNineBoxAsync_UsesCompetencyLinkedScoresAsPotentialEvidence()
     {
         var empId = await SeedEmployeeAsync("شایسته", "پیوند");
@@ -515,13 +567,14 @@ public class NineBoxTalentServiceTests : IAsyncLifetime
         Guid employeeId,
         double totalScore,
         DateTime submittedAt,
-        Guid? cycleId = null)
+        Guid? cycleId = null,
+        Guid? attemptId = null)
     {
         await using var db = _store.Open();
-        var attemptId = Guid.NewGuid();
+        var id = attemptId ?? Guid.NewGuid();
         db.AssessmentAttempts.Add(new AssessmentAttempt
         {
-            AttemptId = attemptId,
+            AttemptId = id,
             AssessmentId = assessmentId,
             EmployeeId = employeeId,
             Status = "Completed",
@@ -532,7 +585,27 @@ public class NineBoxTalentServiceTests : IAsyncLifetime
             AttemptNumber = 1
         });
         await db.SaveChangesAsync();
-        return attemptId;
+        return id;
+    }
+
+    private async Task<Guid> SeedEvaluationCycleAsync(string code, string title)
+    {
+        await using var db = _store.Open();
+        var cycle = new EvaluationCycle
+        {
+            Id = Guid.NewGuid(),
+            Code = code,
+            Title = title,
+            StartDate = new DateTime(2026, 3, 21),
+            EndDate = new DateTime(2027, 3, 20),
+            Status = EvaluationCycleStatuses.Active,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow,
+            CreatedBy = "ninebox-test"
+        };
+        db.EvaluationCycles.Add(cycle);
+        await db.SaveChangesAsync();
+        return cycle.Id;
     }
 
     private async Task SeedDimensionScoreAsync(Guid attemptId, Guid competencyId, string dimensionKey, double score)

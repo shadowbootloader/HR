@@ -14,6 +14,7 @@ namespace HR.Services.Assessments
         public const double SelfManagerScoreDifferenceThreshold = 20;
 
         public const string UnknownAssessorTypeLabel = "نامشخص";
+        public const string UnrecordedAssessorLabel = "ارزیاب ثبت نشده";
         public const string MissingAttemptLabel = "تلاش ثبت نشده";
         public const string MissingCycleLabel = "چرخه ثبت نشده";
         public const string ManualReadinessNote = "سطح آمادگی به‌صورت دستی ثبت شده و از نمره آزمون محاسبه نمی‌شود.";
@@ -30,7 +31,7 @@ namespace HR.Services.Assessments
         public const string MissingPromotionAttemptIndependentLabel =
             "تلاش آزمون جانشینی ثبت نشده؛ سطح دستی به آن وابسته نیست.";
 
-        public static string AssessorTypeLabel(string? stored)
+        public static string AssessorTypeLabel(string? stored, Guid? evaluatorEmployeeId = null)
         {
             if (string.IsNullOrWhiteSpace(stored))
                 return UnknownAssessorTypeLabel;
@@ -38,6 +39,9 @@ namespace HR.Services.Assessments
             var value = stored.Trim();
             if (!EvaluationTypes.IsDefined(value))
                 return UnknownAssessorTypeLabel;
+
+            if (value == EvaluationTypes.Self && !HasRecordedAssessor(evaluatorEmployeeId))
+                return UnrecordedAssessorLabel;
 
             return value switch
             {
@@ -49,6 +53,9 @@ namespace HR.Services.Assessments
                 _ => UnknownAssessorTypeLabel
             };
         }
+
+        public static bool HasRecordedAssessor(Guid? evaluatorEmployeeId)
+            => evaluatorEmployeeId is Guid id && id != Guid.Empty;
 
         public static bool IsKnownAssessorType(string? stored)
             => !string.IsNullOrWhiteSpace(stored) && EvaluationTypes.IsDefined(stored.Trim());
@@ -179,6 +186,7 @@ namespace HR.Services.Assessments
                     EvaluationCycleId = item.EvaluationCycleId,
                     Axis = item.Axis,
                     EvaluationType = item.EvaluationType,
+                    EvaluatorEmployeeId = item.EvaluatorEmployeeId,
                     NormalizeTo100 = item.NormalizeTo100,
                     TotalScore = item.TotalScore,
                     SubmittedAt = item.SubmittedAt
@@ -274,6 +282,7 @@ namespace HR.Services.Assessments
                 EvaluationCycleId = item.EvaluationCycleId,
                 Axis = item.Axis,
                 EvaluationType = item.EvaluationType,
+                EvaluatorEmployeeId = item.EvaluatorEmployeeId,
                 NormalizeTo100 = item.NormalizeTo100,
                 TotalScore = item.TotalScore,
                 SubmittedAt = item.SubmittedAt
@@ -377,7 +386,8 @@ namespace HR.Services.Assessments
         private static ComparableTalentScore? LatestOfType(IReadOnlyList<ComparableTalentScore> rows, string evaluationType)
             => rows
                 .Where(item => IsKnownAssessorType(item.EvaluationType)
-                    && string.Equals(item.EvaluationType!.Trim(), evaluationType, StringComparison.Ordinal))
+                    && string.Equals(item.EvaluationType!.Trim(), evaluationType, StringComparison.Ordinal)
+                    && (evaluationType != EvaluationTypes.Self || HasRecordedAssessor(item.EvaluatorEmployeeId)))
                 .OrderByDescending(item => item.SubmittedAt)
                 .ThenByDescending(item => item.AttemptId)
                 .FirstOrDefault();
@@ -385,7 +395,7 @@ namespace HR.Services.Assessments
         private static string FormatAttemptLine(TalentBasisAttempt item, IReadOnlyDictionary<Guid, string> cycleTitles)
             => item.AttemptId.ToString("N")[..8]
                 + " · " + CycleLabel(item.EvaluationCycleId, cycleTitles)
-                + " · " + AssessorTypeLabel(item.EvaluationType)
+                + " · " + AssessorTypeLabel(item.EvaluationType, item.EvaluatorEmployeeId)
                 + " · " + FormatScoreOrMissing(item.TotalScore);
 
         private static TalentCountedAttempt ToCounted(TalentBasisAttempt item, IReadOnlyDictionary<Guid, string> cycleTitles)
@@ -396,7 +406,7 @@ namespace HR.Services.Assessments
                 EvaluationCycleId = item.EvaluationCycleId,
                 CycleLabel = CycleLabel(item.EvaluationCycleId, cycleTitles),
                 AssessorType = IsKnownAssessorType(item.EvaluationType) ? item.EvaluationType!.Trim() : null,
-                AssessorTypeLabel = AssessorTypeLabel(item.EvaluationType),
+                AssessorTypeLabel = AssessorTypeLabel(item.EvaluationType, item.EvaluatorEmployeeId),
                 Axis = EvaluationAxes.Normalize(item.Axis),
                 Score = item.TotalScore
             };
@@ -417,7 +427,7 @@ namespace HR.Services.Assessments
             var cycleLabel = latest == null
                 ? MissingCycleLabel
                 : CycleLabel(latest.EvaluationCycleId, cycleTitles);
-            var assessorLabel = latest == null ? UnknownAssessorTypeLabel : AssessorTypeLabel(latest.EvaluationType);
+            var assessorLabel = latest == null ? UnknownAssessorTypeLabel : AssessorTypeLabel(latest.EvaluationType, latest.EvaluatorEmployeeId);
             var summary = "تلاش: " + attemptLabel
                 + " · چرخه: " + cycleLabel
                 + " · ارزیاب: " + assessorLabel
@@ -465,6 +475,7 @@ namespace HR.Services.Assessments
         public double TotalScore { get; init; }
         public string Axis { get; init; } = string.Empty;
         public string? EvaluationType { get; init; }
+        public Guid? EvaluatorEmployeeId { get; init; }
         public bool NormalizeTo100 { get; init; }
         public string AssessmentCode { get; init; } = string.Empty;
     }
@@ -509,6 +520,7 @@ namespace HR.Services.Assessments
         public Guid? EvaluationCycleId { get; init; }
         public string Axis { get; init; } = string.Empty;
         public string? EvaluationType { get; init; }
+        public Guid? EvaluatorEmployeeId { get; init; }
         public bool NormalizeTo100 { get; init; }
         public double TotalScore { get; init; }
         public DateTime SubmittedAt { get; init; }
