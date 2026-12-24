@@ -111,6 +111,7 @@ public class DatabaseSchemaCheckSqlTests
         var master = new SqlConnectionStringBuilder(_sql.ConnectionString) { InitialCatalog = "master" };
         var loginCreated = false;
         var userCreated = false;
+        var completed = false;
         try
         {
             await ExecuteOnMasterAsync(
@@ -143,9 +144,11 @@ public class DatabaseSchemaCheckSqlTests
             Assert.Equal(DatabaseSchemaCheckStatus.CouldNotCheck, result.Status);
             Assert.NotEmpty(result.Suspects);
             Assert.Empty(result.ConfirmedMissing);
+            completed = true;
         }
         finally
         {
+            SqlConnection.ClearAllPools();
             if (userCreated)
             {
                 try { await ExecuteAsync(_sql.ConnectionString, "DROP USER [" + login + "];"); } catch (SqlException) { }
@@ -153,7 +156,19 @@ public class DatabaseSchemaCheckSqlTests
 
             if (loginCreated)
             {
-                try { await ExecuteOnMasterAsync(master.ConnectionString, "DROP LOGIN [" + login + "];"); } catch (SqlException) { }
+                try
+                {
+                    await ExecuteOnMasterAsync(master.ConnectionString, "DROP LOGIN [" + login + "];");
+                }
+                catch (Exception ex)
+                {
+                    if (completed)
+                    {
+                        throw new InvalidOperationException(
+                            "DROP LOGIN failed for " + login + ". Remove the login by hand.",
+                            ex);
+                    }
+                }
             }
         }
     }
