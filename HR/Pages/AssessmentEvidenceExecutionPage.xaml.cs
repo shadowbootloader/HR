@@ -44,7 +44,10 @@ namespace HR.Pages
 
         private readonly AssessmentEvidenceExecutionWorkspaceService _workspace;
         private AssessmentEvidenceExecutionSnapshot? _snapshot;
+        private List<ExecutionAssignmentRow> _assignmentRows = new();
         private List<EvidenceRowItem> _evidenceRows = new();
+        private List<BarrierFactorRowItem> _barrierRows = new();
+        private List<DocumentLinkRowItem> _documentLinkRows = new();
         private string _selectedExecStatus = EvidenceExecutionUiLabels.AllFilter;
         private bool _suppressFilters;
         private readonly SearchDebounce _searchDebounce = new();
@@ -190,20 +193,18 @@ namespace HR.Pages
                 EvidenceCompetencyBox.SelectedItem = compItems.FirstOrDefault(c => c.Id == prevComp) ?? NoCompetencyOption;
 
                 // Lists
-                AssignmentsList.ItemsSource = snapshot.Assignments;
-                ExecEmptyText.Visibility = snapshot.Assignments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                _assignmentRows = snapshot.Assignments.ToList();
+                ExecEmptyText.Visibility = _assignmentRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
                 _evidenceRows = snapshot.EvidenceItems.ToList();
-                ApplyReviewGuardToRows();
-                EvidenceList.ItemsSource = _evidenceRows;
                 EvidenceEmptyText.Visibility = _evidenceRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 CriterionEvidenceList.ItemsSource = snapshot.CriterionEvidenceGroups;
 
-                BarriersList.ItemsSource = snapshot.BarrierFactors;
-                BarriersEmptyText.Visibility = snapshot.BarrierFactors.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                _barrierRows = snapshot.BarrierFactors.ToList();
+                BarriersEmptyText.Visibility = _barrierRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-                DocumentLinksList.ItemsSource = snapshot.DocumentLinks;
-                DocLinksEmptyText.Visibility = snapshot.DocumentLinks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                _documentLinkRows = snapshot.DocumentLinks.ToList();
+                DocLinksEmptyText.Visibility = _documentLinkRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
                 if (snapshot.BarrierSummary != null)
                 {
@@ -229,6 +230,8 @@ namespace HR.Pages
                     ExecFormHint.Text = "می‌توانید شاهد پرونده خود را ثبت کنید. تأیید یا رد شواهد، ثبت مانع و سایر تغییرات نیازمند نقش مدیر یا منابع انسانی است.";
                 else if (!canManage)
                     ExecFormHint.Text = "حساب شما فقط مجوز مشاهده دارد؛ ثبت یا تغییر وضعیت نیازمند نقش مدیر یا منابع انسانی است.";
+
+                ApplyWriteGuard();
             }
             finally
             {
@@ -266,6 +269,10 @@ namespace HR.Pages
 
         private async void ExpireOverdue_Click(object sender, RoutedEventArgs e)
         {
+            if (!_reviewGuard.TryBegin())
+                return;
+
+            ApplyWriteGuard();
             try
             {
                 var expired = await _workspace.ExpireOverdueAssignmentsAsync();
@@ -277,6 +284,11 @@ namespace HR.Pages
             catch (Exception ex)
             {
                 StatusText.Text = ex.Message;
+            }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
             }
         }
 
@@ -339,6 +351,10 @@ namespace HR.Pages
                 return;
             }
 
+            if (!_reviewGuard.TryBegin())
+                return;
+
+            ApplyWriteGuard();
             try
             {
                 await _workspace.AssignEvaluationAsync(draft);
@@ -348,6 +364,11 @@ namespace HR.Pages
             catch (Exception ex)
             {
                 ExecFormErrorText.Text = ex.Message;
+            }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
             }
         }
 
@@ -364,7 +385,10 @@ namespace HR.Pages
         {
             if (sender is not Button btn || btn.Tag is not Guid assignmentId)
                 return;
+            if (!_reviewGuard.TryBegin())
+                return;
 
+            ApplyWriteGuard();
             try
             {
                 await _workspace.UpdateAssignmentStatusAsync(assignmentId, newStatus);
@@ -374,6 +398,11 @@ namespace HR.Pages
             catch (Exception ex)
             {
                 StatusText.Text = ex.Message;
+            }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
             }
         }
 
@@ -423,6 +452,10 @@ namespace HR.Pages
                 return;
             }
 
+            if (!_reviewGuard.TryBegin())
+                return;
+
+            ApplyWriteGuard();
             try
             {
                 await _workspace.RecordEvidenceAsync(draft);
@@ -435,6 +468,11 @@ namespace HR.Pages
             catch (Exception ex)
             {
                 EvidenceFormErrorText.Text = ex.Message;
+            }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
             }
         }
 
@@ -519,17 +557,49 @@ namespace HR.Pages
         }
 
         private void RefreshEvidenceList()
+            => ApplyWriteGuard();
+
+        private void ApplyWriteGuard()
         {
-            ApplyReviewGuardToRows();
-            EvidenceList.ItemsSource = null;
-            EvidenceList.ItemsSource = _evidenceRows;
+            var writesEnabled = _reviewGuard.ReviewButtonsEnabled;
+            ExpireOverdueButton.IsEnabled = writesEnabled;
+            if (_snapshot != null)
+            {
+                var canManage = _snapshot.CanManage;
+                AssignSubmitButton.IsEnabled = canManage && writesEnabled;
+                SaveEvidenceButton.IsEnabled = (canManage || _snapshot.CanAttachOwnEvidence) && writesEnabled;
+                SaveBarrierButton.IsEnabled = canManage && writesEnabled;
+                AddDocLinkButton.IsEnabled = canManage && writesEnabled;
+                SyncEmployeeDocsButton.IsEnabled = canManage && writesEnabled;
+            }
+            else if (!writesEnabled)
+            {
+                AssignSubmitButton.IsEnabled = false;
+                SaveEvidenceButton.IsEnabled = false;
+                SaveBarrierButton.IsEnabled = false;
+                AddDocLinkButton.IsEnabled = false;
+                SyncEmployeeDocsButton.IsEnabled = false;
+            }
+
+            foreach (var row in _assignmentRows)
+                row.WriteActionsEnabled = writesEnabled;
+            foreach (var row in _evidenceRows)
+                row.ReviewActionsEnabled = writesEnabled;
+            foreach (var row in _barrierRows)
+                row.WriteActionsEnabled = writesEnabled;
+            foreach (var row in _documentLinkRows)
+                row.WriteActionsEnabled = writesEnabled;
+
+            RebindList(AssignmentsList, _assignmentRows);
+            RebindList(EvidenceList, _evidenceRows);
+            RebindList(BarriersList, _barrierRows);
+            RebindList(DocumentLinksList, _documentLinkRows);
         }
 
-        private void ApplyReviewGuardToRows()
+        private static void RebindList(ItemsControl list, System.Collections.IEnumerable source)
         {
-            var enabled = _reviewGuard.ReviewButtonsEnabled;
-            foreach (var row in _evidenceRows)
-                row.ReviewActionsEnabled = enabled;
+            list.ItemsSource = null;
+            list.ItemsSource = source;
         }
 
         private async void VerifyEvidence_Click(object sender, RoutedEventArgs e)
@@ -545,8 +615,7 @@ namespace HR.Pages
             if (!_reviewGuard.TryBegin())
                 return;
 
-            ApplyReviewGuardToRows();
-            RefreshEvidenceList();
+            ApplyWriteGuard();
             try
             {
                 var note = EvidenceRejectReasonBox.Text;
@@ -573,8 +642,7 @@ namespace HR.Pages
             finally
             {
                 _reviewGuard.End();
-                ApplyReviewGuardToRows();
-                RefreshEvidenceList();
+                ApplyWriteGuard();
             }
         }
 
@@ -603,6 +671,10 @@ namespace HR.Pages
                 return;
             }
 
+            if (!_reviewGuard.TryBegin())
+                return;
+
+            ApplyWriteGuard();
             try
             {
                 await _workspace.RecordBarrierFactorAsync(draft);
@@ -615,13 +687,21 @@ namespace HR.Pages
             {
                 BarrierFormErrorText.Text = ex.Message;
             }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
+            }
         }
 
         private async void ResolveBarrier_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button btn || btn.Tag is not int factorId)
                 return;
+            if (!_reviewGuard.TryBegin())
+                return;
 
+            ApplyWriteGuard();
             try
             {
                 await _workspace.ResolveBarrierFactorAsync(factorId);
@@ -631,6 +711,11 @@ namespace HR.Pages
             catch (Exception ex)
             {
                 StatusText.Text = ex.Message;
+            }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
             }
         }
 
@@ -654,6 +739,10 @@ namespace HR.Pages
                 return;
             }
 
+            if (!_reviewGuard.TryBegin())
+                return;
+
+            ApplyWriteGuard();
             try
             {
                 await _workspace.AddDocumentLinkAsync(draft);
@@ -668,6 +757,11 @@ namespace HR.Pages
             {
                 DocLinkFormErrorText.Text = ex.Message;
             }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
+            }
         }
 
         private async void SyncEmployeeDocs_Click(object sender, RoutedEventArgs e)
@@ -680,6 +774,10 @@ namespace HR.Pages
                 return;
             }
 
+            if (!_reviewGuard.TryBegin())
+                return;
+
+            ApplyWriteGuard();
             try
             {
                 var count = await _workspace.SyncEmployeeDocumentsAsync(emp.Id);
@@ -690,13 +788,21 @@ namespace HR.Pages
             {
                 DocLinkFormErrorText.Text = ex.Message;
             }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
+            }
         }
 
         private async void RemoveDocumentLink_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button btn || btn.Tag is not DocumentLinkRowItem row)
                 return;
+            if (!_reviewGuard.TryBegin())
+                return;
 
+            ApplyWriteGuard();
             try
             {
                 await _workspace.RemoveDocumentLinkAsync(row.DocumentId, row.EvidenceId);
@@ -706,6 +812,11 @@ namespace HR.Pages
             catch (Exception ex)
             {
                 StatusText.Text = ex.Message;
+            }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
             }
         }
     }
