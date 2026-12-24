@@ -418,6 +418,7 @@ namespace HR.Services.Assessments
             EmployeeReadAccess.RequireAuthenticated();
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
 
             await EnsureEmployeeAsync(db, employeeId);
             if (cycleId is Guid cycle)
@@ -443,6 +444,7 @@ namespace HR.Services.Assessments
             EmployeeReadAccess.RequireAuthenticated();
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
 
             await EnsureEmployeeAsync(db, employeeId);
             if (cycleId is Guid cycle)

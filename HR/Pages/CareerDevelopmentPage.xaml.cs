@@ -24,6 +24,8 @@ namespace HR.Pages
         private int? _editingIdpId;
         private int? _selectedAppealId;
         private readonly IdpGapFormState _gapForm = new();
+        private readonly IdpProgressBarrierViewState _idpContext = new();
+        private int? _selectedIdpId;
         private bool _suppressGapFill;
         private bool _suppressEmployeeChange;
         private string? _appealAuditWarning;
@@ -79,6 +81,7 @@ namespace HR.Pages
                 BindAppeals();
                 ShowTab(_tab);
                 ShowPreservedAppealAuditWarning();
+                await RefreshSelectedIdpContextAfterReloadAsync();
             }
             catch (Exception ex)
             {
@@ -94,6 +97,7 @@ namespace HR.Pages
                     {
                         _gapForm.NoteAccessLost();
                         ResetIdpForm();
+                        ClearIdpContext(accessLost: true);
                     }
                 }
 
@@ -122,8 +126,9 @@ namespace HR.Pages
             SaveIdpButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             IdpFormCard.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             IdpGapPanel.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
-            IdpFormColumn.Width = canManage ? new GridLength(360) : new GridLength(0);
-            IdpFormGapColumn.Width = canManage ? new GridLength(16) : new GridLength(0);
+            IdpFormColumn.Width = new GridLength(360);
+            IdpFormGapColumn.Width = new GridLength(16);
+            IdpContextCard.Visibility = Visibility.Visible;
             AssignReviewerButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             ResolveAppealButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             RecordCalibrationButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
@@ -221,6 +226,7 @@ namespace HR.Pages
         {
             foreach (var items in new[] { Box1Items, Box2Items, Box3Items, Box4Items, Box5Items, Box6Items, Box7Items, Box8Items, Box9Items, InsufficientItems, IdpItems, AppealItems, CalibrationHistoryItems })
                 items.ItemsSource = null;
+            ClearIdpContext(accessLost: true);
             TalentDeniedState.Visibility = Visibility.Visible;
             TalentDeniedText.Text = CareerDevelopmentUiLabels.ConfidentialTalentMessage;
         }
@@ -263,6 +269,8 @@ namespace HR.Pages
             IdpCountText.Text = CareerDevelopmentUiLabels.ToPersianDigits(_idps.Plans.Count) + " برنامه";
             var empty = _idps.Plans.Count == 0;
             IdpEmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            if (_selectedIdpId is int selected && _idps.Plans.All(item => item.Id != selected))
+                ClearIdpContext(accessLost: false);
             if (!empty)
                 return;
             if (_idps.CatalogIsEmpty)
@@ -438,6 +446,8 @@ namespace HR.Pages
             _gapForm.TargetLevelText = IdpTargetLevelBox.Text;
             _gapForm.EmployeeChanged(employeeId);
             ApplyGapFormToUi();
+            if (_editingIdpId == null && employeeId != Guid.Empty)
+                _ = LoadIdpContextAsync(planId: null, employeeId);
         }
 
         private async void LoadIdpGaps_Click(object sender, RoutedEventArgs e)
@@ -540,13 +550,25 @@ namespace HR.Pages
         private void IdpRow_Click(object sender, MouseButtonEventArgs e)
         {
             if (sender is FrameworkElement element && element.Tag is int id)
-                BeginEditIdp(id);
+                SelectIdp(id);
         }
 
         private void EditIdpRow_Click(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
             if (sender is FrameworkElement element && element.Tag is int id)
+                SelectIdp(id);
+        }
+
+        private void SelectIdp(int id)
+        {
+            var row = _idps?.Plans.FirstOrDefault(item => item.Id == id);
+            if (row == null)
+                return;
+
+            _selectedIdpId = row.Id;
+            _ = LoadIdpContextAsync(row.Id, row.EmployeeId);
+            if (_idps?.CanManage == true)
                 BeginEditIdp(id);
         }
 
@@ -1050,6 +1072,107 @@ namespace HR.Pages
             {
                 AppealFormErrorText.Text = string.Empty;
             }
+        }
+
+        private async Task RefreshSelectedIdpContextAfterReloadAsync()
+        {
+            if (_selectedIdpId is int planId)
+            {
+                var row = _idps?.Plans.FirstOrDefault(item => item.Id == planId);
+                if (row == null)
+                {
+                    ClearIdpContext(accessLost: false);
+                    return;
+                }
+
+                await LoadIdpContextAsync(row.Id, row.EmployeeId);
+                return;
+            }
+
+            if (_idpContext.SelectedEmployeeId != Guid.Empty && _editingIdpId == null)
+                await LoadIdpContextAsync(null, _idpContext.SelectedEmployeeId);
+        }
+
+        private async Task LoadIdpContextAsync(int? planId, Guid employeeId)
+        {
+            var generation = 0;
+            var accessEpoch = _idpContext.AccessEpoch;
+            try
+            {
+                generation = _idpContext.BeginLoad(planId, employeeId);
+                ApplyIdpContextToUi();
+                var snapshot = await _workspace.LoadSelectedIdpContextAsync(planId, employeeId);
+                if (!_idpContext.TryApply(generation, accessEpoch, planId, employeeId, snapshot))
+                    return;
+                ApplyIdpContextToUi();
+            }
+            catch (Exception ex)
+            {
+                if (_idpContext.ShouldIgnoreLateResult(generation, accessEpoch))
+                    return;
+                if (ex is UnauthorizedAccessException)
+                {
+                    ClearIdpContext(accessLost: true);
+                    ApplyIdpContextToUi();
+                    return;
+                }
+
+                if (!_idpContext.TryApplyError(generation, accessEpoch, planId, employeeId, ex.Message))
+                    return;
+                ApplyIdpContextToUi();
+            }
+        }
+
+        private void ClearIdpContext(bool accessLost)
+        {
+            _selectedIdpId = null;
+            if (accessLost)
+                _idpContext.NoteAccessLost();
+            else
+                _idpContext.Clear();
+            ApplyIdpContextToUi();
+        }
+
+        private void ApplyIdpContextToUi()
+        {
+            if (IdpContextCard == null)
+                return;
+
+            IdpContextErrorText.Text = _idpContext.ErrorText ?? string.Empty;
+            var snapshot = _idpContext.Snapshot;
+            if (snapshot == null)
+            {
+                IdpContextBody.Visibility = Visibility.Collapsed;
+                IdpContextOnlyText.Visibility = Visibility.Collapsed;
+                IdpContextHintText.Visibility = Visibility.Visible;
+                IdpContextHintText.Text = _idpContext.IsLoading
+                    ? "در حال بارگذاری زمینه برنامه و موانع..."
+                    : IdpProgressBarrierLabels.SelectPlanOrEmployee;
+                IdpContextDueItems.ItemsSource = null;
+                IdpContextBarrierItems.ItemsSource = null;
+                return;
+            }
+
+            IdpContextHintText.Visibility = Visibility.Collapsed;
+            IdpContextOnlyText.Visibility = Visibility.Visible;
+            IdpContextOnlyText.Text = snapshot.ContextOnlyLabel;
+            IdpContextBody.Visibility = Visibility.Visible;
+            IdpContextEmployeeText.Text = snapshot.EmployeeName;
+            IdpContextCycleText.Text = snapshot.CycleContextLabel
+                + " چرخه برنامه: " + snapshot.PlanCycleLabel
+                + " · چرخه بعد: " + snapshot.NextCycleLabel;
+            IdpContextStatusText.Text = "وضعیت برنامه: " + snapshot.PlanStatusLabel;
+            IdpContextProgressText.Text = snapshot.ProgressSummaryLabel;
+            IdpContextCancelledText.Text = snapshot.CancelledSummaryLabel;
+            IdpContextOverdueText.Text = snapshot.OverdueSummaryLabel;
+            IdpContextUnknownDueText.Text = snapshot.UnknownDueSummaryLabel;
+            IdpContextDueItems.ItemsSource = snapshot.OpenActionDueRows;
+            IdpContextBarrierSectionText.Text = snapshot.BarrierSectionLabel;
+            IdpContextBarrierEmptyText.Text = snapshot.BarrierEmptyLabel;
+            IdpContextBarrierEmptyText.Visibility = string.IsNullOrWhiteSpace(snapshot.BarrierEmptyLabel)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            IdpContextBarrierItems.ItemsSource = snapshot.Barriers;
         }
 
         private static int ParseLevel(string? text, int fallback)
