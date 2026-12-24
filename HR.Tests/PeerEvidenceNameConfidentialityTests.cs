@@ -99,7 +99,7 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
         var exam = await RecordAndVerifyAsync(employeeId, examAttempt, "فنی");
         var none = await RecordAndVerifyAsync(employeeId, attemptId: null, "بدون تلاش");
 
-        SignInViewer(viewer, new SeededPeerEvidence(employeeId, Guid.Empty, 0, otherId));
+        SignInViewer(viewer, new SeededPeerEvidence(employeeId, Guid.Empty, 0, otherId, Guid.Empty, Guid.Empty));
 
         foreach (var evidenceId in new[] { manager, self, threeSixty, exam, none })
         {
@@ -217,11 +217,11 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
         var peerAttempt = await SeedAttemptAsync(employeeId, EvaluationTypes.Peer, assessorId);
         var managerAttempt = await SeedAttemptAsync(employeeId, EvaluationTypes.Manager, assessorId);
 
-        await SeedAccountAsync("peer-manager", "مدیر دپارتمان شواهد", AppRoles.DepartmentManager, employeeId: null);
+        var managerUserId = await SeedAccountAsync("peer-manager", "مدیر دپارتمان شواهد", AppRoles.DepartmentManager, employeeId: null);
         if (anotherReviewerExists)
             await SeedAccountAsync("peer-other-writer", "بازبین دیگر", AppRoles.Hr, employeeId: null);
 
-        SignInNamed("peer-manager", "مدیر دپارتمان شواهد", AppRoles.DepartmentManager);
+        SignInNamed("peer-manager", "مدیر دپارتمان شواهد", AppRoles.DepartmentManager, userId: managerUserId);
         var peer = await _service.RecordEvidenceAsync(
             employeeId, EvidenceTypes.Document, "همتا برای صلاحیت", peerAttempt);
         var manager = await _service.RecordEvidenceAsync(
@@ -330,7 +330,7 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
             RecordedBy = RecorderName,
             VerifiedBy = ReviewerName
         };
-        AssessmentAssessorRules.MaskEvidence(evidence, evaluationType: null);
+        AssessmentAssessorRules.MaskEvidence(evidence, evaluationType: null, Array.Empty<PeerEvidenceNameAccount>());
         Assert.Equal(Hidden, evidence.RecordedBy);
         Assert.Equal(Hidden, evidence.VerifiedBy);
     }
@@ -368,12 +368,14 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
         var employeeId = await SeedEmployeeAsync();
         var assessorId = await SeedEmployeeAsync();
         var attemptId = await SeedAttemptAsync(employeeId, EvaluationTypes.Peer, assessorId);
+        var recorderUserId = await SeedAccountAsync("peer-recorder", RecorderName, AppRoles.Hr, employeeId: null);
+        var reviewerUserId = await SeedAccountAsync("peer-reviewer", ReviewerName, AppRoles.Hr, employeeId: null);
         SignInNamed("peer-recorder", RecorderName, AppRoles.Hr);
         var recorded = await _service.RecordEvidenceAsync(
             employeeId, EvidenceTypes.Document, "مدرک همتا", attemptId);
         SignInNamed("peer-reviewer", ReviewerName, AppRoles.Hr);
         await _service.VerifyEvidenceAsync(recorded.Id, EvidenceVerificationStatuses.Verified);
-        return new SeededPeerEvidence(employeeId, attemptId, recorded.Id, assessorId);
+        return new SeededPeerEvidence(employeeId, attemptId, recorded.Id, assessorId, recorderUserId, reviewerUserId);
     }
 
     private async Task<int> RecordAndVerifyAsync(Guid employeeId, Guid? attemptId, string title)
@@ -435,10 +437,10 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
                 SignInNamed("peer-assessed-admin", "مدیر ارزیابی‌شونده", AppRoles.Admin, seeded.EmployeeId);
                 break;
             case "recorder":
-                SignInNamed("peer-recorder", RecorderName, AppRoles.Viewer, Guid.NewGuid());
+                SignInNamed("peer-recorder", RecorderName, AppRoles.Viewer, Guid.NewGuid(), seeded.RecorderUserId);
                 break;
             case "reviewer":
-                SignInNamed("peer-reviewer", ReviewerName, AppRoles.Viewer, Guid.NewGuid());
+                SignInNamed("peer-reviewer", ReviewerName, AppRoles.Viewer, Guid.NewGuid(), seeded.ReviewerUserId);
                 break;
             case "hr-unlinked":
                 SignInNamed("peer-hr-unlinked", "منابع انسانی بدون کارمند", AppRoles.Hr);
@@ -522,7 +524,7 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
         return attemptId;
     }
 
-    private async Task SeedAccountAsync(string username, string displayName, string roleName, Guid? employeeId)
+    private async Task<Guid> SeedAccountAsync(string username, string displayName, string roleName, Guid? employeeId)
     {
         await using var db = _store.Open();
         if (!await db.Roles.AnyAsync())
@@ -536,8 +538,9 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
             await db.SaveChangesAsync();
         }
 
-        if (await db.AppUsers.AnyAsync(item => item.Username == username))
-            return;
+        var existing = await db.AppUsers.AsNoTracking().SingleOrDefaultAsync(item => item.Username == username);
+        if (existing != null)
+            return existing.AppUserId;
 
         var roleId = await db.Roles.Where(item => item.Name == roleName).Select(item => item.RoleId).SingleAsync();
         var userId = Guid.NewGuid();
@@ -554,16 +557,18 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
         });
         db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = roleId });
         await db.SaveChangesAsync();
+        return userId;
     }
 
     private static void SignInHr()
         => SignInNamed("peer-hr-seed", "منابع انسانی", AppRoles.Hr);
 
-    private static void SignInNamed(string username, string displayName, string role, Guid? employeeId = null)
+    private static void SignInNamed(string username, string displayName, string role, Guid? employeeId = null, Guid? userId = null)
     {
         PermissionRuntime.Clear();
         AuthSession.SignIn(new CurrentUser
         {
+            UserId = userId ?? Guid.Empty,
             Username = username,
             DisplayName = displayName,
             EmployeeId = employeeId,
@@ -589,7 +594,13 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
             lastAdminSafety: false);
     }
 
-    private sealed record SeededPeerEvidence(Guid EmployeeId, Guid PeerAttemptId, int EvidenceId, Guid AssessorId);
+    private sealed record SeededPeerEvidence(
+        Guid EmployeeId,
+        Guid PeerAttemptId,
+        int EvidenceId,
+        Guid AssessorId,
+        Guid RecorderUserId,
+        Guid ReviewerUserId);
 
     private sealed class CapturingAuditLogger : IEncryptedAuditLogger
     {
