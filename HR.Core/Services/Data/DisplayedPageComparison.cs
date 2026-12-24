@@ -139,7 +139,13 @@ namespace HR.Services.Data
                         appeal.CanResolve))),
                     JoinRows(appeals.History.Select(row => Join(
                         row.Id, row.KindLabel, row.ScoreChangeLabel, row.Reason, row.ChangedBy, row.ApprovedBy, row.ChangedAtLabel))),
-                    JoinRows(appeals.Attempts.Select(attempt => Join(attempt.AttemptId, attempt.EmployeeId, attempt.Label))));
+                    JoinRows(appeals.Attempts.Select(attempt => Join(
+                        attempt.AttemptId,
+                        attempt.EmployeeId,
+                        attempt.Label,
+                        attempt.AppealLastAllowedDay,
+                        attempt.AppealWindowPassed,
+                        attempt.AppealWindowLabel))));
             return Join(tab, idpStatusFilter, appealStatusFilter, talent, boxes, insufficient, plans, appealRows);
         }
 

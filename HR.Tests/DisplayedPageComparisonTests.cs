@@ -55,6 +55,7 @@ public class DisplayedPageComparisonTests
         Assert.NotEqual(baseline, Career(appealStatus: "پذیرفته"));
         Assert.NotEqual(baseline, Career(appealReason: "نمره"));
         Assert.NotEqual(baseline, Career(attemptLabel: "آزمون تازه"));
+        Assert.NotEqual(baseline, Career(attemptWindow: "آخرین روز ثبت اعتراض: ۱۴۰۵/۰۱/۱۵"));
     }
 
     private static string Department(string name, string manager, int members, string status, string logo, bool canAdd)
@@ -120,7 +121,8 @@ public class DisplayedPageComparisonTests
         bool canManage = true,
         string appealStatus = "ثبت‌شده",
         string appealReason = "اعتراض",
-        string attemptLabel = "ارزیابی قبلی")
+        string attemptLabel = "ارزیابی قبلی",
+        string attemptWindow = "")
     {
         var card = new NineBoxEmployeeCard
         {
@@ -180,7 +182,8 @@ public class DisplayedPageComparisonTests
                 {
                     AttemptId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"),
                     EmployeeId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
-                    Label = attemptLabel
+                    Label = attemptLabel,
+                    AppealWindowLabel = attemptWindow
                 }
             ]
         };

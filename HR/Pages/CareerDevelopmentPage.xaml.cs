@@ -64,7 +64,10 @@ namespace HR.Pages
                 ApplyManageVisibility(_idps.CanManage);
                 var key = DisplayedPageComparison.CareerKey(_tab, _idpStatusFilter, _appealStatusFilter, _nineBox, _idps, _appeals);
                 if (key == _shownKey)
+                {
+                    ShowPreservedAppealAuditWarning();
                     return;
+                }
                 _shownKey = key;
                 BindLookups();
                 BindKpis();
