@@ -43,6 +43,8 @@ namespace HR.Pages
         private Guid? _recordingChoicesEmployeeId;
         private int _recordingLoadGeneration;
         private int _assessorLoadGeneration;
+        private int _nonResponseLoadGeneration;
+        private bool _nonResponseSaving;
         private Guid? _chosenAssessorId;
         private bool _choseNoAssessor;
         private bool _assessorChoiceMade;
@@ -64,6 +66,7 @@ namespace HR.Pages
                 BtnNewTest.Visibility = Visibility.Collapsed;
                 AssignPanel.Visibility = Visibility.Collapsed;
                 RecordingPanel.Visibility = Visibility.Collapsed;
+                NonResponsePanel.Visibility = Visibility.Collapsed;
             }
             AssignDue.SelectedDate = DateTime.Today.AddDays(30);
             Loaded += async (_, _) => await LoadPeopleAsync();
@@ -147,6 +150,18 @@ namespace HR.Pages
             BtnNewTest.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             AssignPanel.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             RecordingPanel.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+            ApplyNonResponseVisibility();
+        }
+
+        private void ApplyNonResponseVisibility()
+        {
+            if (NonResponsePanel == null)
+                return;
+            var canManage = AssessmentAccess.CanManageAssessments;
+            var viewingSelf = _selected != null && AuthSession.Current?.EmployeeId == _selected.Id;
+            NonResponsePanel.Visibility = canManage && _selected != null && !viewingSelf
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private void PickerSearch_TextChanged(object sender, TextChangedEventArgs e)
@@ -243,6 +258,8 @@ namespace HR.Pages
                 _scoreChart.Series = Array.Empty<ISeries>();
             BindSide(Array.Empty<AttemptSummary>());
             UpdateFooterStats();
+            ApplyNonResponseVisibility();
+            NonResponseList?.Children.Clear();
         }
 
         private void ShowNoSelection()
@@ -294,9 +311,14 @@ namespace HR.Pages
             if (!AssessmentCenterPersonLoad.ShouldApply(generation, _assessmentLoadGeneration, employeeId, _selected?.Id))
                 return;
 
+            NonResponseList?.Children.Clear();
+
             _definitions = definitions;
             _history = history;
             _pending = pending;
+            if (NonResponseTest != null)
+                NonResponseTest.ItemsSource = _definitions.ToList();
+            ApplyNonResponseVisibility();
 
             var person = _selected;
             if (person == null)
@@ -310,10 +332,15 @@ namespace HR.Pages
             Hero.Role = AuthSession.Current?.RoleLabel ?? "";
             AssignTest.ItemsSource = _definitions.ToList();
             await BindRecordingChoicesAsync();
+            if (!AssessmentCenterPersonLoad.ShouldApply(generation, _assessmentLoadGeneration, employeeId, _selected?.Id))
+                return;
             BindRows();
             BindChart(_history);
             BindSide(_history);
             UpdateFooterStats();
+            await BindNonResponsesAsync();
+            if (!AssessmentCenterPersonLoad.ShouldApply(generation, _assessmentLoadGeneration, employeeId, _selected?.Id))
+                return;
         }
 
         private void BindRows()
@@ -479,35 +506,18 @@ namespace HR.Pages
             var cycleId = SelectedRecordingCycleId();
             var evaluationType = SelectedRecordingEvaluationType();
             var pickerVisible = AssessorPickerVisible();
-            var choiceRefusal = AssessmentAssessorPicker.StartRefusal(pickerVisible, _assessorChoiceMade);
-            if (choiceRefusal != null)
-            {
-                MessageBox.Show(choiceRefusal, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
             Guid? evaluatorId;
             try
             {
-                using var gate = new AssessmentService(_dbContextFactory);
-                string? notice;
-                if (pickerVisible)
-                {
-                    evaluatorId = _choseNoAssessor ? null : _chosenAssessorId;
-                    notice = AssessmentAssessorPicker.NoticeForChoice(true, _choseNoAssessor, null);
-                }
-                else
-                {
-                    var decision = await gate.PrepareRecordingAssessorAsync(person.Id, evaluationType);
-                    evaluatorId = decision.EvaluatorEmployeeId;
-                    notice = decision.Notice;
-                }
-
-                await gate.EnsureRecordingAllowedAsync(person.Id, definition.Id, cycleId, evaluationType, evaluatorId);
-                if (!string.IsNullOrWhiteSpace(notice))
+                var prepared = await ResolveRecordingAssessorAsync(
+                    person.Id, definition.Id, cycleId, evaluationType, pickerVisible, "ثبت ارزیابی", checkRecordingAllowed: true);
+                if (prepared == null)
+                    return;
+                evaluatorId = prepared.Value.EvaluatorId;
+                if (!string.IsNullOrWhiteSpace(prepared.Value.Notice))
                 {
                     MessageBox.Show(
-                        notice,
+                        prepared.Value.Notice,
                         "ثبت ارزیابی",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
@@ -515,11 +525,7 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                var choseNamedAssessor = pickerVisible && _assessorChoiceMade && !_choseNoAssessor;
-                var message = AssessmentAssessorPicker.MessageForChosenAssessorRefusal(choseNamedAssessor, ex.Message);
-                MessageBox.Show(message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
-                if (choseNamedAssessor && message == AssessmentAssessorPicker.ChosenAssessorNoLongerEligibleMessage)
-                    await BindAssessorOptionsAsync();
+                await ShowAssessorRefusalAsync(pickerVisible, ex.Message, "ثبت ارزیابی");
                 return;
             }
 
@@ -529,43 +535,51 @@ namespace HR.Pages
                 EmployeeId = person.Id.ToString(),
                 Status = AssessmentStatus.NotStarted
             };
-            var pickerChosePerson = pickerVisible && _assessorChoiceMade && !_choseNoAssessor;
-            var shell = new AssessmentTestShellPage(definition, session);
+            var recovery = AssessmentTestSaveRecovery.Start(
+                person.Id,
+                AuthSession.Current?.EmployeeId,
+                AuthSession.Current?.Roles,
+                evaluationType,
+                cycleId,
+                evaluatorId,
+                DateTime.Now);
+            var shell = new AssessmentTestShellPage(
+                definition,
+                session,
+                recovery,
+                async () =>
+                {
+                    using var optionsService = new AssessmentService(_dbContextFactory);
+                    return await optionsService.ListRecordingAssessorOptionsAsync(person.Id, evaluationType);
+                });
             shell.Submitted += async submitted =>
             {
                 var result = submitted.Result ?? AssessmentScoringEngine.Compute(definition, submitted);
                 using var assessments = new AssessmentService(_dbContextFactory);
-                try
+                await assessments.SaveAttemptAsync(new AttemptSave
                 {
-                    await assessments.SaveAttemptAsync(new AttemptSave
+                    AttemptId = recovery.AttemptId,
+                    AssessmentCode = definition.Id,
+                    EmployeeId = recovery.EmployeeId,
+                    StartedAt = submitted.StartedAt ?? recovery.StartedAt,
+                    SubmittedAt = submitted.CompletedAt ?? DateTime.UtcNow,
+                    TotalScore = result.TotalScore,
+                    LevelLabel = result.LevelLabel,
+                    Summary = result.Summary,
+                    EvaluationCycleId = cycleId,
+                    EvaluationType = evaluationType,
+                    EvaluatorEmployeeId = recovery.EvaluatorForSave(),
+                    Answers = submitted.Answers.Select(pair => new AnswerSave
                     {
-                        AssessmentCode = definition.Id,
-                        EmployeeId = person.Id,
-                        StartedAt = submitted.StartedAt ?? DateTime.UtcNow,
-                        SubmittedAt = submitted.CompletedAt ?? DateTime.UtcNow,
-                        TotalScore = result.TotalScore,
-                        LevelLabel = result.LevelLabel,
-                        Summary = result.Summary,
-                        EvaluationCycleId = cycleId,
-                        EvaluationType = evaluationType,
-                        EvaluatorEmployeeId = evaluatorId,
-                        Answers = submitted.Answers.Select(pair => new AnswerSave
-                        {
-                            QuestionCode = pair.Key,
-                            OptionCode = pair.Value.SelectedOptionIds.FirstOrDefault(),
-                            NumericValue = pair.Value.Numeric,
-                            TextValue = pair.Value.Text,
-                            Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
-                        }).ToList()
-                    });
-                }
-                catch (Exception ex)
-                {
-                    var mapped = AssessmentAssessorPicker.MessageForChosenAssessorRefusal(pickerChosePerson, ex.Message);
-                    if (!string.Equals(mapped, ex.Message, StringComparison.Ordinal))
-                        throw new InvalidOperationException(mapped);
-                    throw;
-                }
+                        QuestionCode = pair.Key,
+                        OptionCode = pair.Value.SelectedOptionIds.FirstOrDefault(),
+                        NumericValue = pair.Value.Numeric,
+                        TextValue = pair.Value.Text,
+                        Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
+                    }).ToList()
+                });
+                recovery.RememberStoredResult(assessments.LastSavedAttempt);
+                recovery.MarkSaved();
 
                 if (!string.IsNullOrWhiteSpace(assessments.LastRecordingAuditWarning))
                 {
@@ -951,6 +965,217 @@ namespace HR.Pages
         private string SelectedRecordingEvaluationType()
             => (RecordingEvalType?.SelectedItem as ComboBoxItem)?.Tag as string ?? EvaluationTypes.Self;
 
+        private string SelectedNonResponseDisposition()
+            => (NonResponseDisposition?.SelectedItem as ComboBoxItem)?.Tag as string
+                ?? AssessmentResponseDispositions.Missing;
+
+        private async System.Threading.Tasks.Task BindNonResponsesAsync()
+        {
+            if (NonResponseList == null)
+                return;
+
+            var generation = ++_nonResponseLoadGeneration;
+            var employeeId = _selected?.Id;
+            if (employeeId == null || NonResponsePanel?.Visibility != Visibility.Visible)
+            {
+                if (AssessmentCenterPersonLoad.ShouldApply(generation, _nonResponseLoadGeneration, employeeId, _selected?.Id))
+                    NonResponseList.Children.Clear();
+                return;
+            }
+
+            IReadOnlyList<NonResponseSummary> rows;
+            try
+            {
+                using var assessments = new AssessmentService(_dbContextFactory);
+                rows = await assessments.ListNonResponsesAsync(employeeId.Value);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (!AssessmentCenterPersonLoad.ShouldApply(generation, _nonResponseLoadGeneration, employeeId, _selected?.Id))
+                    return;
+                NonResponsePanel.Visibility = Visibility.Collapsed;
+                NonResponseList.Children.Clear();
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (!AssessmentCenterPersonLoad.ShouldApply(generation, _nonResponseLoadGeneration, employeeId, _selected?.Id))
+                    return;
+                NonResponseList.Children.Clear();
+                MessageBox.Show(ex.Message, "ثبت بدون پاسخ", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (!AssessmentCenterPersonLoad.ShouldApply(generation, _nonResponseLoadGeneration, employeeId, _selected?.Id))
+                return;
+
+            NonResponseList.Children.Clear();
+            foreach (var row in rows)
+            {
+                NonResponseList.Children.Add(new TextBlock
+                {
+                    Text = AssessmentNonResponseUi.FormatListRow(
+                        row.Title, row.DispositionLabel, row.RecordedAt, row.EvaluationType),
+                    Foreground = System.Windows.Media.Brushes.White,
+                    FontSize = 13,
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
+            }
+        }
+
+        private async void NonResponseRecord_Click(object sender, RoutedEventArgs e)
+        {
+            if (_nonResponseSaving)
+                return;
+            if (!AssessmentAccess.CanManageAssessments)
+            {
+                MessageBox.Show(AssessmentAccess.TakeDeniedMessage);
+                return;
+            }
+            if (_selected == null)
+            {
+                MessageBox.Show("ابتدا کارمند را انتخاب کنید.");
+                return;
+            }
+            if (AuthSession.Current?.EmployeeId == _selected.Id)
+                return;
+            if (NonResponseTest?.SelectedItem is not AssessmentRecord test)
+            {
+                MessageBox.Show("آزمونی را برای ثبت بدون پاسخ انتخاب کنید.", "ثبت بدون پاسخ");
+                return;
+            }
+
+            var person = _selected;
+            var cycleId = SelectedRecordingCycleId();
+            var evaluationType = SelectedRecordingEvaluationType();
+            var pickerVisible = AssessorPickerVisible();
+            Guid? evaluatorId;
+            string? notice;
+            try
+            {
+                var prepared = await ResolveRecordingAssessorAsync(
+                    person.Id, test.Code, cycleId, evaluationType, pickerVisible, "ثبت بدون پاسخ", checkRecordingAllowed: false);
+                if (prepared == null)
+                    return;
+                evaluatorId = prepared.Value.EvaluatorId;
+                notice = prepared.Value.Notice;
+            }
+            catch (Exception ex)
+            {
+                await ShowAssessorRefusalAsync(pickerVisible, ex.Message, "ثبت بدون پاسخ");
+                return;
+            }
+
+            var disposition = SelectedNonResponseDisposition();
+            var label = AssessmentResponseDispositions.Label(disposition);
+            var confirm = MessageBox.Show(
+                AssessmentNonResponseUi.ConfirmMessage(label, test.Title, notice),
+                "ثبت بدون پاسخ",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes)
+                return;
+
+            var attemptId = Guid.NewGuid();
+            _nonResponseSaving = true;
+            if (NonResponseRecordButton != null)
+                NonResponseRecordButton.IsEnabled = false;
+            try
+            {
+                using var assessments = new AssessmentService(_dbContextFactory);
+                await assessments.RecordNonResponseAsync(new NonResponseSave
+                {
+                    AttemptId = attemptId,
+                    EmployeeId = person.Id,
+                    AssessmentCode = test.Code,
+                    EvaluationType = evaluationType,
+                    EvaluationCycleId = cycleId,
+                    EvaluatorEmployeeId = evaluatorId,
+                    Disposition = disposition
+                });
+
+                if (!string.IsNullOrWhiteSpace(assessments.LastRecordingAuditWarning))
+                {
+                    MessageBox.Show(
+                        assessments.LastRecordingAuditWarning,
+                        "ثبت بدون پاسخ",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+
+                MessageBox.Show(
+                    AssessmentNonResponseUi.SuccessMessage,
+                    "ثبت بدون پاسخ",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                await ShowAssessorRefusalAsync(pickerVisible, ex.Message, "ثبت بدون پاسخ");
+                return;
+            }
+            finally
+            {
+                _nonResponseSaving = false;
+                if (NonResponseRecordButton != null)
+                    NonResponseRecordButton.IsEnabled = true;
+            }
+
+            if (AssessmentNonResponseUi.ShouldRefreshAfterSave(person.Id, _selected?.Id))
+                await BindNonResponsesAsync();
+        }
+
+        private async System.Threading.Tasks.Task<(Guid? EvaluatorId, string? Notice)?> ResolveRecordingAssessorAsync(
+            Guid employeeId,
+            string assessmentCode,
+            Guid? cycleId,
+            string evaluationType,
+            bool pickerVisible,
+            string dialogTitle,
+            bool checkRecordingAllowed)
+        {
+            var choiceRefusal = AssessmentAssessorPicker.StartRefusal(pickerVisible, _assessorChoiceMade);
+            if (choiceRefusal != null)
+            {
+                MessageBox.Show(choiceRefusal, dialogTitle, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return null;
+            }
+
+            using var gate = new AssessmentService(_dbContextFactory);
+            Guid? preparedEvaluator = null;
+            string? notice;
+            if (pickerVisible)
+            {
+                notice = AssessmentAssessorPicker.NoticeForChoice(true, _choseNoAssessor, null);
+            }
+            else
+            {
+                var decision = await gate.PrepareRecordingAssessorAsync(employeeId, evaluationType);
+                preparedEvaluator = decision.EvaluatorEmployeeId;
+                notice = decision.Notice;
+            }
+
+            var evaluatorId = AssessmentNonResponseUi.ChosenEvaluator(
+                pickerVisible, _choseNoAssessor, _chosenAssessorId, preparedEvaluator);
+            if (checkRecordingAllowed)
+                await gate.EnsureRecordingAllowedAsync(employeeId, assessmentCode, cycleId, evaluationType, evaluatorId);
+            else
+                await gate.PrepareRecordingAssessorAsync(employeeId, evaluationType);
+            return (evaluatorId, notice);
+        }
+
+        private async System.Threading.Tasks.Task ShowAssessorRefusalAsync(
+            bool pickerVisible,
+            string serviceMessage,
+            string dialogTitle)
+        {
+            var choseNamedAssessor = pickerVisible && _assessorChoiceMade && !_choseNoAssessor;
+            var message = AssessmentAssessorPicker.MessageForChosenAssessorRefusal(choseNamedAssessor, serviceMessage);
+            MessageBox.Show(message, dialogTitle, MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (choseNamedAssessor && message == AssessmentAssessorPicker.ChosenAssessorNoLongerEligibleMessage)
+                await BindAssessorOptionsAsync();
+        }
+
         private void BindSelectedPerson(EmployeeModel? person)
         {
             if (person == null)
@@ -997,9 +1222,10 @@ namespace HR.Pages
             {
                 using var assessments = new AssessmentService(_dbContextFactory);
                 await assessments.AssignAsync(_selected.Id, test.Code, due);
-                MessageBox.Show(
-                    $"آزمون «{test.Title}» تا {due:yyyy/MM/dd} به {_selected.FullName} اختصاص داده شد و در نمای کلی او دیده می‌شود.",
-                    "اختصاص آزمون");
+                var assigned = $"آزمون «{test.Title}» تا {due:yyyy/MM/dd} به {_selected.FullName} اختصاص داده شد و در نمای کلی او دیده می‌شود.";
+                if (!string.IsNullOrWhiteSpace(assessments.LastAssignmentNotice))
+                    assigned += Environment.NewLine + Environment.NewLine + assessments.LastAssignmentNotice;
+                MessageBox.Show(assigned, "اختصاص آزمون");
                 await ReloadAssessmentsAsync();
             }
             catch (Exception ex)

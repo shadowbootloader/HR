@@ -1,4 +1,5 @@
 using HR.Data;
+using HR.Services.Assessments;
 using HR.Services.Auth;
 using Microsoft.EntityFrameworkCore;
 
@@ -89,6 +90,7 @@ namespace HR.Services.Data
                 .Select(leave => leave.StartDate)
                 .ToListAsync();
             var attempts = await _db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(attempt => !attempt.Employee.IsDeleted)
                 .Select(attempt => new DashboardAttempt
                 {
@@ -121,7 +123,7 @@ namespace HR.Services.Data
                 })
                 .ToListAsync();
             var overdue = await _db.AssessmentAssignments.AsNoTracking()
-                .Where(item => !item.Employee.IsDeleted && item.DueDate < day && !item.Assessment.Attempts.Any(attempt => attempt.EmployeeId == item.EmployeeId && attempt.SubmittedAt != null))
+                .Where(item => !item.Employee.IsDeleted && item.DueDate < day && !item.Assessment.Attempts.Any(attempt => attempt.EmployeeId == item.EmployeeId && attempt.SubmittedAt != null && attempt.ResponseDisposition == null))
                 .Select(item => new
                 {
                     item.Assessment.Title,

@@ -252,6 +252,7 @@ namespace HR.Services.Assessments
                 .ToListAsync();
 
             var attemptQuery = db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Include(a => a.Assessment)
                 .AsQueryable();
             if (selfScoped)
@@ -334,8 +335,10 @@ namespace HR.Services.Assessments
                 .Distinct()
                 .ToArray();
             var attemptTypes = await AssessmentAssessorRules.LoadAttemptEvaluationTypesAsync(db, attemptIds);
+            var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
+                db, rawEvidence, attemptTypes);
             var filteredEvidence = ApplyEvidenceSearch(rawEvidence, evidenceFilter.SearchText, employeeNames)
-                .Select(e => ToEvidenceRow(e, canManage, employeeNames, now, currentActor, currentUsername, reviewers, attemptTypes))
+                .Select(e => ToEvidenceRow(e, canManage, employeeNames, now, currentActor, currentUsername, reviewers, attemptTypes, nameAccounts))
                 .ToList();
             var criterionGroups = await BuildCriterionEvidenceGroupsAsync(db, rawEvidence, now);
 
@@ -573,6 +576,9 @@ namespace HR.Services.Assessments
         }
 
         public bool NoteWasUsed { get; private set; }
+
+        public Task<AssessmentEvidenceHistory> GetEvidenceHistoryAsync(int evidenceId)
+            => _evidence.GetEvidenceHistoryAsync(evidenceId);
 
         public async Task<PerformanceBarrierFactor> RecordBarrierFactorAsync(BarrierFactorFormDraft draft)
         {
@@ -870,7 +876,8 @@ namespace HR.Services.Assessments
             string currentActor,
             string? currentUsername,
             EvidenceReviewerCatalog reviewers,
-            IReadOnlyDictionary<Guid, string> attemptTypes)
+            IReadOnlyDictionary<Guid, string> attemptTypes,
+            IReadOnlyList<PeerEvidenceNameAccount> nameAccounts)
         {
             var effective = EvidenceVerificationStatuses.EffectiveStatus(
                 item.VerificationStatus, item.ValidUntil, now);
@@ -890,10 +897,10 @@ namespace HR.Services.Assessments
 
             var recordedBy = item.AttemptId == null
                 ? item.RecordedBy
-                : AssessmentAssessorRules.VisiblePeerEvidenceName(evaluationType, item.EmployeeId, item.RecordedBy);
+                : AssessmentAssessorRules.VisiblePeerEvidenceName(evaluationType, item.EmployeeId, item.RecordedBy, nameAccounts);
             var verifiedBy = item.AttemptId == null
                 ? item.VerifiedBy
-                : AssessmentAssessorRules.VisiblePeerEvidenceName(evaluationType, item.EmployeeId, item.VerifiedBy);
+                : AssessmentAssessorRules.VisiblePeerEvidenceName(evaluationType, item.EmployeeId, item.VerifiedBy, nameAccounts);
 
             return new EvidenceRowItem
             {

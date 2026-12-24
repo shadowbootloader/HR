@@ -38,6 +38,12 @@ namespace HR.Services.Assessments
             "نتیجه درباره خود ثبت شد و ارزیاب ذخیره نشد.";
         public const string SelfEnteredForAnotherAuditMessage =
             "خودارزیابی برای کارمند دیگر ثبت شد.";
+        public const string NonResponseSelfResultAuditMessage =
+            "ثبت بدون پاسخ درباره خود انجام شد و ارزیاب ذخیره نشد.";
+        public const string NonResponseSelfEnteredForAnotherAuditMessage =
+            "ثبت بدون پاسخ خودارزیابی برای کارمند دیگر انجام شد.";
+        public const string StoredAssessorNoLongerEligibleNotice =
+            "ارزیاب قبلی دیگر واجد شرایط نیست؛ آزمون بدون ارزیاب دوباره تخصیص داده شد.";
 
         public static bool IsHrOrAdmin(IEnumerable<string>? roles)
             => AppRoles.CanManagePeople(roles);
@@ -55,7 +61,7 @@ namespace HR.Services.Assessments
         }
 
         public static bool ShouldHidePeerAssessor(string? evaluationType, Guid assessedEmployeeId, Guid? assessorEmployeeId)
-            => EvaluationTypes.Normalize(evaluationType) == EvaluationTypes.Peer
+            => TreatsEvaluationTypeAsPeer(evaluationType)
                 && assessorEmployeeId is Guid id
                 && id != Guid.Empty
                 && !CanSeePeerAssessor(assessedEmployeeId, assessorEmployeeId);
@@ -118,38 +124,55 @@ namespace HR.Services.Assessments
             return assignment;
         }
 
-        public static string? VisiblePeerEvidenceName(string? evaluationType, Guid assessedEmployeeId, string? storedName)
+        internal static bool TreatsEvaluationTypeAsPeer(string? evaluationType)
+        {
+            if (string.IsNullOrWhiteSpace(evaluationType))
+                return true;
+            var normalized = EvaluationTypes.Normalize(evaluationType);
+            return !EvaluationTypes.IsDefined(normalized) || normalized == EvaluationTypes.Peer;
+        }
+
+        public static string? VisiblePeerEvidenceName(
+            string? evaluationType,
+            Guid assessedEmployeeId,
+            string? storedName,
+            IReadOnlyList<PeerEvidenceNameAccount> accounts)
         {
             if (string.IsNullOrWhiteSpace(storedName))
                 return storedName;
-            if (EvaluationTypes.Normalize(evaluationType) != EvaluationTypes.Peer)
+            if (!TreatsEvaluationTypeAsPeer(evaluationType))
                 return storedName;
-            return CanSeePeerEvidenceName(assessedEmployeeId, storedName)
+            return CanSeePeerEvidenceName(assessedEmployeeId, storedName, accounts)
                 ? storedName
                 : ConfidentialAssessorLabel;
         }
 
-        public static void MaskEvidence(AssessmentEvidence evidence, string? evaluationType)
+        public static void MaskEvidence(
+            AssessmentEvidence evidence,
+            string? evaluationType,
+            IReadOnlyList<PeerEvidenceNameAccount> accounts)
         {
             ArgumentNullException.ThrowIfNull(evidence);
+            ArgumentNullException.ThrowIfNull(accounts);
             if (evidence.AttemptId == null)
                 return;
             var type = string.IsNullOrWhiteSpace(evaluationType) ? EvaluationTypes.Peer : evaluationType;
-            evidence.RecordedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.RecordedBy);
-            evidence.VerifiedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.VerifiedBy);
+            evidence.RecordedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.RecordedBy, accounts);
+            evidence.VerifiedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.VerifiedBy, accounts);
         }
 
         public static AssessmentEvidence DetachAndMaskEvidence(
             DbContext db,
             AssessmentEvidence evidence,
-            string? evaluationType)
+            string? evaluationType,
+            IReadOnlyList<PeerEvidenceNameAccount> accounts)
         {
             ArgumentNullException.ThrowIfNull(db);
             ArgumentNullException.ThrowIfNull(evidence);
             var entry = db.Entry(evidence);
             if (entry.State != EntityState.Detached)
                 entry.State = EntityState.Detached;
-            MaskEvidence(evidence, evaluationType);
+            MaskEvidence(evidence, evaluationType, accounts);
             return evidence;
         }
 
@@ -168,15 +191,104 @@ namespace HR.Services.Assessments
                 return;
 
             var types = await LoadAttemptEvaluationTypesAsync(db, attemptIds);
+            var accounts = await LoadAccountsForEvidenceNamesIfNeededAsync(db, rows, types);
 
             foreach (var row in rows)
             {
                 if (row.AttemptId is Guid attemptId)
                 {
                     types.TryGetValue(attemptId, out var evaluationType);
-                    MaskEvidence(row, evaluationType);
+                    MaskEvidence(row, evaluationType, accounts);
                 }
             }
+        }
+
+        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadAccountsForEvidenceNamesIfNeededAsync(
+            PersonnelDbContext db,
+            Guid assessedEmployeeId,
+            Guid? attemptId,
+            string? evaluationType,
+            string? recordedBy,
+            string? verifiedBy,
+            IEnumerable<string?>? extraNames = null)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            if (!NeedsAccountsForEvidenceName(
+                assessedEmployeeId, attemptId, evaluationType, recordedBy, verifiedBy, extraNames))
+            {
+                return Array.Empty<PeerEvidenceNameAccount>();
+            }
+
+            return await LoadAccountsForEvidenceNamesAsync(db);
+        }
+
+        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadAccountsForEvidenceNamesIfNeededAsync(
+            PersonnelDbContext db,
+            IReadOnlyList<AssessmentEvidence> rows,
+            IReadOnlyDictionary<Guid, string> types)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            ArgumentNullException.ThrowIfNull(rows);
+            ArgumentNullException.ThrowIfNull(types);
+            foreach (var row in rows)
+            {
+                if (row.AttemptId is not Guid attemptId)
+                    continue;
+                types.TryGetValue(attemptId, out var evaluationType);
+                if (NeedsAccountsForEvidenceName(
+                    row.EmployeeId, attemptId, evaluationType, row.RecordedBy, row.VerifiedBy))
+                {
+                    return await LoadAccountsForEvidenceNamesAsync(db);
+                }
+            }
+
+            return Array.Empty<PeerEvidenceNameAccount>();
+        }
+
+        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadAccountsForEvidenceNamesAsync(
+            PersonnelDbContext db)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            return await db.AppUsers.AsNoTracking()
+                .Select(item => new PeerEvidenceNameAccount
+                {
+                    UserId = item.AppUserId,
+                    Username = item.Username,
+                    DisplayName = item.DisplayName
+                })
+                .ToListAsync();
+        }
+
+        private static bool NeedsAccountsForEvidenceName(
+            Guid assessedEmployeeId,
+            Guid? attemptId,
+            string? evaluationType,
+            string? recordedBy,
+            string? verifiedBy,
+            IEnumerable<string?>? extraNames = null)
+        {
+            if (attemptId == null)
+                return false;
+            var current = AuthSession.Current;
+            if (current == null || current.UserId == Guid.Empty)
+                return false;
+            if (current.EmployeeId == assessedEmployeeId)
+                return false;
+            if (IsHrOrAdmin(current.Roles))
+                return false;
+            if (!TreatsEvaluationTypeAsPeer(evaluationType))
+                return false;
+            if (!string.IsNullOrWhiteSpace(recordedBy) || !string.IsNullOrWhiteSpace(verifiedBy))
+                return true;
+            if (extraNames == null)
+                return false;
+            foreach (var name in extraNames)
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    return true;
+            }
+
+            return false;
         }
 
         internal static async Task<Dictionary<Guid, string>> LoadAttemptEvaluationTypesAsync(
@@ -194,7 +306,10 @@ namespace HR.Services.Assessments
                 .ToDictionaryAsync(item => item.AttemptId, item => item.EvaluationType);
         }
 
-        private static bool CanSeePeerEvidenceName(Guid assessedEmployeeId, string storedName)
+        private static bool CanSeePeerEvidenceName(
+            Guid assessedEmployeeId,
+            string storedName,
+            IReadOnlyList<PeerEvidenceNameAccount> accounts)
         {
             var current = AuthSession.Current;
             if (current == null)
@@ -203,7 +318,34 @@ namespace HR.Services.Assessments
                 return false;
             if (IsHrOrAdmin(current.Roles))
                 return true;
-            return AssessmentEvidenceService.IsCurrentSubmitter(storedName);
+            if (current.UserId == Guid.Empty)
+                return false;
+
+            var stored = storedName.Trim();
+            Guid? matchedUserId = null;
+            foreach (var account in accounts)
+            {
+                if (!AccountCouldMatchEvidenceName(account, stored))
+                    continue;
+                if (matchedUserId is Guid existing && existing != account.UserId)
+                    return false;
+                matchedUserId = account.UserId;
+            }
+
+            return matchedUserId == current.UserId
+                && AssessmentEvidenceService.IsCurrentSubmitter(storedName);
+        }
+
+        private static bool AccountCouldMatchEvidenceName(PeerEvidenceNameAccount account, string storedTrimmed)
+        {
+            if (!string.IsNullOrWhiteSpace(account.Username)
+                && string.Equals(storedTrimmed, account.Username.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return !string.IsNullOrWhiteSpace(account.DisplayName)
+                && string.Equals(storedTrimmed, account.DisplayName.Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
         public static async Task<AttemptExecutionContext> ApplyRecordingRulesAsync(
@@ -219,18 +361,16 @@ namespace HR.Services.Assessments
             var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
             var hrOrAdmin = IsHrOrAdmin(AuthSession.Current?.Roles);
 
-            if (evaluationType == EvaluationTypes.TechnicalExam
-                && actorEmployeeId == employeeId)
+            if (evaluationType == EvaluationTypes.Self
+                && evaluatorId is Guid namedSelf
+                && namedSelf != employeeId)
             {
-                evaluatorId = null;
+                throw new InvalidOperationException(SelfAssessorInvalidMessage);
             }
-            else if (evaluationType == EvaluationTypes.Self)
-            {
-                if (evaluatorId is Guid namedSelf && namedSelf != employeeId)
-                    throw new InvalidOperationException(SelfAssessorInvalidMessage);
-                evaluatorId = actorEmployeeId == employeeId ? employeeId : null;
-            }
-            else if (!hrOrAdmin)
+
+            if (evaluationType != EvaluationTypes.Self
+                && !(evaluationType == EvaluationTypes.TechnicalExam && actorEmployeeId == employeeId)
+                && !hrOrAdmin)
             {
                 if (actorEmployeeId == null)
                     throw new InvalidOperationException(UnlinkedAccountMessage);
@@ -238,11 +378,12 @@ namespace HR.Services.Assessments
                     throw new InvalidOperationException(MustNameSelfAssessorMessage);
             }
 
-            if (IsSelfRecordedHrResult(evaluationType, employeeId, actorEmployeeId, hrOrAdmin))
+            evaluatorId = AssessorThatWouldBeStored(employeeId, evaluationType, evaluatorId);
+
+            if (IsSelfRecordedHrResult(evaluationType, employeeId, actorEmployeeId, hrOrAdmin)
+                && await HasAnotherResultRecorderAsync(db, employeeId, evaluationType))
             {
-                if (await HasAnotherResultRecorderAsync(db, employeeId, evaluationType))
-                    throw new InvalidOperationException(SelfResultDeniedMessage);
-                evaluatorId = null;
+                throw new InvalidOperationException(SelfResultDeniedMessage);
             }
 
             if (evaluatorId is Guid named)
@@ -402,12 +543,13 @@ namespace HR.Services.Assessments
             var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
             var hrOrAdmin = IsHrOrAdmin(AuthSession.Current?.Roles);
 
+            var nonResponse = AssessmentResponseDispositions.IsNonResponse(attempt.ResponseDisposition);
             if (type == EvaluationTypes.Self && actorEmployeeId != attempt.EmployeeId)
             {
                 return BuildRecordingAudit(
                     attempt,
                     "SelfEnteredForAnother",
-                    SelfEnteredForAnotherAuditMessage,
+                    nonResponse ? NonResponseSelfEnteredForAnotherAuditMessage : SelfEnteredForAnotherAuditMessage,
                     enteredForAnother: true,
                     selfRecord: false);
             }
@@ -418,7 +560,7 @@ namespace HR.Services.Assessments
                 return BuildRecordingAudit(
                     attempt,
                     "SelfRecord",
-                    SelfResultAuditMessage,
+                    nonResponse ? NonResponseSelfResultAuditMessage : SelfResultAuditMessage,
                     enteredForAnother: false,
                     selfRecord: true);
             }
@@ -601,29 +743,84 @@ namespace HR.Services.Assessments
             string? evaluationType,
             Guid? evaluatorEmployeeId)
         {
+            var decision = await EvaluateAssignmentAssessorAsync(db, employeeId, evaluationType, evaluatorEmployeeId);
+            if (decision.Outcome == AssignmentAssessorOutcome.Refused)
+                throw new InvalidOperationException(decision.RefusalMessage);
+            return decision.EvaluatorEmployeeId;
+        }
+
+        /// <summary>
+        /// همان منطق <see cref="ApplyAssignmentAssessorRulesAsync"/> را بدون پرتاب برای رد صلاحیت برمی‌گرداند.
+        /// شکست پایگاه یا هر خطای دیگر همچنان پرتاب می‌شود.
+        /// </summary>
+        public static async Task<AssignmentAssessorEligibility> EvaluateAssignmentAssessorAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            string? evaluationType,
+            Guid? evaluatorEmployeeId)
+        {
             ArgumentNullException.ThrowIfNull(db);
             var type = EvaluationTypes.Normalize(evaluationType);
             var named = NormalizeId(evaluatorEmployeeId);
             if (named == null)
-                return null;
+            {
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Kept,
+                    EvaluatorEmployeeId = null
+                };
+            }
 
             if (type == EvaluationTypes.TechnicalExam && named == employeeId)
-                return null;
+            {
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Dropped,
+                    EvaluatorEmployeeId = null
+                };
+            }
 
             if (type == EvaluationTypes.Self)
             {
                 if (named != employeeId)
-                    throw new InvalidOperationException(SelfAssessorInvalidMessage);
-                return named;
+                {
+                    return new AssignmentAssessorEligibility
+                    {
+                        Outcome = AssignmentAssessorOutcome.Refused,
+                        RefusalMessage = SelfAssessorInvalidMessage
+                    };
+                }
+
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Kept,
+                    EvaluatorEmployeeId = named
+                };
             }
 
             if (!await db.Employees.AsNoTracking().AnyAsync(item => item.EmployeeId == named && !item.IsDeleted))
-                throw new InvalidOperationException(AssessmentAttemptPersistence.MissingEvaluatorMessage);
+            {
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Refused,
+                    RefusalMessage = AssessmentAttemptPersistence.MissingEvaluatorMessage
+                };
+            }
 
             if (!await IsEligibleAssessorAsync(db, employeeId, type, named.Value))
-                throw new InvalidOperationException(IneligibleMessage(type, employeeId, named.Value));
+            {
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Refused,
+                    RefusalMessage = IneligibleMessage(type, employeeId, named.Value)
+                };
+            }
 
-            return named;
+            return new AssignmentAssessorEligibility
+            {
+                Outcome = AssignmentAssessorOutcome.Kept,
+                EvaluatorEmployeeId = named
+            };
         }
 
         private static async Task<HashSet<Guid>> LoadPeerIdsAsync(PersonnelDbContext db, Guid employeeId)
@@ -662,6 +859,28 @@ namespace HR.Services.Assessments
             }
 
             return peers;
+        }
+
+        /// <summary>
+        /// ارزیابی که در صورت مجاز بودن ثبت ذخیره می‌شود. صلاحیت دوباره بررسی نمی‌شود.
+        /// </summary>
+        public static Guid? AssessorThatWouldBeStored(
+            Guid employeeId,
+            string? evaluationType,
+            Guid? evaluatorEmployeeId)
+        {
+            var type = EvaluationTypes.Normalize(evaluationType);
+            var evaluatorId = NormalizeId(evaluatorEmployeeId);
+            var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
+            var hrOrAdmin = IsHrOrAdmin(AuthSession.Current?.Roles);
+
+            if (type == EvaluationTypes.TechnicalExam && actorEmployeeId == employeeId)
+                return null;
+            if (type == EvaluationTypes.Self)
+                return actorEmployeeId == employeeId ? employeeId : null;
+            if (IsSelfRecordedHrResult(type, employeeId, actorEmployeeId, hrOrAdmin))
+                return null;
+            return evaluatorId;
         }
 
         public static async Task<bool> IsEligibleAssessorAsync(
@@ -778,5 +997,26 @@ namespace HR.Services.Assessments
     {
         public Guid? EvaluatorEmployeeId { get; init; }
         public string? Notice { get; init; }
+    }
+
+    public enum AssignmentAssessorOutcome
+    {
+        Kept,
+        Dropped,
+        Refused
+    }
+
+    public sealed class AssignmentAssessorEligibility
+    {
+        public AssignmentAssessorOutcome Outcome { get; init; }
+        public Guid? EvaluatorEmployeeId { get; init; }
+        public string? RefusalMessage { get; init; }
+    }
+
+    public sealed class PeerEvidenceNameAccount
+    {
+        public Guid UserId { get; init; }
+        public string Username { get; init; } = string.Empty;
+        public string? DisplayName { get; init; }
     }
 }

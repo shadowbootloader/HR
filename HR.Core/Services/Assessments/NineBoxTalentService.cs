@@ -210,6 +210,7 @@ namespace HR.Services.Assessments
 
             var now = DateTime.UtcNow;
             var attempts = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => employeeIds.Contains(item.EmployeeId)
                     && item.SubmittedAt != null
                     && item.TotalScore != null

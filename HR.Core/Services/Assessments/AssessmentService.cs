@@ -340,6 +340,14 @@ namespace HR.Services.Assessments
 
         public string? LastRecordingAuditWarning { get; private set; }
 
+        public StoredAttemptResult? LastSavedAttempt { get; private set; }
+
+        /// <summary>
+        /// پس از بازگشایی تخصیص تمام‌شده، اگر ارزیاب ذخیره‌شده دیگر واجد شرایط نباشد این پیام گذاشته می‌شود.
+        /// در شروع هر <see cref="AssignAsync"/> پاک می‌شود و فقط پس از commit نوشته می‌شود.
+        /// </summary>
+        public string? LastAssignmentNotice { get; private set; }
+
         /// <summary>
         /// وقتی <see cref="RecordSelfAssessmentAsync"/> به تراکنش فراخوان می‌پیوندد، ممیزی اینجا می‌ماند تا مالک تراکنش پس از commit آن را تأیید کند.
         /// اگر فراخواننده‌ای بیرون از <c>EmployeeService</c> و <c>EmployeeInterviewAtomicService</c> تراکنش را در اختیار دارد، باید این عضو را پس از commit بخواند و تأیید کند؛ نباید بی‌صدا از دست برود.
@@ -369,6 +377,7 @@ namespace HR.Services.Assessments
                 var latest = await Db.AssessmentAttempts
                     .Include(item => item.Answers).ThenInclude(answer => answer.Question)
                     .Where(item => item.EmployeeId == employeeId && item.Assessment.Code == SelfAssessmentCatalog.Code)
+                    .WhereCompletedResult()
                     .OrderByDescending(item => item.SubmittedAt)
                     .FirstOrDefaultAsync();
 
@@ -446,15 +455,18 @@ namespace HR.Services.Assessments
         public async Task AssignAsync(Guid employeeId, string assessmentCode, DateTime dueDate)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            LastAssignmentNotice = null;
             await using var operation = Enter();
             var assessment = await FindAssignableAsync(assessmentCode);
             if (!await Db.Employees.AnyAsync(item => item.EmployeeId == employeeId && !item.IsDeleted))
                 throw new InvalidOperationException("کارمند یافت نشد.");
 
+            string? pendingNotice = null;
             try
             {
                 await ExecuteWriteAsync(includeCatalog: false, includeAssignments: true, async () =>
                 {
+                    pendingNotice = null;
                     var existing = await Db.AssessmentAssignments.FirstOrDefaultAsync(item => item.EmployeeId == employeeId && item.AssessmentId == assessment.AssessmentId);
                     if (existing == null)
                     {
@@ -473,11 +485,26 @@ namespace HR.Services.Assessments
                     else
                     {
                         var submitted = await Db.AssessmentAttempts.AnyAsync(attempt =>
-                            attempt.EmployeeId == employeeId && attempt.AssessmentId == assessment.AssessmentId && attempt.SubmittedAt != null);
+                            attempt.EmployeeId == employeeId
+                            && attempt.AssessmentId == assessment.AssessmentId
+                            && attempt.SubmittedAt != null
+                            && attempt.ResponseDisposition == null);
                         if (!submitted)
                             throw new InvalidOperationException("این آزمون همین حالا برای این کارمند در انتظار است و دوباره اختصاص داده نمی‌شود.");
-                        await AssessmentAssessorRules.ApplyAssignmentAssessorRulesAsync(
-                            Db, employeeId, existing.EvaluationType, existing.EvaluatorEmployeeId);
+
+                        var storedAssessor = existing.EvaluatorEmployeeId;
+                        if (storedAssessor is Guid stored && stored != Guid.Empty)
+                        {
+                            var eligibility = await AssessmentAssessorRules.EvaluateAssignmentAssessorAsync(
+                                Db, employeeId, existing.EvaluationType, stored);
+                            if (eligibility.Outcome != AssignmentAssessorOutcome.Kept
+                                || eligibility.EvaluatorEmployeeId != stored)
+                            {
+                                existing.EvaluatorEmployeeId = null;
+                                pendingNotice = AssessmentAssessorRules.StoredAssessorNoLongerEligibleNotice;
+                            }
+                        }
+
                         existing.DueDate = dueDate.Date;
                         existing.Status = AssignmentStatuses.Assigned;
                         existing.CompletedAttemptId = null;
@@ -490,15 +517,22 @@ namespace HR.Services.Assessments
             }
             catch (Exception ex)
             {
+                LastAssignmentNotice = null;
                 WriteAssignmentRefusalAudit(employeeId, ex);
                 throw;
             }
+
+            if (Db.Database.CurrentTransaction == null)
+                LastAssignmentNotice = pendingNotice;
         }
 
         public async Task<IReadOnlyList<AttemptSummary>> PendingAsync(Guid employeeId, DateTime? today = null)
         {
             AccessGuard.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             var day = (today ?? DateTime.Today).Date;
             var rows = await Db.AssessmentAssignments.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId && !item.Employee.IsDeleted)
@@ -507,7 +541,10 @@ namespace HR.Services.Assessments
                     item.DueDate,
                     Code = item.Assessment.Code,
                     item.Assessment.Title,
-                    Done = item.Assessment.Attempts.Any(attempt => attempt.EmployeeId == employeeId && attempt.SubmittedAt != null)
+                    Done = item.Assessment.Attempts.Any(attempt =>
+                        attempt.EmployeeId == employeeId
+                        && attempt.SubmittedAt != null
+                        && attempt.ResponseDisposition == null)
                 })
                 .ToListAsync();
 
@@ -884,9 +921,18 @@ namespace HR.Services.Assessments
         }
 
         public Task<Guid> SaveAttemptAsync(AttemptSave save)
-            => EncryptedAudit.WatchAsync("Assessments.Attempt", "SaveAttempt", "AssessmentAttempt", () => SaveAttemptCoreAsync(save), save?.EmployeeId.ToString());
+            => EncryptedAudit.WatchOutcomeAsync(
+                "Assessments.Attempt",
+                "SaveAttempt",
+                "AssessmentAttempt",
+                async () =>
+                {
+                    var outcome = await SaveAttemptCoreAsync(save);
+                    return (outcome.AttemptId, !outcome.Replayed);
+                },
+                save?.EmployeeId.ToString());
 
-        private async Task<Guid> SaveAttemptCoreAsync(AttemptSave save)
+        private async Task<(Guid AttemptId, bool Replayed)> SaveAttemptCoreAsync(AttemptSave save)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (save.EmployeeId == Guid.Empty)
@@ -894,6 +940,7 @@ namespace HR.Services.Assessments
 
             await using var operation = Enter();
             LastRecordingAuditWarning = null;
+            LastSavedAttempt = null;
             if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
@@ -904,14 +951,35 @@ namespace HR.Services.Assessments
                 EvaluationCycleId = save.EvaluationCycleId
             };
             AssessmentAccess.RequireRecordAttempt(save.EmployeeId, context.EvaluationType);
-            await AssessmentAttemptPersistence.ValidateContextAsync(
-                Db, context, save.EmployeeId, requireActiveProjectMembership: false, forRecording: true);
-            context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(Db, save.EmployeeId, context);
+            var replay = await AssessmentAttemptPersistence.ResolveReplayAsync(Db, save, context, invokeLookupHook: true);
+            if (replay != null)
+            {
+                LastSavedAttempt = replay;
+                return (replay.AttemptId, true);
+            }
 
-            var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, save.AssessmentCode);
+            AssessmentAttempt attempt;
             var submittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt;
-            var attempt = await AssessmentAttemptPersistence.BuildAttemptAsync(
-                Db, assessment, save, context, submittedAt);
+            try
+            {
+                await AssessmentAttemptPersistence.ValidateContextAsync(
+                    Db, context, save.EmployeeId, requireActiveProjectMembership: false, forRecording: true);
+                context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(Db, save.EmployeeId, context);
+
+                var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, save.AssessmentCode);
+                attempt = await AssessmentAttemptPersistence.BuildAttemptAsync(
+                    Db, assessment, save, context, submittedAt);
+            }
+            catch (Exception)
+            {
+                var recovered = await AssessmentAttemptPersistence.ResolveReplayAsync(Db, save, context);
+                if (recovered != null)
+                {
+                    LastSavedAttempt = recovered;
+                    return (recovered.AttemptId, true);
+                }
+                throw;
+            }
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
             await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
@@ -923,18 +991,173 @@ namespace HR.Services.Assessments
                 await Db.SaveChangesAsync();
                 if (transaction != null) await transaction.CommitAsync();
             }
-            catch
+            catch (Exception)
             {
                 if (transaction != null) await transaction.RollbackAsync();
                 DiscardAttempt(attempt);
                 DiscardTrackedAssessmentState(includeCatalog: false, includeAssignments: true);
+                var recovered = await AssessmentAttemptPersistence.ResolveReplayAsync(Db, save, context);
+                if (recovered != null)
+                {
+                    LastSavedAttempt = recovered;
+                    return (recovered.AttemptId, true);
+                }
                 throw;
             }
 
             if (ownsTransaction)
                 LastRecordingAuditWarning = await AssessmentAssessorRules.ConfirmCommittedRecordingAuditAsync(attempt);
 
-            return attempt.AttemptId;
+            LastSavedAttempt = AssessmentAttemptPersistence.ToStoredResult(attempt);
+            return (attempt.AttemptId, false);
+        }
+
+        public Task<NonResponseSummary> RecordNonResponseAsync(NonResponseSave save)
+            => EncryptedAudit.WatchOutcomeAsync(
+                "Assessments.Attempt",
+                "RecordNonResponse",
+                "AssessmentAttempt",
+                async () =>
+                {
+                    var outcome = await RecordNonResponseCoreAsync(save);
+                    return (outcome.Row, !outcome.Replayed);
+                },
+                save?.EmployeeId.ToString());
+
+        private async Task<(NonResponseSummary Row, bool Replayed)> RecordNonResponseCoreAsync(NonResponseSave save)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            ArgumentNullException.ThrowIfNull(save);
+            if (save.EmployeeId == Guid.Empty)
+                throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
+
+            await using var operation = Enter();
+            LastRecordingAuditWarning = null;
+            if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
+                throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
+
+            var disposition = AssessmentResponseDispositions.RequireDefined(save.Disposition);
+            var context = new AttemptExecutionContext
+            {
+                ProjectId = save.ProjectId,
+                EvaluatorEmployeeId = save.EvaluatorEmployeeId,
+                EvaluationType = EvaluationTypes.Normalize(save.EvaluationType),
+                EvaluationCycleId = save.EvaluationCycleId
+            };
+            AssessmentAccess.RequireRecordAttempt(save.EmployeeId, context.EvaluationType);
+
+            var replay = await AssessmentAttemptPersistence.ResolveNonResponseReplayAsync(Db, save, context, disposition);
+            if (replay.Kind == NonResponseReplayKind.Visible && replay.Row != null)
+                return (replay.Row, true);
+
+            AssessmentAttempt attempt;
+            var recordedAt = save.RecordedAt == default ? DateTime.UtcNow : save.RecordedAt;
+            try
+            {
+                await AssessmentAttemptPersistence.ValidateContextAsync(
+                    Db, context, save.EmployeeId, requireActiveProjectMembership: context.ProjectId != null, forRecording: true);
+                context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(Db, save.EmployeeId, context);
+
+                var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, save.AssessmentCode);
+                await AssessmentAttemptPersistence.EnsureNonResponseRecordingAllowedAsync(
+                    Db, assessment, save.EmployeeId, context);
+
+                if (replay.Kind == NonResponseReplayKind.HiddenExact)
+                    return (AssessmentAttemptPersistence.ToCallerOnlySummary(save, disposition), true);
+
+                var latest = await AssessmentAttemptPersistence.FindLatestNonResponseAsync(
+                    Db, assessment.AssessmentId, save.EmployeeId, context);
+                if (latest != null
+                    && string.Equals(latest.ResponseDisposition, disposition, StringComparison.Ordinal)
+                    && !await AssessmentAttemptPersistence.HasCompletedResultAfterAsync(
+                        Db, assessment.AssessmentId, save.EmployeeId, context, latest.StartedAt))
+                {
+                    if (!await AssessmentNonResponseAccess.CanSeeAsync(Db, latest.EmployeeId, latest.EvaluationType))
+                        return (AssessmentAttemptPersistence.ToCallerOnlySummary(save, disposition), true);
+                    return (AssessmentAttemptPersistence.ToNonResponseSummary(latest), true);
+                }
+
+                attempt = await AssessmentAttemptPersistence.BuildNonResponseAttemptAsync(
+                    Db, assessment, save, context, recordedAt);
+            }
+            catch (Exception)
+            {
+                var recovered = await AssessmentAttemptPersistence.ResolveNonResponseReplayAsync(Db, save, context, disposition);
+                if (recovered.Kind == NonResponseReplayKind.Visible && recovered.Row != null)
+                    return (recovered.Row, true);
+                throw;
+            }
+
+            var ownsTransaction = Db.Database.CurrentTransaction == null;
+            await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
+            try
+            {
+                Db.AssessmentAttempts.Add(attempt);
+                await Db.SaveChangesAsync();
+                if (transaction != null) await transaction.CommitAsync();
+            }
+            catch (Exception)
+            {
+                if (transaction != null) await transaction.RollbackAsync();
+                DiscardAttempt(attempt);
+                DiscardTrackedAssessmentState(includeCatalog: false, includeAssignments: false);
+                var recovered = await AssessmentAttemptPersistence.ResolveNonResponseReplayAsync(Db, save, context, disposition);
+                if (recovered.Kind == NonResponseReplayKind.Visible && recovered.Row != null)
+                    return (recovered.Row, true);
+                if (recovered.Kind == NonResponseReplayKind.HiddenExact)
+                    return (AssessmentAttemptPersistence.ToCallerOnlySummary(save, disposition), true);
+                throw;
+            }
+
+            if (ownsTransaction)
+                LastRecordingAuditWarning = await AssessmentAssessorRules.ConfirmCommittedRecordingAuditAsync(attempt);
+
+            var visible = false;
+            try
+            {
+                visible = await AssessmentNonResponseAccess.CanSeeAsync(Db, attempt.EmployeeId, attempt.EvaluationType);
+            }
+            catch (Exception)
+            {
+                visible = false;
+            }
+
+            if (!visible)
+                return (AssessmentAttemptPersistence.ToCallerOnlySummary(save, disposition), false);
+
+            await Db.Entry(attempt).Reference(item => item.Assessment).LoadAsync();
+            return (AssessmentAttemptPersistence.ToNonResponseSummary(attempt), false);
+        }
+
+        public async Task<IReadOnlyList<NonResponseSummary>> ListNonResponsesAsync(Guid employeeId)
+        {
+            AccessGuard.RequireAuthenticated();
+            if (employeeId == Guid.Empty)
+                throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
+
+            await using var operation = Enter();
+            await AssessmentNonResponseAccess.RequireListAccessAsync(Db, employeeId);
+            if (AssessmentNonResponseAccess.IsAssessedEmployee(employeeId))
+                return Array.Empty<NonResponseSummary>();
+
+            var rows = await Db.AssessmentAttempts.AsNoTracking()
+                .Include(item => item.Assessment)
+                .Where(item => item.EmployeeId == employeeId
+                    && !item.Employee.IsDeleted
+                    && item.ResponseDisposition != null)
+                .OrderByDescending(item => item.StartedAt)
+                .ThenByDescending(item => item.AttemptId)
+                .ToListAsync();
+
+            var visible = new List<NonResponseSummary>();
+            foreach (var row in rows)
+            {
+                if (!await AssessmentNonResponseAccess.CanSeeAsync(Db, row.EmployeeId, row.EvaluationType))
+                    continue;
+                visible.Add(AssessmentAttemptPersistence.ToNonResponseSummary(row));
+            }
+
+            return visible;
         }
 
         private static void WriteAssignmentRefusalAudit(Guid employeeId, Exception exception)
@@ -1002,9 +1225,13 @@ namespace HR.Services.Assessments
         public async Task<IReadOnlyList<AttemptSummary>> HistoryAsync(Guid employeeId, bool includeSelfAssessment = false)
         {
             AccessGuard.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             var query = Db.AssessmentAttempts
                 .AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.EmployeeId == employeeId && !item.Employee.IsDeleted);
             if (!includeSelfAssessment)
                 query = query.Where(item => item.Assessment.Code != SelfAssessmentCatalog.Code);
@@ -1035,11 +1262,22 @@ namespace HR.Services.Assessments
         {
             AccessGuard.RequireAuthenticated();
             await using var operation = Enter();
-            var rows = await Db.AssessmentAttempts.AsNoTracking()
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var query = Db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => !item.Employee.IsDeleted
                     && item.SubmittedAt != null
                     && item.TotalScore != null
-                    && item.Assessment.Code != SelfAssessmentCatalog.Code)
+                    && item.Assessment.Code != SelfAssessmentCatalog.Code);
+            if (!EmployeeReadAccess.CanReadDirectory)
+            {
+                var selfId = AuthSession.Current?.EmployeeId;
+                if (selfId == null)
+                    return new Dictionary<Guid, double>();
+                query = query.Where(item => item.EmployeeId == selfId.Value);
+            }
+
+            var rows = await query
                 .Select(item => new { item.EmployeeId, item.TotalScore })
                 .ToListAsync();
             return rows
@@ -1051,9 +1289,20 @@ namespace HR.Services.Assessments
         {
             AccessGuard.RequireAuthenticated();
             await using var operation = Enter();
-            var rows = await Db.AssessmentAttempts
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var query = Db.AssessmentAttempts
                 .AsNoTracking()
-                .Where(item => !item.Employee.IsDeleted && item.Assessment.Code != SelfAssessmentCatalog.Code)
+                .WhereCompletedResult()
+                .Where(item => !item.Employee.IsDeleted && item.Assessment.Code != SelfAssessmentCatalog.Code);
+            if (!EmployeeReadAccess.CanReadDirectory)
+            {
+                var selfId = AuthSession.Current?.EmployeeId;
+                if (selfId == null)
+                    return Array.Empty<AttemptSummary>();
+                query = query.Where(item => item.EmployeeId == selfId.Value);
+            }
+
+            var rows = await query
                 .OrderByDescending(item => item.SubmittedAt)
                 .Take(take)
                 .Select(item => new AttemptHistoryRow

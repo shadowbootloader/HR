@@ -1,6 +1,7 @@
 using System.Windows;
 using HR.Data;
 using HR.Services.Auth;
+using HR.Services.Data;
 using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,6 +12,7 @@ namespace HR.Pages
         private readonly AuthService _auth;
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private bool _bootstrap;
+        private bool _closed;
 
         public LoginWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -19,7 +21,26 @@ namespace HR.Pages
             _auth = new AuthService(dbContextFactory);
             InitializeComponent();
             Loaded += async (_, _) => await PrepareAsync();
-            Closed += (_, _) => _auth.Dispose();
+            Closed += (_, _) =>
+            {
+                _closed = true;
+                _auth.Dispose();
+            };
+        }
+
+        internal void CloseForSchemaCheck()
+        {
+            if (_closed)
+                return;
+
+            try
+            {
+                DialogResult = false;
+            }
+            catch (InvalidOperationException)
+            {
+                Close();
+            }
         }
 
         private async System.Threading.Tasks.Task PrepareAsync()
@@ -30,7 +51,11 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                ErrorText.Text = "اتصال به پایگاه برقرار نشد. اسکریپت ارتقای HR/DB/DbUpgrade.sql را اجرا کنید."
+                var decision = await DatabaseSchemaLogin.HandlePrepareFailureAsync();
+                if (decision.BlockSignIn)
+                    return;
+
+                ErrorText.Text = decision.Message
                     + Environment.NewLine + ex.GetBaseException().Message;
                 SubmitButton.IsEnabled = false;
                 HR.StartupTiming.Mark("login-usable");
@@ -52,8 +77,13 @@ namespace HR.Pages
         {
             ErrorText.Text = string.Empty;
             SubmitButton.IsEnabled = false;
+            DatabaseSchemaLogin.BeginSubmit();
             try
             {
+                var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+                if (gate.BlockSignIn)
+                    return;
+
                 if (_bootstrap)
                 {
                     if (!string.Equals(PasswordBox.Password, ConfirmBox.Password, StringComparison.Ordinal))
@@ -74,6 +104,7 @@ namespace HR.Pages
                         ActorUser = created.Username,
                         ActorRole = created.RoleLabel
                     });
+                    DatabaseSchemaLogin.NotifySignedIn();
                     DialogResult = true;
                     return;
                 }
@@ -104,6 +135,7 @@ namespace HR.Pages
                     ActorUser = result.User.Username,
                     ActorRole = result.User.RoleLabel
                 });
+                DatabaseSchemaLogin.NotifySignedIn();
                 DialogResult = true;
             }
             catch (Exception ex)
@@ -112,7 +144,9 @@ namespace HR.Pages
             }
             finally
             {
-                SubmitButton.IsEnabled = true;
+                DatabaseSchemaLogin.EndSubmit();
+                if (!_closed)
+                    SubmitButton.IsEnabled = true;
             }
         }
     }

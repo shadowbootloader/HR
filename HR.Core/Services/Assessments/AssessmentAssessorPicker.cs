@@ -143,7 +143,8 @@ namespace HR.Services.Assessments
                 or AssessmentAssessorRules.CannotAssessSelfMessage
                 or AssessmentAssessorRules.IneligibleAssessorMessage
                 or AssessmentAssessorRules.SelfAssessorInvalidMessage
-                or AssessmentAttemptPersistence.MissingEvaluatorMessage;
+                or AssessmentAttemptPersistence.MissingEvaluatorMessage
+                or ChosenAssessorNoLongerEligibleMessage;
 
         public static string MessageForChosenAssessorRefusal(bool pickerChosePerson, string serviceMessage)
             => pickerChosePerson && IsChosenAssessorRefusal(serviceMessage)

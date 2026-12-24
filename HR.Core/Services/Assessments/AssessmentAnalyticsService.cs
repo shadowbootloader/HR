@@ -115,8 +115,8 @@ namespace HR.Services.Assessments
             if (requirements.Count == 0)
                 return Array.Empty<RoleCandidateMatch>();
 
-            var employees = await db.Employees.AsNoTracking()
-                .Where(item => !item.IsDeleted)
+            var employees = await EmployeeReadAccess.RestrictToVisibleEmployees(
+                    db.Employees.AsNoTracking().Where(item => !item.IsDeleted))
                 .Select(item => new EmployeeSnapshot(
                     item.EmployeeId,
                     item.FirstName,
@@ -216,9 +216,10 @@ namespace HR.Services.Assessments
             int projectId,
             CancellationToken ct = default)
         {
-            EmployeeReadAccess.RequireAuthenticated();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsRead);
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsRead);
 
             var project = await db.Projects.AsNoTracking()
                 .Where(item => item.Id == projectId)
@@ -364,6 +365,9 @@ namespace HR.Services.Assessments
                 return new EmployeeComparisonResult();
             }
 
+            foreach (var id in requestedIds)
+                EmployeeReadAccess.RequireEmployeeRecord(id);
+
             var employees = await db.Employees.AsNoTracking()
                 .Where(item => requestedIds.Contains(item.EmployeeId) && !item.IsDeleted)
                 .Select(item => new EmployeeSnapshot(
@@ -436,6 +440,7 @@ namespace HR.Services.Assessments
                 throw new InvalidOperationException(MissingEmployeeMessage);
 
             var rows = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.EmployeeId == employeeId && item.SubmittedAt != null)
                 .Select(item => new
                 {
@@ -581,6 +586,7 @@ namespace HR.Services.Assessments
             var completedAttempts = activeEmployeeIds.Count == 0
                 ? new List<AttemptDeptRow>()
                 : (await db.AssessmentAttempts.AsNoTracking()
+                    .WhereCompletedResult()
                     .Where(item => activeEmployeeIds.Contains(item.EmployeeId) && item.SubmittedAt != null)
                     .Select(item => new AttemptDeptRow(
                         item.EmployeeId,
@@ -693,6 +699,7 @@ namespace HR.Services.Assessments
                 return new Dictionary<Guid, EmployeeCompetencyProfile>();
 
             var attemptRows = (await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => employeeIds.Contains(item.EmployeeId) && item.SubmittedAt != null)
                 .Select(item => new AttemptProfileRow(
                     item.AttemptId,

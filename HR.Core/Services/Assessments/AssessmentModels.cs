@@ -70,6 +70,11 @@ namespace HR.Services.Assessments
 
     public sealed class AttemptSave
     {
+        /// <summary>
+        /// شناسه اختیاری همین نشست آزمون. اگر پر باشد کلید اصلی همان تلاش می‌شود تا ذخیره دوباره ردیف دوم نسازد.
+        /// فراخواننده‌ای که این مقدار را نفرستد مثل قبل شناسه تازه می‌گیرد.
+        /// </summary>
+        public Guid? AttemptId { get; set; }
         public string AssessmentCode { get; set; } = string.Empty;
         public Guid EmployeeId { get; set; }
         public DateTime StartedAt { get; set; }
@@ -90,6 +95,54 @@ namespace HR.Services.Assessments
         public double? NumericValue { get; set; }
         public string? TextValue { get; set; }
         public double Score { get; set; }
+    }
+
+    public sealed class StoredAttemptResult
+    {
+        public Guid AttemptId { get; init; }
+        public double? TotalScore { get; init; }
+        public string? LevelLabel { get; init; }
+        public string? Summary { get; init; }
+        public DateTime? SubmittedAt { get; init; }
+    }
+
+    /// <summary>
+    /// تکرار ذخیره با همان شناسه، وقتی پاسخ یا ارزیاب با ردیف ذخیره‌شده یکی نیست.
+    /// نمره و مشخصات ارزیاب در این استثنا نیست مگر نتیجهٔ ذخیره‌شده برای نمایش.
+    /// </summary>
+    public sealed class AttemptAlreadySavedException : InvalidOperationException
+    {
+        public AttemptAlreadySavedException(
+            Guid attemptId,
+            string message,
+            double? totalScore,
+            string? levelLabel,
+            string? summary,
+            DateTime? submittedAt)
+            : base(message)
+        {
+            AttemptId = attemptId;
+            TotalScore = totalScore;
+            LevelLabel = levelLabel;
+            Summary = summary;
+            SubmittedAt = submittedAt;
+        }
+
+        public Guid AttemptId { get; }
+        public double? TotalScore { get; }
+        public string? LevelLabel { get; }
+        public string? Summary { get; init; }
+        public DateTime? SubmittedAt { get; }
+
+        public StoredAttemptResult ToStoredResult()
+            => new()
+            {
+                AttemptId = AttemptId,
+                TotalScore = TotalScore,
+                LevelLabel = LevelLabel,
+                Summary = Summary,
+                SubmittedAt = SubmittedAt
+            };
     }
 
     public sealed class AttemptSummary

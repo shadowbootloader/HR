@@ -75,6 +75,10 @@ namespace HR.Pages
             NineBoxItems.ItemsSource = snapshot.NineBox;
             NineBoxHintText.Text = snapshot.NineBoxHint;
             GapCountText.Text = ReportsAnalyticsUiLabels.ToPersianDigits(snapshot.Gaps.Count) + " ردیف";
+            GapAccessNoticeText.Text = snapshot.CompetencyAccessNotice;
+            GapAccessNoticeText.Visibility = string.IsNullOrWhiteSpace(snapshot.CompetencyAccessNotice)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
             GapEmptyText.Visibility = snapshot.Gaps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             CoverageEmptyText.Visibility = snapshot.Coverage.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             DistributionEmptyText.Visibility = snapshot.Distribution.All(item => item.Count == 0)

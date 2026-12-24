@@ -51,6 +51,8 @@ namespace HR
             _logger.LogInformation("HR application starting");
             StartupTiming.Mark("services-ready");
             WarmDatabase(_dbContextFactory);
+            DatabaseSchemaCheckHost.Start(_dbContextFactory, _logger);
+            DatabaseSchemaLogin.StartWatching(new SchemaLoginUi(this));
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
@@ -62,6 +64,7 @@ namespace HR
 
         protected override void OnExit(ExitEventArgs e)
         {
+            DatabaseSchemaLogin.NotifyShutdown();
             try
             {
                 EncryptedAudit.Info("HR.App", "Shutdown", "application exiting");
@@ -106,14 +109,17 @@ namespace HR
             var factory = _dbContextFactory
                 ?? throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
             var login = new LoginWindow(factory);
+            DatabaseSchemaLogin.NotifyLoginShown();
             StartupTiming.Mark("login-shown");
             var accepted = login.ShowDialog() == true;
             if (!accepted)
             {
+                DatabaseSchemaLogin.NotifyShutdown();
                 Shutdown();
                 return;
             }
 
+            DatabaseSchemaLogin.NotifySignedIn();
             try
             {
                 // رشتهٔ UI را مسدود نمی‌کنیم؛ کاتالوگ پیش از باز شدن MainWindow آماده می‌شود.
@@ -142,7 +148,35 @@ namespace HR
                     Shutdown();
             };
             main.Show();
+            DatabaseSchemaLogin.NotifyMainWindowShown();
             StartupTiming.Mark("main-window-shown");
+        }
+
+        private sealed class SchemaLoginUi : IDatabaseSchemaLoginUi
+        {
+            private readonly App _app;
+
+            public SchemaLoginUi(App app) => _app = app;
+
+            public Task ShowMessageAsync(string message)
+                => _app.Dispatcher.InvokeAsync(() =>
+                {
+                    MessageBox.Show(
+                        message,
+                        "پایگاه داده",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }).Task;
+
+            public Task CloseLoginAsync()
+                => _app.Dispatcher.InvokeAsync(() =>
+                {
+                    foreach (Window window in _app.Windows)
+                    {
+                        if (window is LoginWindow login)
+                            login.CloseForSchemaCheck();
+                    }
+                }).Task;
         }
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

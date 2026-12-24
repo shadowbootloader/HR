@@ -19,6 +19,21 @@ namespace HR.Services.Assessments
         public const string CycleEndedMessage = "ثبت ارزیابی پس از تاریخ پایان چرخه ارزیابی ممکن نیست.";
         public const string DuplicateAttemptMessage = "نتیجه این آزمون قبلاً ثبت شده است.";
         public const string FinalizedResultMessage = "نتیجه این ارزیابی نهایی شده و ثبت دوباره ممکن نیست.";
+        public const string MismatchedAttemptIdMessage = "شناسه این نتیجه با این ارزیابی هم‌خوان نیست.";
+        public const string AttemptAlreadySavedDifferentAnswersMessage =
+            "این آزمون قبلاً با پاسخ‌های قبلی ثبت شده است و تغییرهای جدید ذخیره نشدند. برای اصلاح، باید طبق محدودیت‌های معمول آزمون، یک تلاش تازه ثبت کنید.";
+        public const string AttemptAlreadySavedDifferentAssessorMessage =
+            "این آزمون قبلاً ثبت شده است و تغییر ارزیاب ذخیره نشد.";
+        public const string NonResponseIdUsedByCompletedMessage =
+            "این شناسه مربوط به نتیجه آزمون است و به‌عنوان ثبت بدون پاسخ قابل استفاده نیست.";
+        public const string CompletedIdUsedByNonResponseMessage =
+            "این شناسه مربوط به ثبت بدون پاسخ است و به‌عنوان نتیجه آزمون قابل استفاده نیست.";
+        public const string NonResponseAlreadyRecordedMessage =
+            "این شناسه قبلاً ثبت شده است.";
+        public const string NonResponseAlreadyRecordedDifferentDispositionMessage =
+            "این شناسه قبلاً با وضعیت دیگری ثبت شده است.";
+        public const string CompletedResultExistsMessage =
+            "برای این ارزیابی نتیجه تکمیل‌شده وجود دارد و ثبت بدون پاسخ ممکن نیست.";
 
         public static string OutOfRangeAnswerMessage(string questionCode)
             => $"پاسخ سؤال «{questionCode}» خارج از محدوده مجاز است.";
@@ -37,7 +52,7 @@ namespace HR.Services.Assessments
             var attemptNumber = await NextAttemptNumberAsync(db, assessment.AssessmentId, save.EmployeeId, context);
             var attempt = new AssessmentAttempt
             {
-                AttemptId = Guid.NewGuid(),
+                AttemptId = NormalizeAttemptId(save.AttemptId) ?? Guid.NewGuid(),
                 AssessmentId = assessment.AssessmentId,
                 EmployeeId = save.EmployeeId,
                 Status = "Completed",
@@ -238,6 +253,138 @@ namespace HR.Services.Assessments
                 attemptEntry.State = EntityState.Detached;
         }
 
+        internal static Func<Task>? AfterUnmatchedReplayLookupForTests;
+
+        public static Guid? NormalizeAttemptId(Guid? attemptId)
+            => attemptId is Guid id && id != Guid.Empty ? id : null;
+
+        public static async Task<StoredAttemptResult?> ResolveReplayAsync(
+            PersonnelDbContext db,
+            AttemptSave save,
+            AttemptExecutionContext context,
+            bool invokeLookupHook = false)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            ArgumentNullException.ThrowIfNull(save);
+            ArgumentNullException.ThrowIfNull(context);
+
+            var attemptId = NormalizeAttemptId(save.AttemptId);
+            if (attemptId == null)
+                return null;
+
+            var existing = await db.AssessmentAttempts.AsNoTracking()
+                .Include(item => item.Assessment)!.ThenInclude(item => item!.Questions).ThenInclude(question => question.Options)
+                .Include(item => item.Answers).ThenInclude(answer => answer.Question)
+                .Include(item => item.Answers).ThenInclude(answer => answer.Option)
+                .FirstOrDefaultAsync(item => item.AttemptId == attemptId.Value);
+            if (existing == null)
+            {
+                if (invokeLookupHook && AfterUnmatchedReplayLookupForTests != null)
+                    await AfterUnmatchedReplayLookupForTests();
+                return null;
+            }
+
+            if (!MatchesIdentity(existing, save.EmployeeId, save.AssessmentCode, context))
+                throw new InvalidOperationException(MismatchedAttemptIdMessage);
+
+            if (AssessmentResponseDispositions.IsNonResponse(existing.ResponseDisposition))
+            {
+                if (!await AssessmentNonResponseAccess.CanSeeAsync(db, existing.EmployeeId, existing.EvaluationType))
+                    throw new InvalidOperationException(AssessmentNonResponseAccess.HiddenIdMessage);
+                throw new InvalidOperationException(CompletedIdUsedByNonResponseMessage);
+            }
+
+            var answersMatch = AssessmentAttemptAnswerComparison.SameAsStored(existing, save.Answers);
+            var assessorMatches = MatchesAssessor(existing, save.EmployeeId, context);
+            if (!answersMatch)
+                throw CreateAlreadySaved(existing, AttemptAlreadySavedDifferentAnswersMessage);
+            if (!assessorMatches)
+                throw CreateAlreadySaved(existing, AttemptAlreadySavedDifferentAssessorMessage);
+
+            return ToStoredResult(existing);
+        }
+
+        public static StoredAttemptResult ToStoredResult(AssessmentAttempt existing)
+        {
+            ArgumentNullException.ThrowIfNull(existing);
+            return new StoredAttemptResult
+            {
+                AttemptId = existing.AttemptId,
+                TotalScore = existing.TotalScore,
+                LevelLabel = existing.LevelLabel,
+                Summary = existing.Summary,
+                SubmittedAt = existing.SubmittedAt
+            };
+        }
+
+        private static AttemptAlreadySavedException CreateAlreadySaved(AssessmentAttempt existing, string message)
+            => new(
+                existing.AttemptId,
+                message,
+                existing.TotalScore,
+                existing.LevelLabel,
+                existing.Summary,
+                existing.SubmittedAt);
+
+        private static bool MatchesIdentity(
+            AssessmentAttempt existing,
+            Guid employeeId,
+            string? assessmentCode,
+            AttemptExecutionContext context)
+        {
+            ArgumentNullException.ThrowIfNull(existing);
+            ArgumentNullException.ThrowIfNull(context);
+            if (existing.EmployeeId != employeeId)
+                return false;
+            if (existing.Assessment == null
+                || !string.Equals(existing.Assessment.Code, assessmentCode, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (existing.ProjectId != context.ProjectId)
+                return false;
+            if (existing.EvaluationCycleId != context.EvaluationCycleId)
+                return false;
+            return EvaluationTypes.Normalize(existing.EvaluationType) == EvaluationTypes.Normalize(context.EvaluationType);
+        }
+
+        private static bool MatchesAssessor(
+            AssessmentAttempt existing,
+            Guid employeeId,
+            AttemptExecutionContext context)
+        {
+            var storedAssessor = AssessmentAssessorRules.AssessorThatWouldBeStored(
+                employeeId, context.EvaluationType, context.EvaluatorEmployeeId);
+            if (EvaluationTypes.Normalize(context.EvaluationType) == EvaluationTypes.Self)
+            {
+                return SelfAssessorsMatch(
+                    existing.EvaluatorEmployeeId,
+                    storedAssessor,
+                    employeeId);
+            }
+
+            return existing.EvaluatorEmployeeId == storedAssessor;
+        }
+
+        public static bool IsPrimaryKeyConflict(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                var message = current.Message ?? string.Empty;
+                if (message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase)
+                    || message.Contains("PRIMARY KEY", StringComparison.OrdinalIgnoreCase)
+                    || message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase)
+                    || message.Contains("2627", StringComparison.Ordinal)
+                    || message.Contains("2601", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public static Task EnsureAttemptAllowedAsync(
             PersonnelDbContext db,
             Assessment assessment,
@@ -256,6 +403,7 @@ namespace HR.Services.Assessments
             DateTime startedAt)
         {
             var prior = await ContextAttempts(db, assessment.AssessmentId, employeeId, context)
+                .WhereCompletedResult()
                 .Where(item => item.SubmittedAt != null)
                 .OrderByDescending(item => item.SubmittedAt)
                 .ToListAsync();
@@ -356,11 +504,13 @@ namespace HR.Services.Assessments
             Guid employeeId,
             AttemptExecutionContext context)
         {
-            var count = await ContextAttempts(db, assessmentId, employeeId, context).CountAsync();
+            var count = await ContextAttempts(db, assessmentId, employeeId, context)
+                .WhereCompletedResult()
+                .CountAsync();
             return count + 1;
         }
 
-        private static IQueryable<AssessmentAttempt> ContextAttempts(
+        internal static IQueryable<AssessmentAttempt> ContextAttempts(
             PersonnelDbContext db,
             Guid assessmentId,
             Guid employeeId,
@@ -385,6 +535,214 @@ namespace HR.Services.Assessments
             return query;
         }
 
+        public static async Task EnsureNonResponseRecordingAllowedAsync(
+            PersonnelDbContext db,
+            Assessment assessment,
+            Guid employeeId,
+            AttemptExecutionContext context)
+        {
+            var completed = await ContextAttempts(db, assessment.AssessmentId, employeeId, context)
+                .WhereCompletedResult()
+                .Where(item => item.SubmittedAt != null)
+                .Select(item => item.AttemptId)
+                .ToListAsync();
+            if (completed.Count == 0)
+                return;
+
+            if (context.EvaluationCycleId != null)
+            {
+                var finalized = await db.AssessmentAppeals.AsNoTracking().AnyAsync(appeal =>
+                    completed.Contains(appeal.AttemptId)
+                    && (appeal.Status == AppealStatuses.Upheld
+                        || appeal.Status == AppealStatuses.Adjusted
+                        || appeal.Status == AppealStatuses.Rejected));
+                if (finalized)
+                    throw new InvalidOperationException(FinalizedResultMessage);
+            }
+
+            throw new InvalidOperationException(CompletedResultExistsMessage);
+        }
+
+        public static async Task<AssessmentAttempt> BuildNonResponseAttemptAsync(
+            PersonnelDbContext db,
+            Assessment assessment,
+            NonResponseSave save,
+            AttemptExecutionContext context,
+            DateTime recordedAt)
+        {
+            var disposition = AssessmentResponseDispositions.RequireDefined(save.Disposition);
+            var attemptNumber = await NextNonResponseNumberAsync(db, assessment.AssessmentId, save.EmployeeId, context);
+            return new AssessmentAttempt
+            {
+                AttemptId = NormalizeAttemptId(save.AttemptId) ?? Guid.NewGuid(),
+                AssessmentId = assessment.AssessmentId,
+                EmployeeId = save.EmployeeId,
+                Status = AssessmentResponseDispositions.NonResponseAttemptStatus,
+                StartedAt = recordedAt,
+                SubmittedAt = null,
+                TotalScore = null,
+                LevelLabel = null,
+                Summary = null,
+                AssessmentVersion = assessment.Version < 1 ? 1 : assessment.Version,
+                AssessmentTitleSnapshot = assessment.Title,
+                AssessmentCategorySnapshot = assessment.Category,
+                ProjectId = context.ProjectId,
+                EvaluatorEmployeeId = context.EvaluatorEmployeeId,
+                EvaluationType = context.EvaluationType,
+                EvaluationCycleId = context.EvaluationCycleId,
+                AttemptNumber = attemptNumber,
+                ValidUntil = null,
+                ResponseDisposition = disposition
+            };
+        }
+
+        public static async Task<AssessmentAttempt?> FindLatestNonResponseAsync(
+            PersonnelDbContext db,
+            Guid assessmentId,
+            Guid employeeId,
+            AttemptExecutionContext context)
+        {
+            return await ContextAttempts(db, assessmentId, employeeId, context)
+                .Where(item => item.ResponseDisposition != null)
+                .OrderByDescending(item => item.StartedAt)
+                .ThenByDescending(item => item.AttemptId)
+                .FirstOrDefaultAsync();
+        }
+
+        public static async Task<bool> HasCompletedResultAfterAsync(
+            PersonnelDbContext db,
+            Guid assessmentId,
+            Guid employeeId,
+            AttemptExecutionContext context,
+            DateTime after)
+        {
+            return await ContextAttempts(db, assessmentId, employeeId, context)
+                .WhereCompletedResult()
+                .AnyAsync(item => item.SubmittedAt != null && item.SubmittedAt > after);
+        }
+
+        public static async Task<NonResponseReplayLookup> ResolveNonResponseReplayAsync(
+            PersonnelDbContext db,
+            NonResponseSave save,
+            AttemptExecutionContext context,
+            string disposition)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            ArgumentNullException.ThrowIfNull(save);
+            ArgumentNullException.ThrowIfNull(context);
+
+            var attemptId = NormalizeAttemptId(save.AttemptId);
+            if (attemptId == null)
+                return NonResponseReplayLookup.None;
+
+            var existing = await db.AssessmentAttempts.AsNoTracking()
+                .Include(item => item.Assessment)
+                .FirstOrDefaultAsync(item => item.AttemptId == attemptId.Value);
+            if (existing == null)
+                return NonResponseReplayLookup.None;
+
+            if (AssessmentAttemptResults.IsCompletedResultRow(existing))
+                throw new InvalidOperationException(NonResponseIdUsedByCompletedMessage);
+
+            var canSee = await AssessmentNonResponseAccess.CanSeeAsync(
+                db, existing.EmployeeId, existing.EvaluationType);
+            var exact = MatchesIdentity(existing, save.EmployeeId, save.AssessmentCode, context)
+                && MatchesAssessor(existing, save.EmployeeId, context)
+                && string.Equals(existing.ResponseDisposition, disposition, StringComparison.Ordinal);
+
+            if (!exact)
+            {
+                if (!canSee)
+                    throw new InvalidOperationException(AssessmentNonResponseAccess.HiddenIdMessage);
+                if (!MatchesIdentity(existing, save.EmployeeId, save.AssessmentCode, context)
+                    || !MatchesAssessor(existing, save.EmployeeId, context))
+                {
+                    throw new InvalidOperationException(MismatchedAttemptIdMessage);
+                }
+
+                throw new InvalidOperationException(NonResponseAlreadyRecordedDifferentDispositionMessage);
+            }
+
+            if (canSee)
+                return NonResponseReplayLookup.Visible(ToNonResponseSummary(existing));
+
+            return NonResponseReplayLookup.HiddenExact;
+        }
+
+        public static NonResponseSummary ToCallerOnlySummary(NonResponseSave save, string disposition)
+        {
+            ArgumentNullException.ThrowIfNull(save);
+            return new NonResponseSummary
+            {
+                AttemptId = NormalizeAttemptId(save.AttemptId) ?? Guid.Empty,
+                EmployeeId = save.EmployeeId,
+                AssessmentCode = save.AssessmentCode ?? string.Empty,
+                Title = string.Empty,
+                Disposition = disposition,
+                DispositionLabel = AssessmentResponseDispositions.Label(disposition),
+                RecordedAt = save.RecordedAt,
+                EvaluationType = EvaluationTypes.Normalize(save.EvaluationType),
+                EvaluatorEmployeeId = save.EvaluatorEmployeeId,
+                EvaluationCycleId = save.EvaluationCycleId,
+                ProjectId = save.ProjectId
+            };
+        }
+
+        public static NonResponseSummary ToNonResponseSummary(AssessmentAttempt existing)
+        {
+            ArgumentNullException.ThrowIfNull(existing);
+            var summary = new NonResponseSummary
+            {
+                AttemptId = existing.AttemptId,
+                EmployeeId = existing.EmployeeId,
+                AssessmentCode = existing.Assessment?.Code ?? string.Empty,
+                Title = string.IsNullOrWhiteSpace(existing.AssessmentTitleSnapshot)
+                    ? existing.Assessment?.Title ?? string.Empty
+                    : existing.AssessmentTitleSnapshot,
+                Disposition = existing.ResponseDisposition ?? string.Empty,
+                DispositionLabel = AssessmentResponseDispositions.Label(existing.ResponseDisposition),
+                RecordedAt = existing.StartedAt,
+                EvaluationType = existing.EvaluationType,
+                EvaluatorEmployeeId = existing.EvaluatorEmployeeId,
+                EvaluationCycleId = existing.EvaluationCycleId,
+                ProjectId = existing.ProjectId
+            };
+            if (AssessmentAssessorRules.ShouldHidePeerAssessor(
+                    existing.EvaluationType, existing.EmployeeId, existing.EvaluatorEmployeeId))
+            {
+                return new NonResponseSummary
+                {
+                    AttemptId = summary.AttemptId,
+                    EmployeeId = summary.EmployeeId,
+                    AssessmentCode = summary.AssessmentCode,
+                    Title = summary.Title,
+                    Disposition = summary.Disposition,
+                    DispositionLabel = summary.DispositionLabel,
+                    RecordedAt = summary.RecordedAt,
+                    EvaluationType = summary.EvaluationType,
+                    EvaluatorEmployeeId = null,
+                    AssessorIdentityConfidential = true,
+                    AssessorIdentityLabel = AssessmentAssessorRules.ConfidentialAssessorLabel,
+                    EvaluationCycleId = summary.EvaluationCycleId,
+                    ProjectId = summary.ProjectId
+                };
+            }
+
+            return summary;
+        }
+
+        private static async Task<int> NextNonResponseNumberAsync(
+            PersonnelDbContext db,
+            Guid assessmentId,
+            Guid employeeId,
+            AttemptExecutionContext context)
+        {
+            var count = await ContextAttempts(db, assessmentId, employeeId, context)
+                .Where(item => item.ResponseDisposition != null)
+                .CountAsync();
+            return count + 1;
+        }
+
         private static bool SameContext(AssessmentAssignment assignment, AssessmentAttempt attempt)
             => assignment.ProjectId == attempt.ProjectId
                 && assignment.EvaluationCycleId == attempt.EvaluationCycleId
@@ -401,6 +759,9 @@ namespace HR.Services.Assessments
                     attempt.EvaluatorEmployeeId,
                     attempt.EmployeeId);
             }
+
+            if (assignment.EvaluatorEmployeeId == null)
+                return true;
 
             return assignment.EvaluatorEmployeeId == attempt.EvaluatorEmployeeId;
         }

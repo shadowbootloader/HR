@@ -513,17 +513,22 @@ public class AssessmentAssessorPickerTests : IAsyncLifetime
 
         await using (var serviceDb = _store.Open())
         {
-            var legacyRefuse = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                new AssessmentService(serviceDb).AssignAsync(employeeId, "asg-legacy", DateTime.Today.AddDays(4)));
-            Assert.Equal(AssessmentAssessorRules.PeerAssessorInvalidMessage, legacyRefuse.Message);
-            Assert.DoesNotContain(strangerId.ToString(), legacyRefuse.Message);
+            var service = new AssessmentService(serviceDb);
+            await service.AssignAsync(employeeId, "asg-legacy", DateTime.Today.AddDays(4));
+            Assert.Equal(AssessmentAssessorRules.StoredAssessorNoLongerEligibleNotice, service.LastAssignmentNotice);
+            Assert.DoesNotContain(strangerId.ToString(), service.LastAssignmentNotice);
+            Assert.DoesNotContain("غریبه", service.LastAssignmentNotice);
         }
 
         await using var legacyRead = _store.Open();
         var legacy = await legacyRead.AssessmentAssignments.SingleAsync(item => item.AssignmentId == legacyId);
-        Assert.Equal(strangerId, legacy.EvaluatorEmployeeId);
-        Assert.Equal(AssignmentStatuses.Submitted, legacy.Status);
+        Assert.Null(legacy.EvaluatorEmployeeId);
+        Assert.Equal(AssignmentStatuses.Assigned, legacy.Status);
         Assert.Equal(EvaluationTypes.Peer, legacy.EvaluationType);
+        Assert.Null(legacy.CompletedAttemptId);
+        var legacyAttempt = await legacyRead.AssessmentAttempts.SingleAsync(item =>
+            item.EmployeeId == employeeId && item.Assessment.Code == "asg-legacy");
+        Assert.Equal(strangerId, legacyAttempt.EvaluatorEmployeeId);
     }
 
     [Fact]

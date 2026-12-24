@@ -57,6 +57,9 @@ namespace HR.Services.Assessments
                 .FirstOrDefaultAsync(a => a.AttemptId == request.AttemptId, ct)
                 ?? throw new InvalidOperationException("نتیجه آزمون مورد نظر یافت نشد.");
 
+            if (!AssessmentAttemptResults.IsCompletedResultRow(attempt))
+                throw new InvalidOperationException("نتیجه آزمون مورد نظر یافت نشد.");
+
             if (attempt.EmployeeId != request.EmployeeId)
                 throw new InvalidOperationException("آزمون انتخاب‌شده متعلق به این کارمند نیست.");
 
@@ -101,6 +104,9 @@ namespace HR.Services.Assessments
 
             if (AppealStatuses.IsResolved(appeal.Status))
                 throw new InvalidOperationException("اعتراضی که قبلاً تعیین تکلیف شده قابل ارجاع مجدد نیست.");
+
+            if (!AssessmentAttemptResults.IsCompletedResultRow(appeal.Attempt))
+                throw new InvalidOperationException("نتیجه آزمون مورد نظر یافت نشد.");
 
             var reviewer = await db.Employees
                 .AsNoTracking()
@@ -185,6 +191,9 @@ namespace HR.Services.Assessments
 
             if (AppealStatuses.IsResolved(appeal.Status))
                 throw new InvalidOperationException("این درخواست اعتراض قبلاً تعیین تکلیف شده است.");
+
+            if (!AssessmentAttemptResults.IsCompletedResultRow(appeal.Attempt))
+                throw new InvalidOperationException("نتیجه آزمون مورد نظر یافت نشد.");
 
             var scorerUnknown = IsOriginalScorerUnknown(appeal.Attempt);
             var oldStatus = appeal.Status;
@@ -282,6 +291,9 @@ namespace HR.Services.Assessments
             var attempt = await db.AssessmentAttempts
                 .FirstOrDefaultAsync(a => a.AttemptId == request.AttemptId, ct)
                 ?? throw new InvalidOperationException("نتیجه آزمون مورد نظر یافت نشد.");
+
+            if (!AssessmentAttemptResults.IsCompletedResultRow(attempt))
+                throw new InvalidOperationException("نتیجه آزمون مورد نظر یافت نشد.");
 
             await EnsureCalibrationCycleOpenAsync(db, attempt.EvaluationCycleId, ct);
 

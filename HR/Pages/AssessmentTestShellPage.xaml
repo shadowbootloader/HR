@@ -40,7 +40,55 @@
             <StackPanel x:Name="SlideHost"/>
         </ScrollViewer>
 
-        <Grid Grid.Row="2" Margin="0,16,0,0">
+        <DockPanel Grid.Row="2" Margin="0,16,0,0" LastChildFill="True">
+        <Border x:Name="AssessorRecoveryPanel"
+                DockPanel.Dock="Top"
+                Margin="0,0,0,12"
+                Padding="12"
+                CornerRadius="12"
+                Background="#0C1830"
+                BorderBrush="#1A3A5C"
+                BorderThickness="1"
+                Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="AssessorRecoveryMessage"
+                           Foreground="#FBBF24"
+                           FontSize="13"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,8"/>
+                <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Right" Text="ارزیاب" Foreground="#E8F4FF" FontSize="14" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                        <TextBox x:Name="AssessorSearch" Width="180" Height="36" Margin="0,0,8,0"
+                                 Foreground="#E8F4FF" Background="#081420" BorderBrush="#16304C"
+                                 CaretBrush="#22D3EE" Padding="8,0" VerticalContentAlignment="Center"
+                                 TextChanged="AssessorSearch_TextChanged"/>
+                        <ComboBox x:Name="RecordingAssessor" Width="320" Height="36" Margin="0,0,8,0"
+                                  DisplayMemberPath="DisplayLabel"
+                                  SelectionChanged="RecordingAssessor_SelectionChanged"/>
+                        <Button x:Name="BtnRetryAssessorOptions"
+                                Content="بارگذاری دوباره فهرست"
+                                Height="36" MinWidth="160" Padding="12,0" Margin="0,0,8,0"
+                                Click="BtnRetryAssessorOptions_Click"
+                                Cursor="Hand"
+                                Visibility="Collapsed"
+                                Background="#12233A"
+                                Foreground="#E8F4FF"
+                                BorderBrush="#1A3A5C"
+                                BorderThickness="1"/>
+                    </StackPanel>
+                </DockPanel>
+                <TextBlock x:Name="AssessorOptionsError"
+                           Foreground="#FB7185"
+                           FontSize="12"
+                           Margin="0,8,0,0"
+                           TextWrapping="Wrap"
+                           Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
+
+        <Grid>
             <Button x:Name="BtnPrev"
               Content="اسلاید قبل"
               HorizontalAlignment="Right"
@@ -62,5 +110,6 @@
               BorderBrush="#22D3EE"
               BorderThickness="1"/>
         </Grid>
+        </DockPanel>
     </Grid>
 </Page>
