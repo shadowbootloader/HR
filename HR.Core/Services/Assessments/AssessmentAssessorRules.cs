@@ -69,6 +69,7 @@ namespace HR.Services.Assessments
         public static void MaskAttempt(AssessmentAttempt attempt)
         {
             ArgumentNullException.ThrowIfNull(attempt);
+            attempt.RecordedByUserId = null;
             if (!ShouldHidePeerAssessor(attempt.EvaluationType, attempt.EmployeeId, attempt.EvaluatorEmployeeId))
             {
                 attempt.AssessorIdentityConfidential = false;

@@ -1,5 +1,6 @@
 using HR.Data;
 using HR.Data.Entities;
+using HR.Services.Auth;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -71,7 +72,8 @@ namespace HR.Services.Assessments
                 AttemptNumber = attemptNumber,
                 ValidUntil = assessment.ValidityDays is int days && days >= 0
                     ? submittedAt.AddDays(days)
-                    : null
+                    : null,
+                RecordedByUserId = SessionRecorderUserId()
             };
 
             foreach (var answer in scored.Answers)
@@ -302,6 +304,16 @@ namespace HR.Services.Assessments
                 throw CreateAlreadySaved(existing, AttemptAlreadySavedDifferentAssessorMessage);
 
             return ToStoredResult(existing);
+        }
+
+        /// <summary>
+        /// شناسه حساب نشست جاری. از آرگومان فراخوان خوانده نمی‌شود.
+        /// نشست بدون شناسه حساب، ردیف را خالی می‌گذارد.
+        /// </summary>
+        internal static Guid? SessionRecorderUserId()
+        {
+            var userId = AuthSession.Current?.UserId ?? Guid.Empty;
+            return userId == Guid.Empty ? null : userId;
         }
 
         public static StoredAttemptResult ToStoredResult(AssessmentAttempt existing)
@@ -592,7 +604,8 @@ namespace HR.Services.Assessments
                 EvaluationCycleId = context.EvaluationCycleId,
                 AttemptNumber = attemptNumber,
                 ValidUntil = null,
-                ResponseDisposition = disposition
+                ResponseDisposition = disposition,
+                RecordedByUserId = SessionRecorderUserId()
             };
         }
 

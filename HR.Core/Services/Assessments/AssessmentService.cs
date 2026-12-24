@@ -939,6 +939,8 @@ namespace HR.Services.Assessments
                 throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
 
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             LastRecordingAuditWarning = null;
             LastSavedAttempt = null;
             if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
@@ -1032,6 +1034,8 @@ namespace HR.Services.Assessments
                 throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
 
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             LastRecordingAuditWarning = null;
             if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
