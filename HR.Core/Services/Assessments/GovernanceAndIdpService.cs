@@ -681,6 +681,154 @@ namespace HR.Services.Assessments
             return MapActionItem(entity, competency?.Code, competency?.Title);
         }
 
+        public const string PlanEmployeeMismatchMessage = "برنامه توسعه فردی متعلق به این کارمند نیست.";
+        public const string GapCompetencyRequiredMessage = "شایستگی شکاف برای اقدام توسعه‌ای الزامی است.";
+
+        public async Task<IdpActionFromGapResult> AddOrUpdateActionItemFromGapAsync(
+            IdpActionItemInput input,
+            CancellationToken ct = default)
+        {
+            if (input == null)
+                throw new ArgumentNullException(nameof(input));
+
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+
+            if (input.PlanId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(input), "شناسه برنامه توسعه فردی نامعتبر است.");
+            if (!input.EmployeeId.HasValue || input.EmployeeId.Value == Guid.Empty)
+                throw new ArgumentException("شناسه کارمند نامعتبر است.", nameof(input));
+            if (!input.CompetencyId.HasValue || input.CompetencyId.Value == Guid.Empty)
+                throw new InvalidOperationException(GapCompetencyRequiredMessage);
+            if (input.CurrentLevel < 1 || input.CurrentLevel > 5)
+                throw new ArgumentOutOfRangeException(nameof(input), "سطح فعلی شایستگی باید بین ۱ تا ۵ باشد.");
+            if (input.TargetLevel < 1 || input.TargetLevel > 5)
+                throw new ArgumentOutOfRangeException(nameof(input), "سطح هدف شایستگی باید بین ۱ تا ۵ باشد.");
+
+            EmployeeReadAccess.RequireEmployeeRecord(input.EmployeeId.Value);
+
+            var actionType = IdpActionTypes.Normalize(input.ActionType);
+            if (!IdpActionTypes.IsDefined(actionType))
+                throw new InvalidOperationException("نوع اقدام توسعه‌ای نامعتبر است.");
+
+            var status = string.IsNullOrWhiteSpace(input.Status)
+                ? IdpActionStatuses.Planned
+                : IdpActionStatuses.Normalize(input.Status);
+            if (!IdpActionStatuses.IsDefined(status))
+                throw new InvalidOperationException("وضعیت اقدام توسعه‌ای نامعتبر است.");
+
+            var description = NormalizeRequired(input.Description, "شرح اقدام توسعه‌ای", 1000);
+            var ownerName = NormalizeOptional(input.OwnerName, 100);
+            var successCriteria = NormalizeOptional(input.SuccessCriteria, 500);
+            var effectivenessNote = NormalizeOptional(input.EffectivenessNote, 1000);
+
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+            var plan = await db.IndividualDevelopmentPlans
+                .FirstOrDefaultAsync(p => p.Id == input.PlanId, ct)
+                ?? throw new InvalidOperationException("برنامه توسعه فردی یافت نشد.");
+            if (plan.EmployeeId != input.EmployeeId.Value)
+                throw new InvalidOperationException(PlanEmployeeMismatchMessage);
+
+            EmployeeReadAccess.RequireEmployeeRecord(plan.EmployeeId);
+
+            var competency = await db.Competencies
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == input.CompetencyId.Value, ct)
+                ?? throw new InvalidOperationException("شایستگی انتخاب‌شده یافت نشد.");
+
+            var duplicate = await FindOpenDuplicateActionAsync(
+                db,
+                plan.EmployeeId,
+                competency.Id,
+                input.Id,
+                ct);
+            if (duplicate != null && !input.ConfirmDuplicate)
+            {
+                await transaction.RollbackAsync(ct);
+                return new IdpActionFromGapResult
+                {
+                    DuplicateWarning = true,
+                    ExistingAction = MapActionItem(duplicate, duplicate.Competency?.Code, duplicate.Competency?.Title),
+                    DuplicateWarningMessage = BuildDuplicateWarningMessage(duplicate)
+                };
+            }
+
+            IdpActionItem entity;
+            if (input.Id <= 0)
+            {
+                entity = new IdpActionItem
+                {
+                    PlanId = input.PlanId,
+                    CompetencyId = input.CompetencyId,
+                    CurrentLevel = input.CurrentLevel,
+                    TargetLevel = input.TargetLevel,
+                    ActionType = actionType,
+                    Description = description,
+                    OwnerName = ownerName,
+                    DueDate = input.DueDate,
+                    SuccessCriteria = successCriteria,
+                    Status = status,
+                    EffectivenessNote = effectivenessNote
+                };
+                db.IdpActionItems.Add(entity);
+            }
+            else
+            {
+                entity = await db.IdpActionItems
+                    .FirstOrDefaultAsync(i => i.Id == input.Id && i.PlanId == input.PlanId, ct)
+                    ?? throw new InvalidOperationException("اقدام توسعه‌ای مورد نظر در این برنامه یافت نشد.");
+
+                entity.CompetencyId = input.CompetencyId;
+                entity.CurrentLevel = input.CurrentLevel;
+                entity.TargetLevel = input.TargetLevel;
+                entity.ActionType = actionType;
+                entity.Description = description;
+                entity.OwnerName = ownerName;
+                entity.DueDate = input.DueDate;
+                entity.SuccessCriteria = successCriteria;
+                entity.Status = status;
+                entity.EffectivenessNote = effectivenessNote;
+            }
+
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+
+            return new IdpActionFromGapResult
+            {
+                Saved = MapActionItem(entity, competency.Code, competency.Title)
+            };
+        }
+
+        private static async Task<IdpActionItem?> FindOpenDuplicateActionAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            Guid competencyId,
+            int excludeActionId,
+            CancellationToken ct)
+        {
+            return await db.IdpActionItems
+                .Include(item => item.Plan)
+                .Include(item => item.Competency)
+                .Where(item => item.Plan.EmployeeId == employeeId
+                    && item.CompetencyId == competencyId
+                    && item.Id != excludeActionId
+                    && (item.Status == IdpActionStatuses.Planned || item.Status == IdpActionStatuses.InProgress)
+                    && (item.Plan.Status == IdpStatuses.Draft || item.Plan.Status == IdpStatuses.Active))
+                .OrderBy(item => item.Id)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        private static string BuildDuplicateWarningMessage(IdpActionItem existing)
+        {
+            var name = string.IsNullOrWhiteSpace(existing.Description)
+                ? (existing.Competency?.Title ?? "اقدام توسعه‌ای")
+                : existing.Description.Trim();
+            return "برای این شایستگی اقدام باز «" + name + "» وجود دارد. در صورت ادامه، اقدام دیگری ذخیره می‌شود.";
+        }
+
         public async Task<IdpActionItemDto> CompleteActionItemAsync(
             int actionItemId,
             string? effectivenessNote = null,
