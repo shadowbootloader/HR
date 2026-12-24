@@ -596,7 +596,7 @@ namespace HR.Pages
             RebindList(DocumentLinksList, _documentLinkRows);
         }
 
-        private static void RebindList(ItemsControl list, object source)
+        private static void RebindList(ItemsControl list, System.Collections.IEnumerable source)
         {
             list.ItemsSource = null;
             list.ItemsSource = source;
