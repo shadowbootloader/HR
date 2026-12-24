@@ -117,7 +117,7 @@ internal sealed class DisposableSqlCatalog
                 CONVERT(nvarchar(256), SERVERPROPERTY('ServerName')),
                 CONVERT(nvarchar(256), SERVERPROPERTY('MachineName')),
                 CONVERT(nvarchar(256), SERVERPROPERTY('InstanceName')),
-                DB_ID(@productionName);
+                CONVERT(int, DB_ID(@productionName));
             """;
         command.Parameters.Add(new SqlParameter("@productionName", SqlFixtureSafety.ProductionDatabaseName));
         await using var reader = await command.ExecuteReaderAsync();
