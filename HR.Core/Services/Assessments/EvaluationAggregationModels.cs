@@ -10,6 +10,7 @@ namespace HR.Services.Assessments
         public Guid EmployeeId { get; set; }
         public string? EvaluationType { get; set; }
         public Guid? EvaluatorEmployeeId { get; set; }
+        public Guid? RecordedByUserId { get; set; }
         public int? ProjectId { get; set; }
         public DateTime? SubmittedAt { get; set; }
         public double? TotalScore { get; set; }
@@ -41,6 +42,10 @@ namespace HR.Services.Assessments
         public bool IsPublishable { get; set; }
         public bool HasDisagreement { get; set; }
         public int DistinctValidPeerAssessorCount { get; set; }
+        public IReadOnlyDictionary<string, decimal> EffectiveWeights { get; set; }
+            = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        public IReadOnlyList<string> WarningCodes { get; set; } = Array.Empty<string>();
+        public IReadOnlyList<string> WarningLabels { get; set; } = Array.Empty<string>();
         public IReadOnlyList<EvaluationAggregationSourceResult> Sources { get; set; }
             = Array.Empty<EvaluationAggregationSourceResult>();
         public IReadOnlyList<EvaluationAggregationComponent> Components { get; set; }
