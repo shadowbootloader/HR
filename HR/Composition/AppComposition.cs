@@ -45,6 +45,7 @@ namespace HR.Composition
             {
                 sql.UseHierarchyId();
             });
+            options.AddInterceptors(DatabaseSaveActivityInterceptor.Instance);
         }
     }
 }

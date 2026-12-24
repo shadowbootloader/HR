@@ -13,6 +13,7 @@ namespace HR.Services.Data
     {
         UpToDate,
         Outdated,
+        Empty,
         CouldNotCheck
     }
 
@@ -40,6 +41,9 @@ namespace HR.Services.Data
 
         public static DatabaseSchemaCheckResult Outdated(IReadOnlyList<string> suspects, IReadOnlyList<string> confirmed)
             => new(DatabaseSchemaCheckStatus.Outdated, suspects, confirmed);
+
+        public static DatabaseSchemaCheckResult Empty(IReadOnlyList<string>? suspects = null, IReadOnlyList<string>? confirmed = null)
+            => new(DatabaseSchemaCheckStatus.Empty, suspects, confirmed);
 
         public static DatabaseSchemaCheckResult CouldNotCheck(string detail, IReadOnlyList<string>? suspects = null)
             => new(DatabaseSchemaCheckStatus.CouldNotCheck, suspects, detail: detail);
@@ -84,6 +88,17 @@ namespace HR.Services.Data
         /// Runs a read-only probe. Returns null when the object is readable, otherwise the SQL error number.
         /// </summary>
         Task<int?> ProbeAsync(string sql, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// True when the catalogue lists at least one user table or view.
+        /// </summary>
+        Task<bool> HasUserTablesOrViewsAsync(CancellationToken cancellationToken);
+
+        /// <summary>
+        /// True when the current login can see user objects it is allowed to read.
+        /// A restricted login that cannot see the catalogue returns false.
+        /// </summary>
+        Task<bool> CanObserveCatalogAsync(CancellationToken cancellationToken);
     }
 
     /// <summary>
@@ -94,6 +109,19 @@ namespace HR.Services.Data
     {
         public const int CommandTimeoutSeconds = 5;
         public static readonly TimeSpan OverallTimeout = TimeSpan.FromSeconds(5);
+
+        internal static readonly string[] CoreTables =
+        [
+            "Employee",
+            "Department",
+            "AppUser",
+            "Assessment",
+            "AssessmentLevel",
+            "AssessmentAttempt",
+            "AssessmentAssignment",
+            "AssessmentDimension",
+            "Geo"
+        ];
 
         private readonly IReadOnlyList<MappedSchemaTable> _expected;
         private readonly IDatabaseSchemaReader _reader;
@@ -138,9 +166,16 @@ namespace HR.Services.Data
                     {
                         confirmed.Add(suspect.Name);
                         LogConfirmed(suspects, confirmed);
-                        return DatabaseSchemaCheckResult.Outdated(
-                            suspects.Select(item => item.Name).ToArray(),
-                            confirmed);
+                        var suspectNames = suspects.Select(item => item.Name).ToArray();
+                        if (error == 208
+                            && catalog.Count == 0
+                            && await TryConfirmEmptyAsync(timeoutCts.Token, cancellationToken).ConfigureAwait(false))
+                        {
+                            Log(LogLevel.Error, "Empty", "database has no user tables or views", suspects, confirmed);
+                            return DatabaseSchemaCheckResult.Empty(suspectNames, confirmed);
+                        }
+
+                        return DatabaseSchemaCheckResult.Outdated(suspectNames, confirmed);
                     }
 
                     if (error == null && suspect.IsMissingTable && probedTables.Add(suspect.Name))
@@ -171,6 +206,38 @@ namespace HR.Services.Data
             {
                 Log(LogLevel.Warning, "CouldNotCheck", ex.GetBaseException().Message, null, null, ex);
                 return DatabaseSchemaCheckResult.CouldNotCheck(ex.GetBaseException().Message);
+            }
+        }
+
+        private async Task<bool> TryConfirmEmptyAsync(
+            CancellationToken timeoutToken,
+            CancellationToken callerToken)
+        {
+            try
+            {
+                if (await _reader.HasUserTablesOrViewsAsync(timeoutToken).ConfigureAwait(false))
+                    return false;
+                if (!await _reader.CanObserveCatalogAsync(timeoutToken).ConfigureAwait(false))
+                    return false;
+
+                foreach (var table in CoreTables)
+                {
+                    timeoutToken.ThrowIfCancellationRequested();
+                    var sql = "SELECT TOP (0) 1 FROM " + QuoteIdentifier("dbo") + "." + QuoteIdentifier(table);
+                    var error = await _reader.ProbeAsync(sql, timeoutToken).ConfigureAwait(false);
+                    if (error != 208)
+                        return false;
+                }
+
+                return true;
+            }
+            catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)
+            {
+                return false;
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 
@@ -394,6 +461,40 @@ namespace HR.Services.Data
                 return ex.Number;
             }
         }
+
+        public async Task<bool> HasUserTablesOrViewsAsync(CancellationToken cancellationToken)
+        {
+            await using var connection = new SqlConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandTimeout = DatabaseSchemaChecker.CommandTimeoutSeconds;
+            command.CommandText = """
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM sys.objects WHERE type IN (N'U', N'V')
+                ) THEN 1 ELSE 0 END
+                """;
+            var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return Convert.ToInt32(value) == 1;
+        }
+
+        public async Task<bool> CanObserveCatalogAsync(CancellationToken cancellationToken)
+        {
+            await using var connection = new SqlConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandTimeout = DatabaseSchemaChecker.CommandTimeoutSeconds;
+            command.CommandText = """
+                SELECT CASE
+                    WHEN ISNULL(IS_SRVROLEMEMBER(N'sysadmin'), 0) = 1 THEN 1
+                    WHEN ISNULL(IS_MEMBER(N'db_owner'), 0) = 1 THEN 1
+                    WHEN HAS_PERMS_BY_NAME(N'dbo', N'SCHEMA', N'SELECT') = 1 THEN 1
+                    WHEN HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'VIEW DEFINITION') = 1 THEN 1
+                    ELSE 0
+                END
+                """;
+            var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return Convert.ToInt32(value) == 1;
+        }
     }
 
     /// <summary>
@@ -406,9 +507,17 @@ namespace HR.Services.Data
         private static readonly object Gate = new();
         private static Task<DatabaseSchemaCheckResult>? _running;
         private static int _startCount;
-        private static int _messageClaimed;
 
         public static int StartCount => _startCount;
+
+        public static Task<DatabaseSchemaCheckResult>? RunningTask
+        {
+            get
+            {
+                lock (Gate)
+                    return _running;
+            }
+        }
 
         public static void ResetForTests()
         {
@@ -416,8 +525,10 @@ namespace HR.Services.Data
             {
                 _running = null;
                 _startCount = 0;
-                _messageClaimed = 0;
             }
+
+            DatabaseSchemaLogin.ResetForTests();
+            DatabaseSaveActivity.ResetForTests();
         }
 
         public static void Start(IDbContextFactory<PersonnelDbContext> factory, ILogger? logger = null)
@@ -479,41 +590,117 @@ namespace HR.Services.Data
             }
         }
 
-        public static bool TryClaimOutdatedMessage()
-            => Interlocked.Exchange(ref _messageClaimed, 1) == 0;
+        public static async Task<DatabaseSchemaCheckResult> WaitForCompletionAsync()
+        {
+            Task<DatabaseSchemaCheckResult>? running;
+            lock (Gate)
+                running = _running;
+
+            if (running == null)
+                return DatabaseSchemaCheckResult.CouldNotCheck("schema check was not started");
+
+            try
+            {
+                return await running.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                EncryptedAudit.Failure("HR.Database", "SchemaCheck", ex);
+                return DatabaseSchemaCheckResult.CouldNotCheck(ex.GetBaseException().Message);
+            }
+        }
 
         private static async Task<DatabaseSchemaCheckResult> RunAsync(
             IDbContextFactory<PersonnelDbContext> factory,
             ILogger? logger)
         {
-            var started = Stopwatch.GetTimestamp();
-            await using var db = await factory.CreateDbContextAsync().ConfigureAwait(false);
-            var expectedStarted = Stopwatch.GetTimestamp();
-            var expected = DatabaseSchemaChecker.ReadMappedSchema(db.Model);
-            var expectedMs = Stopwatch.GetElapsedTime(expectedStarted).TotalMilliseconds;
-            var connectionString = db.Database.GetConnectionString() ?? PersonnelConnection.Resolve();
-            var checker = new DatabaseSchemaChecker(
-                expected,
-                new SqlServerDatabaseSchemaReader(connectionString),
-                logger);
-            var compareStarted = Stopwatch.GetTimestamp();
-            var result = await checker.CheckAsync().ConfigureAwait(false);
-            var compareMs = Stopwatch.GetElapsedTime(compareStarted).TotalMilliseconds;
-            EncryptedAudit.Write(new EncryptedAuditWrite
+            try
             {
-                Level = "Information",
-                Category = "HR.Database",
-                Operation = "SchemaCheckTiming",
-                Outcome = result.Status.ToString(),
-                Context = new Dictionary<string, string>
+                var started = Stopwatch.GetTimestamp();
+                await using var db = await factory.CreateDbContextAsync().ConfigureAwait(false);
+                var expectedStarted = Stopwatch.GetTimestamp();
+                var expected = DatabaseSchemaChecker.ReadMappedSchema(db.Model);
+                var expectedMs = Stopwatch.GetElapsedTime(expectedStarted).TotalMilliseconds;
+                var connectionString = db.Database.GetConnectionString() ?? PersonnelConnection.Resolve();
+                var checker = new DatabaseSchemaChecker(
+                    expected,
+                    new SqlServerDatabaseSchemaReader(connectionString),
+                    logger);
+                var compareStarted = Stopwatch.GetTimestamp();
+                var result = await checker.CheckAsync().ConfigureAwait(false);
+                var compareMs = Stopwatch.GetElapsedTime(compareStarted).TotalMilliseconds;
+                EncryptedAudit.Write(new EncryptedAuditWrite
                 {
-                    ["expectedMs"] = expectedMs.ToString("0.###"),
-                    ["compareMs"] = compareMs.ToString("0.###"),
-                    ["totalMs"] = Stopwatch.GetElapsedTime(started).TotalMilliseconds.ToString("0.###")
-                }
-            });
-            return result;
+                    Level = "Information",
+                    Category = "HR.Database",
+                    Operation = "SchemaCheckTiming",
+                    Outcome = result.Status.ToString(),
+                    Context = new Dictionary<string, string>
+                    {
+                        ["expectedMs"] = expectedMs.ToString("0.###"),
+                        ["compareMs"] = compareMs.ToString("0.###"),
+                        ["totalMs"] = Stopwatch.GetElapsedTime(started).TotalMilliseconds.ToString("0.###")
+                    }
+                });
+                return result;
+            }
+            catch (Exception ex)
+            {
+                var detail = ex.GetBaseException().Message;
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Level = "Warning",
+                    Category = "HR.Database",
+                    Operation = "SchemaCheck",
+                    Outcome = "CouldNotCheck",
+                    Message = "schema check setup failed",
+                    Exception = ex
+                });
+                logger?.LogWarning(ex, "Database schema check setup failed: {Message}", detail);
+                return DatabaseSchemaCheckResult.CouldNotCheck("setup failed");
+            }
         }
+    }
+
+    public enum DatabaseSchemaLoginPhase
+    {
+        None,
+        Login,
+        SignedIn,
+        MainWindow,
+        Shutdown
+    }
+
+    public sealed class DatabaseSchemaLoginDecision
+    {
+        public DatabaseSchemaLoginDecision(bool blockSignIn, bool disableSubmit, string? message)
+        {
+            BlockSignIn = blockSignIn;
+            DisableSubmit = disableSubmit;
+            Message = message;
+        }
+
+        public bool BlockSignIn { get; }
+        public bool DisableSubmit { get; }
+        public string? Message { get; }
+
+        public static DatabaseSchemaLoginDecision Allow()
+            => new(false, false, null);
+
+        public static DatabaseSchemaLoginDecision Block(string message)
+            => new(true, true, message);
+
+        public static DatabaseSchemaLoginDecision ConnectionFailure()
+            => new(false, true, DatabaseSchemaLogin.ConnectionFailureMessage);
+    }
+
+    /// <summary>
+    /// WPF host for schema-check messages. HR.Core never references WPF types.
+    /// </summary>
+    public interface IDatabaseSchemaLoginUi
+    {
+        Task ShowMessageAsync(string message);
+        Task CloseLoginAsync();
     }
 
     /// <summary>
@@ -524,13 +711,337 @@ namespace HR.Services.Data
         public const string OutdatedDatabaseMessage =
             "پایگاه داده نیاز به به‌روزرسانی دارد. مدیر سامانه باید ابتدا از پایگاه داده نسخه پشتیبان تهیه کند و سپس اسکریپت HR/DB/DbUpgrade.sql را اجرا کند.";
 
-        public static async Task<bool> IsOutdatedAsync(TimeSpan? timeout = null)
+        public const string EmptyDatabaseMessage =
+            "پایگاه داده خالی است و جدول‌های سامانه هنوز ساخته نشده‌اند. مدیر سامانه باید اسکریپت HR/DB/DbScript.sql را طبق راهنمای ابتدای آن اجرا کند.";
+
+        public const string ConnectionFailureMessage =
+            "اتصال به پایگاه برقرار نشد. اسکریپت ارتقای HR/DB/DbUpgrade.sql را اجرا کنید.";
+
+        private static readonly object Gate = new();
+        private static readonly SemaphoreSlim PresentGate = new(1, 1);
+        private static IDatabaseSchemaLoginUi? _ui;
+        private static DatabaseSchemaLoginPhase _phase;
+        private static int _sessionId;
+        private static int _claimedSession = -1;
+        private static int _submitCount;
+        private static int _watchStarted;
+        private static Task? _watchTask;
+        private static TaskCompletionSource _pulse = NewPulse();
+
+        public static DatabaseSchemaLoginPhase Phase
+        {
+            get
+            {
+                lock (Gate)
+                    return _phase;
+            }
+        }
+
+        public static Task? WatchTask => _watchTask;
+
+        public static void ResetForTests()
+        {
+            lock (Gate)
+            {
+                _ui = null;
+                _phase = DatabaseSchemaLoginPhase.None;
+                _sessionId = 0;
+                _claimedSession = -1;
+                _submitCount = 0;
+                _watchStarted = 0;
+                _watchTask = null;
+                Pulse_NoLock();
+            }
+        }
+
+        public static void AttachUi(IDatabaseSchemaLoginUi ui)
+        {
+            ArgumentNullException.ThrowIfNull(ui);
+            lock (Gate)
+                _ui = ui;
+        }
+
+        public static void StartWatching(IDatabaseSchemaLoginUi ui)
+        {
+            AttachUi(ui);
+            if (Interlocked.Exchange(ref _watchStarted, 1) == 1)
+                return;
+            _watchTask = Task.Run(WatchSafeAsync);
+        }
+
+        public static void NotifyLoginShown()
+        {
+            lock (Gate)
+            {
+                if (_phase == DatabaseSchemaLoginPhase.Shutdown)
+                    return;
+                _phase = DatabaseSchemaLoginPhase.Login;
+                _sessionId++;
+                Pulse_NoLock();
+            }
+        }
+
+        public static void NotifySignedIn()
+        {
+            lock (Gate)
+            {
+                if (_phase is DatabaseSchemaLoginPhase.Shutdown or DatabaseSchemaLoginPhase.SignedIn
+                    or DatabaseSchemaLoginPhase.MainWindow)
+                    return;
+                _phase = DatabaseSchemaLoginPhase.SignedIn;
+                _sessionId++;
+                Pulse_NoLock();
+            }
+        }
+
+        public static void NotifyMainWindowShown()
+        {
+            lock (Gate)
+            {
+                if (_phase == DatabaseSchemaLoginPhase.Shutdown)
+                    return;
+                _phase = DatabaseSchemaLoginPhase.MainWindow;
+                Pulse_NoLock();
+            }
+        }
+
+        public static void NotifyShutdown()
+        {
+            lock (Gate)
+            {
+                _phase = DatabaseSchemaLoginPhase.Shutdown;
+                Pulse_NoLock();
+            }
+        }
+
+        public static void BeginSubmit()
+        {
+            lock (Gate)
+            {
+                _submitCount++;
+                Pulse_NoLock();
+            }
+        }
+
+        public static void EndSubmit()
+        {
+            lock (Gate)
+            {
+                if (_submitCount > 0)
+                    _submitCount--;
+                Pulse_NoLock();
+            }
+        }
+
+        public static bool BlocksSignIn(DatabaseSchemaCheckResult result)
+            => result.Status is DatabaseSchemaCheckStatus.Outdated or DatabaseSchemaCheckStatus.Empty;
+
+        public static string MessageFor(DatabaseSchemaCheckResult result)
+            => result.Status == DatabaseSchemaCheckStatus.Empty
+                ? EmptyDatabaseMessage
+                : OutdatedDatabaseMessage;
+
+        public static async Task<bool> IsBlockingAsync(TimeSpan? timeout = null)
         {
             var result = await DatabaseSchemaCheckHost.WaitAsync(timeout).ConfigureAwait(false);
-            return result.Status == DatabaseSchemaCheckStatus.Outdated;
+            return BlocksSignIn(result);
+        }
+
+        public static async Task<DatabaseSchemaLoginDecision> HandleSubmitGateAsync(TimeSpan? timeout = null)
+        {
+            DatabaseSchemaCheckResult result;
+            try
+            {
+                result = await DatabaseSchemaCheckHost.WaitAsync(timeout).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogWatchFailure(ex);
+                return DatabaseSchemaLoginDecision.Allow();
+            }
+
+            if (!BlocksSignIn(result))
+                return DatabaseSchemaLoginDecision.Allow();
+
+            try
+            {
+                await PresentBlockingAsync(result, ignoreSubmit: true).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogWatchFailure(ex);
+            }
+
+            return DatabaseSchemaLoginDecision.Block(MessageFor(result));
+        }
+
+        public static async Task<DatabaseSchemaLoginDecision> HandlePrepareFailureAsync()
+        {
+            DatabaseSchemaCheckResult result;
+            try
+            {
+                result = await DatabaseSchemaCheckHost.WaitAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogWatchFailure(ex);
+                return DatabaseSchemaLoginDecision.ConnectionFailure();
+            }
+
+            if (!BlocksSignIn(result))
+                return DatabaseSchemaLoginDecision.ConnectionFailure();
+
+            try
+            {
+                await PresentBlockingAsync(result, ignoreSubmit: true).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogWatchFailure(ex);
+            }
+
+            return DatabaseSchemaLoginDecision.Block(MessageFor(result));
         }
 
         public static bool ShouldShowOutdatedMessage(bool windowOpen)
-            => windowOpen && DatabaseSchemaCheckHost.TryClaimOutdatedMessage();
+        {
+            if (!windowOpen)
+                return false;
+            lock (Gate)
+            {
+                if (_phase == DatabaseSchemaLoginPhase.Shutdown)
+                    return false;
+                if (_claimedSession == _sessionId)
+                    return false;
+                _claimedSession = _sessionId;
+                return true;
+            }
+        }
+
+        private static async Task WatchSafeAsync()
+        {
+            try
+            {
+                var result = await DatabaseSchemaCheckHost.WaitForCompletionAsync().ConfigureAwait(false);
+                if (!BlocksSignIn(result))
+                    return;
+                if (!await WaitUntilWatcherReadyAsync().ConfigureAwait(false))
+                    return;
+                await PresentBlockingAsync(result, ignoreSubmit: false).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogWatchFailure(ex);
+            }
+        }
+
+        private static async Task<bool> WaitUntilWatcherReadyAsync()
+        {
+            while (true)
+            {
+                DatabaseSchemaLoginPhase phase;
+                int submit;
+                Task pulse;
+                lock (Gate)
+                {
+                    phase = _phase;
+                    submit = _submitCount;
+                    pulse = _pulse.Task;
+                }
+
+                if (phase == DatabaseSchemaLoginPhase.Shutdown)
+                    return false;
+                if (submit > 0 || phase is DatabaseSchemaLoginPhase.None or DatabaseSchemaLoginPhase.SignedIn)
+                {
+                    await pulse.ConfigureAwait(false);
+                    continue;
+                }
+
+                if (DatabaseSaveActivity.IsBusy)
+                {
+                    await DatabaseSaveActivity.WaitUntilIdleAsync().ConfigureAwait(false);
+                    continue;
+                }
+
+                return phase is DatabaseSchemaLoginPhase.Login or DatabaseSchemaLoginPhase.MainWindow;
+            }
+        }
+
+        private static async Task PresentBlockingAsync(DatabaseSchemaCheckResult result, bool ignoreSubmit)
+        {
+            await PresentGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!ignoreSubmit && !await WaitUntilWatcherReadyAsync().ConfigureAwait(false))
+                    return;
+
+                if (DatabaseSaveActivity.IsBusy)
+                    await DatabaseSaveActivity.WaitUntilIdleAsync().ConfigureAwait(false);
+
+                DatabaseSchemaLoginPhase phase;
+                IDatabaseSchemaLoginUi? ui;
+                bool claimed;
+                lock (Gate)
+                {
+                    phase = _phase;
+                    ui = _ui;
+                    if (phase == DatabaseSchemaLoginPhase.Shutdown || ui == null)
+                        return;
+                    if (_claimedSession == _sessionId)
+                    {
+                        claimed = false;
+                    }
+                    else
+                    {
+                        _claimedSession = _sessionId;
+                        claimed = true;
+                    }
+                }
+
+                if (!claimed)
+                {
+                    if (phase == DatabaseSchemaLoginPhase.Login)
+                        await ui.CloseLoginAsync().ConfigureAwait(false);
+                    return;
+                }
+
+                await ui.ShowMessageAsync(MessageFor(result)).ConfigureAwait(false);
+
+                lock (Gate)
+                    phase = _phase;
+
+                if (phase == DatabaseSchemaLoginPhase.Login)
+                    await ui.CloseLoginAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                PresentGate.Release();
+                lock (Gate)
+                    Pulse_NoLock();
+            }
+        }
+
+        private static void Pulse_NoLock()
+        {
+            var previous = _pulse;
+            _pulse = NewPulse();
+            previous.TrySetResult();
+        }
+
+        private static TaskCompletionSource NewPulse()
+            => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private static void LogWatchFailure(Exception ex)
+        {
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Level = "Warning",
+                Category = "HR.Database",
+                Operation = "SchemaCheck",
+                Outcome = "CouldNotCheck",
+                Message = "schema check watcher failed",
+                Exception = ex
+            });
+        }
     }
 }
