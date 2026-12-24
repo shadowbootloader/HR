@@ -412,8 +412,9 @@ namespace HR.Services.Assessments
             var cycleRows = await db.EvaluationCycles.AsNoTracking()
                 .OrderByDescending(item => item.StartDate)
                 .ThenBy(item => item.Title)
-                .Select(item => new { item.Id, item.Title, item.Code })
+                .Select(item => new { item.Id, item.Title, item.Code, item.EndDate })
                 .ToListAsync();
+            var cycleEndDates = cycleRows.ToDictionary(item => item.Id, item => item.EndDate);
             cycles.AddRange(cycleRows.Select(item => new CareerLookupOption
             {
                 Id = item.Id,
@@ -470,6 +471,7 @@ namespace HR.Services.Assessments
                 {
                     item.AttemptId,
                     item.EmployeeId,
+                    item.EvaluationCycleId,
                     Title = item.AssessmentTitleSnapshot ?? item.Assessment.Title,
                     item.TotalScore,
                     FirstName = item.Employee.FirstName,
@@ -481,13 +483,22 @@ namespace HR.Services.Assessments
                 cycles,
                 departments,
                 employees,
-                attempts.Select(item => new CareerAttemptOption
+                attempts.Select(item =>
                 {
-                    AttemptId = item.AttemptId,
-                    EmployeeId = item.EmployeeId,
-                    Label = (item.FirstName + " " + item.LastName).Trim()
-                        + " · " + item.Title
-                        + " · " + CareerDevelopmentUiLabels.FormatScore(item.TotalScore)
+                    DateTime? cycleEndDate = null;
+                    if (item.EvaluationCycleId is Guid cycleId && cycleEndDates.TryGetValue(cycleId, out var endDate))
+                        cycleEndDate = endDate;
+                    return new CareerAttemptOption
+                    {
+                        AttemptId = item.AttemptId,
+                        EmployeeId = item.EmployeeId,
+                        Label = (item.FirstName + " " + item.LastName).Trim()
+                            + " · " + item.Title
+                            + " · " + CareerDevelopmentUiLabels.FormatScore(item.TotalScore),
+                        AppealLastAllowedDay = AppealWindow.LastAllowedDay(cycleEndDate),
+                        AppealWindowPassed = AppealWindow.HasPassed(cycleEndDate),
+                        AppealWindowLabel = AppealWindow.FormLabel(cycleEndDate)
+                    };
                 }).ToList());
         }
 

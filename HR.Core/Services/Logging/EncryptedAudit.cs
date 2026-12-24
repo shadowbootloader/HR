@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using HR.Services.Auth;
+using System.Threading.Tasks;
 
 namespace HR.Services.Logging
 {
@@ -22,6 +23,33 @@ namespace HR.Services.Logging
         {
             try { _current?.Write(entry); }
             catch (Exception) { }
+        }
+
+        public static readonly TimeSpan ConfirmTimeout = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// یک رویداد را می‌نویسد و تأیید دیسک را برمی‌گرداند. هرگز استثنا پرتاب نمی‌کند.
+        /// اگر لاگر نباشد، پرتاب کند، یا تا مهلت تأیید نکند، نتیجه نادرست است.
+        /// توکن لغو فراخوان به این انتظار وصل نمی‌شود.
+        /// </summary>
+        public static async Task<bool> WriteAndConfirmAsync(EncryptedAuditWrite entry)
+        {
+            try
+            {
+                var current = _current;
+                if (current == null)
+                    return false;
+
+                var confirmTask = current.WriteAndConfirmAsync(entry);
+                var finished = await Task.WhenAny(confirmTask, Task.Delay(ConfirmTimeout)).ConfigureAwait(false);
+                if (finished != confirmTask)
+                    return false;
+                return await confirmTask.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         public static void Info(string category, string operation, string? message = null, string? outcome = "success")
