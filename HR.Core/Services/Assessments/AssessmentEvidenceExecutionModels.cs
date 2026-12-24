@@ -263,6 +263,7 @@ namespace HR.Services.Assessments
     public sealed class AssessmentEvidenceExecutionSnapshot
     {
         public bool CanManage { get; init; }
+        public bool CanAttachOwnEvidence { get; init; }
         public Guid? ActiveCycleId { get; init; }
         public Guid? SelectedCycleId { get; init; }
         public Guid? SelectedEmployeeId { get; init; }

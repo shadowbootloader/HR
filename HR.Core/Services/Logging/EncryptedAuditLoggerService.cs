@@ -11,7 +11,7 @@ namespace HR.Services.Logging
     public sealed class EncryptedAuditLoggerService : IEncryptedAuditLogger
     {
         private readonly EncryptedLogStore _store;
-        private readonly Channel<EncryptedAuditPayload> _channel;
+        private readonly Channel<QueuedAuditEntry> _channel;
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _worker;
         private readonly object _rsaGate = new();
@@ -27,13 +27,19 @@ namespace HR.Services.Logging
         private DateTime _currentDayUtc;
         private bool _disposed;
 
+        /// <summary>
+        /// مسیر نوشتن خط لاگ. پیش‌فرض <see cref="File.AppendAllText(string, string)"/> است.
+        /// تست‌ها می‌توانند آن را موقتاً عوض کنند تا کارگر را متوقف یا ناموفق کنند.
+        /// </summary>
+        internal Action<string, string> AppendLogLine { get; set; } = File.AppendAllText;
+
         public EncryptedAuditLoggerService(EncryptedLogStore? store = null)
         {
             _store = store ?? new EncryptedLogStore();
             _settings = _store.LoadSettings();
-            _channel = Channel.CreateBounded<EncryptedAuditPayload>(new BoundedChannelOptions(Math.Max(16, _settings.QueueCapacity))
+            _channel = Channel.CreateBounded<QueuedAuditEntry>(new BoundedChannelOptions(Math.Max(16, _settings.QueueCapacity))
             {
-                FullMode = BoundedChannelFullMode.DropWrite,
+                FullMode = BoundedChannelFullMode.Wait,
                 SingleReader = true,
                 SingleWriter = false
             });
@@ -86,25 +92,11 @@ namespace HR.Services.Logging
 
             try
             {
-                if (!_settings.Enabled)
-                {
-                    Interlocked.Increment(ref _dropped);
+                if (!TryPreparePayload(entry, out var payload))
                     return;
-                }
 
-                lock (_rsaGate)
-                {
-                    if (_publicKey == null)
-                    {
-                        Interlocked.Increment(ref _dropped);
-                        return;
-                    }
-                }
-
-                var payload = ToPayload(entry);
-                SecretRedactor.RedactPayload(payload);
                 Interlocked.Increment(ref _queued);
-                if (!_channel.Writer.TryWrite(payload))
+                if (!_channel.Writer.TryWrite(new QueuedAuditEntry { Payload = payload }))
                 {
                     Interlocked.Decrement(ref _queued);
                     Interlocked.Increment(ref _dropped);
@@ -114,6 +106,38 @@ namespace HR.Services.Logging
             {
                 Interlocked.Increment(ref _dropped);
                 _lastError = ex.GetType().Name;
+            }
+        }
+
+        public async Task<bool> WriteAndConfirmAsync(EncryptedAuditWrite entry, CancellationToken cancellationToken = default)
+        {
+            if (_disposed || entry == null)
+                return false;
+
+            TaskCompletionSource<bool>? confirmation = null;
+            try
+            {
+                if (!TryPreparePayload(entry, out var payload))
+                    return false;
+
+                confirmation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Interlocked.Increment(ref _queued);
+                if (!_channel.Writer.TryWrite(new QueuedAuditEntry { Payload = payload, Confirmation = confirmation }))
+                {
+                    Interlocked.Decrement(ref _queued);
+                    Interlocked.Increment(ref _dropped);
+                    confirmation.TrySetResult(false);
+                    return false;
+                }
+
+                return await confirmation.Task.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Increment(ref _dropped);
+                _lastError = ex.GetType().Name;
+                confirmation?.TrySetResult(false);
+                return false;
             }
         }
 
@@ -150,6 +174,9 @@ namespace HR.Services.Logging
             }
             finally
             {
+                while (_channel.Reader.TryRead(out var leftover))
+                    CompleteQueuedEntry(leftover, written: false, countDrop: true);
+
                 lock (_rsaGate)
                 {
                     _publicKey?.Dispose();
@@ -160,15 +187,39 @@ namespace HR.Services.Logging
             }
         }
 
+        private bool TryPreparePayload(EncryptedAuditWrite entry, out EncryptedAuditPayload payload)
+        {
+            payload = null!;
+            if (!_settings.Enabled)
+            {
+                Interlocked.Increment(ref _dropped);
+                return false;
+            }
+
+            lock (_rsaGate)
+            {
+                if (_publicKey == null)
+                {
+                    Interlocked.Increment(ref _dropped);
+                    return false;
+                }
+            }
+
+            payload = ToPayload(entry);
+            SecretRedactor.RedactPayload(payload);
+            return true;
+        }
+
         private async Task ProcessQueueAsync()
         {
             try
             {
-                await foreach (var payload in _channel.Reader.ReadAllAsync(_cts.Token).ConfigureAwait(false))
+                await foreach (var item in _channel.Reader.ReadAllAsync(_cts.Token).ConfigureAwait(false))
                 {
+                    var written = false;
                     try
                     {
-                        WriteEnvelope(payload);
+                        written = WriteEnvelope(item.Payload);
                     }
                     catch (Exception ex)
                     {
@@ -177,26 +228,43 @@ namespace HR.Services.Logging
                     }
                     finally
                     {
-                        Interlocked.Decrement(ref _queued);
+                        CompleteQueuedEntry(item, written, countDrop: false);
                     }
                 }
             }
             catch (OperationCanceledException)
             {
-                while (_channel.Reader.TryRead(out var payload))
+                while (_channel.Reader.TryRead(out var item))
                 {
-                    try { WriteEnvelope(payload); }
+                    var written = false;
+                    try { written = WriteEnvelope(item.Payload); }
                     catch (Exception) { Interlocked.Increment(ref _dropped); }
-                    finally { Interlocked.Decrement(ref _queued); }
+                    finally { CompleteQueuedEntry(item, written, countDrop: false); }
                 }
             }
             catch (Exception ex)
             {
                 _lastError = ex.GetType().Name;
+                while (_channel.Reader.TryRead(out var leftover))
+                    CompleteQueuedEntry(leftover, written: false, countDrop: true);
             }
         }
 
-        private void WriteEnvelope(EncryptedAuditPayload payload)
+        private void CompleteQueuedEntry(QueuedAuditEntry item, bool written, bool countDrop)
+        {
+            Interlocked.Decrement(ref _queued);
+            if (!written)
+            {
+                if (countDrop)
+                    Interlocked.Increment(ref _dropped);
+                item.Confirmation?.TrySetResult(false);
+                return;
+            }
+
+            item.Confirmation?.TrySetResult(true);
+        }
+
+        private bool WriteEnvelope(EncryptedAuditPayload payload)
         {
             RSA? rsa;
             string? keyId;
@@ -209,7 +277,7 @@ namespace HR.Services.Logging
             if (rsa == null || string.IsNullOrWhiteSpace(keyId) || !_settings.Enabled)
             {
                 Interlocked.Increment(ref _dropped);
-                return;
+                return false;
             }
 
             var now = payload.TimestampUtc == default ? DateTime.UtcNow : payload.TimestampUtc;
@@ -218,9 +286,10 @@ namespace HR.Services.Logging
             var envelope = EncryptedLogCrypto.Encrypt(payload, rsa, keyId, seq, bucket);
             var line = EncryptedLogCrypto.SerializeEnvelope(envelope) + Environment.NewLine;
             var path = ResolveCurrentFile(now, line.Length);
-            File.AppendAllText(path, line);
+            AppendLogLine(path, line);
             Interlocked.Increment(ref _written);
             ApplyRetention();
+            return true;
         }
 
         private string ResolveCurrentFile(DateTime utc, int incomingBytes)
@@ -320,6 +389,12 @@ namespace HR.Services.Logging
                 ExceptionMessage = entry.Exception?.Message,
                 StackTrace = entry.Exception?.ToString()
             };
+        }
+
+        private sealed class QueuedAuditEntry
+        {
+            public required EncryptedAuditPayload Payload { get; init; }
+            public TaskCompletionSource<bool>? Confirmation { get; init; }
         }
     }
 }

@@ -153,7 +153,18 @@ namespace HR.Pages
 
                 // Form dropdowns
                 BindComboPreservingGuid(AssignEmployeeBox, snapshot.Employees, e => e.Id);
-                BindComboPreservingGuid(EvidenceEmployeeBox, snapshot.Employees, e => e.Id);
+                var evidenceEmployees = snapshot.Employees;
+                if (!snapshot.CanManage && snapshot.CanAttachOwnEvidence)
+                {
+                    var ownEmployeeId = HR.Services.Auth.AuthSession.Current?.EmployeeId;
+                    evidenceEmployees = ownEmployeeId is Guid ownId
+                        ? snapshot.Employees.Where(e => e.Id == ownId).ToList()
+                        : Array.Empty<EmployeeLookupOption>();
+                }
+                BindComboPreservingGuid(EvidenceEmployeeBox, evidenceEmployees, e => e.Id);
+                EvidenceEmployeeBox.IsEnabled = snapshot.CanManage
+                    || !snapshot.CanAttachOwnEvidence
+                    || evidenceEmployees.Count > 0;
                 BindComboPreservingGuid(BarrierEmployeeBox, snapshot.Employees, e => e.Id);
                 BindComboPreservingGuid(DocEmployeeBox, snapshot.Employees, e => e.Id);
                 BindComboPreservingGuid(AssignAssessmentBox, snapshot.Assessments, a => a.Id);
@@ -206,11 +217,13 @@ namespace HR.Pages
                 var canManage = snapshot.CanManage;
                 ExpireOverdueButton.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
                 AssignSubmitButton.IsEnabled = canManage;
-                SaveEvidenceButton.IsEnabled = canManage;
+                SaveEvidenceButton.IsEnabled = canManage || snapshot.CanAttachOwnEvidence;
                 SaveBarrierButton.IsEnabled = canManage;
                 AddDocLinkButton.IsEnabled = canManage;
                 SyncEmployeeDocsButton.IsEnabled = canManage;
-                if (!canManage)
+                if (!canManage && snapshot.CanAttachOwnEvidence)
+                    ExecFormHint.Text = "می‌توانید شاهد پرونده خود را ثبت کنید. تأیید یا رد شواهد، ثبت مانع و سایر تغییرات نیازمند نقش مدیر یا منابع انسانی است.";
+                else if (!canManage)
                     ExecFormHint.Text = "حساب شما فقط مجوز مشاهده دارد؛ ثبت یا تغییر وضعیت نیازمند نقش مدیر یا منابع انسانی است.";
             }
             finally
@@ -385,9 +398,13 @@ namespace HR.Pages
             var comp = EvidenceCompetencyBox.SelectedItem as CompetencyLookupOption;
             var evType = (EvidenceTypeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? EvidenceTypes.BehavioralExample;
 
+            var employeeId = emp?.Id ?? Guid.Empty;
+            if (_snapshot != null && !_snapshot.CanManage && _snapshot.CanAttachOwnEvidence)
+                employeeId = HR.Services.Auth.AuthSession.Current?.EmployeeId ?? Guid.Empty;
+
             var draft = new EvidenceFormDraft
             {
-                EmployeeId = emp?.Id ?? Guid.Empty,
+                EmployeeId = employeeId,
                 EvidenceType = evType,
                 Title = EvidenceTitleBox.Text,
                 CompetencyId = comp != null && comp.Id != Guid.Empty ? comp.Id : null,

@@ -742,7 +742,9 @@
                                       SelectionChanged="AppealEmployee_Changed"/>
                             <TextBlock Style="{StaticResource FormLabel}"><Run Text="نتیجه آزمون"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <ComboBox x:Name="AppealAttemptCombo" Height="38" Margin="0,0,0,10" DisplayMemberPath="DisplayLabel"
-                                      Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                                      Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
+                                      SelectionChanged="AppealAttempt_Changed"/>
+                            <TextBlock x:Name="AppealWindowText" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed"/>
                             <TextBlock Style="{StaticResource FormLabel}"><Run Text="دلیل اعتراض"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
                             <TextBox x:Name="AppealReasonBox" Height="72" Margin="0,0,0,10" TextWrapping="Wrap" AcceptsReturn="True"
                                      Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>

@@ -212,6 +212,93 @@ public class EncryptedLoggingTests : IDisposable
     }
 
     [Fact]
+    public async Task WriteAndConfirmAsync_ReturnsTrueWhenEnvelopeReachesDisk()
+    {
+        using var logger = CreateLogger(withKey: true);
+        var confirmed = await logger.WriteAndConfirmAsync(new EncryptedAuditWrite
+        {
+            Category = "HR.Tests",
+            Operation = "Confirm",
+            Message = "confirm-ok"
+        });
+        Assert.True(confirmed);
+        Assert.True(logger.GetStatus().WrittenCount >= 1);
+        Assert.Contains(DecryptAll(logger, _owner), item => item.Message == "confirm-ok");
+    }
+
+    [Fact]
+    public async Task WriteAndConfirmAsync_ReturnsFalseWhenLoggingDisabledOrKeyMissing()
+    {
+        using var missing = CreateLogger(withKey: false);
+        Assert.False(await missing.WriteAndConfirmAsync(new EncryptedAuditWrite
+        {
+            Category = "HR.Tests",
+            Operation = "NoKeyConfirm"
+        }));
+
+        var store = new EncryptedLogStore(_root);
+        store.SaveSettings(new EncryptedLogSettings
+        {
+            Enabled = false,
+            PublicKeyPem = _ownerPublicPem,
+            MaxFileBytes = 8L * 1024 * 1024,
+            RetentionDays = 30
+        });
+        using var disabled = new EncryptedAuditLoggerService(store);
+        Assert.False(await disabled.WriteAndConfirmAsync(new EncryptedAuditWrite
+        {
+            Category = "HR.Tests",
+            Operation = "DisabledConfirm"
+        }));
+    }
+
+    [Fact]
+    public void FullQueue_WaitMode_IncrementsDroppedCount()
+    {
+        var store = new EncryptedLogStore(_root);
+        store.SaveSettings(new EncryptedLogSettings
+        {
+            Enabled = true,
+            PublicKeyPem = _ownerPublicPem,
+            QueueCapacity = 16,
+            MaxFileBytes = 8L * 1024 * 1024,
+            RetentionDays = 30
+        });
+        using var logger = new EncryptedAuditLoggerService(store);
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        logger.AppendLogLine = (path, contents) =>
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("audit worker was not released");
+            File.AppendAllText(path, contents);
+        };
+
+        try
+        {
+            logger.Write(new EncryptedAuditWrite { Category = "HR.Tests", Operation = "Stall", Message = "stall" });
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)), "worker should block on the append gate");
+
+            for (var i = 0; i < 32; i++)
+            {
+                logger.Write(new EncryptedAuditWrite
+                {
+                    Category = "HR.Tests",
+                    Operation = "Fill",
+                    Message = "fill-" + i
+                });
+            }
+
+            Assert.True(logger.GetStatus().DroppedCount > 0);
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
     public void Workspace_RequiresAdminToImport_AndReportsMissingKeyStatus()
     {
         using var logger = CreateLogger(withKey: false);
