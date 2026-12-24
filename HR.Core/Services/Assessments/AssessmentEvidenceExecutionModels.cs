@@ -396,7 +396,7 @@ namespace HR.Services.Assessments
             => value == null ? "—" : ToPersianDigits(value.Value.ToString("yyyy/MM/dd"));
 
         public static string FormatDateTime(DateTime? value)
-            => value == null ? "—" : ToPersianDigits(value.Value.ToString("yyyy/MM/dd HH:mm"));
+            => value == null ? "—" : ToPersianDigits(value.Value.ToLocalTime().ToString("yyyy/MM/dd HH:mm"));
 
         public static string FormatSize(long bytes)
         {

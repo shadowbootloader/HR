@@ -68,6 +68,19 @@ public class AssessmentEvidenceHistoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public void FormatDateTime_ConvertsStoredUtcClockTimeToLocal()
+    {
+        var unspecifiedUtc = new DateTime(2026, 3, 21, 8, 15, 0, DateTimeKind.Unspecified);
+        var expected = EvidenceExecutionUiLabels.ToPersianDigits(
+            unspecifiedUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm"));
+        Assert.Equal(expected, EvidenceExecutionUiLabels.FormatDateTime(unspecifiedUtc));
+        Assert.Equal("—", EvidenceExecutionUiLabels.FormatDateTime(null));
+        Assert.Equal(
+            EvidenceExecutionUiLabels.ToPersianDigits(unspecifiedUtc.ToString("yyyy/MM/dd")),
+            EvidenceExecutionUiLabels.FormatDate(unspecifiedUtc));
+    }
+
+    [Fact]
     public void HistoryLoad_RejectsStaleClicksAndPageReloads()
     {
         Assert.True(AssessmentEvidenceHistoryLoad.ShouldApply(4, 4, 2, 2, 7, 7, historyStillOpen: true));
