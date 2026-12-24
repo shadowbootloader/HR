@@ -311,6 +311,8 @@ namespace HR.Pages
             if (!AssessmentCenterPersonLoad.ShouldApply(generation, _assessmentLoadGeneration, employeeId, _selected?.Id))
                 return;
 
+            NonResponseList?.Children.Clear();
+
             _definitions = definitions;
             _history = history;
             _pending = pending;
@@ -999,6 +1001,7 @@ namespace HR.Pages
             {
                 if (!AssessmentCenterPersonLoad.ShouldApply(generation, _nonResponseLoadGeneration, employeeId, _selected?.Id))
                     return;
+                NonResponseList.Children.Clear();
                 MessageBox.Show(ex.Message, "ثبت بدون پاسخ", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }

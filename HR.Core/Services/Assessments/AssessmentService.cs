@@ -1109,6 +1109,19 @@ namespace HR.Services.Assessments
             if (ownsTransaction)
                 LastRecordingAuditWarning = await AssessmentAssessorRules.ConfirmCommittedRecordingAuditAsync(attempt);
 
+            var visible = false;
+            try
+            {
+                visible = await AssessmentNonResponseAccess.CanSeeAsync(Db, attempt.EmployeeId, attempt.EvaluationType);
+            }
+            catch (Exception)
+            {
+                visible = false;
+            }
+
+            if (!visible)
+                return (AssessmentAttemptPersistence.ToCallerOnlySummary(save, disposition), false);
+
             await Db.Entry(attempt).Reference(item => item.Assessment).LoadAsync();
             return (AssessmentAttemptPersistence.ToNonResponseSummary(attempt), false);
         }

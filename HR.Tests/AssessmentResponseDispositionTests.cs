@@ -716,19 +716,23 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         await using var db = _store.Open();
         var service = new AssessmentService(db);
         SignIn(AppRoles.DepartmentManager, peerId);
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
 
-        var first = await service.RecordNonResponseAsync(new NonResponseSave
+        var firstSave = new NonResponseSave
         {
             EmployeeId = employeeId,
             AssessmentCode = "disp-peer-repeat",
             EvaluationType = EvaluationTypes.Peer,
             EvaluatorEmployeeId = peerId,
             Disposition = AssessmentResponseDispositions.Declined
-        });
-        Assert.NotEqual(Guid.Empty, first.AttemptId);
+        };
+        var first = await service.RecordNonResponseAsync(firstSave);
         Assert.Empty(await service.ListNonResponsesAsync(employeeId));
+        Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
+        Assert.Contains(audit.Entries, item => item.Operation == "RecordNonResponse" && item.Outcome == "success");
+        var successAfterFirst = audit.Entries.Count(item => item.Operation == "RecordNonResponse" && item.Outcome == "success");
 
-        var stored = await db.AssessmentAttempts.SingleAsync();
         var repeat = await service.RecordNonResponseAsync(new NonResponseSave
         {
             EmployeeId = employeeId,
@@ -737,13 +741,14 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
             EvaluatorEmployeeId = peerId,
             Disposition = AssessmentResponseDispositions.Declined
         });
+        AssertCallerOnly(first, employeeId, "disp-peer-repeat", EvaluationTypes.Peer, peerId, AssessmentResponseDispositions.Declined, Guid.Empty);
         AssertCallerOnly(repeat, employeeId, "disp-peer-repeat", EvaluationTypes.Peer, peerId, AssessmentResponseDispositions.Declined, Guid.Empty);
-        Assert.NotEqual(stored.AttemptId, repeat.AttemptId);
-        Assert.NotEqual(stored.StartedAt, repeat.RecordedAt);
+        AssertSameSummary(first, repeat);
+        Assert.Equal(successAfterFirst, audit.Entries.Count(item => item.Operation == "RecordNonResponse" && item.Outcome == "success"));
 
         var sameId = Guid.NewGuid();
-        SignIn(AppRoles.Hr);
-        await service.RecordNonResponseAsync(new NonResponseSave
+        SignIn(AppRoles.DepartmentManager, peerId);
+        var idFirstSave = new NonResponseSave
         {
             AttemptId = sameId,
             EmployeeId = employeeId,
@@ -751,8 +756,8 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
             EvaluationType = EvaluationTypes.Peer,
             EvaluatorEmployeeId = peerId,
             Disposition = AssessmentResponseDispositions.NoResponse
-        });
-        SignIn(AppRoles.DepartmentManager, peerId);
+        };
+        var idFirst = await service.RecordNonResponseAsync(idFirstSave);
         var idRepeat = await service.RecordNonResponseAsync(new NonResponseSave
         {
             AttemptId = sameId,
@@ -762,7 +767,9 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
             EvaluatorEmployeeId = peerId,
             Disposition = AssessmentResponseDispositions.NoResponse
         });
+        AssertCallerOnly(idFirst, employeeId, "disp-peer-repeat", EvaluationTypes.Peer, peerId, AssessmentResponseDispositions.NoResponse, sameId);
         AssertCallerOnly(idRepeat, employeeId, "disp-peer-repeat", EvaluationTypes.Peer, peerId, AssessmentResponseDispositions.NoResponse, sameId);
+        AssertSameSummary(idFirst, idRepeat);
         Assert.Equal(2, await db.AssessmentAttempts.CountAsync());
     }
 
@@ -897,12 +904,12 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         SignIn(AppRoles.Hr, employeeId);
         var first = await service.RecordNonResponseAsync(NonResponse(employeeId, "disp-own-self", AssessmentResponseDispositions.Missing));
         Assert.Empty(await service.ListNonResponsesAsync(employeeId));
-        var stored = await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == first.AttemptId);
+        Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
 
         var repeat = await service.RecordNonResponseAsync(NonResponse(employeeId, "disp-own-self", AssessmentResponseDispositions.Missing));
+        AssertCallerOnly(first, employeeId, "disp-own-self", EvaluationTypes.Self, null, AssessmentResponseDispositions.Missing, Guid.Empty);
         AssertCallerOnly(repeat, employeeId, "disp-own-self", EvaluationTypes.Self, null, AssessmentResponseDispositions.Missing, Guid.Empty);
-        Assert.NotEqual(stored.AttemptId, repeat.AttemptId);
-        Assert.NotEqual(stored.StartedAt, repeat.RecordedAt);
+        AssertSameSummary(first, repeat);
         Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
     }
 
@@ -1028,6 +1035,16 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         var reloadEnd = code.IndexOf("void BindRows", StringComparison.Ordinal);
         var reload = code.Substring(reloadStart, reloadEnd - reloadStart);
         Assert.True(reload.LastIndexOf("BindNonResponsesAsync", StringComparison.Ordinal) > reload.IndexOf("BindSelectedPerson", StringComparison.Ordinal));
+        var firstApply = reload.IndexOf("ShouldApply", StringComparison.Ordinal);
+        var clearAt = reload.IndexOf("NonResponseList?.Children.Clear()", StringComparison.Ordinal);
+        var headerAt = reload.IndexOf("BindSelectedPerson", StringComparison.Ordinal);
+        Assert.True(firstApply >= 0 && clearAt > firstApply && headerAt > clearAt);
+        var bind = code.Substring(bindStart, bindEnd - bindStart);
+        var generalCatch = bind.IndexOf("catch (Exception ex)", StringComparison.Ordinal);
+        Assert.True(generalCatch >= 0);
+        var generalBranch = bind.Substring(generalCatch);
+        Assert.True(generalBranch.IndexOf("ShouldApply", StringComparison.Ordinal) < generalBranch.IndexOf("Children.Clear()", StringComparison.Ordinal));
+        Assert.True(generalBranch.IndexOf("Children.Clear()", StringComparison.Ordinal) < generalBranch.IndexOf("MessageBox.Show", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1104,6 +1121,23 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         Assert.Equal(default, row.RecordedAt);
         Assert.False(row.AssessorIdentityConfidential);
         Assert.Equal(string.Empty, row.AssessorIdentityLabel);
+    }
+
+    private static void AssertSameSummary(NonResponseSummary left, NonResponseSummary right)
+    {
+        Assert.Equal(left.AttemptId, right.AttemptId);
+        Assert.Equal(left.EmployeeId, right.EmployeeId);
+        Assert.Equal(left.AssessmentCode, right.AssessmentCode);
+        Assert.Equal(left.Title, right.Title);
+        Assert.Equal(left.Disposition, right.Disposition);
+        Assert.Equal(left.DispositionLabel, right.DispositionLabel);
+        Assert.Equal(left.RecordedAt, right.RecordedAt);
+        Assert.Equal(left.EvaluationType, right.EvaluationType);
+        Assert.Equal(left.EvaluatorEmployeeId, right.EvaluatorEmployeeId);
+        Assert.Equal(left.AssessorIdentityConfidential, right.AssessorIdentityConfidential);
+        Assert.Equal(left.AssessorIdentityLabel, right.AssessorIdentityLabel);
+        Assert.Equal(left.EvaluationCycleId, right.EvaluationCycleId);
+        Assert.Equal(left.ProjectId, right.ProjectId);
     }
 
     private static string ProjectUiLabelsSafe() => string.Empty;
