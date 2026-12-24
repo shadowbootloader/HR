@@ -196,9 +196,11 @@ namespace HR.Services.Assessments
 
             if (type == EvaluationTypes.Self)
             {
+                var recordingOwnSelf = actorEmployeeId == employeeId;
                 return new RecordingAssessorDecision
                 {
-                    EvaluatorEmployeeId = actorEmployeeId == employeeId ? employeeId : null
+                    EvaluatorEmployeeId = recordingOwnSelf ? employeeId : null,
+                    Notice = recordingOwnSelf ? null : AssessmentAssessorPicker.SelfEnteredForAnotherNotice
                 };
             }
 

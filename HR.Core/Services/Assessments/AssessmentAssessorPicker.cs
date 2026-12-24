@@ -21,6 +21,12 @@ namespace HR.Services.Assessments
             "نتیجه ذخیره شد، اما ثبت آن در گزارش رمزنگاری‌شده تأیید نشد.";
         public const string SelfAssessmentAuditWarning =
             "خودارزیابی ذخیره شد، اما ثبت آن در گزارش رمزنگاری‌شده تأیید نشد.";
+        public const string ChosenAssessorNoLongerEligibleMessage =
+            "ارزیاب انتخاب‌شده دیگر واجد شرایط نیست. دوباره انتخاب کنید.";
+        public static string SelfEnteredForAnotherNotice { get; } =
+            "خودارزیابی برای کارمند دیگر ثبت می‌شود؛ ارزیاب ذخیره نمی‌شود و نتیجه با برچسب «"
+            + TalentResultBasis.UnrecordedAssessorLabel
+            + "» نشان داده می‌شود.";
 
         public static bool ShouldShow(
             IEnumerable<string>? roles,
@@ -90,6 +96,19 @@ namespace HR.Services.Assessments
                 return NoAssessorNotice;
             return existingNotice;
         }
+
+        public static bool IsChosenAssessorRefusal(string? serviceMessage)
+            => serviceMessage is AssessmentAssessorRules.ManagerAssessorInvalidMessage
+                or AssessmentAssessorRules.PeerAssessorInvalidMessage
+                or AssessmentAssessorRules.CannotAssessSelfMessage
+                or AssessmentAssessorRules.IneligibleAssessorMessage
+                or AssessmentAssessorRules.SelfAssessorInvalidMessage
+                or AssessmentAttemptPersistence.MissingEvaluatorMessage;
+
+        public static string MessageForChosenAssessorRefusal(bool pickerChosePerson, string serviceMessage)
+            => pickerChosePerson && IsChosenAssessorRefusal(serviceMessage)
+                ? ChosenAssessorNoLongerEligibleMessage
+                : serviceMessage;
 
         private static bool Contains(string? value, string term)
             => !string.IsNullOrWhiteSpace(value)

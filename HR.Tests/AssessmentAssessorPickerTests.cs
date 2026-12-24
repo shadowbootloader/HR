@@ -61,6 +61,19 @@ public class AssessmentAssessorPickerTests : IAsyncLifetime
         Assert.Equal(
             AssessmentAssessorRules.SelfResultNotice,
             AssessmentAssessorPicker.NoticeForChoice(false, false, AssessmentAssessorRules.SelfResultNotice));
+        Assert.Equal(
+            AssessmentAssessorPicker.ChosenAssessorNoLongerEligibleMessage,
+            AssessmentAssessorPicker.MessageForChosenAssessorRefusal(
+                true, AssessmentAssessorRules.ManagerAssessorInvalidMessage));
+        Assert.Equal(
+            AssessmentAssessorPicker.ChosenAssessorNoLongerEligibleMessage,
+            AssessmentAssessorPicker.MessageForChosenAssessorRefusal(
+                true, AssessmentAssessorRules.IneligibleAssessorMessage));
+        Assert.Equal(
+            AssessmentAssessorRules.IneligibleAssessorMessage,
+            AssessmentAssessorPicker.MessageForChosenAssessorRefusal(
+                false, AssessmentAssessorRules.IneligibleAssessorMessage));
+        Assert.Contains(TalentResultBasis.UnrecordedAssessorLabel, AssessmentAssessorPicker.SelfEnteredForAnotherNotice);
     }
 
     [Fact]
@@ -151,16 +164,149 @@ public class AssessmentAssessorPickerTests : IAsyncLifetime
         await SeedScaleAssessmentAsync("picker-deny");
 
         SignIn(AppRoles.DepartmentManager, managerId);
+        Assert.True(PermissionRuntime.Has(PermissionKeys.CareerDevelopmentWrite));
+        Assert.True(AuthSession.Current!.CanManagePeople);
+        Assert.False(AppRoles.CanManagePeople(AuthSession.Current.Roles));
         await using var db = _store.Open();
         var service = new AssessmentService(db);
         var denied = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.ListRecordingAssessorOptionsAsync(employeeId, EvaluationTypes.Manager));
+            service.ListRecordingAssessorOptionsAsync(employeeId, EvaluationTypes.Peer));
         Assert.Equal(AssessmentAssessorPicker.OptionsDeniedMessage, denied.Message);
+        Assert.DoesNotContain(employeeId.ToString(), denied.Message);
 
         SignIn(AppRoles.Hr, hrId);
         var self = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.ListRecordingAssessorOptionsAsync(hrId, EvaluationTypes.Peer));
         Assert.Equal(AssessmentAssessorPicker.OptionsSelfDeniedMessage, self.Message);
+
+        SignIn(AppRoles.Hr, employeeId);
+        var assessedHr = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ListRecordingAssessorOptionsAsync(employeeId, EvaluationTypes.Peer));
+        Assert.Equal(AssessmentAssessorPicker.OptionsSelfDeniedMessage, assessedHr.Message);
+    }
+
+    [Fact]
+    public async Task PeerOptions_StayHiddenFromCallersOutsideHr_AndDoNotRevealAPreviousAssessor()
+    {
+        var employeeId = await SeedEmployeeAsync("کارمند", "همتاپوش", "کارشناس");
+        var previousPeerId = await SeedEmployeeAsync("همتا", "قبلی", "کارشناس");
+        var otherPeerId = await SeedEmployeeAsync("همتا", "دیگر", "کارشناس");
+        var managerId = await SeedEmployeeAsync("مدیر", "دپارتمان", "مدیر");
+        await PlaceInSameDepartmentAsync(employeeId, previousPeerId, otherPeerId);
+        await SeedScaleAssessmentAsync("picker-peer-hide");
+        SignIn(AppRoles.Hr);
+        await using (var db = _store.Open())
+        {
+            await new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                employeeId, "picker-peer-hide", 6, EvaluationTypes.Peer, previousPeerId));
+        }
+
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+        SignIn(AppRoles.DepartmentManager, managerId);
+        await using var read = _store.Open();
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AssessmentService(read).ListRecordingAssessorOptionsAsync(employeeId, EvaluationTypes.Peer));
+        Assert.Equal(AssessmentAssessorPicker.OptionsDeniedMessage, refused.Message);
+        Assert.DoesNotContain(previousPeerId.ToString(), refused.Message);
+        Assert.DoesNotContain("همتا قبلی", refused.Message);
+        Assert.All(audit.Entries, entry =>
+        {
+            Assert.DoesNotContain(previousPeerId.ToString(), entry.Message ?? string.Empty);
+            Assert.DoesNotContain(previousPeerId.ToString(), entry.EntityId ?? string.Empty);
+            if (entry.Context == null)
+                return;
+            foreach (var value in entry.Context.Values)
+                Assert.DoesNotContain(previousPeerId.ToString(), value ?? string.Empty);
+        });
+
+        SignIn(AppRoles.Hr);
+        var options = await new AssessmentService(read).ListRecordingAssessorOptionsAsync(employeeId, EvaluationTypes.Peer);
+        Assert.Contains(options, item => item.EmployeeId == previousPeerId);
+        Assert.Contains(options, item => item.EmployeeId == otherPeerId);
+        Assert.All(options, item =>
+        {
+            Assert.DoesNotContain("قبلاً", item.DisplayLabel);
+            Assert.DoesNotContain("ارزیابی کرده", item.DisplayLabel);
+        });
+        Assert.DoesNotContain(options, item => item.DisplayLabel.Contains("ارزیاب قبلی", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task IneligibleChosenAssessor_IsRefusedAtStartAndSave_WithNothingSaved()
+    {
+        var employeeId = await SeedEmployeeAsync("کارمند", "شروع", "کارشناس");
+        var managerId = await SeedEmployeeAsync("مدیر", "اولیه", "مدیر");
+        var otherManagerId = await SeedEmployeeAsync("مدیر", "بعدی", "مدیر");
+        var hrId = await SeedEmployeeAsync("منبع", "انسانی", "کارشناس");
+        await SetDirectManagerAsync(employeeId, managerId);
+        await SeedScaleAssessmentAsync("picker-stale");
+        SignIn(AppRoles.Hr, hrId);
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        await service.EnsureRecordingAllowedAsync(employeeId, "picker-stale", null, EvaluationTypes.Manager, managerId);
+
+        await SetDirectManagerAsync(employeeId, otherManagerId);
+        var start = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.EnsureRecordingAllowedAsync(employeeId, "picker-stale", null, EvaluationTypes.Manager, managerId));
+        Assert.Equal(AssessmentAssessorRules.ManagerAssessorInvalidMessage, start.Message);
+        Assert.Equal(
+            AssessmentAssessorPicker.ChosenAssessorNoLongerEligibleMessage,
+            AssessmentAssessorPicker.MessageForChosenAssessorRefusal(true, start.Message));
+        Assert.NotEqual(AssessmentAssessorRules.IneligibleAssessorMessage, start.Message);
+        Assert.Equal(0, await db.AssessmentAttempts.CountAsync());
+
+        var save = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SaveAttemptAsync(ScaleAttempt(
+                employeeId, "picker-stale", 7, EvaluationTypes.Manager, managerId)));
+        Assert.Equal(AssessmentAssessorRules.ManagerAssessorInvalidMessage, save.Message);
+        Assert.Equal(
+            AssessmentAssessorPicker.ChosenAssessorNoLongerEligibleMessage,
+            AssessmentAssessorPicker.MessageForChosenAssessorRefusal(true, save.Message));
+        Assert.DoesNotContain(AssessmentAssessorRules.IneligibleAssessorMessage, save.Message);
+        Assert.Equal(0, await db.AssessmentAttempts.CountAsync());
+        Assert.Equal(0, await db.AssessmentAnswers.CountAsync());
+    }
+
+    [Fact]
+    public async Task SelfEnteredForAnother_GivesTheUnrecordedAssessorNotice_ToHrAndDepartmentManager()
+    {
+        var employeeId = await SeedEmployeeAsync("کارمند", "خوددیگر", "کارشناس");
+        var hrId = await SeedEmployeeAsync("منبع", "انسانی", "کارشناس");
+        var managerId = await SeedEmployeeAsync("مدیر", "دپارتمان", "مدیر");
+        await SeedScaleAssessmentAsync("picker-self-notice");
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+
+        SignIn(AppRoles.Hr, hrId);
+        var hrOther = await service.PrepareRecordingAssessorAsync(employeeId, EvaluationTypes.Self);
+        Assert.Null(hrOther.EvaluatorEmployeeId);
+        Assert.Equal(AssessmentAssessorPicker.SelfEnteredForAnotherNotice, hrOther.Notice);
+        Assert.Contains(TalentResultBasis.UnrecordedAssessorLabel, hrOther.Notice);
+
+        SignIn(AppRoles.Hr, employeeId);
+        var own = await service.PrepareRecordingAssessorAsync(employeeId, EvaluationTypes.Self);
+        Assert.Equal(employeeId, own.EvaluatorEmployeeId);
+        Assert.Null(own.Notice);
+
+        SignIn(AppRoles.DepartmentManager, managerId);
+        var managerOther = await service.PrepareRecordingAssessorAsync(employeeId, EvaluationTypes.Self);
+        Assert.Null(managerOther.EvaluatorEmployeeId);
+        Assert.Equal(AssessmentAssessorPicker.SelfEnteredForAnotherNotice, managerOther.Notice);
+
+        SignIn(AppRoles.DepartmentManager, employeeId);
+        var managerOwn = await service.PrepareRecordingAssessorAsync(employeeId, EvaluationTypes.Self);
+        Assert.Equal(employeeId, managerOwn.EvaluatorEmployeeId);
+        Assert.Null(managerOwn.Notice);
+
+        SignIn(AppRoles.Hr, hrId);
+        var saved = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "picker-self-notice", 6, EvaluationTypes.Self, null));
+        Assert.Null((await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == saved)).EvaluatorEmployeeId);
+        Assert.False(AssessmentAssessorPicker.ShouldShow(
+            new[] { AppRoles.Hr }, employeeId, hrId, EvaluationTypes.Self));
     }
 
     [Fact]
@@ -461,6 +607,14 @@ public class AssessmentAssessorPickerTests : IAsyncLifetime
         Assert.Contains("LastRecordingAuditWarning", code);
         Assert.Contains("AssessmentCenterPersonLoad.ShouldApply", code);
         Assert.Contains("AssessmentRecordingChoices.ShouldApplyLoad", code);
+        Assert.Contains("ChosenAssessorNoLongerEligibleMessage", code);
+        Assert.Contains("MessageForChosenAssessorRefusal", code);
+        Assert.Contains("decision.Notice", code);
+
+        var shell = File.ReadAllText(Path.Combine(root, "HR", "Pages", "AssessmentTestShellPage.xaml.cs"));
+        Assert.Contains("_session.Status = AssessmentStatus.InProgress;", shell);
+        Assert.Contains("BtnNext.IsEnabled = true;", shell);
+        Assert.Contains("MessageBox.Show(ex.Message, \"ثبت ارزیابی\"", shell);
     }
 
     private static ContextualAssignmentRequest AssignRequest(
@@ -527,13 +681,13 @@ public class AssessmentAssessorPickerTests : IAsyncLifetime
         await db.SaveChangesAsync();
     }
 
-    private async Task PlaceInSameDepartmentAsync(Guid first, Guid second)
+    private async Task PlaceInSameDepartmentAsync(params Guid[] employeeIds)
     {
         await using var db = _store.Open();
         var department = new Department { Title = "مشترک-" + (++_seq), IsActive = true };
         db.Departments.Add(department);
         await db.SaveChangesAsync();
-        foreach (var employeeId in new[] { first, second })
+        foreach (var employeeId in employeeIds)
         {
             var supplement = await db.EmployeeSupplements.SingleAsync(item => item.EmployeeId == employeeId);
             supplement.DepartmentId = department.DepartmentId;

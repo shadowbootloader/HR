@@ -515,7 +515,11 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                var choseNamedAssessor = pickerVisible && _assessorChoiceMade && !_choseNoAssessor;
+                var message = AssessmentAssessorPicker.MessageForChosenAssessorRefusal(choseNamedAssessor, ex.Message);
+                MessageBox.Show(message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (choseNamedAssessor && message == AssessmentAssessorPicker.ChosenAssessorNoLongerEligibleMessage)
+                    await BindAssessorOptionsAsync();
                 return;
             }
 
@@ -525,32 +529,44 @@ namespace HR.Pages
                 EmployeeId = person.Id.ToString(),
                 Status = AssessmentStatus.NotStarted
             };
+            var pickerChosePerson = pickerVisible && _assessorChoiceMade && !_choseNoAssessor;
             var shell = new AssessmentTestShellPage(definition, session);
             shell.Submitted += async submitted =>
             {
                 var result = submitted.Result ?? AssessmentScoringEngine.Compute(definition, submitted);
                 using var assessments = new AssessmentService(_dbContextFactory);
-                await assessments.SaveAttemptAsync(new AttemptSave
+                try
                 {
-                    AssessmentCode = definition.Id,
-                    EmployeeId = person.Id,
-                    StartedAt = submitted.StartedAt ?? DateTime.UtcNow,
-                    SubmittedAt = submitted.CompletedAt ?? DateTime.UtcNow,
-                    TotalScore = result.TotalScore,
-                    LevelLabel = result.LevelLabel,
-                    Summary = result.Summary,
-                    EvaluationCycleId = cycleId,
-                    EvaluationType = evaluationType,
-                    EvaluatorEmployeeId = evaluatorId,
-                    Answers = submitted.Answers.Select(pair => new AnswerSave
+                    await assessments.SaveAttemptAsync(new AttemptSave
                     {
-                        QuestionCode = pair.Key,
-                        OptionCode = pair.Value.SelectedOptionIds.FirstOrDefault(),
-                        NumericValue = pair.Value.Numeric,
-                        TextValue = pair.Value.Text,
-                        Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
-                    }).ToList()
-                });
+                        AssessmentCode = definition.Id,
+                        EmployeeId = person.Id,
+                        StartedAt = submitted.StartedAt ?? DateTime.UtcNow,
+                        SubmittedAt = submitted.CompletedAt ?? DateTime.UtcNow,
+                        TotalScore = result.TotalScore,
+                        LevelLabel = result.LevelLabel,
+                        Summary = result.Summary,
+                        EvaluationCycleId = cycleId,
+                        EvaluationType = evaluationType,
+                        EvaluatorEmployeeId = evaluatorId,
+                        Answers = submitted.Answers.Select(pair => new AnswerSave
+                        {
+                            QuestionCode = pair.Key,
+                            OptionCode = pair.Value.SelectedOptionIds.FirstOrDefault(),
+                            NumericValue = pair.Value.Numeric,
+                            TextValue = pair.Value.Text,
+                            Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
+                        }).ToList()
+                    });
+                }
+                catch (Exception ex)
+                {
+                    var mapped = AssessmentAssessorPicker.MessageForChosenAssessorRefusal(pickerChosePerson, ex.Message);
+                    if (!string.Equals(mapped, ex.Message, StringComparison.Ordinal))
+                        throw new InvalidOperationException(mapped);
+                    throw;
+                }
+
                 if (!string.IsNullOrWhiteSpace(assessments.LastRecordingAuditWarning))
                 {
                     MessageBox.Show(
