@@ -87,6 +87,9 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#047857"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -105,6 +108,9 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#991B1B"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -496,10 +502,12 @@
                                                             <Button Content="تأیید" Style="{StaticResource SuccessButton}" Margin="0,0,6,0"
                                                                     Tag="{Binding Id}"
                                                                     Visibility="{Binding CanVerify, Converter={StaticResource BoolToVis}}"
+                                                                    IsEnabled="{Binding ReviewActionsEnabled}"
                                                                     Click="VerifyEvidence_Click"/>
                                                             <Button Content="رد" Style="{StaticResource DangerButton}" Margin="0,0,6,0"
                                                                     Tag="{Binding Id}"
                                                                     Visibility="{Binding CanReject, Converter={StaticResource BoolToVis}}"
+                                                                    IsEnabled="{Binding ReviewActionsEnabled}"
                                                                     Click="RejectEvidence_Click"/>
                                                             <Button Content="{Binding HistoryToggleLabel}" Style="{StaticResource GhostButton}" Height="30" FontSize="12"
                                                                     Tag="{Binding Id}"
