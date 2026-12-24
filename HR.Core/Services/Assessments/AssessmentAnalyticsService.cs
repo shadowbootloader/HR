@@ -115,8 +115,8 @@ namespace HR.Services.Assessments
             if (requirements.Count == 0)
                 return Array.Empty<RoleCandidateMatch>();
 
-            var employees = await db.Employees.AsNoTracking()
-                .Where(item => !item.IsDeleted)
+            var employees = await EmployeeReadAccess.RestrictToVisibleEmployees(
+                    db.Employees.AsNoTracking().Where(item => !item.IsDeleted))
                 .Select(item => new EmployeeSnapshot(
                     item.EmployeeId,
                     item.FirstName,
@@ -216,9 +216,10 @@ namespace HR.Services.Assessments
             int projectId,
             CancellationToken ct = default)
         {
-            EmployeeReadAccess.RequireAuthenticated();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsRead);
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsRead);
 
             var project = await db.Projects.AsNoTracking()
                 .Where(item => item.Id == projectId)
@@ -363,6 +364,9 @@ namespace HR.Services.Assessments
             {
                 return new EmployeeComparisonResult();
             }
+
+            foreach (var id in requestedIds)
+                EmployeeReadAccess.RequireEmployeeRecord(id);
 
             var employees = await db.Employees.AsNoTracking()
                 .Where(item => requestedIds.Contains(item.EmployeeId) && !item.IsDeleted)
