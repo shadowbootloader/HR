@@ -1,7 +1,8 @@
 namespace HR.Services.Assessments
 {
     /// <summary>
-    /// One in-flight evidence verify or reject. A second click is ignored until
+    /// One in-flight write on the evidence execution page, including verify,
+    /// reject, and the other save buttons. A second click is ignored until
     /// the save and the following reload finish, including after a failure.
     /// </summary>
     public sealed class EvidenceReviewClickGuard
