@@ -886,7 +886,7 @@ namespace HR.Services.Assessments
             return map;
         }
 
-        private static double ComputeWeightedAverage(IEnumerable<(double Value, double Weight)> items)
+        internal static double ComputeWeightedAverage(IEnumerable<(double Value, double Weight)> items)
         {
             double weightedSum = 0;
             double weightSum = 0;
