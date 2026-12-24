@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace HR.Services.Data
@@ -253,6 +254,26 @@ namespace HR.Services.Data
         {
             DatabaseSaveActivity.UntrackTransaction(transaction);
             return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    /// Registers the save interceptor and the EF Core transaction-disposed event
+    /// that <see cref="IDbTransactionInterceptor"/> does not expose.
+    /// </summary>
+    public static class DatabaseSaveActivityOptions
+    {
+        public static void Register(DbContextOptionsBuilder options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            options.AddInterceptors(DatabaseSaveActivityInterceptor.Instance);
+            options.LogTo(
+                static (eventId, _) => eventId == RelationalEventId.TransactionDisposed,
+                static eventData =>
+                {
+                    if (eventData is TransactionEventData transactionEvent)
+                        DatabaseSaveActivity.UntrackTransaction(transactionEvent.Transaction);
+                });
         }
     }
 }
