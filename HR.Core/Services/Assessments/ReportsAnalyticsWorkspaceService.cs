@@ -60,27 +60,45 @@ namespace HR.Services.Assessments
                 .ToList();
 
             var attempts = await LoadCompletedAttemptsAsync(db, employeeIds, selectedCycleId);
-            var competencyScores = await LoadCompetencyScoresAsync(db, analytics, employees, attempts, selectedCycleId);
+            var competencyLoad = await LoadCompetencyScoresAsync(db, analytics, employees, attempts, selectedCycleId);
+            var competencyScores = competencyLoad.Rows;
+            var competencyScoresLimited = competencyLoad.EmployeesLeftOut;
             var targets = await LoadCompetencyTargetsAsync(db, employeeIds);
 
             var gaps = BuildGaps(employees, competencyScores, targets, selectedDepartmentId);
-            var coverage = BuildCoverage(employees, attempts, competencyScores, departmentSummaries, projectSummaries, selectedDepartmentId);
+            var coverage = BuildCoverage(
+                employees,
+                attempts,
+                competencyScores,
+                departmentSummaries,
+                projectSummaries,
+                selectedDepartmentId,
+                competencyScoresLimited);
             var distribution = BuildDistribution(attempts);
             var nineBox = await LoadNineBoxAsync(scope, selectedDepartmentId);
 
             var headcount = employees.Count;
             var evaluated = employees.Count(employee => attempts.Any(attempt => attempt.EmployeeId == employee.EmployeeId));
             var completion = headcount == 0 ? 0 : Math.Round(evaluated * 100.0 / headcount, 2);
-            var averageScore = competencyScores.Count > 0
-                ? Math.Round(competencyScores.Average(item => item.Score), 2)
-                : AverageAttemptScore(attempts);
-            var criticalGaps = gaps.Count(item => item.Severity == ReportsAnalyticsUiLabels.SeverityCritical);
-            var highPotential = nineBox.Available
+            var averageScore = competencyScoresLimited
+                ? AverageAttemptScore(attempts)
+                : competencyScores.Count > 0
+                    ? Math.Round(competencyScores.Average(item => item.Score), 2)
+                    : AverageAttemptScore(attempts);
+            int? criticalGaps = competencyScoresLimited
+                ? null
+                : gaps.Count(item => item.Severity == ReportsAnalyticsUiLabels.SeverityCritical);
+            int? highPotential = nineBox.Available
                 ? nineBox.Cells.Where(item => item.BoxNumber is 7 or 8 or 9).Sum(item => item.Count)
-                : competencyScores
-                    .GroupBy(item => item.EmployeeId)
-                    .Count(group => group.Average(item => item.Score) >= 80);
+                : competencyScoresLimited
+                    ? null
+                    : competencyScores
+                        .GroupBy(item => item.EmployeeId)
+                        .Count(group => group.Average(item => item.Score) >= 80);
             var activeProjects = projectSummaries.Sum(item => item.Active);
+            var competencyAccessNotice = competencyScoresLimited
+                ? ReportsAnalyticsUiLabels.CompetencyAccessNotice
+                : string.Empty;
 
             var selectedCycleLabel = cycles.FirstOrDefault(item => item.Id == selectedCycleId)?.Label
                 ?? ReportsAnalyticsUiLabels.AllFilter;
@@ -114,6 +132,7 @@ namespace HR.Services.Assessments
                 CriticalGapCount = criticalGaps,
                 HighPotentialCount = highPotential,
                 ActiveProjectCount = activeProjects,
+                CompetencyAccessNotice = competencyAccessNotice,
                 IsEmpty = headcount == 0 && attempts.Count == 0 && gaps.Count == 0,
                 EmptyTitle = headcount == 0
                     ? "در محدوده دسترسی شما کارمندی برای تحلیل وجود ندارد."
@@ -135,6 +154,9 @@ namespace HR.Services.Assessments
             builder.AppendLine(Csv("فیلتر", "چرخه ارزیابی", snapshot.SelectedCycleLabel, snapshot.SelectedDepartmentLabel));
             foreach (var kpi in snapshot.Kpis)
                 builder.AppendLine(Csv("شاخص", kpi.Title, kpi.ValueLabel, kpi.Hint));
+
+            if (!string.IsNullOrWhiteSpace(snapshot.CompetencyAccessNotice))
+                builder.AppendLine(Csv("شکاف", "دسترسی", snapshot.CompetencyAccessNotice, string.Empty));
 
             builder.AppendLine("شکاف,شایستگی,دپارتمان,میانگین,هدف,شکاف,شدت,تعداد ارزیابی‌شده,تعداد زیر هدف");
             foreach (var gap in snapshot.Gaps)
@@ -237,6 +259,8 @@ namespace HR.Services.Assessments
 
             builder.AppendLine();
             builder.AppendLine("شکاف‌های شایستگی");
+            if (!string.IsNullOrWhiteSpace(snapshot.CompetencyAccessNotice))
+                builder.AppendLine("- " + snapshot.CompetencyAccessNotice);
             if (snapshot.Gaps.Count == 0)
             {
                 builder.AppendLine("- " + ReportsAnalyticsUiLabels.EmptyGaps);
@@ -325,6 +349,7 @@ namespace HR.Services.Assessments
                 CriticalGapCount = snapshot.CriticalGapCount,
                 HighPotentialCount = snapshot.HighPotentialCount,
                 ActiveProjectCount = snapshot.ActiveProjectCount,
+                CompetencyAccessNotice = snapshot.CompetencyAccessNotice,
                 IsEmpty = snapshot.IsEmpty,
                 EmptyTitle = snapshot.EmptyTitle,
                 EmptyHint = snapshot.EmptyHint,
@@ -490,7 +515,7 @@ namespace HR.Services.Assessments
                 .ToList();
         }
 
-        private static async Task<List<CompetencyScoreRow>> LoadCompetencyScoresAsync(
+        private static async Task<CompetencyScoreLoad> LoadCompetencyScoresAsync(
             PersonnelDbContext db,
             AssessmentAnalyticsService analytics,
             IReadOnlyList<EmployeeScopeRow> employees,
@@ -498,11 +523,15 @@ namespace HR.Services.Assessments
             Guid? cycleId)
         {
             if (employees.Count == 0)
-                return new List<CompetencyScoreRow>();
+                return CompetencyScoreLoad.Empty;
 
             if (cycleId == null)
             {
-                var comparison = await analytics.CompareEmployeesAsync(employees.Select(item => item.EmployeeId).ToList());
+                var readable = ReadableComparisonIds(employees.Select(item => item.EmployeeId));
+                if (readable.Ids.Count == 0)
+                    return new CompetencyScoreLoad(new List<CompetencyScoreRow>(), readable.LeftOut);
+
+                var comparison = await analytics.CompareEmployeesAsync(readable.Ids);
                 var rows = new List<CompetencyScoreRow>();
                 foreach (var employee in comparison.Employees)
                 {
@@ -518,12 +547,12 @@ namespace HR.Services.Assessments
                     }
                 }
 
-                return rows;
+                return new CompetencyScoreLoad(rows, readable.LeftOut);
             }
 
             var attemptIds = attempts.Select(item => item.AttemptId).ToList();
             if (attemptIds.Count == 0)
-                return new List<CompetencyScoreRow>();
+                return CompetencyScoreLoad.Empty;
 
             var dimensionScores = await db.AttemptDimensionScores.AsNoTracking()
                 .Where(item => attemptIds.Contains(item.AttemptId) && item.CompetencyId != null)
@@ -559,10 +588,13 @@ namespace HR.Services.Assessments
             }
 
             if (latest.Count > 0)
-                return latest.Values.ToList();
+                return new CompetencyScoreLoad(latest.Values.ToList(), EmployeesLeftOut: false);
 
-            var fallback = await analytics.CompareEmployeesAsync(
-                attempts.Select(item => item.EmployeeId).Distinct().ToList());
+            var fallbackReadable = ReadableComparisonIds(attempts.Select(item => item.EmployeeId).Distinct());
+            if (fallbackReadable.Ids.Count == 0)
+                return new CompetencyScoreLoad(new List<CompetencyScoreRow>(), fallbackReadable.LeftOut);
+
+            var fallback = await analytics.CompareEmployeesAsync(fallbackReadable.Ids);
             var fallbackRows = new List<CompetencyScoreRow>();
             foreach (var employee in fallback.Employees)
             {
@@ -578,7 +610,21 @@ namespace HR.Services.Assessments
                 }
             }
 
-            return fallbackRows;
+            return new CompetencyScoreLoad(fallbackRows, fallbackReadable.LeftOut);
+        }
+
+        private static (List<Guid> Ids, bool LeftOut) ReadableComparisonIds(IEnumerable<Guid> employeeIds)
+        {
+            var ids = employeeIds.Where(id => id != Guid.Empty).Distinct().ToList();
+            if (EmployeeReadAccess.CanReadDirectory)
+                return (ids, false);
+
+            var selfId = AuthSession.Current?.EmployeeId;
+            var readable = selfId is Guid own && ids.Contains(own)
+                ? new List<Guid> { own }
+                : new List<Guid>();
+            var leftOut = ids.Any(id => selfId != id);
+            return (readable, leftOut);
         }
 
         private static async Task<Dictionary<(Guid EmployeeId, string Code), CompetencyTarget>> LoadCompetencyTargetsAsync(
@@ -712,7 +758,8 @@ namespace HR.Services.Assessments
             IReadOnlyList<CompetencyScoreRow> scores,
             IReadOnlyList<DepartmentAssessmentSummary> summaries,
             IReadOnlyList<DepartmentProjectSummary> projects,
-            short? departmentId)
+            short? departmentId,
+            bool competencyScoresLimited)
         {
             var departments = employees
                 .Where(item => item.DepartmentId.HasValue)
@@ -744,16 +791,20 @@ namespace HR.Services.Assessments
             foreach (var dept in departments.OrderBy(item => item.DepartmentName, StringComparer.Ordinal))
             {
                 var deptEmployees = employees.Where(item => item.DepartmentId == dept.DepartmentId).Select(item => item.EmployeeId).ToHashSet();
-                var assessed = deptEmployees.Count(id =>
-                    attempts.Any(attempt => attempt.EmployeeId == id) ||
-                    scores.Any(score => score.EmployeeId == id));
+                var assessed = competencyScoresLimited
+                    ? deptEmployees.Count(id => attempts.Any(attempt => attempt.EmployeeId == id))
+                    : deptEmployees.Count(id =>
+                        attempts.Any(attempt => attempt.EmployeeId == id) ||
+                        scores.Any(score => score.EmployeeId == id));
                 var coverage = dept.Headcount == 0 ? 0 : Math.Round(assessed * 100.0 / dept.Headcount, 2);
                 var deptScores = scores.Where(item => item.DepartmentId == dept.DepartmentId).Select(item => item.Score).ToList();
                 var summary = summaries.FirstOrDefault(item => item.DepartmentId == dept.DepartmentId);
                 var project = projects.FirstOrDefault(item => item.DepartmentId == dept.DepartmentId);
-                var averageScore = deptScores.Count > 0
-                    ? Math.Round(deptScores.Average(), 2)
-                    : summary?.AverageNormalizedScore;
+                var averageScore = competencyScoresLimited
+                    ? summary?.AverageNormalizedScore
+                    : deptScores.Count > 0
+                        ? Math.Round(deptScores.Average(), 2)
+                        : summary?.AverageNormalizedScore;
                 var activeProjects = project?.Active ?? summary?.ActiveProjectCount ?? 0;
                 var progress = project != null
                     ? Math.Round(project.AverageProgress, 2)
@@ -862,8 +913,8 @@ namespace HR.Services.Assessments
             int headcount,
             double completion,
             double? averageScore,
-            int criticalGaps,
-            int highPotential,
+            int? criticalGaps,
+            int? highPotential,
             int activeProjects,
             bool nineBoxAvailable)
         {
@@ -888,7 +939,9 @@ namespace HR.Services.Assessments
                 new ReportsKpiCard
                 {
                     Title = "شکاف‌های بحرانی",
-                    ValueLabel = ReportsAnalyticsUiLabels.ToPersianDigits(criticalGaps),
+                    ValueLabel = criticalGaps is int criticalCount
+                        ? ReportsAnalyticsUiLabels.ToPersianDigits(criticalCount)
+                        : ReportsAnalyticsUiLabels.Unassigned,
                     Hint = ReportsAnalyticsUiLabels.DefaultTargetHint,
                     Accent = "#FBBF24",
                     ValueForeground = "#FDE68A"
@@ -897,7 +950,9 @@ namespace HR.Services.Assessments
                 {
                     Title = nineBoxAvailable ? "استعداد بالا / نه‌خانه" : "پروژه‌های فعال",
                     ValueLabel = nineBoxAvailable
-                        ? ReportsAnalyticsUiLabels.ToPersianDigits(highPotential)
+                        ? highPotential is int highCount
+                            ? ReportsAnalyticsUiLabels.ToPersianDigits(highCount)
+                            : ReportsAnalyticsUiLabels.Unassigned
                         : ReportsAnalyticsUiLabels.ToPersianDigits(activeProjects),
                     Hint = nineBoxAvailable
                         ? "خانه‌های ۷ تا ۹ شبکه استعداد · پروژه فعال " + ReportsAnalyticsUiLabels.ToPersianDigits(activeProjects)
@@ -1014,6 +1069,11 @@ namespace HR.Services.Assessments
             double Score);
 
         private sealed record CompetencyTarget(double TargetScore, bool IsCritical);
+
+        private sealed record CompetencyScoreLoad(IReadOnlyList<CompetencyScoreRow> Rows, bool EmployeesLeftOut)
+        {
+            public static CompetencyScoreLoad Empty { get; } = new(Array.Empty<CompetencyScoreRow>(), false);
+        }
 
         private sealed record NineBoxLoad(bool Available, IReadOnlyList<ReportsNineBoxCell> Cells, string Hint);
     }

@@ -31,6 +31,27 @@ public class DatabaseSchemaCheckSqlTests
     }
 
     [SkippableFact]
+    public async Task EmptyDatabase_IsEmpty()
+    {
+        Skip.If(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HR_TEST_SQL")),
+            "HR_TEST_SQL is unset; SQL schema check is skipped.");
+
+        var empty = await CreateEmptyDatabaseAsync();
+        try
+        {
+            IsolatedLeaveSqlDatabase.EnsureSafeConnectionString(empty.ConnectionString);
+            Assert.DoesNotContain("Personnel", empty.ConnectionString, StringComparison.OrdinalIgnoreCase);
+
+            var result = await CheckAsync(empty.ConnectionString);
+            Assert.Equal(DatabaseSchemaCheckStatus.Empty, result.Status);
+        }
+        finally
+        {
+            await DropThrowawayDatabaseAsync(empty.DatabaseName);
+        }
+    }
+
+    [SkippableFact]
     public async Task DroppedColumn_IsOutdated()
     {
         Skip.If(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HR_TEST_SQL")),
@@ -186,6 +207,54 @@ public class DatabaseSchemaCheckSqlTests
         IsolatedLeaveSqlDatabase.EnsureSafeDatabaseName(sql.DatabaseName);
         IsolatedLeaveSqlDatabase.EnsureSafeConnectionString(sql.ConnectionString);
         return sql;
+    }
+
+    private static async Task<(string ConnectionString, string DatabaseName)> CreateEmptyDatabaseAsync()
+    {
+        var configured = Environment.GetEnvironmentVariable("HR_TEST_SQL");
+        Skip.If(string.IsNullOrWhiteSpace(configured),
+            "HR_TEST_SQL is unset; SQL schema check is skipped.");
+
+        var databaseName = IsolatedLeaveSqlDatabase.CreateUniqueDatabaseName();
+        IsolatedLeaveSqlDatabase.EnsureSafeDatabaseName(databaseName);
+        var master = new SqlConnectionStringBuilder(configured) { InitialCatalog = "master" };
+        try
+        {
+            await ExecuteOnMasterAsync(master.ConnectionString, "CREATE DATABASE [" + databaseName + "];");
+            var builder = new SqlConnectionStringBuilder(configured)
+            {
+                InitialCatalog = databaseName,
+                MultipleActiveResultSets = true
+            };
+            IsolatedLeaveSqlDatabase.EnsureSafeConnectionString(builder.ConnectionString);
+            return (builder.ConnectionString, databaseName);
+        }
+        catch (Exception ex)
+        {
+            await DropThrowawayDatabaseAsync(databaseName);
+            Skip.IfNot(false, "Empty throwaway database could not be created: " + ex.GetBaseException().Message);
+            throw;
+        }
+    }
+
+    private static async Task DropThrowawayDatabaseAsync(string databaseName)
+    {
+        var configured = Environment.GetEnvironmentVariable("HR_TEST_SQL");
+        if (string.IsNullOrWhiteSpace(configured) || string.IsNullOrWhiteSpace(databaseName))
+            return;
+
+        IsolatedLeaveSqlDatabase.EnsureSafeDatabaseName(databaseName);
+        var master = new SqlConnectionStringBuilder(configured) { InitialCatalog = "master" };
+        try
+        {
+            await ExecuteOnMasterAsync(
+                master.ConnectionString,
+                "IF DB_ID(N'" + databaseName + "') IS NOT NULL BEGIN ALTER DATABASE [" + databaseName
+                + "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + databaseName + "]; END");
+        }
+        catch (SqlException)
+        {
+        }
     }
 
     private static async Task<DatabaseSchemaCheckResult> CheckAsync(string connectionString)
