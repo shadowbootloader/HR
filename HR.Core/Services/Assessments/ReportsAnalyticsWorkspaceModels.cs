@@ -13,6 +13,7 @@ namespace HR.Services.Assessments
         public const string NineBoxHidden = "خلاصه شبکه نه‌خانه‌ای فقط برای مدیر و منابع انسانی نمایش داده می‌شود.";
         public const string AccessDenied = "برای مشاهده گزارش‌های سرمایه انسانی باید وارد سامانه شوید.";
         public const string DefaultTargetHint = "هدف پیش‌فرض شایستگی ۷۰ است؛ در صورت وجود پروفایل شغلی، سطح الزامی همان شغل استفاده می‌شود.";
+        public const string CompetencyAccessNotice = "برخی کارکنان به‌خاطر دسترسی این حساب در بخش شایستگی نیامده‌اند.";
 
         public const string ViewExecutive = "نمای اجرایی";
         public const string ViewHumanResources = "نمای منابع انسانی";
@@ -208,9 +209,10 @@ namespace HR.Services.Assessments
         public int EvaluatedCount { get; init; }
         public double CompletionRate { get; init; }
         public double? AverageCompetencyScore { get; init; }
-        public int CriticalGapCount { get; init; }
-        public int HighPotentialCount { get; init; }
+        public int? CriticalGapCount { get; init; }
+        public int? HighPotentialCount { get; init; }
         public int ActiveProjectCount { get; init; }
+        public string CompetencyAccessNotice { get; init; } = string.Empty;
         public bool IsEmpty { get; init; }
         public string EmptyTitle { get; init; } = string.Empty;
         public string EmptyHint { get; init; } = string.Empty;

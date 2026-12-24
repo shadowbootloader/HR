@@ -203,6 +203,8 @@
                                     <TextBlock x:Name="GapCountText" Text="۰ شکاف" Foreground="#00E5D4" FontSize="13"/>
                                 </Border>
                             </DockPanel>
+                            <TextBlock x:Name="GapAccessNoticeText" Text=""
+                                       Foreground="#FBBF24" Margin="4,0,4,8" TextWrapping="Wrap" Visibility="Collapsed"/>
                             <TextBlock x:Name="GapEmptyText" Text="شکاف شایستگی در محدوده فعلی ثبت نشده است."
                                        Foreground="#94A3B8" Margin="4,0,4,8" Visibility="Collapsed"/>
                             <ItemsControl x:Name="GapItems">
