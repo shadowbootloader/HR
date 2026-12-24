@@ -31,6 +31,12 @@ namespace HR.Services.Assessments
                 // ExecutionContext همچنان جریان دارد؛ Depth و AuthSession.ActorName برای SeedCatalogAsync دیده می‌شوند.
                 await Task.Run(async () =>
                 {
+                    await using (var db = factory.CreateDbContext())
+                    {
+                        if (await AssessmentService.IsSeededCatalogCompleteAsync(db).ConfigureAwait(false))
+                            return;
+                    }
+
                     using var service = new AssessmentService(factory);
                     await service.SeedCatalogAsync().ConfigureAwait(false);
                 }).ConfigureAwait(false);
@@ -47,6 +53,9 @@ namespace HR.Services.Assessments
             Depth.Value++;
             try
             {
+                if (await AssessmentService.IsSeededCatalogCompleteAsync(db))
+                    return;
+
                 using var service = new AssessmentService(db);
                 await service.SeedCatalogAsync();
             }

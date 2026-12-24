@@ -106,6 +106,98 @@ namespace HR.Services.Data
             return visible;
         }
 
+        /// <summary>
+        /// فهرست صفحه کارکنان و مرکز آزمون. فقط فیلدهای دیده‌شده را می‌خواند و همان قواعد مشاهده و حذف حساس را نگه می‌دارد.
+        /// </summary>
+        public async Task<List<Employee>> GetRosterAsync(bool includeDeleted = false)
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            includeDeleted = EmployeeReadAccess.AllowIncludeDeleted(includeDeleted);
+            var today = DateTime.Today;
+            var query = Db.Employees.AsNoTracking().AsQueryable();
+            if (!includeDeleted)
+                query = query.Where(e => !e.IsDeleted);
+
+            var rows = await query
+                .OrderBy(e => e.LastName)
+                .ThenBy(e => e.FirstName)
+                .Select(e => new
+                {
+                    e.EmployeeId,
+                    e.FirstName,
+                    e.LastName,
+                    e.Email,
+                    e.NationalCode,
+                    e.IsDeleted,
+                    GenderTitle = e.Gender != null ? e.Gender.Title : null,
+                    PersonnelCode = e.Supplement != null ? e.Supplement.PersonnelCode : null,
+                    PositionTitle = e.Supplement != null ? e.Supplement.PositionTitle : null,
+                    HasSupplement = e.Supplement != null,
+                    StartDate = e.Supplement != null ? e.Supplement.StartDate : (DateTime?)null,
+                    EndDate = e.Supplement != null ? e.Supplement.EndDate : null,
+                    DepartmentTitle = e.Supplement != null && e.Supplement.Department != null ? e.Supplement.Department.Title : null,
+                    DepartmentLogo = e.Supplement != null && e.Supplement.Department != null ? e.Supplement.Department.LogoPath : null,
+                    OnLeave = e.Leaves.Any(leave => !leave.IsCancelled && leave.StartDate.Date <= today && leave.EndDate.Date >= today),
+                    PhotoPath = e.PersonFiles
+                        .Where(file => file.FileType != null && file.FileType.Title.Contains("عکس") && file.FileAddress != null && file.FileAddress.Trim() != "" && file.FileAddress.Trim() != "—")
+                        .OrderBy(file => file.PersonFileId)
+                        .Select(file => file.FileAddress!.Trim())
+                        .FirstOrDefault()
+                })
+                .ToListAsync();
+
+            var employees = rows.Select(row =>
+            {
+                var employee = new Employee
+                {
+                    EmployeeId = row.EmployeeId,
+                    FirstName = row.FirstName,
+                    LastName = row.LastName,
+                    Email = row.Email,
+                    NationalCode = row.NationalCode,
+                    IsDeleted = row.IsDeleted,
+                    Gender = row.GenderTitle == null ? null! : new Gender { Title = row.GenderTitle },
+                    Supplement = !row.HasSupplement ? null : new EmployeeSupplement
+                    {
+                        EmployeeId = row.EmployeeId,
+                        PersonnelCode = row.PersonnelCode ?? "",
+                        PositionTitle = row.PositionTitle ?? "",
+                        StartDate = row.StartDate ?? default,
+                        EndDate = row.EndDate,
+                        Department = row.DepartmentTitle == null ? null : new Department
+                        {
+                            Title = row.DepartmentTitle,
+                            LogoPath = row.DepartmentLogo
+                        }
+                    }
+                };
+                if (row.OnLeave)
+                {
+                    employee.Leaves.Add(new LeaveRecord
+                    {
+                        StartDate = today,
+                        EndDate = today,
+                        IsCancelled = false
+                    });
+                }
+                if (!string.IsNullOrWhiteSpace(row.PhotoPath))
+                {
+                    employee.PersonFiles.Add(new PersonFile
+                    {
+                        FileAddress = row.PhotoPath,
+                        FileType = new FileType { Title = "عکس" }
+                    });
+                }
+                return employee;
+            }).ToList();
+
+            var visible = EmployeeReadAccess.RestrictToVisibleEmployees(employees).ToList();
+            EmployeeReadAccess.Apply(visible);
+            return visible;
+        }
+
         public async Task<List<Employee>> GetDashboardRosterAsync()
         {
             EmployeeReadAccess.RequireAuthenticated();

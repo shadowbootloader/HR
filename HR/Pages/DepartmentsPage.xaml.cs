@@ -23,6 +23,8 @@ namespace HR.Pages
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
         public ObservableCollection<DepartmentModel> Departments { get; set; } = new();
+        private int _reloadVersion;
+        private string? _shownKey;
 
         public DepartmentsPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -36,14 +38,17 @@ namespace HR.Pages
 
         private async Task LoadDepartmentsAsync()
         {
+            var version = ++_reloadVersion;
             try
             {
                 // صفحه کش می‌شود؛ پس سرویس برای هر بارگذاری جداگانه ساخته و بسته می‌شود.
                 using var service = new DepartmentService(_dbContextFactory);
                 var list = await service.GetAllAsync();
                 var counts = await service.CountMembersAsync();
+                if (version != _reloadVersion)
+                    return;
 
-                Departments.Clear();
+                var next = new List<DepartmentModel>();
 
                 // رنگ‌ها و آیکون‌ها را بر اساس نام یا به صورت چرخشی اختصاص می‌دهیم
                 var styles = new[]
@@ -62,7 +67,7 @@ namespace HR.Pages
                     var style = styles[i % styles.Length];
                     i++;
 
-                    Departments.Add(new DepartmentModel
+                    next.Add(new DepartmentModel
                     {
                         Id = d.DepartmentId,
                         Name = d.Title,
@@ -81,13 +86,52 @@ namespace HR.Pages
                     });
                 }
 
+                var canAdd = PermissionRuntime.Has(PermissionKeys.DepartmentsWrite) == true;
+                BtnAddDepartment.Visibility = canAdd ? Visibility.Visible : Visibility.Collapsed;
+                var key = DisplayedPageComparison.DepartmentsKey(next.Select(ToCardValues).ToList(), canAdd);
+                if (key == _shownKey)
+                    return;
+
+                _shownKey = key;
+                Departments.Clear();
+                foreach (var item in next)
+                    Departments.Add(item);
                 UpdateSideCards();
             }
             catch (Exception ex)
             {
+                if (version != _reloadVersion)
+                    return;
+                if (ex is UnauthorizedAccessException)
+                {
+                    Departments.Clear();
+                    _shownKey = null;
+                    UpdateSideCards();
+                }
+
                 MessageBox.Show("خطا در بارگذاری دپارتمان‌ها:\n" + ex.Message, "خطا", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+
+        private static DepartmentCardValues ToCardValues(DepartmentModel item)
+            => new(
+                item.Id,
+                item.Name,
+                item.Manager,
+                item.MembersCount,
+                item.ProjectsCount,
+                item.Performance,
+                item.EvaluationProgress,
+                item.ProjectProgress,
+                item.Status,
+                item.LogoPath ?? string.Empty,
+                item.IconKind.ToString(),
+                item.StatusCircle.ToString(),
+                BrushKey(item.StatusBackground),
+                BrushKey(item.StatusForeground));
+
+        private static string BrushKey(Brush brush)
+            => brush is SolidColorBrush solid ? solid.Color.ToString() : brush.ToString() ?? string.Empty;
 
         private void UpdateSideCards()
         {
@@ -113,7 +157,9 @@ namespace HR.Pages
         }
 
         private void BtnAddDepartment_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new AddDepartmentPage(_dbContextFactory));
+        {
+            NavigationRequested?.Invoke(new AddDepartmentPage(_dbContextFactory));
+        }
 
         private void OrgChart_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new OrgChartPage(_dbContextFactory));
