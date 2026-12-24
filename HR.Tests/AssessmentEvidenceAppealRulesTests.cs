@@ -156,6 +156,7 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
         SignInSelf(employee);
         Assert.Equal(evidence.Id, Assert.Single(await _evidence.ListEvidenceAsync()).Id);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _evidence.ListEvidenceAsync(employeeId: other));
+        SignInSelf(other);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "ثبت خود"));
     }

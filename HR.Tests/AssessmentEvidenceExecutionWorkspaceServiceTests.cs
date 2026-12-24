@@ -523,10 +523,97 @@ public class AssessmentEvidenceExecutionWorkspaceServiceTests : IAsyncLifetime
         Assert.Single(selfSnap.Assignments);
         Assert.Equal(empA, selfSnap.Assignments[0].EmployeeId);
 
+        Assert.True(selfSnap.CanAttachOwnEvidence);
+        var ownEvidence = await _workspace.RecordEvidenceAsync(new EvidenceFormDraft
+        {
+            EmployeeId = empA,
+            EvidenceType = EvidenceTypes.Document,
+            Title = "شاهد خود"
+        });
+        Assert.Equal(EvidenceVerificationStatuses.Pending, ownEvidence.VerificationStatus);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _workspace.RecordEvidenceAsync(new EvidenceFormDraft
+        {
+            EmployeeId = empB,
+            EvidenceType = EvidenceTypes.Document,
+            Title = "شاهد دیگری"
+        }));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _workspace.AddDocumentLinkAsync(new DocumentLinkFormDraft
+        {
+            EmployeeId = empA,
+            Title = "پیوند خود",
+            ReferencePathOrUrl = "https://docs.example.com/self.pdf"
+        }));
+
         // Unauthenticated: read & write both rejected
         AuthSession.SignOut();
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _workspace.LoadSnapshotAsync());
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _workspace.ExpireOverdueAssignmentsAsync());
+    }
+
+    [Fact]
+    public async Task LoadSnapshot_DirectoryCallerWithoutAssessmentsRead_IsRefused()
+    {
+        var own = await SeedEmployeeAsync("سارا", "محمدی");
+        var other = await SeedEmployeeAsync("رضا", "کریمی");
+        await SeedOtherEmployeeWorkspaceRowsAsync(other);
+
+        SignInDirectoryWithoutAssessmentsRead(own);
+        var linked = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _workspace.LoadSnapshotAsync());
+        Assert.Equal(PermissionService.DeniedMessage, linked.Message);
+
+        SignInDirectoryWithoutAssessmentsRead(employeeId: null);
+        var unlinked = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _workspace.LoadSnapshotAsync());
+        Assert.Equal(PermissionService.DeniedMessage, unlinked.Message);
+    }
+
+    [Fact]
+    public async Task LoadSnapshot_SelfScopedWithoutAssessmentsRead_SeesOnlyOwnRows()
+    {
+        var own = await SeedEmployeeAsync("مینا", "احمدی");
+        var other = await SeedEmployeeAsync("حامد", "نوری");
+        var cycle = await SeedCycleAsync("CYC-SELF", EvaluationCycleStatuses.Active);
+        var code = await SeedAssessmentAsync("SELF-1", "آزمون خود");
+
+        await _workspace.AssignEvaluationAsync(new ExecutionAssignmentDraft
+        {
+            EmployeeId = own,
+            AssessmentCode = code,
+            DueDate = DateTime.Today.AddDays(4),
+            EvaluationCycleId = cycle
+        });
+        await _workspace.RecordEvidenceAsync(new EvidenceFormDraft
+        {
+            EmployeeId = own,
+            EvidenceType = EvidenceTypes.Document,
+            Title = "مدرک خود",
+            ReferencePathOrUrl = "https://docs.example.com/own.pdf"
+        });
+        await _workspace.RecordBarrierFactorAsync(new BarrierFactorFormDraft
+        {
+            EmployeeId = own,
+            Category = BarrierFactorCategories.External,
+            Severity = 2,
+            Description = "مانع خود",
+            EvaluationCycleId = cycle
+        });
+        await SeedAttemptAsync(own, totalScore: 71);
+        await SeedDocumentAsync(own, "own.pdf");
+        await SeedOtherEmployeeWorkspaceRowsAsync(other);
+
+        SignInSelf(own);
+        var snapshot = await _workspace.LoadSnapshotAsync();
+        Assert.False(snapshot.CanManage);
+        Assert.Single(snapshot.Employees);
+        Assert.Equal(own, snapshot.Employees[0].Id);
+        Assert.All(snapshot.Assignments, row => Assert.Equal(own, row.EmployeeId));
+        Assert.All(snapshot.Attempts, row => Assert.Equal(own, row.EmployeeId));
+        Assert.All(snapshot.EvidenceItems, row => Assert.Equal(own, row.EmployeeId));
+        Assert.All(snapshot.BarrierFactors, row => Assert.Equal(own, row.EmployeeId));
+        Assert.All(snapshot.DocumentLinks, row => Assert.Equal(own, row.EmployeeId));
+        Assert.DoesNotContain(snapshot.Assignments, row => row.EmployeeId == other);
+        Assert.DoesNotContain(snapshot.Attempts, row => row.EmployeeId == other);
+        Assert.DoesNotContain(snapshot.BarrierFactors, row => row.EmployeeId == other);
+        Assert.DoesNotContain(snapshot.DocumentLinks, row => row.EmployeeId == other);
     }
 
     private async Task<Guid> SeedEmployeeAsync(string firstName, string lastName)
@@ -586,6 +673,88 @@ public class AssessmentEvidenceExecutionWorkspaceServiceTests : IAsyncLifetime
         return uniqueCode;
     }
 
+    private async Task SeedOtherEmployeeWorkspaceRowsAsync(Guid employeeId)
+    {
+        var cycle = await SeedCycleAsync("CYC-OTH", EvaluationCycleStatuses.Active);
+        var code = await SeedAssessmentAsync("OTH-1", "آزمون دیگر");
+        await _workspace.AssignEvaluationAsync(new ExecutionAssignmentDraft
+        {
+            EmployeeId = employeeId,
+            AssessmentCode = code,
+            DueDate = DateTime.Today.AddDays(6),
+            EvaluationCycleId = cycle
+        });
+        await SeedAttemptAsync(employeeId, totalScore: 88);
+        await _workspace.RecordBarrierFactorAsync(new BarrierFactorFormDraft
+        {
+            EmployeeId = employeeId,
+            Category = BarrierFactorCategories.External,
+            Severity = 4,
+            Description = "مانع دیگر",
+            EvaluationCycleId = cycle
+        });
+        await _workspace.AddDocumentLinkAsync(new DocumentLinkFormDraft
+        {
+            EmployeeId = employeeId,
+            Title = "پیوند دیگر",
+            ReferencePathOrUrl = "https://docs.example.com/other.pdf"
+        });
+        await SeedDocumentAsync(employeeId, "other.pdf");
+    }
+
+    private async Task SeedAttemptAsync(Guid employeeId, double totalScore)
+    {
+        await using var db = _store.Open();
+        var assessmentId = Guid.NewGuid();
+        db.Assessments.Add(new Assessment
+        {
+            AssessmentId = assessmentId,
+            Code = "ATT-" + (++_seq),
+            Title = "آزمون ثبت‌شده",
+            Category = "عمومی",
+            IsActive = true,
+            Status = AssessmentStatuses.Published,
+            CreatedAt = DateTime.UtcNow
+        });
+        db.AssessmentAttempts.Add(new AssessmentAttempt
+        {
+            AttemptId = Guid.NewGuid(),
+            AssessmentId = assessmentId,
+            EmployeeId = employeeId,
+            Status = "Completed",
+            StartedAt = DateTime.UtcNow.AddMinutes(-8),
+            SubmittedAt = DateTime.UtcNow,
+            TotalScore = totalScore
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private async Task SeedDocumentAsync(Guid employeeId, string fileName)
+    {
+        await using var db = _store.Open();
+        if (!await db.DocumentTypes.AnyAsync())
+        {
+            db.DocumentTypes.Add(new DocumentType { DocumentTypeId = 1, Title = "سند آزمون" });
+            await db.SaveChangesAsync();
+        }
+
+        var typeId = await db.DocumentTypes.Select(item => item.DocumentTypeId).FirstAsync();
+        db.Documents.Add(new Document
+        {
+            DocumentId = Guid.NewGuid(),
+            EmployeeId = employeeId,
+            DocumentTypeId = typeId,
+            OriginalFileName = fileName,
+            StoredRelativePath = "employees/" + employeeId.ToString("N") + "/" + fileName,
+            ContentType = "application/pdf",
+            SizeBytes = 12,
+            Sha256 = "abc",
+            CreatedAt = DateTime.UtcNow,
+            IsDeleted = false
+        });
+        await db.SaveChangesAsync();
+    }
+
     private async Task<byte> SeedFileTypeAsync(string title)
     {
         await using var db = _store.Open();
@@ -639,6 +808,7 @@ public class AssessmentEvidenceExecutionWorkspaceServiceTests : IAsyncLifetime
 
     private static void SignInSelf(Guid employeeId)
     {
+        PermissionRuntime.Clear();
         AuthSession.SignIn(new CurrentUser
         {
             Username = "evexec-self",
@@ -646,5 +816,20 @@ public class AssessmentEvidenceExecutionWorkspaceServiceTests : IAsyncLifetime
             EmployeeId = employeeId,
             Roles = Array.Empty<string>()
         });
+    }
+
+    private static void SignInDirectoryWithoutAssessmentsRead(Guid? employeeId)
+    {
+        PermissionRuntime.Clear();
+        var userId = Guid.NewGuid();
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = userId,
+            Username = "evexec-directory",
+            DisplayName = "فهرست بدون ارزیابی",
+            EmployeeId = employeeId,
+            Roles = new[] { AppRoles.Viewer }
+        });
+        PermissionRuntime.Replace(userId, new[] { PermissionKeys.EmployeesRead }, lastAdminSafety: false);
     }
 }

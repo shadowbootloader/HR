@@ -55,7 +55,7 @@ namespace HR.Services.Assessments
             string? referencePathOrUrl = null,
             DateTime? validUntil = null)
         {
-            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            RequireEvidenceRecord(employeeId);
             var type = NormalizeRequired(evidenceType, InvalidEvidenceTypeMessage);
             if (!EvidenceTypes.IsDefined(type))
                 throw new InvalidOperationException(InvalidEvidenceTypeMessage);
@@ -63,7 +63,7 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            RequireEvidenceRecord(employeeId);
 
             EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await EnsureEmployeeAsync(db, employeeId);
@@ -189,7 +189,7 @@ namespace HR.Services.Assessments
             Guid? competencyId = null,
             string? verificationStatus = null)
         {
-            RequireEvidenceRead();
+            RequireEvidenceListAccess();
             if (!string.IsNullOrWhiteSpace(verificationStatus)
                 && !EvidenceVerificationStatuses.IsFilterDefined(verificationStatus.Trim()))
             {
@@ -198,9 +198,23 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            RequireEvidenceRead();
+            RequireEvidenceListAccess();
 
-            if (EmployeeReadAccess.IsSelfScoped)
+            if (!PermissionRuntime.Has(PermissionKeys.AssessmentsRead))
+            {
+                var selfEmployeeId = AuthSession.Current?.EmployeeId;
+                if (!selfEmployeeId.HasValue)
+                {
+                    if (EmployeeReadAccess.IsSelfScoped)
+                        return new List<AssessmentEvidence>();
+                    throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+                }
+
+                if (employeeId is Guid requested && requested != selfEmployeeId.Value)
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                employeeId = selfEmployeeId.Value;
+            }
+            else if (EmployeeReadAccess.IsSelfScoped)
             {
                 var selfEmployeeId = AuthSession.Current?.EmployeeId;
                 if (!selfEmployeeId.HasValue)
@@ -500,6 +514,32 @@ namespace HR.Services.Assessments
                 return;
 
             throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+        }
+
+        private static void RequireEvidenceListAccess()
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            if (PermissionRuntime.Has(PermissionKeys.AssessmentsRead) || EmployeeReadAccess.IsSelfScoped)
+                return;
+            if (AuthSession.Current?.EmployeeId is Guid linked && linked != Guid.Empty)
+                return;
+
+            throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+        }
+
+        internal static void RequireEvidenceRecord(Guid employeeId)
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            if (PermissionRuntime.Has(PermissionKeys.AssessmentsWrite))
+                return;
+            if (AuthSession.Current?.EmployeeId is Guid linked
+                && linked != Guid.Empty
+                && linked == employeeId)
+            {
+                return;
+            }
+
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
         }
 
         private static async Task<bool> EnsureReviewAllowedAsync(
