@@ -1,7 +1,9 @@
+using System.Data;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
 using HR.Services.Logging;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -21,8 +23,14 @@ namespace HR.Services.Assessments
         public const string ClosedCycleMessage = "چرخه ارزیابی بسته‌شده قابل ویرایش نیست.";
         public const string AlreadyClosedMessage = "این چرخه ارزیابی همین حالا بسته است.";
         public const string CodeTooLongMessage = "شناسه چرخه ارزیابی بیش از حد طولانی است.";
+        public const string ConcurrentActivationMessage = "این چرخه ارزیابی هم‌زمان توسط کاربر دیگری فعال شد. صفحه را تازه کنید.";
+        public const string ActivationFailedMessage = "چرخه ارزیابی فعال نشد و هیچ تغییری ذخیره نشد.";
+        public const int OverlapNameLimit = 20;
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
+
+        internal static Func<Task>? TestHookAfterCycleLoad;
+        internal static Func<Task>? TestHookBeforeActivationRetry;
 
         public EvaluationCycleService(IDbContextFactory<PersonnelDbContext> factory)
         {
@@ -30,15 +38,33 @@ namespace HR.Services.Assessments
         }
 
         public Task<EvaluationCycleRecord> CreateCycleAsync(EvaluationCycleRecord draft)
-            => EncryptedAudit.WatchAsync("Assessments.Cycle", "Create", "EvaluationCycle", () => CreateCycleCoreAsync(draft));
+        {
+            var context = new Dictionary<string, string>(StringComparer.Ordinal);
+            return EncryptedAudit.WatchAsync("Assessments.Cycle", "Create", "EvaluationCycle", () => CreateCycleCoreAsync(draft, context), context: context);
+        }
 
-        private async Task<EvaluationCycleRecord> CreateCycleCoreAsync(EvaluationCycleRecord draft)
+        private async Task<EvaluationCycleRecord> CreateCycleCoreAsync(
+            EvaluationCycleRecord draft,
+            Dictionary<string, string> context)
         {
             AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             ArgumentNullException.ThrowIfNull(draft);
             var prepared = Normalize(draft);
             Validate(prepared);
 
+            if (!string.Equals(prepared.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+                return await CreateCycleOnceAsync(prepared, context, lastAttempt: true);
+
+            return await RunActivationAsync(
+                lastAttempt => CreateCycleOnceAsync(prepared, context, lastAttempt),
+                cycleId: prepared.Id == Guid.Empty ? null : prepared.Id);
+        }
+
+        private async Task<EvaluationCycleRecord> CreateCycleOnceAsync(
+            EvaluationCycleRecord prepared,
+            Dictionary<string, string> context,
+            bool lastAttempt)
+        {
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
@@ -60,14 +86,40 @@ namespace HR.Services.Assessments
             };
             db.EvaluationCycles.Add(entity);
             EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus: null, entity.Status);
-            await db.SaveChangesAsync();
-            return ToRecord(entity);
+
+            if (!string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+            {
+                await db.SaveChangesAsync();
+                return ToRecord(entity);
+            }
+
+            EvaluationCycleSnapshotTakeResult snapshot;
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            try
+            {
+                await db.SaveChangesAsync();
+                snapshot = await TakeSnapshotAsync(db, entity);
+                await db.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            catch (Exception ex)
+            {
+                await RollbackQuietlyAsync(tx);
+                throw TranslateActivationFailure(ex, lastAttempt);
+            }
+
+            return FillActivationResult(entity, snapshot, context);
         }
 
         public Task<EvaluationCycleRecord> UpdateCycleAsync(EvaluationCycleRecord draft)
-            => EncryptedAudit.WatchAsync("Assessments.Cycle", "Update", "EvaluationCycle", () => UpdateCycleCoreAsync(draft), draft?.Id.ToString());
+        {
+            var context = new Dictionary<string, string>(StringComparer.Ordinal);
+            return EncryptedAudit.WatchAsync("Assessments.Cycle", "Update", "EvaluationCycle", () => UpdateCycleCoreAsync(draft, context), draft?.Id.ToString(), context);
+        }
 
-        private async Task<EvaluationCycleRecord> UpdateCycleCoreAsync(EvaluationCycleRecord draft)
+        private async Task<EvaluationCycleRecord> UpdateCycleCoreAsync(
+            EvaluationCycleRecord draft,
+            Dictionary<string, string> context)
         {
             AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
             ArgumentNullException.ThrowIfNull(draft);
@@ -77,28 +129,102 @@ namespace HR.Services.Assessments
             var prepared = Normalize(draft);
             Validate(prepared);
 
+            if (!string.Equals(prepared.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+                return await UpdateCycleOnceAsync(prepared, context, lastAttempt: true, expectActivation: false);
+
+            var currentStatus = await PeekCycleStatusAsync(prepared.Id);
+            if (string.Equals(currentStatus, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+                return await UpdateCycleOnceAsync(prepared, context, lastAttempt: true, expectActivation: false);
+
+            return await RunActivationAsync(
+                lastAttempt => UpdateCycleOnceAsync(prepared, context, lastAttempt, expectActivation: true),
+                prepared.Id);
+        }
+
+        private async Task<string?> PeekCycleStatusAsync(Guid cycleId)
+        {
+            await using var db = _factory.CreateDbContext();
+            return await db.EvaluationCycles.AsNoTracking()
+                .Where(item => item.Id == cycleId)
+                .Select(item => item.Status)
+                .FirstOrDefaultAsync();
+        }
+
+        private async Task<EvaluationCycleRecord> UpdateCycleOnceAsync(
+            EvaluationCycleRecord prepared,
+            Dictionary<string, string> context,
+            bool lastAttempt,
+            bool expectActivation)
+        {
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
 
             var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == prepared.Id)
                 ?? throw new InvalidOperationException(MissingCycleMessage);
+            if (TestHookAfterCycleLoad != null)
+                await TestHookAfterCycleLoad();
             if (EvaluationCycleStatuses.IsClosed(entity.Status))
                 throw new InvalidOperationException(ClosedCycleMessage);
+            if (expectActivation
+                && string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+                throw new InvalidOperationException(ConcurrentActivationMessage);
             if (await CodeTakenAsync(db, prepared.Code, entity.Id))
                 throw new InvalidOperationException(DuplicateCodeMessage);
 
             var fromStatus = entity.Status;
-            entity.Code = prepared.Code;
-            entity.Title = prepared.Title;
-            entity.StartDate = prepared.StartDate;
-            entity.EndDate = prepared.EndDate;
-            entity.Status = prepared.Status;
-            entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
-            if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
-                EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
-            await db.SaveChangesAsync();
-            return ToRecord(entity);
+            var activating = !string.Equals(fromStatus, EvaluationCycleStatuses.Active, StringComparison.Ordinal)
+                && string.Equals(prepared.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal);
+            if (!activating)
+            {
+                entity.Code = prepared.Code;
+                entity.Title = prepared.Title;
+                entity.StartDate = prepared.StartDate;
+                entity.EndDate = prepared.EndDate;
+                entity.Status = prepared.Status;
+                entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
+                if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
+                    EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
+                await db.SaveChangesAsync();
+                return ToRecord(entity);
+            }
+
+            EvaluationCycleSnapshotTakeResult snapshot;
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            try
+            {
+                // Exclusive lock first so a second activator waits instead of deadlocking on the later write.
+                await db.EvaluationCycles.Where(item => item.Id == entity.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(item => item.Status, item => item.Status));
+                await db.Entry(entity).ReloadAsync();
+                if (EvaluationCycleStatuses.IsClosed(entity.Status))
+                    throw new InvalidOperationException(ClosedCycleMessage);
+                if (string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+                    throw new InvalidOperationException(ConcurrentActivationMessage);
+                if (await CodeTakenAsync(db, prepared.Code, entity.Id))
+                    throw new InvalidOperationException(DuplicateCodeMessage);
+
+                fromStatus = entity.Status;
+                entity.Code = prepared.Code;
+                entity.Title = prepared.Title;
+                entity.StartDate = prepared.StartDate;
+                entity.EndDate = prepared.EndDate;
+                entity.Status = prepared.Status;
+                entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
+                if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
+                    EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
+
+                snapshot = await TakeSnapshotAsync(db, entity);
+                await db.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            catch (Exception ex)
+            {
+                await RollbackQuietlyAsync(tx);
+                throw TranslateActivationFailure(ex, lastAttempt);
+            }
+
+            return FillActivationResult(entity, snapshot, context);
         }
 
         public Task<EvaluationCycleRecord> CloseCycleAsync(Guid cycleId)
@@ -161,7 +287,7 @@ namespace HR.Services.Assessments
                 .OrderBy(item => item.StartDate)
                 .ThenBy(item => item.Code)
                 .ToListAsync();
-            return rows.Select(ToRecord).ToList();
+            return rows.Select(item => ToRecord(item)).ToList();
         }
 
         private static EvaluationCycleRecord Normalize(EvaluationCycleRecord draft)
@@ -203,7 +329,9 @@ namespace HR.Services.Assessments
             return await query.AnyAsync();
         }
 
-        private static EvaluationCycleRecord ToRecord(EvaluationCycle entity)
+        private static EvaluationCycleRecord ToRecord(
+            EvaluationCycle entity,
+            EvaluationCycleSnapshotTakeResult? snapshot = null)
             => new()
             {
                 Id = entity.Id,
@@ -214,7 +342,258 @@ namespace HR.Services.Assessments
                 Status = entity.Status,
                 IsActive = entity.IsActive,
                 CreatedAt = entity.CreatedAt,
-                CreatedBy = entity.CreatedBy
+                CreatedBy = entity.CreatedBy,
+                OverlappingAssignmentEmployeeIds = snapshot?.OverlappingEmployeeIds ?? Array.Empty<Guid>()
             };
+
+        public static string? FormatOverlapMessage(EvaluationCycleRecord record)
+        {
+            ArgumentNullException.ThrowIfNull(record);
+            var names = record.OverlappingAssignmentNames ?? Array.Empty<string>();
+            var hidden = record.OverlappingAssignmentHiddenCount;
+            if (names.Count == 0 && hidden == 0 && (record.OverlappingAssignmentEmployeeIds?.Count ?? 0) == 0)
+                return null;
+
+            var parts = new List<string>
+            {
+                "برای برخی کارکنان بیش از یک انتصاب اصلی هم‌زمان معتبر بود. جدیدترین انتصاب در تصویر چرخه ثبت شد."
+            };
+            if (names.Count > 0)
+            {
+                var shown = names.Take(OverlapNameLimit).ToList();
+                var extra = names.Count - shown.Count;
+                var listed = string.Join("، ", shown);
+                if (extra > 0)
+                    listed += " و " + EvaluationCycleUiLabels.ToPersianDigits(extra) + " نفر دیگر";
+                parts.Add(listed + ".");
+            }
+
+            if (hidden > 0)
+                parts.Add(EvaluationCycleUiLabels.ToPersianDigits(hidden) + " کارمند دیگر به‌خاطر محدودیت دسترسی نام برده نشد.");
+
+            return string.Join(" ", parts);
+        }
+
+        private static async Task<EvaluationCycleSnapshotTakeResult> TakeSnapshotAsync(
+            PersonnelDbContext db,
+            EvaluationCycle entity)
+        {
+            var utcNow = DateTime.UtcNow;
+            var plan = await EvaluationCycleSnapshotWriter.PlanAsync(db, entity, utcNow);
+            return await EvaluationCycleSnapshotWriter.ApplyAsync(
+                db,
+                entity,
+                plan,
+                AuthSession.ActorName,
+                utcNow);
+        }
+
+        private static EvaluationCycleRecord FillActivationResult(
+            EvaluationCycle entity,
+            EvaluationCycleSnapshotTakeResult snapshot,
+            Dictionary<string, string> context)
+        {
+            context["activatedBy"] = AuthSession.ActorName;
+            context["snapshotTaken"] = snapshot.Taken ? "true" : "false";
+            context["snapshotEmployeeCount"] = snapshot.EmployeeCount.ToString();
+            context["createdVersions"] = FormatVersionList(snapshot.CreatedVersions);
+            context["reusedVersions"] = FormatVersionList(snapshot.ReusedVersions);
+
+            var record = ToRecord(entity, snapshot);
+            if (snapshot.OverlappingEmployeeIds.Count == 0)
+                return record;
+
+            var names = new List<string>();
+            var hidden = 0;
+            foreach (var id in snapshot.OverlappingEmployeeIds.Distinct())
+            {
+                if (!CanReadEmployeeName(id))
+                {
+                    hidden++;
+                    continue;
+                }
+
+                snapshot.OverlappingEmployeeNames.TryGetValue(id, out var name);
+                name = string.IsNullOrWhiteSpace(name) ? string.Empty : name.Trim();
+                if (name.Length == 0)
+                    hidden++;
+                else
+                    names.Add(name);
+            }
+
+            record.OverlappingAssignmentNames = names;
+            record.OverlappingAssignmentHiddenCount = hidden;
+            return record;
+        }
+
+        private static async Task RollbackQuietlyAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx)
+        {
+            try
+            {
+                await tx.RollbackAsync();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static bool CanReadEmployeeName(Guid employeeId)
+        {
+            if (EmployeeReadAccess.CanReadDirectory)
+                return true;
+            return EmployeeReadAccess.IsSelfScoped && AuthSession.Current?.EmployeeId == employeeId;
+        }
+
+        private async Task<EvaluationCycleRecord> RunActivationAsync(
+            Func<bool, Task<EvaluationCycleRecord>> once,
+            Guid? cycleId)
+        {
+            try
+            {
+                return await once(false);
+            }
+            catch (Exception ex) when (IsRetryableActivationFailure(ex))
+            {
+                try
+                {
+                    if (TestHookBeforeActivationRetry != null)
+                        await TestHookBeforeActivationRetry();
+                    return await once(true);
+                }
+                catch (InvalidOperationException io) when (
+                    io.Message == ConcurrentActivationMessage
+                    || io.Message == ClosedCycleMessage
+                    || io.Message == MissingCycleMessage
+                    || io.Message == DuplicateCodeMessage
+                    || io.Message == ActivationFailedMessage)
+                {
+                    throw;
+                }
+                catch (Exception second)
+                {
+                    if (cycleId is Guid id && await IsCycleActiveAsync(id))
+                        throw new InvalidOperationException(ConcurrentActivationMessage, second);
+                    throw new InvalidOperationException(ActivationFailedMessage, second);
+                }
+            }
+        }
+
+        private async Task<bool> IsCycleActiveAsync(Guid cycleId)
+        {
+            await using var db = _factory.CreateDbContext();
+            var status = await db.EvaluationCycles.AsNoTracking()
+                .Where(item => item.Id == cycleId)
+                .Select(item => item.Status)
+                .FirstOrDefaultAsync();
+            return string.Equals(status, EvaluationCycleStatuses.Active, StringComparison.Ordinal);
+        }
+
+        private static string FormatVersionList(IReadOnlyList<EvaluationCycleCreatedVersion> versions)
+            => versions.Count == 0
+                ? string.Empty
+                : string.Join(", ", versions.Select(item => item.ProfileCode + ":" + item.VersionNumber));
+
+        private static Exception TranslateActivationFailure(Exception exception, bool lastAttempt)
+        {
+            if (exception is OperationCanceledException
+                || exception is UnauthorizedAccessException)
+                return exception;
+
+            if (IsRetryableActivationFailure(exception))
+            {
+                if (!lastAttempt)
+                    return exception;
+                if (FindDbUpdateException(exception) is DbUpdateException update && IsSnapshotUniqueConflict(update))
+                    return new InvalidOperationException(ConcurrentActivationMessage, exception);
+                return new InvalidOperationException(ActivationFailedMessage, exception);
+            }
+
+            if (exception is DbUpdateException || IsDatabaseFailure(exception))
+                return new InvalidOperationException(ActivationFailedMessage, exception);
+
+            if (exception is InvalidOperationException
+                || exception is ArgumentException)
+                return exception;
+
+            return exception;
+        }
+
+        private static bool IsDatabaseFailure(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                if (current is SqlException)
+                    return true;
+                if (current.GetType().Name is "SqliteException")
+                    return true;
+            }
+
+            return false;
+        }
+
+        internal static bool IsRetryableActivationFailure(Exception exception)
+        {
+            if (IsDeadlock(exception))
+                return true;
+
+            var update = FindDbUpdateException(exception);
+            return update != null
+                && (JobProfileVersionService.IsProfileVersionUniqueConflict(update)
+                    || IsSnapshotUniqueConflict(update));
+        }
+
+        private static DbUpdateException? FindDbUpdateException(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                if (current is DbUpdateException update)
+                    return update;
+            }
+
+            return null;
+        }
+
+        private static bool IsDeadlock(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                if (current is SqlException sql && sql.Number == 1205)
+                    return true;
+            }
+
+            return false;
+        }
+
+        internal static bool IsSnapshotUniqueConflict(DbUpdateException exception)
+        {
+            ArgumentNullException.ThrowIfNull(exception);
+            for (var inner = exception.InnerException; inner != null; inner = inner.InnerException)
+            {
+                if (inner is SqlException sql && (sql.Number == 2601 || sql.Number == 2627)
+                    && MentionsSnapshotUniqueIndex(sql.Message))
+                    return true;
+
+                if (MentionsSnapshotUniqueIndex(inner.Message)
+                    && (inner.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase)
+                        || inner.Message.Contains("unique index", StringComparison.OrdinalIgnoreCase)
+                        || inner.Message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+
+            return MentionsSnapshotUniqueIndex(exception.Message)
+                && (exception.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase)
+                    || exception.Message.Contains("unique index", StringComparison.OrdinalIgnoreCase)
+                    || exception.Message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool MentionsSnapshotUniqueIndex(string? message)
+        {
+            if (string.IsNullOrEmpty(message))
+                return false;
+
+            return message.Contains("UX_EvaluationCycleSnapshot_EvaluationCycleId", StringComparison.OrdinalIgnoreCase)
+                || (message.Contains("EvaluationCycleSnapshot", StringComparison.OrdinalIgnoreCase)
+                    && message.Contains("EvaluationCycleId", StringComparison.OrdinalIgnoreCase));
+        }
     }
 }

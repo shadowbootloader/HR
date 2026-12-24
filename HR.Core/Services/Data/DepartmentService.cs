@@ -441,6 +441,8 @@ namespace HR.Services.Data
             if (dept.Employees.Any())
                 throw new InvalidOperationException("پرونده کارمند حذف‌شده هنوز به این دپارتمان وصل است و قابل حذف نیست.");
 
+            await DepartmentDeleteBlockers.ThrowIfBlockedAsync(Db, id);
+
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
                 using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
                 await using var tx = ownsTransaction
@@ -455,6 +457,13 @@ namespace HR.Services.Data
                         await tx.CommitAsync();
                     files.Succeed();
                     return true;
+                }
+                catch (Exception ex) when (DepartmentDeleteBlockers.IsForeignKeyFailure(ex))
+                {
+                    if (tx != null)
+                        await tx.RollbackAsync();
+                    files.Fail();
+                    throw new InvalidOperationException(DepartmentDeleteBlockers.RaceRefusalMessage, ex);
                 }
                 catch
                 {
