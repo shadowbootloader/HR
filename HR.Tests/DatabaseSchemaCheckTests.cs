@@ -271,7 +271,70 @@ public class DatabaseSchemaCheckTests : IDisposable
         Assert.True(first.BlockSignIn);
         Assert.True(second.BlockSignIn);
         Assert.Equal(1, ui.ShowCount);
-        Assert.Equal(2, ui.CloseCount);
+        Assert.Equal(1, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task TwoCallersInSameLoginSession_ShowOnceAndCloseOnce()
+    {
+        var ui = AttachLogin();
+        var expected = SampleSchema();
+        var reader = FakeSchemaReader.FromExpected(expected);
+        reader.RemoveTable("dbo", "AssessmentAttempt");
+        reader.ProbeErrors["dbo.AssessmentAttempt"] = 208;
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+
+        var first = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        var second = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(first.BlockSignIn);
+        Assert.True(second.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task FirstCallerMessageThrows_SecondCallerStillClosesOnce()
+    {
+        var ui = AttachLogin();
+        ui.ShowError = new InvalidOperationException("message failed");
+        var expected = SampleSchema();
+        var reader = FakeSchemaReader.FromExpected(expected);
+        reader.RemoveTable("dbo", "AssessmentAttempt");
+        reader.ProbeErrors["dbo.AssessmentAttempt"] = 208;
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+
+        var first = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(first.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(0, ui.CloseCount);
+
+        ui.ShowError = null;
+        var second = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(second.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task FirstCloseThrows_LaterCallerCloses()
+    {
+        var ui = AttachLogin();
+        ui.CloseFailuresRemaining = 1;
+        var expected = SampleSchema();
+        var reader = FakeSchemaReader.FromExpected(expected);
+        reader.RemoveTable("dbo", "AssessmentAttempt");
+        reader.ProbeErrors["dbo.AssessmentAttempt"] = 208;
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+
+        var first = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(first.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(0, ui.CloseCount);
+
+        var second = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(second.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
     }
 
     [Fact]
@@ -1240,18 +1303,28 @@ public class DatabaseSchemaCheckTests : IDisposable
         public int CloseCount { get; private set; }
         public string? LastMessage { get; private set; }
         public TaskCompletionSource? HoldShow { get; set; }
+        public Exception? ShowError { get; set; }
+        public int CloseFailuresRemaining { get; set; }
 
         public async Task ShowMessageAsync(string message)
         {
             ShowCount++;
             LastMessage = message;
             _shown.TrySetResult();
+            if (ShowError != null)
+                throw ShowError;
             if (HoldShow != null)
                 await HoldShow.Task;
         }
 
         public Task CloseLoginAsync()
         {
+            if (CloseFailuresRemaining > 0)
+            {
+                CloseFailuresRemaining--;
+                throw new InvalidOperationException("close failed");
+            }
+
             CloseCount++;
             _closed.TrySetResult();
             return Task.CompletedTask;

@@ -746,6 +746,7 @@ namespace HR.Services.Data
         private static DatabaseSchemaLoginPhase _phase;
         private static int _sessionId;
         private static int _claimedSession = -1;
+        private static int _closedSession = -1;
         private static int _submitCount;
         private static int _watchStarted;
         private static Task? _watchTask;
@@ -771,6 +772,7 @@ namespace HR.Services.Data
                 _phase = DatabaseSchemaLoginPhase.None;
                 _sessionId = 0;
                 _claimedSession = -1;
+                _closedSession = -1;
                 _submitCount = 0;
                 _watchStarted = 0;
                 _watchTask = null;
@@ -1004,18 +1006,13 @@ namespace HR.Services.Data
 
                     if (!claimed)
                     {
-                        if (phase == DatabaseSchemaLoginPhase.Login)
-                            await ui.CloseLoginAsync().ConfigureAwait(false);
+                        await CloseLoginOnceAsync(ui).ConfigureAwait(false);
                         return;
                     }
 
                     await ui.ShowMessageAsync(MessageFor(result)).ConfigureAwait(false);
 
-                    lock (Gate)
-                        phase = _phase;
-
-                    if (phase == DatabaseSchemaLoginPhase.Login)
-                        await ui.CloseLoginAsync().ConfigureAwait(false);
+                    await CloseLoginOnceAsync(ui).ConfigureAwait(false);
                     return;
                 }
                 finally
@@ -1024,6 +1021,33 @@ namespace HR.Services.Data
                     lock (Gate)
                         Pulse_NoLock();
                 }
+            }
+        }
+
+        private static async Task CloseLoginOnceAsync(IDatabaseSchemaLoginUi ui)
+        {
+            int session;
+            lock (Gate)
+            {
+                if (_phase != DatabaseSchemaLoginPhase.Login || _closedSession == _sessionId)
+                    return;
+                session = _sessionId;
+                _closedSession = session;
+            }
+
+            try
+            {
+                await ui.CloseLoginAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                lock (Gate)
+                {
+                    if (_closedSession == session)
+                        _closedSession = -1;
+                }
+
+                throw;
             }
         }
 

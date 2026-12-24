@@ -24,6 +24,7 @@ namespace HR
         private IDbContextFactory<PersonnelDbContext>? _dbContextFactory;
         private IEncryptedAuditLogger? _auditLogger;
         private ILogger? _logger;
+        private LoginWindow? _schemaLoginWindow;
 
         public IServiceProvider? Services { get; private set; }
         /// <summary>فونت پیش‌فرض همه‌ی متن‌ها: B Nazanin از منابع برنامه.</summary>
@@ -109,9 +110,19 @@ namespace HR
             var factory = _dbContextFactory
                 ?? throw new InvalidOperationException("کارخانه زمینه پایگاه در دسترس نیست.");
             var login = new LoginWindow(factory);
+            _schemaLoginWindow = login;
             DatabaseSchemaLogin.NotifyLoginShown();
             StartupTiming.Mark("login-shown");
-            var accepted = login.ShowDialog() == true;
+            bool accepted;
+            try
+            {
+                accepted = login.ShowDialog() == true;
+            }
+            finally
+            {
+                if (ReferenceEquals(_schemaLoginWindow, login))
+                    _schemaLoginWindow = null;
+            }
             if (!accepted)
             {
                 DatabaseSchemaLogin.NotifyShutdown();
@@ -205,6 +216,12 @@ namespace HR
             public Task CloseLoginAsync()
                 => _app.Dispatcher.InvokeAsync(() =>
                 {
+                    if (_app._schemaLoginWindow != null)
+                    {
+                        _app._schemaLoginWindow.CloseForSchemaCheck();
+                        return;
+                    }
+
                     foreach (Window window in _app.Windows)
                     {
                         if (window is LoginWindow login)
