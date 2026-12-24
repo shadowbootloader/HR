@@ -223,6 +223,7 @@ namespace HR.Services.Assessments
                     item.TotalScore!.Value,
                     item.Assessment.EvaluationAxis,
                     item.EvaluationType,
+                    item.EvaluatorEmployeeId,
                     item.Assessment.NormalizeTo100,
                     item.Assessment.Code))
                 .ToListAsync();
@@ -368,6 +369,7 @@ namespace HR.Services.Assessments
                 TotalScore = item.TotalScore,
                 Axis = item.EvaluationAxis,
                 EvaluationType = item.EvaluationType,
+                EvaluatorEmployeeId = item.EvaluatorEmployeeId,
                 NormalizeTo100 = item.NormalizeTo100,
                 AssessmentCode = item.AssessmentCode
             }).ToList();
@@ -550,6 +552,7 @@ namespace HR.Services.Assessments
             double TotalScore,
             string EvaluationAxis,
             string EvaluationType,
+            Guid? EvaluatorEmployeeId,
             bool NormalizeTo100,
             string AssessmentCode);
 
