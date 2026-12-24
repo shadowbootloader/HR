@@ -115,8 +115,8 @@ namespace HR.Services.Assessments
             if (requirements.Count == 0)
                 return Array.Empty<RoleCandidateMatch>();
 
-            var employees = await db.Employees.AsNoTracking()
-                .Where(item => !item.IsDeleted)
+            var employees = await EmployeeReadAccess.RestrictToVisibleEmployees(
+                    db.Employees.AsNoTracking().Where(item => !item.IsDeleted))
                 .Select(item => new EmployeeSnapshot(
                     item.EmployeeId,
                     item.FirstName,
@@ -363,6 +363,9 @@ namespace HR.Services.Assessments
             {
                 return new EmployeeComparisonResult();
             }
+
+            foreach (var id in requestedIds)
+                EmployeeReadAccess.RequireEmployeeRecord(id);
 
             var employees = await db.Employees.AsNoTracking()
                 .Where(item => requestedIds.Contains(item.EmployeeId) && !item.IsDeleted)
