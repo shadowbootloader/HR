@@ -30,6 +30,8 @@ namespace HR.Services.Assessments
 
         public string? LastRecordingAuditWarning { get; private set; }
 
+        public StoredAttemptResult? LastSavedAttempt { get; private set; }
+
         public async Task<AssessmentAssignment> AssignContextualAsync(ContextualAssignmentRequest request)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
@@ -108,19 +110,24 @@ namespace HR.Services.Assessments
         }
 
         public Task<Guid> SubmitAttemptWithContextAsync(ContextualAttemptSave save)
-            => EncryptedAudit.WatchAsync(
+            => EncryptedAudit.WatchOutcomeAsync(
                 "Assessments.Attempt",
                 "SubmitAttemptWithContext",
                 "AssessmentAttempt",
-                () => SubmitAttemptWithContextCoreAsync(save),
+                async () =>
+                {
+                    var outcome = await SubmitAttemptWithContextCoreAsync(save);
+                    return (outcome.AttemptId, !outcome.Replayed);
+                },
                 save?.Attempt?.EmployeeId.ToString());
 
-        private async Task<Guid> SubmitAttemptWithContextCoreAsync(ContextualAttemptSave save)
+        private async Task<(Guid AttemptId, bool Replayed)> SubmitAttemptWithContextCoreAsync(ContextualAttemptSave save)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             ArgumentNullException.ThrowIfNull(save);
             ArgumentNullException.ThrowIfNull(save.Attempt);
             LastRecordingAuditWarning = null;
+            LastSavedAttempt = null;
             if (save.Attempt.EmployeeId == Guid.Empty)
                 throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
 
@@ -134,14 +141,35 @@ namespace HR.Services.Assessments
             if (!await db.Employees.AnyAsync(employee => employee.EmployeeId == save.Attempt.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
-            await AssessmentAttemptPersistence.ValidateContextAsync(
-                db, context, save.Attempt.EmployeeId, requireActiveProjectMembership: context.ProjectId != null, forRecording: true);
-            context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(db, save.Attempt.EmployeeId, context);
+            var replay = await AssessmentAttemptPersistence.ResolveReplayAsync(db, save.Attempt, context, invokeLookupHook: true);
+            if (replay != null)
+            {
+                LastSavedAttempt = replay;
+                return (replay.AttemptId, true);
+            }
 
-            var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(db, save.Attempt.AssessmentCode);
-            var submittedAt = save.Attempt.SubmittedAt == default ? DateTime.UtcNow : save.Attempt.SubmittedAt;
-            var attempt = await AssessmentAttemptPersistence.BuildAttemptAsync(
-                db, assessment, save.Attempt, context, submittedAt);
+            AssessmentAttempt attempt;
+            try
+            {
+                await AssessmentAttemptPersistence.ValidateContextAsync(
+                    db, context, save.Attempt.EmployeeId, requireActiveProjectMembership: context.ProjectId != null, forRecording: true);
+                context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(db, save.Attempt.EmployeeId, context);
+
+                var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(db, save.Attempt.AssessmentCode);
+                var submittedAt = save.Attempt.SubmittedAt == default ? DateTime.UtcNow : save.Attempt.SubmittedAt;
+                attempt = await AssessmentAttemptPersistence.BuildAttemptAsync(
+                    db, assessment, save.Attempt, context, submittedAt);
+            }
+            catch (Exception)
+            {
+                var recovered = await AssessmentAttemptPersistence.ResolveReplayAsync(db, save.Attempt, context);
+                if (recovered != null)
+                {
+                    LastSavedAttempt = recovered;
+                    return (recovered.AttemptId, true);
+                }
+                throw;
+            }
 
             await using var transaction = await db.Database.BeginTransactionAsync();
             try
@@ -151,14 +179,22 @@ namespace HR.Services.Assessments
                 await db.SaveChangesAsync();
                 await transaction.CommitAsync();
             }
-            catch
+            catch (Exception)
             {
                 await transaction.RollbackAsync();
+                AssessmentAttemptPersistence.DiscardAttemptGraph(db, attempt);
+                var recovered = await AssessmentAttemptPersistence.ResolveReplayAsync(db, save.Attempt, context);
+                if (recovered != null)
+                {
+                    LastSavedAttempt = recovered;
+                    return (recovered.AttemptId, true);
+                }
                 throw;
             }
 
             LastRecordingAuditWarning = await AssessmentAssessorRules.ConfirmCommittedRecordingAuditAsync(attempt);
-            return attempt.AttemptId;
+            LastSavedAttempt = AssessmentAttemptPersistence.ToStoredResult(attempt);
+            return (attempt.AttemptId, false);
         }
 
         public async Task<int> ExpireOverdueAssignmentsAsync(DateTime? now = null)

@@ -19,6 +19,11 @@ namespace HR.Services.Assessments
         public const string CycleEndedMessage = "ثبت ارزیابی پس از تاریخ پایان چرخه ارزیابی ممکن نیست.";
         public const string DuplicateAttemptMessage = "نتیجه این آزمون قبلاً ثبت شده است.";
         public const string FinalizedResultMessage = "نتیجه این ارزیابی نهایی شده و ثبت دوباره ممکن نیست.";
+        public const string MismatchedAttemptIdMessage = "شناسه این نتیجه با این ارزیابی هم‌خوان نیست.";
+        public const string AttemptAlreadySavedDifferentAnswersMessage =
+            "این آزمون قبلاً با پاسخ‌های قبلی ثبت شده است و تغییرهای جدید ذخیره نشدند. برای اصلاح، باید طبق محدودیت‌های معمول آزمون، یک تلاش تازه ثبت کنید.";
+        public const string AttemptAlreadySavedDifferentAssessorMessage =
+            "این آزمون قبلاً ثبت شده است و تغییر ارزیاب ذخیره نشد.";
 
         public static string OutOfRangeAnswerMessage(string questionCode)
             => $"پاسخ سؤال «{questionCode}» خارج از محدوده مجاز است.";
@@ -37,7 +42,7 @@ namespace HR.Services.Assessments
             var attemptNumber = await NextAttemptNumberAsync(db, assessment.AssessmentId, save.EmployeeId, context);
             var attempt = new AssessmentAttempt
             {
-                AttemptId = Guid.NewGuid(),
+                AttemptId = NormalizeAttemptId(save.AttemptId) ?? Guid.NewGuid(),
                 AssessmentId = assessment.AssessmentId,
                 EmployeeId = save.EmployeeId,
                 Status = "Completed",
@@ -238,6 +243,156 @@ namespace HR.Services.Assessments
                 attemptEntry.State = EntityState.Detached;
         }
 
+        internal static Func<Task>? AfterUnmatchedReplayLookupForTests;
+
+        public static Guid? NormalizeAttemptId(Guid? attemptId)
+            => attemptId is Guid id && id != Guid.Empty ? id : null;
+
+        public static async Task<Guid?> FindReplayAttemptIdAsync(
+            PersonnelDbContext db,
+            AttemptSave save,
+            AttemptExecutionContext context)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            ArgumentNullException.ThrowIfNull(save);
+            ArgumentNullException.ThrowIfNull(context);
+
+            var attemptId = NormalizeAttemptId(save.AttemptId);
+            if (attemptId == null)
+                return null;
+
+            var replay = await ResolveReplayAsync(db, save, context, invokeLookupHook: true);
+            return replay?.AttemptId;
+        }
+
+        public static async Task<StoredAttemptResult?> ResolveReplayAsync(
+            PersonnelDbContext db,
+            AttemptSave save,
+            AttemptExecutionContext context,
+            bool invokeLookupHook = false)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            ArgumentNullException.ThrowIfNull(save);
+            ArgumentNullException.ThrowIfNull(context);
+
+            var attemptId = NormalizeAttemptId(save.AttemptId);
+            if (attemptId == null)
+                return null;
+
+            var existing = await db.AssessmentAttempts.AsNoTracking()
+                .Include(item => item.Assessment)!.ThenInclude(item => item!.Questions).ThenInclude(question => question.Options)
+                .Include(item => item.Answers).ThenInclude(answer => answer.Question)
+                .Include(item => item.Answers).ThenInclude(answer => answer.Option)
+                .FirstOrDefaultAsync(item => item.AttemptId == attemptId.Value);
+            if (existing == null)
+            {
+                if (invokeLookupHook && AfterUnmatchedReplayLookupForTests != null)
+                    await AfterUnmatchedReplayLookupForTests();
+                return null;
+            }
+
+            if (!MatchesIdentity(existing, save.EmployeeId, save.AssessmentCode, context))
+                throw new InvalidOperationException(MismatchedAttemptIdMessage);
+
+            var answersMatch = AssessmentAttemptAnswerComparison.SameAsStored(existing, save.Answers);
+            var assessorMatches = MatchesAssessor(existing, save.EmployeeId, context);
+            if (!answersMatch)
+                throw CreateAlreadySaved(existing, AttemptAlreadySavedDifferentAnswersMessage);
+            if (!assessorMatches)
+                throw CreateAlreadySaved(existing, AttemptAlreadySavedDifferentAssessorMessage);
+
+            return ToStoredResult(existing);
+        }
+
+        public static bool MatchesCallerAttempt(
+            AssessmentAttempt existing,
+            Guid employeeId,
+            string? assessmentCode,
+            AttemptExecutionContext context)
+            => MatchesIdentity(existing, employeeId, assessmentCode, context)
+                && MatchesAssessor(existing, employeeId, context);
+
+        public static StoredAttemptResult ToStoredResult(AssessmentAttempt existing)
+        {
+            ArgumentNullException.ThrowIfNull(existing);
+            return new StoredAttemptResult
+            {
+                AttemptId = existing.AttemptId,
+                TotalScore = existing.TotalScore,
+                LevelLabel = existing.LevelLabel,
+                Summary = existing.Summary,
+                SubmittedAt = existing.SubmittedAt
+            };
+        }
+
+        private static AttemptAlreadySavedException CreateAlreadySaved(AssessmentAttempt existing, string message)
+            => new(
+                existing.AttemptId,
+                message,
+                existing.TotalScore,
+                existing.LevelLabel,
+                existing.Summary,
+                existing.SubmittedAt);
+
+        private static bool MatchesIdentity(
+            AssessmentAttempt existing,
+            Guid employeeId,
+            string? assessmentCode,
+            AttemptExecutionContext context)
+        {
+            ArgumentNullException.ThrowIfNull(existing);
+            ArgumentNullException.ThrowIfNull(context);
+            if (existing.EmployeeId != employeeId)
+                return false;
+            if (existing.Assessment == null
+                || !string.Equals(existing.Assessment.Code, assessmentCode, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (existing.ProjectId != context.ProjectId)
+                return false;
+            if (existing.EvaluationCycleId != context.EvaluationCycleId)
+                return false;
+            return EvaluationTypes.Normalize(existing.EvaluationType) == EvaluationTypes.Normalize(context.EvaluationType);
+        }
+
+        private static bool MatchesAssessor(
+            AssessmentAttempt existing,
+            Guid employeeId,
+            AttemptExecutionContext context)
+        {
+            var storedAssessor = AssessmentAssessorRules.AssessorThatWouldBeStored(
+                employeeId, context.EvaluationType, context.EvaluatorEmployeeId);
+            if (EvaluationTypes.Normalize(context.EvaluationType) == EvaluationTypes.Self)
+            {
+                return SelfAssessorsMatch(
+                    existing.EvaluatorEmployeeId,
+                    storedAssessor,
+                    employeeId);
+            }
+
+            return existing.EvaluatorEmployeeId == storedAssessor;
+        }
+
+        public static bool IsPrimaryKeyConflict(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                var message = current.Message ?? string.Empty;
+                if (message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase)
+                    || message.Contains("PRIMARY KEY", StringComparison.OrdinalIgnoreCase)
+                    || message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase)
+                    || message.Contains("2627", StringComparison.Ordinal)
+                    || message.Contains("2601", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public static Task EnsureAttemptAllowedAsync(
             PersonnelDbContext db,
             Assessment assessment,
@@ -401,6 +556,9 @@ namespace HR.Services.Assessments
                     attempt.EvaluatorEmployeeId,
                     attempt.EmployeeId);
             }
+
+            if (assignment.EvaluatorEmployeeId == null)
+                return true;
 
             return assignment.EvaluatorEmployeeId == attempt.EvaluatorEmployeeId;
         }
