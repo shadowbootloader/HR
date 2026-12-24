@@ -436,6 +436,7 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
         await SeedAccountAsync("inactive-hr", "غیرفعال", AppRoles.Hr, isActive: false);
         await SeedAccountAsync("viewer-only", "بیننده", AppRoles.Viewer, isActive: true);
         var evidence = await _evidence.RecordEvidenceAsync(employee, EvidenceTypes.Document, "فقط یک بازبین");
+        EncryptedAudit.Current = new CapturingAuditLogger();
 
         var allowed = await _evidence.VerifyEvidenceAsync(
             evidence.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت");
