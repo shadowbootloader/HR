@@ -219,6 +219,134 @@ namespace HR.Services.Assessments
             };
         }
 
+        /// <summary>
+        /// زمینه فقط‌خواندنی پیشرفت برنامه و موانع برای یک برنامه یا کارمند انتخاب‌شده.
+        /// این خواندن نمره، نه‌باکس، آمادگی یا پیشنهاد را تغییر نمی‌دهد.
+        /// </summary>
+        public async Task<IdpProgressBarrierContextSnapshot> LoadSelectedIdpContextAsync(
+            int? planId,
+            Guid? employeeId = null)
+        {
+            AccessGuard.RequireAuthenticated();
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentRead);
+
+            await using var db = await _factory.CreateDbContextAsync();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentRead);
+
+            Guid resolvedEmployeeId;
+            if (planId is int selectedPlanId && selectedPlanId > 0)
+            {
+                var ownerId = await db.IndividualDevelopmentPlans.AsNoTracking()
+                    .Where(item => item.Id == selectedPlanId)
+                    .Select(item => (Guid?)item.EmployeeId)
+                    .FirstOrDefaultAsync()
+                    ?? throw new InvalidOperationException(MissingPlanMessage);
+                resolvedEmployeeId = ownerId;
+            }
+            else
+            {
+                resolvedEmployeeId = employeeId ?? Guid.Empty;
+            }
+
+            if (resolvedEmployeeId == Guid.Empty)
+                throw new InvalidOperationException(MissingEmployeeMessage);
+
+            EmployeeReadAccess.RequireEmployeeRecord(resolvedEmployeeId);
+
+            IndividualDevelopmentPlan? plan = null;
+            if (planId is int loadedPlanId && loadedPlanId > 0)
+            {
+                plan = await db.IndividualDevelopmentPlans.AsNoTracking()
+                    .Include(item => item.Employee)
+                    .Include(item => item.EvaluationCycle)
+                    .FirstOrDefaultAsync(item => item.Id == loadedPlanId && item.EmployeeId == resolvedEmployeeId)
+                    ?? throw new InvalidOperationException(MissingPlanMessage);
+            }
+
+            var employeeName = plan != null
+                ? FormatPlanEmployeeName(plan.Employee)
+                : await db.Employees.AsNoTracking()
+                    .Where(item => item.EmployeeId == resolvedEmployeeId && !item.IsDeleted)
+                    .Select(item => (item.FirstName + " " + item.LastName).Trim())
+                    .FirstOrDefaultAsync()
+                    ?? throw new InvalidOperationException(MissingEmployeeMessage);
+
+            IReadOnlyList<IdpProgressActionInput> actions = Array.Empty<IdpProgressActionInput>();
+            if (plan != null)
+            {
+                actions = await db.IdpActionItems.AsNoTracking()
+                    .Where(item => item.PlanId == plan.Id)
+                    .OrderBy(item => item.Id)
+                    .Select(item => new IdpProgressActionInput
+                    {
+                        Status = item.Status,
+                        DueDate = item.DueDate
+                    })
+                    .ToListAsync();
+            }
+
+            var cycles = await db.EvaluationCycles.AsNoTracking()
+                .Select(item => new IdpProgressBarrierCycleInput
+                {
+                    Id = item.Id,
+                    Title = item.Title,
+                    StartDate = item.StartDate,
+                    EndDate = item.EndDate
+                })
+                .ToListAsync();
+
+            var canViewBarriers = IdpProgressBarrierContext.CanViewBarriersToday;
+            IReadOnlyList<IdpProgressBarrierFactorInput> barriers = Array.Empty<IdpProgressBarrierFactorInput>();
+            if (canViewBarriers)
+            {
+                var barrierRows = await db.PerformanceBarrierFactors.AsNoTracking()
+                    .Where(item => item.EmployeeId == resolvedEmployeeId)
+                    .OrderBy(item => item.RecordedAt)
+                    .ThenBy(item => item.Id)
+                    .Select(item => new
+                    {
+                        item.Id,
+                        item.EvaluationCycleId,
+                        CycleTitle = item.EvaluationCycle != null ? item.EvaluationCycle.Title : null,
+                        item.Category,
+                        item.Severity,
+                        item.Description,
+                        item.RecordedAt,
+                        item.ResolvedAt
+                    })
+                    .ToListAsync();
+
+                barriers = barrierRows.Select(item => new IdpProgressBarrierFactorInput
+                {
+                    Id = item.Id,
+                    EvaluationCycleId = item.EvaluationCycleId,
+                    EvaluationCycleTitle = item.CycleTitle,
+                    Category = item.Category,
+                    Severity = item.Severity,
+                    Description = item.Description,
+                    RecordedAt = item.RecordedAt,
+                    ResolvedAt = item.ResolvedAt
+                }).ToList();
+            }
+
+            return IdpProgressBarrierContext.Build(new IdpProgressBarrierBuildRequest
+            {
+                PlanId = plan?.Id,
+                EmployeeId = resolvedEmployeeId,
+                EmployeeName = employeeName,
+                PlanStatus = plan?.Status,
+                PlanCycleId = plan?.EvaluationCycleId,
+                PlanCycleTitle = plan?.EvaluationCycle?.Title,
+                PlanCycleEndDate = plan?.EvaluationCycle?.EndDate,
+                Actions = actions,
+                Cycles = cycles,
+                Barriers = barriers,
+                CanViewBarriers = canViewBarriers,
+                Today = DateTime.Today
+            });
+        }
+
         public async Task<IndividualDevelopmentPlanDto> CreateIdpAsync(IdpFormDraft draft)
         {
             AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
@@ -928,6 +1056,13 @@ namespace HR.Services.Assessments
             if (string.IsNullOrWhiteSpace(track))
                 return CareerTracks.Specialist;
             return track.Trim();
+        }
+
+        private static string FormatPlanEmployeeName(Employee? employee)
+        {
+            if (employee == null)
+                return string.Empty;
+            return (employee.FirstName + " " + employee.LastName).Trim();
         }
 
         private static bool Contains(string? value, string term)

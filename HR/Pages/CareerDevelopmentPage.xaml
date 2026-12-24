@@ -584,7 +584,67 @@
                         </ScrollViewer>
                     </DockPanel>
                 </Border>
-                <Border x:Name="IdpFormCard" Grid.Column="2" Style="{StaticResource Card}">
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Border x:Name="IdpContextCard" Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,10" MaxHeight="320">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer.Resources>
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+                            </ScrollViewer.Resources>
+                            <StackPanel>
+                                <TextBlock Text="زمینه برنامه و موانع" FontSize="18" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="IdpContextHintText" Text="یک برنامه را از فهرست انتخاب کنید."
+                                           Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <TextBlock x:Name="IdpContextOnlyText" Foreground="#FDE68A" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Visibility="Collapsed"/>
+                                <TextBlock x:Name="IdpContextErrorText" Foreground="#F87171" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <StackPanel x:Name="IdpContextBody" Visibility="Collapsed">
+                                    <TextBlock x:Name="IdpContextEmployeeText" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="IdpContextCycleText" Foreground="#93C5FD" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="IdpContextStatusText" Foreground="#E2E8F0" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="IdpContextProgressText" Foreground="#E2E8F0" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="IdpContextCancelledText" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="IdpContextOverdueText" Foreground="#FCA5A5" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="IdpContextUnknownDueText" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                    <ItemsControl x:Name="IdpContextDueItems">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,2">
+                                                    <Run Text="{Binding StatusLabel, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding DueLabel, Mode=OneWay}"/>
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="موانع عملکرد" FontWeight="SemiBold" Foreground="#FCA5A5" Margin="0,10,0,4"/>
+                                    <TextBlock x:Name="IdpContextBarrierSectionText" Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                    <TextBlock x:Name="IdpContextBarrierEmptyText" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                                    <ItemsControl x:Name="IdpContextBarrierItems">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#111827" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,0,6">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Description}" TextWrapping="Wrap"/>
+                                                        <TextBlock Foreground="#64748B" FontSize="12" TextWrapping="Wrap">
+                                                            <Run Text="{Binding CategoryLabel, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding SeverityText, Mode=OneWay}"/>
+                                                            <Run Text=" · "/><Run Text="{Binding StatusLabel, Mode=OneWay}"/>
+                                                        </TextBlock>
+                                                        <TextBlock Foreground="#64748B" FontSize="12" TextWrapping="Wrap">
+                                                            <Run Text="{Binding CycleScopeLabel, Mode=OneWay}"/><Run Text=" · چرخه: "/><Run Text="{Binding CycleLabel, Mode=OneWay}"/>
+                                                            <Run Text=" · ثبت: "/><Run Text="{Binding RecordedAtLabel, Mode=OneWay}"/>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                <Border x:Name="IdpFormCard" Grid.Row="1" Style="{StaticResource Card}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <ScrollViewer.Resources>
                             <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
@@ -649,6 +709,7 @@
                         </StackPanel>
                     </ScrollViewer>
                 </Border>
+                </Grid>
             </Grid>
 
             <Grid x:Name="AppealsPanel" Visibility="Collapsed">
