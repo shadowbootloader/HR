@@ -199,6 +199,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <DockPanel Grid.Row="0" Margin="0,0,0,14" LastChildFill="True">
@@ -445,6 +446,117 @@
                         <Button Content="پاک کردن فرم" Style="{StaticResource GhostButton}" Click="NewCycle_Click"/>
                     </StackPanel>
                 </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <Grid Grid.Row="4" Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="16"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="12" MaxHeight="240">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="تغییرات اخیر چرخه‌ها" FontSize="16" FontWeight="Bold" Margin="4,0,4,8"/>
+                    <TextBlock x:Name="NoticeLoadingText" DockPanel.Dock="Top" Text="در حال بارگذاری تغییرات اخیر..."
+                               Foreground="#94A3B8" Margin="4,0,4,8" Visibility="Collapsed"/>
+                    <TextBlock x:Name="NoticeErrorText" DockPanel.Dock="Top" Foreground="#F87171" TextWrapping="Wrap" Margin="4,0,4,8"/>
+                    <TextBlock x:Name="NoticeEmptyText" DockPanel.Dock="Top" Text="تغییر اخیری برای نمایش ثبت نشده است."
+                               Foreground="#94A3B8" Margin="4,0,4,8" Visibility="Collapsed" TextWrapping="Wrap"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer.Resources>
+                            <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+                        </ScrollViewer.Resources>
+                        <ItemsControl x:Name="NoticeItems">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#111827" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="10"
+                                            Padding="10,8" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding CycleTitle}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Margin="0,4,0,0" Foreground="#93C5FD" TextWrapping="Wrap">
+                                                <Run Text="{Binding TransitionLabel, Mode=OneWay}"/>
+                                                <Run Text=" · "/>
+                                                <Run Text="{Binding OccurredAtLabel, Mode=OneWay}"/>
+                                            </TextBlock>
+                                            <TextBlock Margin="0,4,0,0" Foreground="#94A3B8" TextWrapping="Wrap">
+                                                <Run Text="دلیل: "/>
+                                                <Run Text="{Binding ReasonLabel, Mode=OneWay}"/>
+                                            </TextBlock>
+                                            <TextBlock Margin="0,4,0,0" Foreground="#94A3B8" TextWrapping="Wrap">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ShowActor}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                                <Run Text="انجام‌دهنده: "/>
+                                                <Run Text="{Binding ActorLabel, Mode=OneWay}"/>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="12" MaxHeight="240">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="سابقه وضعیت چرخه" FontSize="16" FontWeight="Bold" Margin="4,0,4,8"/>
+                    <TextBlock x:Name="HistoryHintText" DockPanel.Dock="Top" Text="یک چرخه را از فهرست انتخاب کنید."
+                               Foreground="#94A3B8" Margin="4,0,4,8" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="HistoryLoadingText" DockPanel.Dock="Top" Text="در حال بارگذاری سابقه چرخه..."
+                               Foreground="#94A3B8" Margin="4,0,4,8" Visibility="Collapsed"/>
+                    <TextBlock x:Name="HistoryErrorText" DockPanel.Dock="Top" Foreground="#F87171" TextWrapping="Wrap" Margin="4,0,4,8"/>
+                    <TextBlock x:Name="HistoryEmptyText" DockPanel.Dock="Top" Text="برای این چرخه سابقه‌ای ثبت نشده است."
+                               Foreground="#94A3B8" Margin="4,0,4,8" Visibility="Collapsed" TextWrapping="Wrap"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer.Resources>
+                            <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+                        </ScrollViewer.Resources>
+                        <ItemsControl x:Name="HistoryItems">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#111827" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="10"
+                                            Padding="10,8" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <TextBlock Foreground="#93C5FD" TextWrapping="Wrap">
+                                                <Run Text="{Binding TransitionLabel, Mode=OneWay}"/>
+                                                <Run Text=" · "/>
+                                                <Run Text="{Binding OccurredAtLabel, Mode=OneWay}"/>
+                                            </TextBlock>
+                                            <TextBlock Margin="0,4,0,0" Foreground="#94A3B8" TextWrapping="Wrap">
+                                                <Run Text="دلیل: "/>
+                                                <Run Text="{Binding ReasonLabel, Mode=OneWay}"/>
+                                            </TextBlock>
+                                            <TextBlock Margin="0,4,0,0" Foreground="#94A3B8" TextWrapping="Wrap">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ShowActor}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                                <Run Text="انجام‌دهنده: "/>
+                                                <Run Text="{Binding ActorLabel, Mode=OneWay}"/>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
             </Border>
         </Grid>
     </Grid>
