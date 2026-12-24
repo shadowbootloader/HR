@@ -33,9 +33,11 @@ namespace HR.Pages
                 ErrorText.Text = "اتصال به پایگاه برقرار نشد. اسکریپت ارتقای HR/DB/DbUpgrade.sql را اجرا کنید."
                     + Environment.NewLine + ex.GetBaseException().Message;
                 SubmitButton.IsEnabled = false;
+                HR.StartupTiming.Mark("login-usable");
                 return;
             }
 
+            HR.StartupTiming.Mark("login-usable");
             if (!_bootstrap) return;
 
             SubtitleText.Text = "هیچ کاربری نیست. مدیر اولیه را بسازید.";

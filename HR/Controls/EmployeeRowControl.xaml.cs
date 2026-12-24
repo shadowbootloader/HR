@@ -51,7 +51,7 @@ namespace HR.Controls
 
         private void UpdateAvatar()
         {
-            var image = ImagePicker.Load(Employee?.PhotoPath);
+            var image = ImagePicker.Load(Employee?.PhotoPath, decodePixelWidth: 80);
             AvatarBrush.ImageSource = image;
             AvatarIcon.Visibility = image == null ? Visibility.Visible : Visibility.Collapsed;
             UpdateDepartmentLogo();
@@ -60,7 +60,7 @@ namespace HR.Controls
         /// <summary>لوگوی دپارتمان؛ اگر نبود همان نشانهٔ متنی نمایش داده می‌شود.</summary>
         private void UpdateDepartmentLogo()
         {
-            var logo = ImagePicker.Load(Employee?.DepartmentLogoPath);
+            var logo = ImagePicker.Load(Employee?.DepartmentLogoPath, decodePixelWidth: 52);
             DeptLogoBrush.ImageSource = logo;
             DeptLogoBorder.Visibility = logo == null ? Visibility.Collapsed : Visibility.Visible;
             DeptMark.Visibility = logo == null ? Visibility.Visible : Visibility.Collapsed;
