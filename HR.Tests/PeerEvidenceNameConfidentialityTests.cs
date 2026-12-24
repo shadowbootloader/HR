@@ -1,9 +1,11 @@
+using System.Data.Common;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace HR.Tests;
 
@@ -268,6 +270,72 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RecordAndVerify_DoNotQueryAfterSaveOrCommit()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var assessorId = await SeedEmployeeAsync();
+        var attemptId = await SeedAttemptAsync(employeeId, EvaluationTypes.Peer, assessorId);
+        var interceptor = new CommandsAfterSaveInterceptor();
+        var service = new AssessmentEvidenceService(_store.Factory(interceptor));
+
+        SignInNamed("peer-recorder", RecorderName, AppRoles.Hr, employeeId);
+        interceptor.WatchSave();
+        var recorded = await service.RecordEvidenceAsync(
+            employeeId, EvidenceTypes.Document, "بدون پرس‌وجو پس از ثبت", attemptId);
+        Assert.Empty(interceptor.CommandsAfterSave);
+        Assert.Equal(Hidden, recorded.RecordedBy);
+
+        SignInNamed("peer-reviewer", ReviewerName, AppRoles.Hr);
+        interceptor.WatchSave();
+        var verified = await service.VerifyEvidenceAsync(recorded.Id, EvidenceVerificationStatuses.Verified);
+        Assert.Empty(interceptor.CommandsAfterSave);
+        Assert.Equal(ReviewerName, verified.VerifiedBy);
+
+        var selfEmployee = await SeedEmployeeAsync();
+        await SeedHrAccountAsync("evidence-hr", "مدارک منابع انسانی");
+        SignInNamed("evidence-hr", "مدارک منابع انسانی", AppRoles.Hr, selfEmployee);
+        var selfRecorded = await _service.RecordEvidenceAsync(
+            selfEmployee, EvidenceTypes.Document, "خودبازبینی بدون پرس‌وجو", attemptId: await SeedAttemptAsync(selfEmployee, EvaluationTypes.Peer, assessorId));
+        var selfService = new AssessmentEvidenceService(_store.Factory(interceptor));
+        EncryptedAudit.Current = new CapturingAuditLogger();
+        interceptor.WatchCommit();
+        var selfReviewed = await selfService.VerifyEvidenceAsync(
+            selfRecorded.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت خودبازبینی");
+        Assert.Empty(interceptor.CommandsAfterCommit);
+        Assert.Equal(Hidden, selfReviewed.VerifiedBy);
+        EncryptedAudit.ResetForTests();
+    }
+
+    [Fact]
+    public async Task MissingAttemptType_HidesNamesOnListAndWorkspaceRow()
+    {
+        var seeded = await SeedVerifiedPeerEvidenceAsync();
+        await DeleteAttemptKeepingEvidenceAsync(seeded.PeerAttemptId);
+
+        SignInNamed("peer-assessed", "کارمند ارزیابی‌شونده", AppRoles.Employee, seeded.EmployeeId);
+        var listed = Assert.Single(await _service.ListEvidenceAsync(employeeId: seeded.EmployeeId));
+        Assert.Equal(Hidden, listed.RecordedBy);
+        Assert.Equal(Hidden, listed.VerifiedBy);
+
+        var snapshot = await _workspace.LoadSnapshotAsync(
+            evidenceFilter: new EvidenceBarrierFilter { EmployeeId = seeded.EmployeeId });
+        var row = Assert.Single(snapshot.EvidenceItems, item => item.Id == seeded.EvidenceId);
+        Assert.Equal(Hidden, row.RecordedBy);
+        Assert.Equal(Hidden, row.VerifiedBy);
+
+        var evidence = new AssessmentEvidence
+        {
+            EmployeeId = seeded.EmployeeId,
+            AttemptId = seeded.PeerAttemptId,
+            RecordedBy = RecorderName,
+            VerifiedBy = ReviewerName
+        };
+        AssessmentAssessorRules.MaskEvidence(evidence, evaluationType: null);
+        Assert.Equal(Hidden, evidence.RecordedBy);
+        Assert.Equal(Hidden, evidence.VerifiedBy);
+    }
+
+    [Fact]
     public async Task CriterionList_DoesNotCarryPeerEvidenceNames()
     {
         var seeded = await SeedVerifiedPeerEvidenceAsync();
@@ -381,6 +449,20 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
             default:
                 throw new InvalidOperationException(viewer);
         }
+    }
+
+    private async Task DeleteAttemptKeepingEvidenceAsync(Guid attemptId)
+    {
+        await using var db = _store.Open();
+        await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF;");
+        await db.Database.ExecuteSqlRawAsync(
+            "DELETE FROM AssessmentAttempt WHERE AttemptId = {0}", attemptId);
+        await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = ON;");
+    }
+
+    private async Task SeedHrAccountAsync(string username, string displayName)
+    {
+        await SeedAccountAsync(username, displayName, AppRoles.Hr, employeeId: null);
     }
 
     private async Task AssertStoredNamesAsync(int evidenceId, string? recordedBy, string? verifiedBy)
@@ -525,6 +607,110 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
 
         public void Dispose()
         {
+        }
+    }
+
+    private sealed class CommandsAfterSaveInterceptor : DbCommandInterceptor, IDbTransactionInterceptor, ISaveChangesInterceptor
+    {
+        private bool _watchSave;
+        private bool _watchCommit;
+        private bool _saved;
+        private bool _committed;
+
+        public List<string> CommandsAfterSave { get; } = new();
+        public List<string> CommandsAfterCommit { get; } = new();
+
+        public void WatchSave()
+        {
+            _watchSave = true;
+            _watchCommit = false;
+            _saved = false;
+            CommandsAfterSave.Clear();
+        }
+
+        public void WatchCommit()
+        {
+            _watchSave = false;
+            _watchCommit = true;
+            _committed = false;
+            CommandsAfterCommit.Clear();
+        }
+
+        public int SavedChanges(SaveChangesCompletedEventData eventData, int result)
+        {
+            if (_watchSave)
+                _saved = true;
+            return result;
+        }
+
+        public ValueTask<int> SavedChangesAsync(
+            SaveChangesCompletedEventData eventData,
+            int result,
+            CancellationToken cancellationToken = default)
+        {
+            if (_watchSave)
+                _saved = true;
+            return ValueTask.FromResult(result);
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            Observe(command);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Observe(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override InterceptionResult<int> NonQueryExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result)
+        {
+            Observe(command);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Observe(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override InterceptionResult<object> ScalarExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<object> result)
+        {
+            Observe(command);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<object> result, CancellationToken cancellationToken = default)
+        {
+            Observe(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData)
+            => _committed = _watchCommit;
+
+        public Task TransactionCommittedAsync(
+            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            _committed = _watchCommit;
+            return Task.CompletedTask;
+        }
+
+        private void Observe(DbCommand command)
+        {
+            if (_watchSave && _saved)
+                CommandsAfterSave.Add(command.CommandText);
+            if (_watchCommit && _committed)
+                CommandsAfterCommit.Add(command.CommandText);
         }
     }
 }

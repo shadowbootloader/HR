@@ -134,8 +134,9 @@ namespace HR.Services.Assessments
             ArgumentNullException.ThrowIfNull(evidence);
             if (evidence.AttemptId == null)
                 return;
-            evidence.RecordedBy = VisiblePeerEvidenceName(evaluationType, evidence.EmployeeId, evidence.RecordedBy);
-            evidence.VerifiedBy = VisiblePeerEvidenceName(evaluationType, evidence.EmployeeId, evidence.VerifiedBy);
+            var type = string.IsNullOrWhiteSpace(evaluationType) ? EvaluationTypes.Peer : evaluationType;
+            evidence.RecordedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.RecordedBy);
+            evidence.VerifiedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.VerifiedBy);
         }
 
         public static AssessmentEvidence DetachAndMaskEvidence(
@@ -166,15 +167,31 @@ namespace HR.Services.Assessments
             if (attemptIds.Length == 0)
                 return;
 
-            var types = await db.AssessmentAttempts.AsNoTracking()
-                .Where(item => attemptIds.Contains(item.AttemptId))
-                .ToDictionaryAsync(item => item.AttemptId, item => item.EvaluationType);
+            var types = await LoadAttemptEvaluationTypesAsync(db, attemptIds);
 
             foreach (var row in rows)
             {
-                if (row.AttemptId is Guid attemptId && types.TryGetValue(attemptId, out var evaluationType))
+                if (row.AttemptId is Guid attemptId)
+                {
+                    types.TryGetValue(attemptId, out var evaluationType);
                     MaskEvidence(row, evaluationType);
+                }
             }
+        }
+
+        internal static async Task<Dictionary<Guid, string>> LoadAttemptEvaluationTypesAsync(
+            PersonnelDbContext db,
+            IReadOnlyCollection<Guid> attemptIds)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            ArgumentNullException.ThrowIfNull(attemptIds);
+            if (attemptIds.Count == 0)
+                return new Dictionary<Guid, string>();
+
+            var ids = attemptIds as Guid[] ?? attemptIds.ToArray();
+            return await db.AssessmentAttempts.AsNoTracking()
+                .Where(item => ids.Contains(item.AttemptId))
+                .ToDictionaryAsync(item => item.AttemptId, item => item.EvaluationType);
         }
 
         private static bool CanSeePeerEvidenceName(Guid assessedEmployeeId, string storedName)

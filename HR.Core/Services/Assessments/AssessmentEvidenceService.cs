@@ -71,6 +71,7 @@ namespace HR.Services.Assessments
             EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await EnsureEmployeeAsync(db, employeeId);
             await EnsureAttemptForEmployeeAsync(db, attemptId, employeeId);
+            var evaluationType = await LoadAttemptEvaluationTypeAsync(db, attemptId);
             await EnsureProjectAsync(db, projectId);
             await EnsureCompetencyAsync(db, competencyId);
 
@@ -99,8 +100,7 @@ namespace HR.Services.Assessments
 
             db.AssessmentEvidences.Add(evidence);
             await db.SaveChangesAsync();
-            return AssessmentAssessorRules.DetachAndMaskEvidence(
-                db, evidence, await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId));
+            return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType);
         }
 
         public async Task<AssessmentEvidence> VerifyEvidenceAsync(
@@ -133,12 +133,12 @@ namespace HR.Services.Assessments
             evidence.VerificationStatus = status;
             evidence.VerifiedBy = AuthSession.ActorName;
             evidence.VerifiedAt = DateTime.UtcNow;
+            var evaluationType = await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId);
             if (selfReview)
             {
                 await SaveSelfReviewAsync(db, evidence, oldStatus, status, rejectReason!);
                 NoteWasUsed = true;
-                return AssessmentAssessorRules.DetachAndMaskEvidence(
-                    db, evidence, await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId));
+                return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType);
             }
 
             await db.SaveChangesAsync();
@@ -163,8 +163,7 @@ namespace HR.Services.Assessments
                 });
             }
 
-            return AssessmentAssessorRules.DetachAndMaskEvidence(
-                db, evidence, await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId));
+            return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType);
         }
 
         public async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync()
@@ -761,10 +760,8 @@ namespace HR.Services.Assessments
             if (attemptId is not Guid id)
                 return null;
 
-            return await db.AssessmentAttempts.AsNoTracking()
-                .Where(item => item.AttemptId == id)
-                .Select(item => item.EvaluationType)
-                .FirstOrDefaultAsync();
+            var types = await AssessmentAssessorRules.LoadAttemptEvaluationTypesAsync(db, new[] { id });
+            return types.TryGetValue(id, out var evaluationType) ? evaluationType : null;
         }
 
         private static async Task EnsureAttemptForEmployeeAsync(
