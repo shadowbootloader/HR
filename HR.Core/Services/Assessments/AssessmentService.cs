@@ -253,10 +253,13 @@ namespace HR.Services.Assessments
                     .OrderByDescending(item => item.SubmittedAt)
                     .FirstOrDefaultAsync();
 
+                Guid? savedAttemptId = null;
                 if (latest == null || !SameScores(latest, attempt))
-                    await SaveAttemptAsync(attempt);
+                    savedAttemptId = await SaveAttemptAsync(attempt);
 
                 if (transaction != null) await transaction.CommitAsync();
+                if (savedAttemptId is Guid committedId)
+                    await WriteCommittedRecordingAuditAsync(committedId);
             }
             catch
             {
@@ -755,7 +758,18 @@ namespace HR.Services.Assessments
                 throw;
             }
 
+            if (ownsTransaction)
+                AssessmentAssessorRules.WriteCommittedRecordingAudit(attempt);
+
             return attempt.AttemptId;
+        }
+
+        private async Task WriteCommittedRecordingAuditAsync(Guid attemptId)
+        {
+            var attempt = await Db.AssessmentAttempts.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.AttemptId == attemptId);
+            if (attempt != null)
+                AssessmentAssessorRules.WriteCommittedRecordingAudit(attempt);
         }
 
         private void DiscardAttempt(AssessmentAttempt attempt)

@@ -675,6 +675,128 @@ public class AssessmentAssessorRulesTests : IAsyncLifetime
         Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
     }
 
+    [Theory]
+    [InlineData(EvaluationTypes.Manager)]
+    [InlineData(EvaluationTypes.Peer)]
+    [InlineData(EvaluationTypes.ThreeSixty)]
+    public async Task HrSelfResult_IsRefused_WhenAnotherHrCanRecord(string evaluationType)
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var otherHr = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("self-result-" + evaluationType);
+        await SeedAccountAsync("other-hr-" + evaluationType, AppRoles.Hr, otherHr, isActive: true);
+        SignIn(AppRoles.Hr, employeeId);
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        var before = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.EnsureRecordingAllowedAsync(employeeId, "self-result-" + evaluationType, null, evaluationType, null));
+        Assert.Equal(AssessmentAssessorRules.SelfResultDeniedMessage, before.Message);
+
+        var prepare = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.PrepareRecordingAssessorAsync(employeeId, evaluationType));
+        Assert.Equal(AssessmentAssessorRules.SelfResultDeniedMessage, prepare.Message);
+
+        var save = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SaveAttemptAsync(ScaleAttempt(employeeId, "self-result-" + evaluationType, 5, evaluationType, null)));
+        Assert.Equal(AssessmentAssessorRules.SelfResultDeniedMessage, save.Message);
+
+        var submit = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _execution.SubmitAttemptWithContextAsync(new ContextualAttemptSave
+            {
+                EvaluationType = evaluationType,
+                Attempt = ScaleAttempt(employeeId, "self-result-" + evaluationType, 5, evaluationType, null)
+            }));
+        Assert.Equal(AssessmentAssessorRules.SelfResultDeniedMessage, submit.Message);
+        Assert.Equal(0, await db.AssessmentAttempts.CountAsync());
+        Assert.DoesNotContain(audit.Entries, item => item.Operation is "SelfRecord" or "SelfEnteredForAnother");
+    }
+
+    [Fact]
+    public async Task HrSelfResult_IsAllowedWithNotice_WhenNobodyElseCanRecord()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("self-result-alone");
+        await SeedAccountAsync("disabled-hr", AppRoles.Hr, await SeedEmployeeAsync(), isActive: false);
+        await SeedAccountAsync("same-employee-hr", AppRoles.Hr, employeeId, isActive: true);
+        await SeedAccountAsync("unlinked-dm", AppRoles.DepartmentManager, employeeId: null, isActive: true);
+        var ineligible = await SeedEmployeeAsync();
+        await SeedAccountAsync("ineligible-dm", AppRoles.DepartmentManager, ineligible, isActive: true);
+        SignIn(AppRoles.Hr, employeeId);
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        var decision = await service.PrepareRecordingAssessorAsync(employeeId, EvaluationTypes.Manager);
+        Assert.Null(decision.EvaluatorEmployeeId);
+        Assert.Equal(AssessmentAssessorRules.SelfResultNotice, decision.Notice);
+
+        var attemptId = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "self-result-alone", 6, EvaluationTypes.Manager, null));
+        var stored = await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == attemptId);
+        Assert.Null(stored.EvaluatorEmployeeId);
+
+        var entries = audit.Entries.Where(item => item.Operation == "SelfRecord" && item.Outcome == "success").ToList();
+        var entry = Assert.Single(entries);
+        Assert.Equal(attemptId.ToString(), entry.EntityId);
+        Assert.Equal(employeeId.ToString(), entry.Context!["employeeId"]);
+        Assert.Equal(attemptId.ToString(), entry.Context["attemptId"]);
+        Assert.Equal(EvaluationTypes.Manager, entry.Context["evaluationType"]);
+        Assert.Equal(AuthSession.Current!.Username, entry.ActorUser);
+        Assert.False(entry.Context.ContainsKey("evaluatorEmployeeId"));
+        Assert.False(entry.Context.ContainsKey("assessorEmployeeId"));
+    }
+
+    [Fact]
+    public async Task EligibleLinkedManager_CountsAsAnotherRecorder()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var managerId = await SeedEmployeeAsync();
+        await SetDirectManagerAsync(employeeId, managerId);
+        await SeedScaleAssessmentAsync("self-result-manager");
+        await SeedAccountAsync("eligible-manager", AppRoles.DepartmentManager, managerId, isActive: true);
+        SignIn(AppRoles.Hr, employeeId);
+
+        await using var db = _store.Open();
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                employeeId, "self-result-manager", 5, EvaluationTypes.Manager, null)));
+        Assert.Equal(AssessmentAssessorRules.SelfResultDeniedMessage, refused.Message);
+        Assert.Equal(0, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task DepartmentManager_SelfForAnotherPerson_WritesOneAuditEntry_AndRefusalWritesNone()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var managerId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("self-for-other");
+        SignIn(AppRoles.DepartmentManager, managerId);
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        var attemptId = await service.SaveAttemptAsync(ScaleAttempt(
+            employeeId, "self-for-other", 6, EvaluationTypes.Self, null));
+        Assert.Null((await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == attemptId)).EvaluatorEmployeeId);
+
+        var entry = Assert.Single(audit.Entries, item => item.Operation == "SelfEnteredForAnother");
+        Assert.Equal("success", entry.Outcome);
+        Assert.Equal(AuthSession.Current!.Username, entry.ActorUser);
+        Assert.Equal(employeeId.ToString(), entry.Context!["employeeId"]);
+        Assert.Equal(attemptId.ToString(), entry.Context["attemptId"]);
+        Assert.Equal(EvaluationTypes.Self, entry.Context["evaluationType"]);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SaveAttemptAsync(ScaleAttempt(employeeId, "self-for-other", 6, EvaluationTypes.Self, managerId)));
+        Assert.Equal(AssessmentAssessorRules.SelfAssessorInvalidMessage, refused.Message);
+        Assert.Equal(1, audit.Entries.Count(item => item.Operation == "SelfEnteredForAnother"));
+    }
+
     [Fact]
     public async Task Case5_UnlinkedHr_SavesWithoutAssessor()
     {
@@ -1051,7 +1173,10 @@ public class AssessmentAssessorRulesTests : IAsyncLifetime
         return code;
     }
 
-    private async Task SeedAppealAccountAsync(string username, Guid employeeId)
+    private Task SeedAppealAccountAsync(string username, Guid employeeId)
+        => SeedAccountAsync(username, AppRoles.Hr, employeeId, isActive: true);
+
+    private async Task SeedAccountAsync(string username, string roleName, Guid? employeeId, bool isActive)
     {
         await using var db = _store.Open();
         if (!await db.Roles.AnyAsync())
@@ -1065,7 +1190,7 @@ public class AssessmentAssessorRulesTests : IAsyncLifetime
             await db.SaveChangesAsync();
         }
 
-        var roleId = await db.Roles.Where(item => item.Name == AppRoles.Hr).Select(item => item.RoleId).SingleAsync();
+        var roleId = await db.Roles.Where(item => item.Name == roleName).Select(item => item.RoleId).SingleAsync();
         var userId = Guid.NewGuid();
         db.AppUsers.Add(new AppUser
         {
@@ -1073,7 +1198,7 @@ public class AssessmentAssessorRulesTests : IAsyncLifetime
             Username = username,
             DisplayName = username,
             EmployeeId = employeeId,
-            IsActive = true,
+            IsActive = isActive,
             CreatedAt = DateTime.UtcNow,
             PasswordHash = new byte[32],
             PasswordSalt = new byte[16]

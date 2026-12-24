@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Services.Assessments
@@ -29,6 +30,14 @@ namespace HR.Services.Assessments
             "شما برای این نوع ارزیابی واجد شرایط نیستید؛ ارزیاب ثبت نمی‌شود.";
         public const string MustNameSelfAssessorMessage =
             "فقط می‌توانید خودتان را به‌عنوان ارزیاب ثبت کنید.";
+        public const string SelfResultDeniedMessage =
+            "تا وقتی حساب دیگری می‌تواند این نتیجه را ثبت کند، ثبت ارزیابی مدیر، همتا یا ۳۶۰ درجه درباره خودتان مجاز نیست.";
+        public const string SelfResultNotice =
+            "شما در حال ثبت نتیجه درباره خودتان هستید.";
+        public const string SelfResultAuditMessage =
+            "نتیجه درباره خود ثبت شد و ارزیاب ذخیره نشد.";
+        public const string SelfEnteredForAnotherAuditMessage =
+            "خودارزیابی برای کارمند دیگر ثبت شد.";
 
         public static bool IsHrOrAdmin(IEnumerable<string>? roles)
             => AppRoles.CanManagePeople(roles);
@@ -141,6 +150,13 @@ namespace HR.Services.Assessments
                     throw new InvalidOperationException(MustNameSelfAssessorMessage);
             }
 
+            if (IsSelfRecordedHrResult(evaluationType, employeeId, actorEmployeeId, hrOrAdmin))
+            {
+                if (await HasAnotherResultRecorderAsync(db, employeeId, evaluationType))
+                    throw new InvalidOperationException(SelfResultDeniedMessage);
+                evaluatorId = null;
+            }
+
             if (evaluatorId is Guid named)
             {
                 if (!await IsEligibleAssessorAsync(db, employeeId, evaluationType, named))
@@ -212,6 +228,17 @@ namespace HR.Services.Assessments
 
             if (hrOrAdmin)
             {
+                if (IsSelfRecordedHrResult(type, employeeId, actorEmployeeId, hrOrAdmin))
+                {
+                    if (await HasAnotherResultRecorderAsync(db, employeeId, type))
+                        throw new InvalidOperationException(SelfResultDeniedMessage);
+                    return new RecordingAssessorDecision
+                    {
+                        EvaluatorEmployeeId = null,
+                        Notice = SelfResultNotice
+                    };
+                }
+
                 return new RecordingAssessorDecision
                 {
                     EvaluatorEmployeeId = null,
@@ -220,6 +247,96 @@ namespace HR.Services.Assessments
             }
 
             throw new InvalidOperationException(IneligibleAssessorMessage);
+        }
+
+        public static void WriteCommittedRecordingAudit(AssessmentAttempt attempt)
+        {
+            ArgumentNullException.ThrowIfNull(attempt);
+            var type = EvaluationTypes.Normalize(attempt.EvaluationType);
+            var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
+            var hrOrAdmin = IsHrOrAdmin(AuthSession.Current?.Roles);
+
+            if (type == EvaluationTypes.Self && actorEmployeeId != attempt.EmployeeId)
+            {
+                WriteRecordingAudit(
+                    attempt,
+                    "SelfEnteredForAnother",
+                    SelfEnteredForAnotherAuditMessage,
+                    enteredForAnother: true,
+                    selfRecord: false);
+                return;
+            }
+
+            if (IsSelfRecordedHrResult(type, attempt.EmployeeId, actorEmployeeId, hrOrAdmin)
+                && attempt.EvaluatorEmployeeId == null)
+            {
+                WriteRecordingAudit(
+                    attempt,
+                    "SelfRecord",
+                    SelfResultAuditMessage,
+                    enteredForAnother: false,
+                    selfRecord: true);
+            }
+        }
+
+        private static bool IsSelfRecordedHrResult(
+            string evaluationType,
+            Guid employeeId,
+            Guid? actorEmployeeId,
+            bool hrOrAdmin)
+            => hrOrAdmin
+                && actorEmployeeId == employeeId
+                && evaluationType is EvaluationTypes.Manager or EvaluationTypes.Peer or EvaluationTypes.ThreeSixty;
+
+        private static async Task<bool> HasAnotherResultRecorderAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            string evaluationType)
+        {
+            var catalog = await AssessmentEvidenceService.LoadReviewerCatalogAsync(db);
+            foreach (var candidate in catalog.OtherAccountsThatCanWrite(employeeId))
+            {
+                if (candidate.IsHrOrAdmin)
+                    return true;
+                if (candidate.EmployeeId is Guid linked
+                    && linked != Guid.Empty
+                    && await IsEligibleAssessorAsync(db, employeeId, evaluationType, linked))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void WriteRecordingAudit(
+            AssessmentAttempt attempt,
+            string operation,
+            string message,
+            bool enteredForAnother,
+            bool selfRecord)
+        {
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Level = "Information",
+                Category = "Assessments.Attempt",
+                Operation = operation,
+                EntityType = "AssessmentAttempt",
+                EntityId = attempt.AttemptId.ToString(),
+                Outcome = "success",
+                Message = message,
+                ActorUser = AuthSession.Current?.Username,
+                ActorRole = AuthSession.Current?.RoleLabel,
+                Context = new Dictionary<string, string>
+                {
+                    ["employeeId"] = attempt.EmployeeId.ToString(),
+                    ["attemptId"] = attempt.AttemptId.ToString(),
+                    ["evaluationType"] = EvaluationTypes.Normalize(attempt.EvaluationType),
+                    ["enteredForAnother"] = enteredForAnother ? "true" : "false",
+                    ["selfRecord"] = selfRecord ? "true" : "false",
+                    ["noOtherRecorder"] = selfRecord ? "true" : "false"
+                }
+            });
         }
 
         public static async Task<bool> IsEligibleAssessorAsync(

@@ -145,6 +145,7 @@ namespace HR.Services.Assessments
                 throw;
             }
 
+            AssessmentAssessorRules.WriteCommittedRecordingAudit(attempt);
             return attempt.AttemptId;
         }
 

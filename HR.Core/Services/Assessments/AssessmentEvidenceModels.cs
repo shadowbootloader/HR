@@ -31,6 +31,7 @@ namespace HR.Services.Assessments
         public bool CanWrite { get; init; }
         public bool CanDecideAppeals { get; init; }
         public bool CanReadDirectory { get; init; }
+        public bool IsHrOrAdmin { get; init; }
     }
 
     public sealed class EvidenceReviewerCatalog
@@ -82,6 +83,26 @@ namespace HR.Services.Assessments
             }
 
             return false;
+        }
+
+        public IReadOnlyList<EvidenceReviewCandidate> OtherAccountsThatCanWrite(Guid assessedEmployeeId)
+        {
+            var current = HR.Services.Auth.AuthSession.Current;
+            var matches = new List<EvidenceReviewCandidate>();
+            foreach (var candidate in _candidates)
+            {
+                if (IsCurrentAccount(candidate, current))
+                    continue;
+                if (!candidate.CanWrite)
+                    continue;
+                if (!candidate.CanReadDirectory && candidate.EmployeeId != assessedEmployeeId)
+                    continue;
+                if (candidate.EmployeeId == assessedEmployeeId)
+                    continue;
+                matches.Add(candidate);
+            }
+
+            return matches;
         }
 
         private static bool IsCurrentAccount(EvidenceReviewCandidate candidate, HR.Services.Auth.CurrentUser? current)
