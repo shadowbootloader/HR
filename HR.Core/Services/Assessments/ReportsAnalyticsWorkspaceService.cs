@@ -497,6 +497,7 @@ namespace HR.Services.Assessments
                 return new List<AttemptScopeRow>();
 
             var rows = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => employeeIds.Contains(item.EmployeeId) && item.SubmittedAt != null)
                 .Select(item => new AttemptScopeRow(
                     item.AttemptId,

@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using HR.Data;
 using HR.Data.Entities;
+using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
@@ -437,6 +438,7 @@ namespace HR.Services.Compensation
                 .FirstOrDefaultAsync(item => item.EmployeeId == employeeId, ct);
 
             var score = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.EmployeeId == employeeId && item.TotalScore != null)
                 .OrderByDescending(item => item.SubmittedAt ?? item.StartedAt)
                 .Select(item => item.TotalScore)

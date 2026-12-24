@@ -1,3 +1,5 @@
+using HR.Data.Entities;
+
 namespace HR.Services.Assessments
 {
     public sealed class EvidenceCoverageResult
@@ -151,5 +153,84 @@ namespace HR.Services.Assessments
         public int ResourceCount { get; init; }
         public int ExternalCount { get; init; }
         public bool HasActiveExternalBarriers { get; init; }
+    }
+
+    public sealed class AssessmentEvidenceHistoryEvent
+    {
+        public int Id { get; init; }
+        public DateTime OccurredAt { get; init; }
+        public string OccurredAtText { get; init; } = string.Empty;
+        public string? FromStatus { get; init; }
+        public string FromStatusLabel { get; init; } = string.Empty;
+        public string ToStatus { get; init; } = string.Empty;
+        public string ToStatusLabel { get; init; } = string.Empty;
+        public string? Actor { get; init; }
+        public bool IsSelfReview { get; init; }
+        public string SelfReviewLabel { get; init; } = string.Empty;
+        public string? Text { get; init; }
+    }
+
+    public sealed class AssessmentEvidenceHistory
+    {
+        public int EvidenceId { get; init; }
+        public string StoredStatus { get; init; } = string.Empty;
+        public string? EmptyMessage { get; init; }
+        public string? IncompleteHistoryMessage { get; init; }
+        public IReadOnlyList<AssessmentEvidenceHistoryEvent> Events { get; init; }
+            = Array.Empty<AssessmentEvidenceHistoryEvent>();
+    }
+
+    /// <summary>
+    /// پیام‌های نبود سابقه بررسی. هیچ ردیف تاریخی حدس زده یا ساخته نمی‌شود.
+    /// </summary>
+    public static class AssessmentEvidenceHistoryMessages
+    {
+        public const string DecidedWithoutHistory =
+            "این شاهد پیش از راه‌اندازی تاریخچه بررسی شده است؛ سابقه‌ای برای آن ثبت نشده است.";
+        public const string PendingWithoutDecision =
+            "این شاهد هنوز بررسی نشده است؛ سابقه‌ای برای آن ثبت نشده است.";
+        public const string EarlierDecisionsNotRecorded =
+            "نخستین ردیف تاریخچه از وضعیت در انتظار بررسی شروع نمی‌شود؛ تصمیم‌های پیش از آن ثبت نشده است.";
+        public const string SelfReviewYes = "بازبینی توسط ثبت‌کننده";
+        public const string SelfReviewNo = "بررسی عادی";
+
+        public static string? EmptyHistoryMessage(string? storedStatus, int eventCount)
+        {
+            if (eventCount > 0)
+                return null;
+            return string.Equals(storedStatus, EvidenceVerificationStatuses.Pending, StringComparison.Ordinal)
+                || string.IsNullOrWhiteSpace(storedStatus)
+                ? PendingWithoutDecision
+                : DecidedWithoutHistory;
+        }
+
+        public static string? IncompleteHistoryMessage(string? firstFromStatus, int eventCount)
+        {
+            if (eventCount <= 0)
+                return null;
+            return string.Equals(firstFromStatus, EvidenceVerificationStatuses.Pending, StringComparison.Ordinal)
+                ? null
+                : EarlierDecisionsNotRecorded;
+        }
+    }
+
+    /// <summary>
+    /// نتیجه بارگذاری تاریخچه فقط وقتی اعمال می‌شود که همان شاهد هنوز باز باشد
+    /// و درخواست تازه‌تری برای آن ردیف یا برای صفحه نیامده باشد.
+    /// </summary>
+    public static class AssessmentEvidenceHistoryLoad
+    {
+        public static bool ShouldApply(
+            int requestedEvidenceId,
+            int currentEvidenceId,
+            int requestedLoadVersion,
+            int currentLoadVersion,
+            int requestedPageVersion,
+            int currentPageVersion,
+            bool historyStillOpen)
+            => historyStillOpen
+                && requestedEvidenceId == currentEvidenceId
+                && requestedLoadVersion == currentLoadVersion
+                && requestedPageVersion == currentPageVersion;
     }
 }

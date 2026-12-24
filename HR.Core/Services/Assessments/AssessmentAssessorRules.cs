@@ -38,6 +38,10 @@ namespace HR.Services.Assessments
             "نتیجه درباره خود ثبت شد و ارزیاب ذخیره نشد.";
         public const string SelfEnteredForAnotherAuditMessage =
             "خودارزیابی برای کارمند دیگر ثبت شد.";
+        public const string NonResponseSelfResultAuditMessage =
+            "ثبت بدون پاسخ درباره خود انجام شد و ارزیاب ذخیره نشد.";
+        public const string NonResponseSelfEnteredForAnotherAuditMessage =
+            "ثبت بدون پاسخ خودارزیابی برای کارمند دیگر انجام شد.";
         public const string StoredAssessorNoLongerEligibleNotice =
             "ارزیاب قبلی دیگر واجد شرایط نیست؛ آزمون بدون ارزیاب دوباره تخصیص داده شد.";
 
@@ -205,11 +209,16 @@ namespace HR.Services.Assessments
             Guid? attemptId,
             string? evaluationType,
             string? recordedBy,
-            string? verifiedBy)
+            string? verifiedBy,
+            IEnumerable<string?>? extraNames = null)
         {
             ArgumentNullException.ThrowIfNull(db);
-            if (!NeedsAccountsForEvidenceName(assessedEmployeeId, attemptId, evaluationType, recordedBy, verifiedBy))
+            if (!NeedsAccountsForEvidenceName(
+                assessedEmployeeId, attemptId, evaluationType, recordedBy, verifiedBy, extraNames))
+            {
                 return Array.Empty<PeerEvidenceNameAccount>();
+            }
+
             return await LoadAccountsForEvidenceNamesAsync(db);
         }
 
@@ -255,7 +264,8 @@ namespace HR.Services.Assessments
             Guid? attemptId,
             string? evaluationType,
             string? recordedBy,
-            string? verifiedBy)
+            string? verifiedBy,
+            IEnumerable<string?>? extraNames = null)
         {
             if (attemptId == null)
                 return false;
@@ -268,7 +278,17 @@ namespace HR.Services.Assessments
                 return false;
             if (!TreatsEvaluationTypeAsPeer(evaluationType))
                 return false;
-            return !string.IsNullOrWhiteSpace(recordedBy) || !string.IsNullOrWhiteSpace(verifiedBy);
+            if (!string.IsNullOrWhiteSpace(recordedBy) || !string.IsNullOrWhiteSpace(verifiedBy))
+                return true;
+            if (extraNames == null)
+                return false;
+            foreach (var name in extraNames)
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    return true;
+            }
+
+            return false;
         }
 
         internal static async Task<Dictionary<Guid, string>> LoadAttemptEvaluationTypesAsync(
@@ -523,12 +543,13 @@ namespace HR.Services.Assessments
             var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
             var hrOrAdmin = IsHrOrAdmin(AuthSession.Current?.Roles);
 
+            var nonResponse = AssessmentResponseDispositions.IsNonResponse(attempt.ResponseDisposition);
             if (type == EvaluationTypes.Self && actorEmployeeId != attempt.EmployeeId)
             {
                 return BuildRecordingAudit(
                     attempt,
                     "SelfEnteredForAnother",
-                    SelfEnteredForAnotherAuditMessage,
+                    nonResponse ? NonResponseSelfEnteredForAnotherAuditMessage : SelfEnteredForAnotherAuditMessage,
                     enteredForAnother: true,
                     selfRecord: false);
             }
@@ -539,7 +560,7 @@ namespace HR.Services.Assessments
                 return BuildRecordingAudit(
                     attempt,
                     "SelfRecord",
-                    SelfResultAuditMessage,
+                    nonResponse ? NonResponseSelfResultAuditMessage : SelfResultAuditMessage,
                     enteredForAnother: false,
                     selfRecord: true);
             }

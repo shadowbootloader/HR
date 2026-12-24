@@ -497,10 +497,13 @@
                                                                     Tag="{Binding Id}"
                                                                     Visibility="{Binding CanVerify, Converter={StaticResource BoolToVis}}"
                                                                     Click="VerifyEvidence_Click"/>
-                                                            <Button Content="رد" Style="{StaticResource DangerButton}"
+                                                            <Button Content="رد" Style="{StaticResource DangerButton}" Margin="0,0,6,0"
                                                                     Tag="{Binding Id}"
                                                                     Visibility="{Binding CanReject, Converter={StaticResource BoolToVis}}"
                                                                     Click="RejectEvidence_Click"/>
+                                                            <Button Content="{Binding HistoryToggleLabel}" Style="{StaticResource GhostButton}" Height="30" FontSize="12"
+                                                                    Tag="{Binding Id}"
+                                                                    Click="ToggleEvidenceHistory_Click"/>
                                                         </StackPanel>
                                                         <StackPanel>
                                                             <WrapPanel Margin="0,0,0,4">
@@ -522,6 +525,34 @@
                                                                        Visibility="{Binding HasReviewBlockedReason, Converter={StaticResource BoolToVis}}"/>
                                                             <TextBlock Text="{Binding SelfReviewHint}" Foreground="#FBBF24" FontSize="12" TextWrapping="Wrap"
                                                                        Visibility="{Binding HasSelfReviewHint, Converter={StaticResource BoolToVis}}"/>
+                                                            <Border Background="#0B1220" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="10"
+                                                                    Padding="10" Margin="0,8,0,0"
+                                                                    Visibility="{Binding HistoryOpen, Converter={StaticResource BoolToVis}}">
+                                                                <StackPanel>
+                                                                    <TextBlock Text="تاریخچه بررسی" FontSize="13" FontWeight="SemiBold" Foreground="#67E8F9" Margin="0,0,0,6"/>
+                                                                    <TextBlock Text="{Binding HistoryMessage}" Foreground="#FBBF24" FontSize="12" TextWrapping="Wrap"
+                                                                               Visibility="{Binding HasHistoryMessage, Converter={StaticResource BoolToVis}}"/>
+                                                                    <ItemsControl ItemsSource="{Binding HistoryEvents}"
+                                                                                  Visibility="{Binding HasHistoryEvents, Converter={StaticResource BoolToVis}}">
+                                                                        <ItemsControl.ItemTemplate>
+                                                                            <DataTemplate>
+                                                                                <StackPanel Margin="0,0,0,8">
+                                                                                    <TextBlock Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap">
+                                                                                        <Run Text="{Binding OccurredAtText}"/>
+                                                                                        <Run Text="  |  از "/><Run Text="{Binding FromStatusLabel}"/>
+                                                                                        <Run Text=" به "/><Run Text="{Binding ToStatusLabel}"/>
+                                                                                    </TextBlock>
+                                                                                    <TextBlock Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap">
+                                                                                        <Run Text="بررسی‌کننده: "/><Run Text="{Binding Actor}"/>
+                                                                                        <Run Text="  |  "/><Run Text="{Binding SelfReviewLabel}"/>
+                                                                                    </TextBlock>
+                                                                                    <TextBlock Text="{Binding Text}" Foreground="#E2E8F0" FontSize="12" TextWrapping="Wrap"/>
+                                                                                </StackPanel>
+                                                                            </DataTemplate>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
+                                                                </StackPanel>
+                                                            </Border>
                                                         </StackPanel>
                                                     </DockPanel>
                                                 </Border>

@@ -440,6 +440,7 @@ namespace HR.Services.Assessments
                 throw new InvalidOperationException(MissingEmployeeMessage);
 
             var rows = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.EmployeeId == employeeId && item.SubmittedAt != null)
                 .Select(item => new
                 {
@@ -585,6 +586,7 @@ namespace HR.Services.Assessments
             var completedAttempts = activeEmployeeIds.Count == 0
                 ? new List<AttemptDeptRow>()
                 : (await db.AssessmentAttempts.AsNoTracking()
+                    .WhereCompletedResult()
                     .Where(item => activeEmployeeIds.Contains(item.EmployeeId) && item.SubmittedAt != null)
                     .Select(item => new AttemptDeptRow(
                         item.EmployeeId,
@@ -697,6 +699,7 @@ namespace HR.Services.Assessments
                 return new Dictionary<Guid, EmployeeCompetencyProfile>();
 
             var attemptRows = (await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => employeeIds.Contains(item.EmployeeId) && item.SubmittedAt != null)
                 .Select(item => new AttemptProfileRow(
                     item.AttemptId,
