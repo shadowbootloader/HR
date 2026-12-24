@@ -296,6 +296,13 @@ namespace HR.Pages
                         _profile = new EmployeeProfile();
                         LoadProfileIntoForm();
                     }
+
+                    if (!string.IsNullOrWhiteSpace(writes.LastSelfAssessmentAuditWarning))
+                    {
+                        NotificationService.Warning(
+                            "ثبت ارزیابی",
+                            writes.LastSelfAssessmentAuditWarning);
+                    }
                 }
             }
             catch (Exception ex)

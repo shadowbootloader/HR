@@ -29,6 +29,8 @@ namespace HR.Services.Data
         private FileStorageService? _storage;
         private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
 
+        public string? LastSelfAssessmentAuditWarning { get; private set; }
+
         private PersonnelDbContext Db => _operation.Value ?? _owned!;
 
         private bool IsolateBorrowedTracker => _factory == null && !_ownsContext;
@@ -483,7 +485,7 @@ namespace HR.Services.Data
                         await Documents.SyncEmployeeAsync(Db, employee);
                         await Db.SaveChangesAsync();
                         if (employee.SelfAssessment != null)
-                            await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                            LastSelfAssessmentAuditWarning = await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
                         if (compensationReady)
                             await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, employee.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                         if (tx != null)
@@ -521,7 +523,7 @@ namespace HR.Services.Data
                 {
                     if (Db.Database.CurrentTransaction == null)
                         throw new InvalidOperationException("Self-assessment must join the employee transaction.");
-                    await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                    LastSelfAssessmentAuditWarning = await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
                 }
                 if (compensationReady)
                     await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, employee.EmployeeId, CompensationTriggerReasons.ConditionChanged);
@@ -730,7 +732,7 @@ namespace HR.Services.Data
                     await Documents.SyncEmployeeAsync(Db, existing);
                     await Db.SaveChangesAsync();
                     if (existing.SelfAssessment != null)
-                        await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                        LastSelfAssessmentAuditWarning = await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
                     if (compensationReady)
                         await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                     if (tx != null)
@@ -765,7 +767,7 @@ namespace HR.Services.Data
                 {
                     if (Db.Database.CurrentTransaction == null)
                         throw new InvalidOperationException("Self-assessment must join the employee transaction.");
-                    await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                    LastSelfAssessmentAuditWarning = await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
                 }
                 if (compensationReady)
                     await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);

@@ -21,6 +21,8 @@ namespace HR.Services.Data
         private readonly FileStorageService? _storage;
         private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
 
+        public string? LastSelfAssessmentAuditWarning { get; private set; }
+
         private PersonnelDbContext Db => _operation.Value ?? _owned
             ?? throw new InvalidOperationException("زمینه ذخیره کارمند در دسترس نیست.");
 
@@ -43,7 +45,13 @@ namespace HR.Services.Data
         {
             await using var operation = Enter();
             return await ExecuteAsync(
-                () => new EmployeeService(Db, ownsContext: false, storage: _storage).CreateAsync(employee),
+                async () =>
+                {
+                    var employees = new EmployeeService(Db, ownsContext: false, storage: _storage);
+                    var saved = await employees.CreateAsync(employee);
+                    LastSelfAssessmentAuditWarning = employees.LastSelfAssessmentAuditWarning;
+                    return saved;
+                },
                 employeeDrafts: interviewDrafts,
                 employeeId: () => employee.EmployeeId);
         }
@@ -57,7 +65,13 @@ namespace HR.Services.Data
             var payload = EmployeeUpdateGraph.Clone(employee);
             EmployeeChildGraph.StabilizeRemovedRequiredChildren(Db, payload.EmployeeId);
             return await ExecuteAsync(
-                () => new EmployeeService(Db, ownsContext: false, storage: _storage).UpdateAsync(payload),
+                async () =>
+                {
+                    var employees = new EmployeeService(Db, ownsContext: false, storage: _storage);
+                    var saved = await employees.UpdateAsync(payload);
+                    LastSelfAssessmentAuditWarning = employees.LastSelfAssessmentAuditWarning;
+                    return saved;
+                },
                 employeeDrafts: interviewDrafts,
                 employeeId: () => payload.EmployeeId);
         }

@@ -42,6 +42,12 @@ namespace HR.Pages
         private int _assessmentLoadGeneration;
         private Guid? _recordingChoicesEmployeeId;
         private int _recordingLoadGeneration;
+        private int _assessorLoadGeneration;
+        private Guid? _chosenAssessorId;
+        private bool _choseNoAssessor;
+        private bool _assessorChoiceMade;
+        private bool _bindingAssessor;
+        private List<RecordingAssessorOption> _assessorOptions = new();
         private LiveChartsCore.SkiaSharpView.WPF.CartesianChart? _scoreChart;
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
 
@@ -472,17 +478,36 @@ namespace HR.Pages
             var definition = AssessmentDefinitionMapper.ToDefinition(record);
             var cycleId = SelectedRecordingCycleId();
             var evaluationType = SelectedRecordingEvaluationType();
+            var pickerVisible = AssessorPickerVisible();
+            var choiceRefusal = AssessmentAssessorPicker.StartRefusal(pickerVisible, _assessorChoiceMade);
+            if (choiceRefusal != null)
+            {
+                MessageBox.Show(choiceRefusal, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             Guid? evaluatorId;
             try
             {
                 using var gate = new AssessmentService(_dbContextFactory);
-                var decision = await gate.PrepareRecordingAssessorAsync(person.Id, evaluationType);
-                evaluatorId = decision.EvaluatorEmployeeId;
+                string? notice;
+                if (pickerVisible)
+                {
+                    evaluatorId = _choseNoAssessor ? null : _chosenAssessorId;
+                    notice = AssessmentAssessorPicker.NoticeForChoice(true, _choseNoAssessor, null);
+                }
+                else
+                {
+                    var decision = await gate.PrepareRecordingAssessorAsync(person.Id, evaluationType);
+                    evaluatorId = decision.EvaluatorEmployeeId;
+                    notice = decision.Notice;
+                }
+
                 await gate.EnsureRecordingAllowedAsync(person.Id, definition.Id, cycleId, evaluationType, evaluatorId);
-                if (!string.IsNullOrWhiteSpace(decision.Notice))
+                if (!string.IsNullOrWhiteSpace(notice))
                 {
                     MessageBox.Show(
-                        decision.Notice,
+                        notice,
                         "ثبت ارزیابی",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
@@ -526,6 +551,14 @@ namespace HR.Pages
                         Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
                     }).ToList()
                 });
+                if (!string.IsNullOrWhiteSpace(assessments.LastRecordingAuditWarning))
+                {
+                    MessageBox.Show(
+                        assessments.LastRecordingAuditWarning,
+                        "ثبت ارزیابی",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
             };
             NavigationService?.Navigate(shell);
         }
@@ -662,6 +695,7 @@ namespace HR.Pages
 
             _recordingLoadGeneration++;
             _recordingChoicesEmployeeId = _selected?.Id;
+            ClearAssessorChoice();
             SelectRecordingCycle(null);
             SelectEvaluationType(AssessmentRecordingChoices.DefaultEvaluationType(
                 _selected?.Id, AuthSession.Current?.EmployeeId));
@@ -718,6 +752,129 @@ namespace HR.Pages
                 SelectEvaluationType(AssessmentRecordingChoices.DefaultEvaluationType(
                     _selected?.Id, AuthSession.Current?.EmployeeId));
             }
+
+            await BindAssessorOptionsAsync();
+        }
+
+        private async void RecordingEvalType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded || _loadingPeople)
+                return;
+            ClearAssessorChoice();
+            await BindAssessorOptionsAsync();
+        }
+
+        private void AssessorSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_bindingAssessor) return;
+            RenderAssessorOptions();
+        }
+
+        private void RecordingAssessor_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_bindingAssessor) return;
+            if (RecordingAssessor?.SelectedItem is RecordingAssessorOption option)
+            {
+                _assessorChoiceMade = true;
+                _choseNoAssessor = option.IsNoAssessor;
+                _chosenAssessorId = option.IsNoAssessor ? null : option.EmployeeId;
+            }
+        }
+
+        private async System.Threading.Tasks.Task BindAssessorOptionsAsync()
+        {
+            if (AssessorPickerPanel == null || RecordingAssessor == null)
+                return;
+
+            var pickerVisible = AssessorPickerVisible();
+            AssessorPickerPanel.Visibility = pickerVisible ? Visibility.Visible : Visibility.Collapsed;
+            if (!pickerVisible)
+            {
+                ClearAssessorChoice();
+                RecordingAssessor.ItemsSource = null;
+                return;
+            }
+
+            var generation = ++_assessorLoadGeneration;
+            var employeeId = _selected?.Id;
+            var evaluationType = SelectedRecordingEvaluationType();
+            IReadOnlyList<RecordingAssessorOption> options = Array.Empty<RecordingAssessorOption>();
+            string? loadError = null;
+            try
+            {
+                using var assessments = new AssessmentService(_dbContextFactory);
+                options = await assessments.ListRecordingAssessorOptionsAsync(employeeId!.Value, evaluationType);
+            }
+            catch (Exception ex)
+            {
+                loadError = ex.Message;
+            }
+
+            if (!AssessmentAssessorPicker.ShouldApplyOptionsLoad(
+                    generation, _assessorLoadGeneration, employeeId, _selected?.Id,
+                    evaluationType, SelectedRecordingEvaluationType()))
+                return;
+
+            if (loadError != null)
+            {
+                MessageBox.Show(loadError, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ClearAssessorChoice();
+                _assessorOptions = new();
+                RenderAssessorOptions();
+                return;
+            }
+
+            _assessorOptions = options.ToList();
+            if (_assessorChoiceMade
+                && !AssessmentAssessorPicker.ChoiceStillValid(_chosenAssessorId, _choseNoAssessor, _assessorOptions))
+            {
+                ClearAssessorChoice();
+            }
+
+            RenderAssessorOptions();
+        }
+
+        private void RenderAssessorOptions()
+        {
+            if (RecordingAssessor == null) return;
+            var term = AssessorSearch?.Text;
+            var visible = _assessorOptions
+                .Where(item => AssessmentAssessorPicker.MatchesSearch(item, term))
+                .ToList();
+            _bindingAssessor = true;
+            try
+            {
+                RecordingAssessor.ItemsSource = visible;
+                RecordingAssessorOption? restore = null;
+                if (_assessorChoiceMade)
+                {
+                    restore = visible.FirstOrDefault(item =>
+                        _choseNoAssessor ? item.IsNoAssessor : item.EmployeeId == _chosenAssessorId);
+                }
+
+                RecordingAssessor.SelectedItem = restore;
+            }
+            finally
+            {
+                _bindingAssessor = false;
+            }
+        }
+
+        private bool AssessorPickerVisible()
+            => AssessmentAssessorPicker.ShouldShow(
+                AuthSession.Current?.Roles,
+                _selected?.Id,
+                AuthSession.Current?.EmployeeId,
+                SelectedRecordingEvaluationType());
+
+        private void ClearAssessorChoice()
+        {
+            _assessorLoadGeneration++;
+            _chosenAssessorId = null;
+            _choseNoAssessor = false;
+            _assessorChoiceMade = false;
+            if (AssessorSearch != null)
+                AssessorSearch.Text = string.Empty;
         }
 
         private void RecordingCycle_SelectionChanged(object sender, SelectionChangedEventArgs e)
