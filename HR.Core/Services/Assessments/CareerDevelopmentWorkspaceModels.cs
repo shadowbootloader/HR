@@ -234,6 +234,9 @@ namespace HR.Services.Assessments
         public Guid EmployeeId { get; init; }
         public string Label { get; init; } = string.Empty;
         public string DisplayLabel => Label;
+        public DateTime? AppealLastAllowedDay { get; init; }
+        public bool AppealWindowPassed { get; init; }
+        public string AppealWindowLabel { get; init; } = string.Empty;
     }
 
     public sealed class CareerValueOption

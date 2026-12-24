@@ -98,6 +98,7 @@ namespace HR.Services.Assessments
         public Guid? OriginalScorerEmployeeId { get; set; }
         public bool AssessorIdentityConfidential { get; set; }
         public string AssessorIdentityLabel { get; set; } = string.Empty;
+        public string? AuditWarning { get; set; }
     }
 
     public sealed class ScoreAdjustmentAuditDto

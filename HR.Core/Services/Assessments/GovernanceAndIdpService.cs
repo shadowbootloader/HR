@@ -60,6 +60,8 @@ namespace HR.Services.Assessments
             if (attempt.EmployeeId != request.EmployeeId)
                 throw new InvalidOperationException("آزمون انتخاب‌شده متعلق به این کارمند نیست.");
 
+            AppealWindow.EnsureOpen(await LoadCycleEndDateAsync(db, attempt.EvaluationCycleId, ct));
+
             var entity = new AssessmentAppeal
             {
                 EmployeeId = request.EmployeeId,
@@ -125,8 +127,17 @@ namespace HR.Services.Assessments
             appeal.Status = AppealStatuses.UnderReview;
 
             await db.SaveChangesAsync(ct);
+            string? auditWarning = null;
             if (selfReview.Allowed)
-                WriteAppealSelfReviewAudit(appeal, oldStatus, appeal.Status, note!, selfReview.Reason, scorerUnknown);
+            {
+                var confirmed = await ConfirmAppealSelfReviewAuditAsync(
+                    appeal, oldStatus, appeal.Status, note!, selfReview.Reason, scorerUnknown);
+                if (!confirmed)
+                {
+                    auditWarning = AppealSelfReviewAssignAuditWarning;
+                    WriteAppealSelfReviewAuditFailure(appeal, "Assign");
+                }
+            }
             if (scorerUnknown)
                 WriteUnknownScorerAudit(appeal, oldStatus, appeal.Status, "Assign");
 
@@ -135,7 +146,8 @@ namespace HR.Services.Assessments
                 FormatEmployeeName(appeal.Employee),
                 FormatEmployeeName(reviewer),
                 appeal.Attempt.TotalScore,
-                appeal.Attempt);
+                appeal.Attempt,
+                auditWarning);
         }
 
         public Task<AssessmentAppealDto> ResolveAppealAsync(
@@ -225,8 +237,17 @@ namespace HR.Services.Assessments
                 await db.SaveChangesAsync(ct);
             }
 
+            string? auditWarning = null;
             if (selfReview.Allowed)
-                WriteAppealSelfReviewAudit(appeal, oldStatus, appeal.Status, request.ReviewNotes!.Trim(), selfReview.Reason, scorerUnknown);
+            {
+                var confirmed = await ConfirmAppealSelfReviewAuditAsync(
+                    appeal, oldStatus, appeal.Status, request.ReviewNotes!.Trim(), selfReview.Reason, scorerUnknown);
+                if (!confirmed)
+                {
+                    auditWarning = AppealSelfReviewDecideAuditWarning;
+                    WriteAppealSelfReviewAuditFailure(appeal, "Resolve");
+                }
+            }
             if (scorerUnknown)
                 WriteUnknownScorerAudit(appeal, oldStatus, appeal.Status, "Resolve");
 
@@ -235,7 +256,8 @@ namespace HR.Services.Assessments
                 FormatEmployeeName(appeal.Employee),
                 appeal.ReviewerEmployee == null ? null : FormatEmployeeName(appeal.ReviewerEmployee),
                 appeal.Attempt.TotalScore,
-                appeal.Attempt);
+                appeal.Attempt,
+                auditWarning);
         }
 
         public async Task<ScoreAdjustmentAuditDto> RecordCalibrationAdjustmentAsync(
@@ -260,6 +282,8 @@ namespace HR.Services.Assessments
             var attempt = await db.AssessmentAttempts
                 .FirstOrDefaultAsync(a => a.AttemptId == request.AttemptId, ct)
                 ?? throw new InvalidOperationException("نتیجه آزمون مورد نظر یافت نشد.");
+
+            await EnsureCalibrationCycleOpenAsync(db, attempt.EvaluationCycleId, ct);
 
             var oldScore = RoundScore(attempt.TotalScore);
             var newScore = Math.Round(request.NewScore, 2, MidpointRounding.AwayFromZero);
@@ -781,7 +805,8 @@ namespace HR.Services.Assessments
             string employeeName,
             string? reviewerName,
             double? attemptTotalScore,
-            AssessmentAttempt? attempt = null)
+            AssessmentAttempt? attempt = null,
+            string? auditWarning = null)
         {
             var dto = new AssessmentAppealDto
             {
@@ -807,7 +832,8 @@ namespace HR.Services.Assessments
                     ? null
                     : ResolveOriginalScorerEmployeeId(attempt, out _),
                 AssessorIdentityConfidential = false,
-                AssessorIdentityLabel = string.Empty
+                AssessorIdentityLabel = string.Empty,
+                AuditWarning = auditWarning
             };
             return HidePeerAssessorIfNeeded(dto, attempt);
         }
@@ -897,7 +923,14 @@ namespace HR.Services.Assessments
             "بازبین دیگری وجود ندارد؛ برای ارجاع یا تصمیم، یادداشت الزامی است.";
         public const string ReviewNotesTooLongMessage =
             "یادداشت بازبینی از ۱۰۰۰ نویسه بیشتر می‌شود و ذخیره نشد.";
+        public const string ClosedCycleCalibrationRefusedMessage =
+            "کالیبراسیون نمره برای دوره ارزیابی بسته‌شده مجاز نیست.";
+        public const string AppealSelfReviewAssignAuditWarning =
+            "ارجاع ذخیره شد، اما ثبت آن در گزارش رمزنگاری‌شده تأیید نشد.";
+        public const string AppealSelfReviewDecideAuditWarning =
+            "تصمیم ذخیره شد، اما ثبت آن در گزارش رمزنگاری‌شده تأیید نشد.";
         public const int ReviewNotesMaxLength = 1000;
+        public const int AppealWindowDays = AppealWindow.AppealWindowDays;
 
         private static void RequireAppealView()
         {
@@ -1000,15 +1033,14 @@ namespace HR.Services.Assessments
             return value;
         }
 
-        private static void WriteAppealSelfReviewAudit(
+        private static EncryptedAuditWrite BuildAppealSelfReviewAudit(
             AssessmentAppeal appeal,
             string oldStatus,
             string newStatus,
             string note,
             string reason,
             bool scorerUnknown)
-        {
-            EncryptedAudit.Write(new EncryptedAuditWrite
+            => new()
             {
                 Level = "Information",
                 Category = "Assessments.Appeal",
@@ -1030,7 +1062,77 @@ namespace HR.Services.Assessments
                     ["noOtherReviewer"] = "true",
                     ["scorerRecorded"] = scorerUnknown ? "false" : "true"
                 }
+            };
+
+        private static async Task<bool> ConfirmAppealSelfReviewAuditAsync(
+            AssessmentAppeal appeal,
+            string oldStatus,
+            string newStatus,
+            string note,
+            string reason,
+            bool scorerUnknown)
+        {
+            try
+            {
+                return await EncryptedAudit.WriteAndConfirmAsync(
+                    BuildAppealSelfReviewAudit(appeal, oldStatus, newStatus, note, reason, scorerUnknown));
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static void WriteAppealSelfReviewAuditFailure(AssessmentAppeal appeal, string operation)
+        {
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Level = "Error",
+                Category = "Assessments.Appeal",
+                Operation = operation,
+                EntityType = "AssessmentAppeal",
+                EntityId = appeal.Id.ToString(),
+                Outcome = "failure",
+                ActorUser = AuthSession.Current?.Username,
+                ActorRole = AuthSession.Current?.RoleLabel,
+                Message = "ثبت خودبازبینی اعتراض در گزارش رمزنگاری‌شده تأیید نشد.",
+                Context = new Dictionary<string, string>
+                {
+                    ["appealId"] = appeal.Id.ToString(),
+                    ["attemptId"] = appeal.AttemptId.ToString(),
+                    ["selfReview"] = "true",
+                    ["auditConfirmed"] = "false"
+                }
             });
+        }
+
+        private static async Task EnsureCalibrationCycleOpenAsync(
+            PersonnelDbContext db,
+            Guid? evaluationCycleId,
+            CancellationToken ct)
+        {
+            if (evaluationCycleId is not Guid cycleId)
+                return;
+
+            var cycle = await db.EvaluationCycles
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == cycleId, ct);
+            if (cycle != null && EvaluationCycleStatuses.IsClosed(cycle.Status))
+                throw new InvalidOperationException(ClosedCycleCalibrationRefusedMessage);
+        }
+
+        private static async Task<DateTime?> LoadCycleEndDateAsync(
+            PersonnelDbContext db,
+            Guid? evaluationCycleId,
+            CancellationToken ct)
+        {
+            if (evaluationCycleId is not Guid cycleId)
+                return null;
+
+            var cycle = await db.EvaluationCycles
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == cycleId, ct);
+            return cycle?.EndDate;
         }
 
         private static void WriteUnknownScorerAudit(
