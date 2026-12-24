@@ -30,6 +30,7 @@ namespace HR.Services.Assessments
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
 
         internal static Func<Task>? TestHookAfterCycleLoad;
+        internal static Func<Task>? TestHookBeforeActivationRetry;
 
         public EvaluationCycleService(IDbContextFactory<PersonnelDbContext> factory)
         {
@@ -103,11 +104,11 @@ namespace HR.Services.Assessments
             }
             catch (Exception ex)
             {
-                await tx.RollbackAsync();
+                await RollbackQuietlyAsync(tx);
                 throw TranslateActivationFailure(ex, lastAttempt);
             }
 
-            return await FillActivationResultAsync(db, entity, snapshot, context);
+            return FillActivationResult(entity, snapshot, context);
         }
 
         public Task<EvaluationCycleRecord> UpdateCycleAsync(EvaluationCycleRecord draft)
@@ -129,17 +130,31 @@ namespace HR.Services.Assessments
             Validate(prepared);
 
             if (!string.Equals(prepared.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
-                return await UpdateCycleOnceAsync(prepared, context, lastAttempt: true);
+                return await UpdateCycleOnceAsync(prepared, context, lastAttempt: true, activationRetry: false);
+
+            var currentStatus = await PeekCycleStatusAsync(prepared.Id);
+            if (string.Equals(currentStatus, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+                return await UpdateCycleOnceAsync(prepared, context, lastAttempt: true, activationRetry: false);
 
             return await RunActivationAsync(
-                lastAttempt => UpdateCycleOnceAsync(prepared, context, lastAttempt),
+                lastAttempt => UpdateCycleOnceAsync(prepared, context, lastAttempt, activationRetry: lastAttempt),
                 prepared.Id);
+        }
+
+        private async Task<string?> PeekCycleStatusAsync(Guid cycleId)
+        {
+            await using var db = _factory.CreateDbContext();
+            return await db.EvaluationCycles.AsNoTracking()
+                .Where(item => item.Id == cycleId)
+                .Select(item => item.Status)
+                .FirstOrDefaultAsync();
         }
 
         private async Task<EvaluationCycleRecord> UpdateCycleOnceAsync(
             EvaluationCycleRecord prepared,
             Dictionary<string, string> context,
-            bool lastAttempt)
+            bool lastAttempt,
+            bool activationRetry)
         {
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
@@ -151,6 +166,9 @@ namespace HR.Services.Assessments
                 await TestHookAfterCycleLoad();
             if (EvaluationCycleStatuses.IsClosed(entity.Status))
                 throw new InvalidOperationException(ClosedCycleMessage);
+            if (activationRetry
+                && string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+                throw new InvalidOperationException(ConcurrentActivationMessage);
             if (await CodeTakenAsync(db, prepared.Code, entity.Id))
                 throw new InvalidOperationException(DuplicateCodeMessage);
 
@@ -199,11 +217,11 @@ namespace HR.Services.Assessments
             }
             catch (Exception ex)
             {
-                await tx.RollbackAsync();
+                await RollbackQuietlyAsync(tx);
                 throw TranslateActivationFailure(ex, lastAttempt);
             }
 
-            return await FillActivationResultAsync(db, entity, snapshot, context);
+            return FillActivationResult(entity, snapshot, context);
         }
 
         public Task<EvaluationCycleRecord> CloseCycleAsync(Guid cycleId)
@@ -367,8 +385,7 @@ namespace HR.Services.Assessments
                 utcNow);
         }
 
-        private static async Task<EvaluationCycleRecord> FillActivationResultAsync(
-            PersonnelDbContext db,
+        private static EvaluationCycleRecord FillActivationResult(
             EvaluationCycle entity,
             EvaluationCycleSnapshotTakeResult snapshot,
             Dictionary<string, string> context)
@@ -383,14 +400,9 @@ namespace HR.Services.Assessments
             if (snapshot.OverlappingEmployeeIds.Count == 0)
                 return record;
 
-            var ids = snapshot.OverlappingEmployeeIds.Distinct().ToList();
-            var rows = await db.Employees.AsNoTracking()
-                .Where(item => ids.Contains(item.EmployeeId))
-                .Select(item => new { item.EmployeeId, item.FirstName, item.LastName })
-                .ToListAsync();
             var names = new List<string>();
             var hidden = 0;
-            foreach (var id in ids)
+            foreach (var id in snapshot.OverlappingEmployeeIds.Distinct())
             {
                 if (!CanReadEmployeeName(id))
                 {
@@ -398,10 +410,8 @@ namespace HR.Services.Assessments
                     continue;
                 }
 
-                var row = rows.FirstOrDefault(item => item.EmployeeId == id);
-                var name = row == null
-                    ? string.Empty
-                    : (row.FirstName + " " + row.LastName).Trim();
+                snapshot.OverlappingEmployeeNames.TryGetValue(id, out var name);
+                name = string.IsNullOrWhiteSpace(name) ? string.Empty : name.Trim();
                 if (name.Length == 0)
                     hidden++;
                 else
@@ -411,6 +421,17 @@ namespace HR.Services.Assessments
             record.OverlappingAssignmentNames = names;
             record.OverlappingAssignmentHiddenCount = hidden;
             return record;
+        }
+
+        private static async Task RollbackQuietlyAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx)
+        {
+            try
+            {
+                await tx.RollbackAsync();
+            }
+            catch (Exception)
+            {
+            }
         }
 
         private static bool CanReadEmployeeName(Guid employeeId)
@@ -432,6 +453,8 @@ namespace HR.Services.Assessments
             {
                 try
                 {
+                    if (TestHookBeforeActivationRetry != null)
+                        await TestHookBeforeActivationRetry();
                     return await once(true);
                 }
                 catch (InvalidOperationException io) when (
@@ -470,22 +493,24 @@ namespace HR.Services.Assessments
         private static Exception TranslateActivationFailure(Exception exception, bool lastAttempt)
         {
             if (exception is OperationCanceledException
-                || exception is UnauthorizedAccessException
-                || exception is InvalidOperationException
-                || exception is ArgumentException)
+                || exception is UnauthorizedAccessException)
                 return exception;
 
             if (IsRetryableActivationFailure(exception))
             {
                 if (!lastAttempt)
                     return exception;
-                if (exception is DbUpdateException update && IsSnapshotUniqueConflict(update))
-                    return new InvalidOperationException(ConcurrentActivationMessage, update);
+                if (FindDbUpdateException(exception) is DbUpdateException update && IsSnapshotUniqueConflict(update))
+                    return new InvalidOperationException(ConcurrentActivationMessage, exception);
                 return new InvalidOperationException(ActivationFailedMessage, exception);
             }
 
             if (exception is DbUpdateException || IsDatabaseFailure(exception))
                 return new InvalidOperationException(ActivationFailedMessage, exception);
+
+            if (exception is InvalidOperationException
+                || exception is ArgumentException)
+                return exception;
 
             return exception;
         }
@@ -505,13 +530,24 @@ namespace HR.Services.Assessments
 
         internal static bool IsRetryableActivationFailure(Exception exception)
         {
-            if (exception is DbUpdateException update
-                && (JobProfileVersionService.IsProfileVersionUniqueConflict(update)
-                    || IsSnapshotUniqueConflict(update)
-                    || IsDeadlock(update)))
+            if (IsDeadlock(exception))
                 return true;
 
-            return IsDeadlock(exception);
+            var update = FindDbUpdateException(exception);
+            return update != null
+                && (JobProfileVersionService.IsProfileVersionUniqueConflict(update)
+                    || IsSnapshotUniqueConflict(update));
+        }
+
+        private static DbUpdateException? FindDbUpdateException(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                if (current is DbUpdateException update)
+                    return update;
+            }
+
+            return null;
         }
 
         private static bool IsDeadlock(Exception exception)

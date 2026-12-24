@@ -69,6 +69,8 @@ namespace HR.Services.Assessments
                     && item.EffectiveFrom <= utcNow
                     && (item.EffectiveTo == null || item.EffectiveTo > utcNow)
                     && item.JobProfile.IsActive)
+                .OrderByDescending(item => item.EffectiveFrom)
+                .ThenByDescending(item => item.Id)
                 .Select(item => new AssignmentRow
                 {
                     Id = item.Id,
@@ -81,16 +83,26 @@ namespace HR.Services.Assessments
 
             var chosen = new Dictionary<Guid, AssignmentRow>();
             var overlapping = new List<Guid>();
-            foreach (var group in assignments.GroupBy(item => item.EmployeeId))
+            var overlapCounts = new Dictionary<Guid, int>();
+            foreach (var assignment in assignments)
             {
-                var ordered = group
-                    .OrderByDescending(item => item.EffectiveFrom)
-                    .ThenByDescending(item => item.Id)
-                    .ToList();
-                chosen[group.Key] = ordered[0];
-                if (ordered.Count > 1)
-                    overlapping.Add(group.Key);
+                overlapCounts.TryGetValue(assignment.EmployeeId, out var count);
+                overlapCounts[assignment.EmployeeId] = count + 1;
+                if (!chosen.ContainsKey(assignment.EmployeeId))
+                    chosen[assignment.EmployeeId] = assignment;
             }
+
+            foreach (var pair in overlapCounts)
+            {
+                if (pair.Value > 1)
+                    overlapping.Add(pair.Key);
+            }
+
+            var overlappingNames = employees
+                .Where(item => overlapping.Contains(item.EmployeeId))
+                .ToDictionary(
+                    item => item.EmployeeId,
+                    item => (item.FirstName + " " + item.LastName).Trim());
 
             var profileIds = chosen.Values.Select(item => item.JobProfileId).Distinct().ToList();
             var profileCodes = chosen.Values
@@ -116,7 +128,8 @@ namespace HR.Services.Assessments
                 }).ToList(),
                 ProfileIds = profileIds,
                 ProfileCodes = profileCodes,
-                OverlappingEmployeeIds = overlapping
+                OverlappingEmployeeIds = overlapping,
+                OverlappingEmployeeNames = overlappingNames
             };
         }
 
@@ -145,7 +158,8 @@ namespace HR.Services.Assessments
                     EmployeeCount = 0,
                     CreatedVersions = Array.Empty<EvaluationCycleCreatedVersion>(),
                     ReusedVersions = Array.Empty<EvaluationCycleCreatedVersion>(),
-                    OverlappingEmployeeIds = Array.Empty<Guid>()
+                    OverlappingEmployeeIds = Array.Empty<Guid>(),
+                    OverlappingEmployeeNames = new Dictionary<Guid, string>()
                 };
             }
 
@@ -219,7 +233,8 @@ namespace HR.Services.Assessments
                 EmployeeCount = plan.Employees.Count,
                 CreatedVersions = created,
                 ReusedVersions = reused,
-                OverlappingEmployeeIds = plan.OverlappingEmployeeIds
+                OverlappingEmployeeIds = plan.OverlappingEmployeeIds,
+                OverlappingEmployeeNames = plan.OverlappingEmployeeNames
             };
         }
 
@@ -250,6 +265,8 @@ namespace HR.Services.Assessments
         public IReadOnlyDictionary<Guid, string> ProfileCodes { get; init; }
             = new Dictionary<Guid, string>();
         public IReadOnlyList<Guid> OverlappingEmployeeIds { get; init; } = Array.Empty<Guid>();
+        public IReadOnlyDictionary<Guid, string> OverlappingEmployeeNames { get; init; }
+            = new Dictionary<Guid, string>();
     }
 
     internal sealed class EvaluationCycleSnapshotEmployeePlan
@@ -272,6 +289,8 @@ namespace HR.Services.Assessments
         public IReadOnlyList<EvaluationCycleCreatedVersion> ReusedVersions { get; init; }
             = Array.Empty<EvaluationCycleCreatedVersion>();
         public IReadOnlyList<Guid> OverlappingEmployeeIds { get; init; } = Array.Empty<Guid>();
+        public IReadOnlyDictionary<Guid, string> OverlappingEmployeeNames { get; init; }
+            = new Dictionary<Guid, string>();
     }
 
     internal sealed class EvaluationCycleCreatedVersion

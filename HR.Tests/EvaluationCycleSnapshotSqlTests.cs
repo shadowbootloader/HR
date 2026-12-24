@@ -4,6 +4,7 @@ using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Data;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -88,24 +89,43 @@ public class EvaluationCycleSnapshotSqlTests
         var factory = Factory();
         var cycles = new EvaluationCycleService(factory);
         var created = await cycles.CreateCycleAsync(Cycle("SQL-RACE-" + Suffix(), EvaluationCycleStatuses.Planned));
-        var draft = Active(created);
+        var firstDraft = Active(created);
+        firstDraft.Title = "عنوان یک";
+        var secondDraft = Active(created);
+        secondDraft.Title = "عنوان دو";
+        var arrived = 0;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EvaluationCycleService.TestHookAfterCycleLoad = async () =>
+        {
+            if (release.Task.IsCompleted)
+                return;
+            if (Interlocked.Increment(ref arrived) >= 2)
+                release.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        };
+        (bool Ok, Exception? Error)[] results;
+        try
+        {
+            results = await Task.WhenAll(TryActivate(factory, firstDraft), TryActivate(factory, secondDraft));
+        }
+        finally
+        {
+            EvaluationCycleService.TestHookAfterCycleLoad = null;
+        }
 
-        var first = TryActivate(factory, draft);
-        var second = TryActivate(factory, draft);
-        var results = await Task.WhenAll(first, second);
         Assert.Equal(1, results.Count(item => item.Ok));
-        Assert.Equal(1, results.Count(item => item.Error != null));
-        Assert.Contains(results.Where(item => item.Error != null).Select(item => item.Error!.Message),
-            message => message == EvaluationCycleService.ConcurrentActivationMessage
-                || message == EvaluationCycleService.ActivationFailedMessage
-                || message == EvaluationCyclesWorkspaceService.AlreadyActiveMessage);
+        var winnerTitle = results[0].Ok ? firstDraft.Title : secondDraft.Title;
+        var loser = Assert.Single(results, item => item.Error != null);
+        Assert.Equal(EvaluationCycleService.ConcurrentActivationMessage, loser.Error!.Message);
 
         await using var db = factory.CreateDbContext();
+        var stored = await db.EvaluationCycles.SingleAsync(item => item.Id == created.Id);
+        Assert.Equal(winnerTitle, stored.Title);
         Assert.Equal(1, await db.EvaluationCycleSnapshots.CountAsync(item => item.EvaluationCycleId == created.Id));
         Assert.Equal(1, await db.EvaluationCycleEvents.CountAsync(item =>
             item.EvaluationCycleId == created.Id && item.ToStatus == EvaluationCycleStatuses.Active));
-        Assert.Equal(EvaluationCycleStatuses.Active, (await db.EvaluationCycles.SingleAsync(item => item.Id == created.Id)).Status);
-        Assert.NotNull((await db.EvaluationCycles.SingleAsync(item => item.Id == created.Id)).SnapshotId);
+        Assert.Equal(EvaluationCycleStatuses.Active, stored.Status);
+        Assert.NotNull(stored.SnapshotId);
     }
 
     [SkippableFact]
@@ -136,12 +156,12 @@ public class EvaluationCycleSnapshotSqlTests
     }
 
     [SkippableFact]
-    public async Task ProfileEditDuringActivation_SavesWhollyBeforeOrAfter()
+    public async Task ProfileEditDuringActivation_KeepsOldTitleAndKpis()
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
         SignInHr();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-        var pause = new PauseAfterProfileReadInterceptor();
+        var pause = new PauseAfterWriterProfileReadInterceptor();
         var factory = Factory(pause);
         var profiles = new JobProfileService(Factory());
         var cycles = new EvaluationCycleService(factory);
@@ -153,40 +173,42 @@ public class EvaluationCycleSnapshotSqlTests
         var activation = cycles.UpdateCycleAsync(Active(cycle));
         await pause.WaitUntilPausedAsync(timeout.Token);
 
-        var edit = Task.Run(async () =>
-        {
-            var editor = new JobProfileService(Factory());
-            await editor.UpdateJobProfileAsync(new JobProfileRecord
-            {
-                Id = profile.Id,
-                Code = profile.Code,
-                Title = "بعد",
-                JobFamily = JobFamilies.Technical,
-                CareerTrack = CareerTracks.Specialist,
-                Level = 3,
-                IsActive = true
-            });
-            await editor.SetKpisAsync(profile.Id, Kpis(70));
-        }, timeout.Token);
-
-        var editFinishedEarly = await Task.WhenAny(edit, Task.Delay(1500, timeout.Token)) == edit;
+        var edit = EditProfileAsync(profile, "بعد", 70);
+        var finishedEarly = await Task.WhenAny(edit, Task.Delay(1500, timeout.Token)) == edit;
+        Assert.False(finishedEarly, "ویرایش نباید تا پایان فعال‌سازی تمام شود.");
         pause.Resume();
         await activation.WaitAsync(timeout.Token);
         await edit.WaitAsync(timeout.Token);
 
-        await using var db = Factory().CreateDbContext();
-        var snapshot = await db.EvaluationCycleEmployeeSnapshots.SingleAsync(item => item.EmployeeId == employeeId);
-        var version = await db.JobProfileVersions.SingleAsync(item => item.Id == snapshot.JobProfileVersionId);
-        var kpi = await db.JobProfileVersionKpis.SingleAsync(item => item.JobProfileVersionId == version.Id);
-        var before = version.Title == "قبل" && kpi.WeightPercent == 40m;
-        var after = version.Title == "بعد" && kpi.WeightPercent == 70m;
-        Assert.True(before || after, "نسخه باید یا کامل قبل از ویرایش باشد یا کامل بعد از آن.");
-        if (!editFinishedEarly)
-            Assert.True(before);
+        await AssertVersionAndLiveAsync(employeeId, profile.Id, "قبل", 40m, "بعد", 70m);
     }
 
     [SkippableFact]
-    public async Task ManualPublishDuringActivation_RetriesAndKeepsOneVersion()
+    public async Task ProfileEditBeforeActivationRead_SavesNewTitleAndKpis()
+    {
+        Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
+        SignInHr();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var pause = new PauseBeforeWriterProfileReadInterceptor();
+        var factory = Factory(pause);
+        var profiles = new JobProfileService(Factory());
+        var cycles = new EvaluationCycleService(factory);
+        var profile = await profiles.CreateJobProfileAsync(Profile("SQL-ED2-" + Suffix(), "قبل"));
+        await profiles.SetKpisAsync(profile.Id, Kpis(40));
+        var employeeId = await SeedEmployeeAsync(Factory(), profile.Id);
+        var cycle = await cycles.CreateCycleAsync(Cycle("SQL-EDC2-" + Suffix(), EvaluationCycleStatuses.Planned));
+
+        var activation = cycles.UpdateCycleAsync(Active(cycle));
+        await pause.WaitUntilPausedAsync(timeout.Token);
+        await EditProfileAsync(profile, "بعد", 70).WaitAsync(timeout.Token);
+        pause.Resume();
+        await activation.WaitAsync(timeout.Token);
+
+        await AssertVersionAndLiveAsync(employeeId, profile.Id, "بعد", 70m, "بعد", 70m);
+    }
+
+    [SkippableFact]
+    public async Task ManualPublishDuringActivation_KeepsOneVersionAndSnapshot()
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
         SignInHr();
@@ -196,20 +218,132 @@ public class EvaluationCycleSnapshotSqlTests
         var profiles = new JobProfileService(Factory());
         var cycles = new EvaluationCycleService(factory);
         var profile = await profiles.CreateJobProfileAsync(Profile("SQL-COL-" + Suffix(), "برخورد"));
-        await SeedEmployeeAsync(Factory(), profile.Id);
+        var employeeId = await SeedEmployeeAsync(Factory(), profile.Id);
         var cycle = await cycles.CreateCycleAsync(Cycle("SQL-COLC-" + Suffix(), EvaluationCycleStatuses.Planned));
 
         var activation = cycles.UpdateCycleAsync(Active(cycle));
         await pause.WaitUntilPausedAsync(timeout.Token);
-        await new JobProfileVersionService(Factory()).PublishAsync(profile.Id);
+        var publish = new JobProfileVersionService(Factory()).PublishAsync(profile.Id);
         pause.Resume();
-        await activation.WaitAsync(timeout.Token);
+        await Task.WhenAll(activation, publish).WaitAsync(timeout.Token);
 
         await using var db = Factory().CreateDbContext();
         Assert.Equal(1, await db.JobProfileVersions.CountAsync(item => item.JobProfileId == profile.Id));
+        var versionId = (await db.JobProfileVersions.SingleAsync(item => item.JobProfileId == profile.Id)).Id;
         var stored = await db.EvaluationCycles.SingleAsync(item => item.Id == cycle.Id);
         Assert.Equal(EvaluationCycleStatuses.Active, stored.Status);
         Assert.NotNull(stored.SnapshotId);
+        Assert.Equal(versionId, (await db.EvaluationCycleEmployeeSnapshots.SingleAsync(item =>
+            item.CycleSnapshotId == stored.SnapshotId && item.EmployeeId == employeeId)).JobProfileVersionId);
+    }
+
+    [SkippableFact]
+    public async Task EqualEffectiveFrom_PicksSameAssignmentAsGetActiveJobProfiles()
+    {
+        Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
+        SignInHr();
+        var factory = Factory();
+        var profiles = new JobProfileService(factory);
+        var firstProfile = await profiles.CreateJobProfileAsync(Profile("SQL-TB1-" + Suffix(), "یک"));
+        var secondProfile = await profiles.CreateJobProfileAsync(Profile("SQL-TB2-" + Suffix(), "دو"));
+        var employeeId = await SeedEmployeeAsync(factory, firstProfile.Id);
+        var when = DateTime.UtcNow.AddDays(-1);
+        var lowerNet = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        var higherNet = Guid.Parse("00000001-0000-0000-0000-000000000001");
+        await using (var db = factory.CreateDbContext())
+        {
+            var existing = await db.EmployeeJobAssignments.SingleAsync(item => item.EmployeeId == employeeId);
+            db.EmployeeJobAssignments.Remove(existing);
+            db.EmployeeJobAssignments.Add(new EmployeeJobAssignment
+            {
+                Id = lowerNet,
+                EmployeeId = employeeId,
+                JobProfileId = firstProfile.Id,
+                EffectiveFrom = when,
+                IsPrimary = true
+            });
+            db.EmployeeJobAssignments.Add(new EmployeeJobAssignment
+            {
+                Id = higherNet,
+                EmployeeId = employeeId,
+                JobProfileId = secondProfile.Id,
+                EffectiveFrom = when,
+                IsPrimary = true
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var live = await profiles.GetActiveJobProfilesAsync(new[] { employeeId });
+        var cycle = await new EvaluationCycleService(factory).CreateCycleAsync(Cycle("SQL-TB-" + Suffix(), EvaluationCycleStatuses.Active));
+
+        await using var read = factory.CreateDbContext();
+        var snapshot = await read.EvaluationCycleEmployeeSnapshots.SingleAsync(item => item.EmployeeId == employeeId
+            && item.CycleSnapshotId == read.EvaluationCycles.Single(item => item.Id == cycle.Id).SnapshotId);
+        Assert.Equal(live[employeeId].Id, snapshot.EmployeeJobAssignmentId);
+    }
+
+    [SkippableFact]
+    public async Task RawDepartmentDelete_WithJobProfile_IsForeignKeyFailure()
+    {
+        Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
+        SignInHr();
+        await using var db = Factory().CreateDbContext();
+        var departments = new DepartmentService(db);
+        var dept = await departments.CreateAsync(new Department { Title = "حذف خام " + Suffix(), IsActive = true });
+        db.JobProfiles.Add(new JobProfile
+        {
+            Id = Guid.NewGuid(),
+            Code = "SQL-RAW-" + Suffix(),
+            Title = "وابسته",
+            JobFamily = JobFamilies.Technical,
+            CareerTrack = CareerTracks.Specialist,
+            Level = 1,
+            DepartmentId = dept.DepartmentId,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM Department WHERE DepartmentId = {dept.DepartmentId}"));
+        Assert.True(DepartmentDeleteBlockers.IsForeignKeyFailure(error), error.ToString());
+        Assert.True(await db.Departments.AnyAsync(item => item.DepartmentId == dept.DepartmentId));
+    }
+
+    private async Task EditProfileAsync(JobProfileRecord profile, string title, decimal quantity)
+    {
+        var editor = new JobProfileService(Factory());
+        await editor.UpdateJobProfileAsync(new JobProfileRecord
+        {
+            Id = profile.Id,
+            Code = profile.Code,
+            Title = title,
+            JobFamily = JobFamilies.Technical,
+            CareerTrack = CareerTracks.Specialist,
+            Level = 3,
+            IsActive = true
+        });
+        await editor.SetKpisAsync(profile.Id, Kpis(quantity));
+    }
+
+    private async Task AssertVersionAndLiveAsync(
+        Guid employeeId,
+        Guid profileId,
+        string versionTitle,
+        decimal versionWeight,
+        string liveTitle,
+        decimal liveWeight)
+    {
+        await using var db = Factory().CreateDbContext();
+        var snapshot = await db.EvaluationCycleEmployeeSnapshots.SingleAsync(item => item.EmployeeId == employeeId);
+        var version = await db.JobProfileVersions.SingleAsync(item => item.Id == snapshot.JobProfileVersionId);
+        var versionKpi = await db.JobProfileVersionKpis.SingleAsync(item =>
+            item.JobProfileVersionId == version.Id && item.Code == "QTY");
+        Assert.Equal(versionTitle, version.Title);
+        Assert.Equal(versionWeight, versionKpi.WeightPercent);
+        Assert.Equal(liveTitle, (await db.JobProfiles.SingleAsync(item => item.Id == profileId)).Title);
+        Assert.Equal(liveWeight, (await db.JobProfileKpis.SingleAsync(item =>
+            item.JobProfileId == profileId && item.Code == "QTY")).WeightPercent);
     }
 
     private SqlDbContextFactory Factory(params IInterceptor[] interceptors)
@@ -343,11 +477,44 @@ public class EvaluationCycleSnapshotSqlTests
         }
     }
 
-    private sealed class PauseAfterProfileReadInterceptor : DbCommandInterceptor
+    private static bool IsWriterProfileRead(string sql)
+        => sql.Contains("JobProfile", StringComparison.OrdinalIgnoreCase)
+            && !sql.Contains("EmployeeJobAssignment", StringComparison.OrdinalIgnoreCase)
+            && !sql.Contains("JobProfileKpi", StringComparison.OrdinalIgnoreCase)
+            && !sql.Contains("JobProfileCompetenc", StringComparison.OrdinalIgnoreCase)
+            && !sql.Contains("JobProfileVersion", StringComparison.OrdinalIgnoreCase);
+
+    private sealed class PauseAfterWriterProfileReadInterceptor : DbCommandInterceptor
     {
         private readonly TaskCompletionSource _paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private int _profileReads;
+        private int _reads;
+
+        public Task WaitUntilPausedAsync(CancellationToken ct) => _paused.Task.WaitAsync(ct);
+
+        public void Resume() => _resume.TrySetResult();
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            DbDataReader result,
+            CancellationToken cancellationToken = default)
+        {
+            if (IsWriterProfileRead(command.CommandText) && Interlocked.Increment(ref _reads) == 1)
+            {
+                _paused.TrySetResult();
+                await _resume.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
+        }
+    }
+
+    private sealed class PauseBeforeWriterProfileReadInterceptor : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource _paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _reads;
 
         public Task WaitUntilPausedAsync(CancellationToken ct) => _paused.Task.WaitAsync(ct);
 
@@ -359,11 +526,7 @@ public class EvaluationCycleSnapshotSqlTests
             InterceptionResult<DbDataReader> result,
             CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("JobProfile", StringComparison.OrdinalIgnoreCase)
-                && !command.CommandText.Contains("JobProfileKpi", StringComparison.OrdinalIgnoreCase)
-                && !command.CommandText.Contains("JobProfileCompetenc", StringComparison.OrdinalIgnoreCase)
-                && !command.CommandText.Contains("JobProfileVersion", StringComparison.OrdinalIgnoreCase)
-                && Interlocked.Increment(ref _profileReads) == 1)
+            if (IsWriterProfileRead(command.CommandText) && Interlocked.Increment(ref _reads) == 1)
             {
                 _paused.TrySetResult();
                 await _resume.Task.WaitAsync(cancellationToken);
@@ -383,13 +546,15 @@ public class EvaluationCycleSnapshotSqlTests
 
         public void Resume() => _resume.TrySetResult();
 
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
             DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
+            CommandExecutedEventData eventData,
+            DbDataReader result,
             CancellationToken cancellationToken = default)
         {
             if (command.CommandText.Contains("JobProfileVersion", StringComparison.OrdinalIgnoreCase)
+                && !command.CommandText.Contains("JobProfileVersionKpi", StringComparison.OrdinalIgnoreCase)
+                && !command.CommandText.Contains("JobProfileVersionCompetenc", StringComparison.OrdinalIgnoreCase)
                 && Interlocked.Increment(ref _reads) == 1)
             {
                 _paused.TrySetResult();

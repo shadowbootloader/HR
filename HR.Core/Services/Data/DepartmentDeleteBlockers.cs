@@ -111,7 +111,7 @@ namespace HR.Services.Data
             for (var current = exception; current != null; current = current.InnerException)
             {
                 if (current is SqlException sql && sql.Number == 547
-                    && ContainsForeignKey(sql.Message))
+                    && IsSqlServerReferenceConflict(sql.Message))
                     return true;
 
                 if (current.GetType().Name == "SqliteException" && ContainsForeignKey(current.Message))
@@ -124,5 +124,15 @@ namespace HR.Services.Data
         private static bool ContainsForeignKey(string? message)
             => !string.IsNullOrWhiteSpace(message)
                 && message.Contains("FOREIGN KEY", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsSqlServerReferenceConflict(string? message)
+        {
+            if (string.IsNullOrWhiteSpace(message))
+                return false;
+            if (message.Contains("CHECK constraint", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return message.Contains("FOREIGN KEY", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("REFERENCE", StringComparison.OrdinalIgnoreCase);
+        }
     }
 }

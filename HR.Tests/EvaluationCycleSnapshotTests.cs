@@ -36,6 +36,8 @@ public class EvaluationCycleSnapshotTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        EvaluationCycleService.TestHookAfterCycleLoad = null;
+        EvaluationCycleService.TestHookBeforeActivationRetry = null;
         EncryptedAudit.ResetForTests();
         PermissionRuntime.Clear();
         AuthSession.ResetForTests();
@@ -480,6 +482,76 @@ public class EvaluationCycleSnapshotTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RetryAfterWinnerActivated_DoesNotOverwriteWinnerTitle()
+    {
+        await SeedEmployeeAsync("بازنده");
+        var created = await _cycles.CreateCycleAsync(Sample("SNAP-RETRY", "پیش‌نویس"));
+        var loser = ActiveDraft(created);
+        loser.Title = "عنوان بازنده";
+        var interceptor = new ThrowRetryableOnceInterceptor();
+        var racing = new EvaluationCycleService(_store.Factory(interceptor));
+        EvaluationCycleService.TestHookBeforeActivationRetry = async () =>
+        {
+            var winner = ActiveDraft(created);
+            winner.Title = "عنوان برنده";
+            await _cycles.UpdateCycleAsync(winner);
+        };
+        try
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => racing.UpdateCycleAsync(loser));
+            Assert.Equal(EvaluationCycleService.ConcurrentActivationMessage, error.Message);
+        }
+        finally
+        {
+            EvaluationCycleService.TestHookBeforeActivationRetry = null;
+        }
+
+        await using var db = _store.Open();
+        var stored = await db.EvaluationCycles.SingleAsync(item => item.Id == created.Id);
+        Assert.Equal("عنوان برنده", stored.Title);
+        Assert.Equal(EvaluationCycleStatuses.Active, stored.Status);
+        Assert.NotNull(stored.SnapshotId);
+        Assert.Equal(1, await db.EvaluationCycleSnapshots.CountAsync(item => item.EvaluationCycleId == created.Id));
+        Assert.Equal(1, await db.EvaluationCycleEvents.CountAsync(item =>
+            item.EvaluationCycleId == created.Id && item.ToStatus == EvaluationCycleStatuses.Active));
+    }
+
+    [Fact]
+    public async Task WrappedDatabaseFailure_ReturnsPersianActivationMessage()
+    {
+        var created = await _cycles.CreateCycleAsync(Sample("SNAP-WRAP", "پیچیده"));
+        var failing = new EvaluationCycleService(_store.Factory(new ThrowWrappedDatabaseFailureInterceptor()));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => failing.UpdateCycleAsync(ActiveDraft(created)));
+        Assert.Equal(EvaluationCycleService.ActivationFailedMessage, error.Message);
+        Assert.DoesNotContain("transient failure", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        await using var db = _store.Open();
+        var stored = await db.EvaluationCycles.SingleAsync(item => item.Id == created.Id);
+        Assert.Equal(EvaluationCycleStatuses.Planned, stored.Status);
+        Assert.Null(stored.SnapshotId);
+    }
+
+    [Fact]
+    public async Task VersionCollisionThenCleanRetry_SucceedsWithOneSnapshot()
+    {
+        var employee = await SeedEmployeeAsync("برخورد");
+        var profile = await _profiles.CreateJobProfileAsync(Profile("JP-COL", "برخورد نسخه"));
+        await AssignAsync(employee.EmployeeId, profile.Id, DateTime.UtcNow.AddDays(-1), null);
+        var created = await _cycles.CreateCycleAsync(Sample("SNAP-COL", "برخورد"));
+        var interceptor = new InsertCompetingVersionThenFailOnceInterceptor(_store, profile.Id);
+        var racing = new EvaluationCycleService(_store.Factory(interceptor));
+        var activated = await racing.UpdateCycleAsync(ActiveDraft(created));
+        Assert.Equal(EvaluationCycleStatuses.Active, activated.Status);
+
+        await using var db = _store.Open();
+        Assert.Equal(1, await db.JobProfileVersions.CountAsync(item => item.JobProfileId == profile.Id));
+        Assert.Equal(1, await db.EvaluationCycleSnapshots.CountAsync(item => item.EvaluationCycleId == created.Id));
+        Assert.Equal(1, await db.EvaluationCycleEvents.CountAsync(item =>
+            item.EvaluationCycleId == created.Id && item.ToStatus == EvaluationCycleStatuses.Active));
+        Assert.NotNull((await db.EvaluationCycles.SingleAsync(item => item.Id == created.Id)).SnapshotId);
+    }
+
+    [Fact]
     public async Task CloseAndEdit_KeepPreviousBehaviour()
     {
         var created = await _cycles.CreateCycleAsync(Sample("SNAP-EDIT", "ویرایش"));
@@ -774,6 +846,113 @@ public class EvaluationCycleSnapshotTests : IAsyncLifetime
         public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void ReloadSettings() { }
         public void Dispose() { }
+    }
+
+    private sealed class ThrowRetryableOnceInterceptor : SaveChangesInterceptor
+    {
+        private int _calls;
+
+        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
+        {
+            ThrowIfFirst();
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            ThrowIfFirst();
+            return ValueTask.FromResult(result);
+        }
+
+        private void ThrowIfFirst()
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+            {
+                throw new DbUpdateException(
+                    "retryable",
+                    new Exception("UNIQUE constraint failed: JobProfileVersion.VersionNumber"));
+            }
+        }
+    }
+
+    private sealed class ThrowWrappedDatabaseFailureInterceptor : SaveChangesInterceptor
+    {
+        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
+        {
+            Throw();
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Throw();
+            return ValueTask.FromResult(result);
+        }
+
+        private static void Throw()
+            => throw new InvalidOperationException(
+                "An exception has been raised that is likely due to a transient failure.",
+                new SqliteException("database is locked"));
+    }
+
+    private sealed class SqliteException : Exception
+    {
+        public SqliteException(string message) : base(message)
+        {
+        }
+    }
+
+    private sealed class InsertCompetingVersionThenFailOnceInterceptor : SaveChangesInterceptor
+    {
+        private readonly SqlitePersonnelStore _store;
+        private readonly Guid _profileId;
+        private bool _done;
+
+        public InsertCompetingVersionThenFailOnceInterceptor(SqlitePersonnelStore store, Guid profileId)
+        {
+            _store = store;
+            _profileId = profileId;
+        }
+
+        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
+        {
+            FailOnce(eventData.Context);
+            return result;
+        }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            await FailOnceAsync(eventData.Context, cancellationToken);
+            return result;
+        }
+
+        private void FailOnce(DbContext? context)
+            => FailOnceAsync(context, CancellationToken.None).GetAwaiter().GetResult();
+
+        private async Task FailOnceAsync(DbContext? context, CancellationToken cancellationToken)
+        {
+            if (_done || context == null)
+                return;
+            if (!context.ChangeTracker.Entries<JobProfileVersion>().Any(entry => entry.State == EntityState.Added))
+                return;
+
+            _done = true;
+            await using var db = _store.Open();
+            await JobProfileVersionWriter.PublishAsync(db, new[] { _profileId }, "رقیب", DateTime.UtcNow, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            throw new DbUpdateException(
+                "retryable",
+                new Exception("UNIQUE constraint failed: JobProfileVersion.VersionNumber"));
+        }
     }
 
     private sealed class FileDbContextFactory : IDbContextFactory<PersonnelDbContext>
