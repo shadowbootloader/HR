@@ -590,11 +590,22 @@ namespace HR.Services.Assessments
                             .Select(item => new DimensionWeightRow(item.AssessmentId, item.Key, item.Weight))
                             .ToListAsync();
 
+                    var storedAnswers = await db.AssessmentAnswers.AsNoTracking()
+                        .Where(item => readableAttemptIds.Contains(item.AttemptId))
+                        .Select(item => new StoredAnswerRow(
+                            item.AttemptId,
+                            item.Question.DimensionKey,
+                            item.Question.CountsTowardTotal,
+                            item.Question.Weight,
+                            item.Question.QuestionType))
+                        .ToListAsync();
+
                     latest = CombineStoredCompetencyScores(
                         dimensionScores,
                         dimensionWeights,
                         attempts,
-                        employees);
+                        employees,
+                        storedAnswers);
                 }
 
                 return new CompetencyScoreLoad(latest.Values.ToList(), storedReadable.LeftOut);
@@ -626,11 +637,23 @@ namespace HR.Services.Assessments
             IReadOnlyList<StoredDimensionScoreRow> dimensionScores,
             IReadOnlyList<DimensionWeightRow> dimensionWeights,
             IReadOnlyList<AttemptScopeRow> attempts,
-            IReadOnlyList<EmployeeScopeRow> employees)
+            IReadOnlyList<EmployeeScopeRow> employees,
+            IReadOnlyList<StoredAnswerRow> storedAnswers)
         {
             var latest = new Dictionary<(Guid EmployeeId, Guid CompetencyId), CompetencyScoreRow>();
             var attemptById = attempts.ToDictionary(item => item.AttemptId);
             var employeeMap = employees.ToDictionary(item => item.EmployeeId);
+            var attemptsWithAnswers = storedAnswers.Select(item => item.AttemptId).ToHashSet();
+            var answeredDimensions = new HashSet<(Guid AttemptId, string DimensionKey)>();
+            foreach (var answer in storedAnswers)
+            {
+                if (!IsScoredStoredAnswer(answer))
+                    continue;
+                var dimKey = answer.DimensionKey?.Trim() ?? string.Empty;
+                if (dimKey.Length == 0)
+                    continue;
+                answeredDimensions.Add((answer.AttemptId, dimKey.ToUpperInvariant()));
+            }
             var weightsByAssessment = new Dictionary<Guid, Dictionary<string, double>>();
             foreach (var dimension in dimensionWeights)
             {
@@ -650,6 +673,8 @@ namespace HR.Services.Assessments
             foreach (var score in dimensionScores)
             {
                 if (!attemptById.ContainsKey(score.AttemptId))
+                    continue;
+                if (IsUnansweredStoredDimension(score, attemptsWithAnswers, answeredDimensions))
                     continue;
 
                 var groupKey = (score.AttemptId, score.CompetencyId);
@@ -699,6 +724,29 @@ namespace HR.Services.Assessments
             }
 
             return latest;
+        }
+
+        private static bool IsUnansweredStoredDimension(
+            StoredDimensionScoreRow score,
+            HashSet<Guid> attemptsWithAnswers,
+            HashSet<(Guid AttemptId, string DimensionKey)> answeredDimensions)
+        {
+            if (!attemptsWithAnswers.Contains(score.AttemptId))
+                return false;
+
+            var dimKey = score.DimensionKey?.Trim() ?? string.Empty;
+            return dimKey.Length == 0
+                || !answeredDimensions.Contains((score.AttemptId, dimKey.ToUpperInvariant()));
+        }
+
+        private static bool IsScoredStoredAnswer(StoredAnswerRow answer)
+        {
+            if (!answer.CountsTowardTotal || answer.Weight <= 0)
+                return false;
+
+            var type = answer.QuestionType?.Trim() ?? string.Empty;
+            return !type.Equals("TextShort", StringComparison.OrdinalIgnoreCase)
+                && !type.Equals("TextLong", StringComparison.OrdinalIgnoreCase);
         }
 
         private static double StoredDimensionWeight(
@@ -1184,6 +1232,13 @@ namespace HR.Services.Assessments
             Guid AssessmentId,
             string Key,
             double Weight);
+
+        private sealed record StoredAnswerRow(
+            Guid AttemptId,
+            string? DimensionKey,
+            bool CountsTowardTotal,
+            double Weight,
+            string? QuestionType);
 
         private sealed record CompetencyTarget(double TargetScore, bool IsCritical);
 
