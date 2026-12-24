@@ -5,7 +5,8 @@ namespace HR.Services.Assessments
         PageOpen,
         FilterChange,
         Selection,
-        SavedChange
+        SavedChange,
+        PendingWork
     }
 
     public sealed class EvaluationCycleEventLoadPlan
@@ -68,8 +69,16 @@ namespace HR.Services.Assessments
                     LoadNotices = true,
                     LoadHistory = SelectedCycleId != null
                 },
+                EvaluationCyclePageLoadTrigger.PendingWork => new(),
                 _ => new()
             };
+
+        /// <summary>
+        /// After a load finishes, leftover work must run only what is already
+        /// pending. Access loss clears that work and must not start another loop.
+        /// </summary>
+        public bool ShouldContinueAfterLoad(bool reloadQueued)
+            => !AccessLost && (reloadQueued || HasPendingWork);
 
         public void Accumulate(EvaluationCycleEventLoadPlan plan)
         {
