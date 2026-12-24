@@ -28,6 +28,8 @@ namespace HR.Services.Assessments
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
+        public string? LastRecordingAuditWarning { get; private set; }
+
         public async Task<AssessmentAssignment> AssignContextualAsync(ContextualAssignmentRequest request)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
@@ -37,9 +39,17 @@ namespace HR.Services.Assessments
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
 
-            var assignment = await AssignCoreAsync(db, request);
-            await db.SaveChangesAsync();
-            return AssessmentAssessorRules.DetachAndMaskAssignment(db, assignment);
+            try
+            {
+                var assignment = await AssignCoreAsync(db, request);
+                await db.SaveChangesAsync();
+                return AssessmentAssessorRules.DetachAndMaskAssignment(db, assignment);
+            }
+            catch (Exception ex)
+            {
+                WriteAssignmentRefusalAudit(request.EmployeeId, ex);
+                throw;
+            }
         }
 
         public async Task<IReadOnlyList<AssessmentAssignment>> AssignProjectEvaluationsAsync(ProjectEvaluationAssignRequest request)
@@ -89,9 +99,10 @@ namespace HR.Services.Assessments
                     AssessmentAssessorRules.DetachAndMaskAssignment(db, assignment);
                 return created;
             }
-            catch
+            catch (Exception ex)
             {
                 await transaction.RollbackAsync();
+                WriteAssignmentRefusalAudit(request.ProjectId.ToString(), ex);
                 throw;
             }
         }
@@ -109,6 +120,7 @@ namespace HR.Services.Assessments
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             ArgumentNullException.ThrowIfNull(save);
             ArgumentNullException.ThrowIfNull(save.Attempt);
+            LastRecordingAuditWarning = null;
             if (save.Attempt.EmployeeId == Guid.Empty)
                 throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
 
@@ -145,7 +157,7 @@ namespace HR.Services.Assessments
                 throw;
             }
 
-            AssessmentAssessorRules.WriteCommittedRecordingAudit(attempt);
+            LastRecordingAuditWarning = await AssessmentAssessorRules.ConfirmCommittedRecordingAuditAsync(attempt);
             return attempt.AttemptId;
         }
 
@@ -275,6 +287,8 @@ namespace HR.Services.Assessments
 
             await AssessmentAttemptPersistence.ValidateContextAsync(
                 db, context, request.EmployeeId, requireActiveProjectMembership: request.ProjectId != null);
+            var storedAssessor = await AssessmentAssessorRules.ApplyAssignmentAssessorRulesAsync(
+                db, request.EmployeeId, evaluationType, request.EvaluatorEmployeeId);
 
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(db, request.AssessmentCode.Trim());
             var existing = await db.AssessmentAssignments.FirstOrDefaultAsync(item =>
@@ -291,7 +305,7 @@ namespace HR.Services.Assessments
                     AssignedAt = DateTime.UtcNow,
                     AssignedBy = AuthSession.ActorName,
                     ProjectId = request.ProjectId,
-                    EvaluatorEmployeeId = request.EvaluatorEmployeeId,
+                    EvaluatorEmployeeId = storedAssessor,
                     EvaluationType = evaluationType,
                     EvaluationCycleId = request.EvaluationCycleId,
                     Status = AssignmentStatuses.Assigned,
@@ -309,13 +323,33 @@ namespace HR.Services.Assessments
             existing.AssignedAt = DateTime.UtcNow;
             existing.AssignedBy = AuthSession.ActorName;
             existing.ProjectId = request.ProjectId;
-            existing.EvaluatorEmployeeId = request.EvaluatorEmployeeId;
+            existing.EvaluatorEmployeeId = storedAssessor;
             existing.EvaluationType = evaluationType;
             existing.EvaluationCycleId = request.EvaluationCycleId;
             existing.Status = AssignmentStatuses.Assigned;
             existing.ExpiresAt = request.ExpiresAt;
             existing.CompletedAttemptId = null;
             return existing;
+        }
+
+        private static void WriteAssignmentRefusalAudit(Guid employeeId, Exception exception)
+            => WriteAssignmentRefusalAudit(employeeId.ToString(), exception);
+
+        private static void WriteAssignmentRefusalAudit(string entityId, Exception exception)
+        {
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Level = exception is UnauthorizedAccessException ? "Warning" : "Error",
+                Category = "Assessments.Assignment",
+                Operation = "Assign",
+                EntityType = "AssessmentAssignment",
+                EntityId = entityId,
+                Outcome = exception is UnauthorizedAccessException ? "denied" : "failure",
+                Message = exception.Message,
+                Exception = exception,
+                ActorUser = AuthSession.Current?.Username,
+                ActorRole = AuthSession.Current?.RoleLabel
+            });
         }
     }
 }

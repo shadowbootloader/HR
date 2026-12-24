@@ -45,6 +45,7 @@ public class AssessmentExecutionServiceTests : IAsyncLifetime
     {
         var employeeId = await SeedEmployeeAsync();
         var evaluatorId = await SeedEmployeeAsync();
+        await SetDirectManagerAsync(employeeId, evaluatorId);
         await SeedScaleAssessmentAsync("ctx-eval");
         var project = await CreateActiveProjectAsync();
         await _projects.AssignMemberAsync(project.Id, employeeId, "عضو", 50);
@@ -516,6 +517,31 @@ public class AssessmentExecutionServiceTests : IAsyncLifetime
         db.Employees.Add(employee);
         await db.SaveChangesAsync();
         return employee.EmployeeId;
+    }
+
+    private async Task SetDirectManagerAsync(Guid employeeId, Guid managerId)
+    {
+        await using var db = _store.Open();
+        if (!await db.InsuranceTypes.AnyAsync())
+        {
+            db.InsuranceTypes.Add(new InsuranceType { InsuranceTypeId = 1, Title = "تامین اجتماعی" });
+            db.CooperationTypes.Add(new CooperationType { CooperationTypeId = 1, Title = "تمام‌وقت" });
+            await db.SaveChangesAsync();
+        }
+
+        db.EmployeeSupplements.Add(new EmployeeSupplement
+        {
+            EmployeeSupplementId = Guid.NewGuid(),
+            EmployeeId = employeeId,
+            PositionTitle = "کارشناس",
+            InsuranceTypeId = 1,
+            CooperationTypeId = 1,
+            StartDate = new DateTime(2024, 1, 1),
+            Salary = 1,
+            PersonnelCode = "M-" + (++_seq).ToString("D5"),
+            DirectManagerEmployeeId = managerId
+        });
+        await db.SaveChangesAsync();
     }
 
     private async Task<Guid> SeedCompetencyAsync()

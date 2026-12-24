@@ -267,9 +267,11 @@ namespace HR.Services.Assessments
 
             if (type == EvaluationTypes.Self)
             {
+                var recordingOwnSelf = actorEmployeeId == employeeId;
                 return new RecordingAssessorDecision
                 {
-                    EvaluatorEmployeeId = actorEmployeeId == employeeId ? employeeId : null
+                    EvaluatorEmployeeId = recordingOwnSelf ? employeeId : null,
+                    Notice = recordingOwnSelf ? null : AssessmentAssessorPicker.SelfEnteredForAnotherNotice
                 };
             }
 
@@ -331,7 +333,52 @@ namespace HR.Services.Assessments
             }
         }
 
+        public static Task<string?> ConfirmPendingRecordingAuditAsync(PendingRecordingAudit pending)
+        {
+            ArgumentNullException.ThrowIfNull(pending);
+            return ConfirmCommittedRecordingAuditAsync(pending.ToAttempt());
+        }
+
+        public static async Task<string?> ConfirmCommittedRecordingAuditAsync(AssessmentAttempt attempt)
+        {
+            try
+            {
+                var entry = BuildCommittedRecordingAudit(attempt);
+                if (entry == null)
+                    return null;
+
+                var confirmed = await EncryptedAudit.WriteAndConfirmAsync(entry);
+                if (confirmed)
+                    return null;
+
+                WriteRecordingAuditFailure(attempt, entry.Operation ?? string.Empty);
+                return EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self
+                    && AuthSession.Current?.EmployeeId != attempt.EmployeeId
+                    ? AssessmentAssessorPicker.SelfAssessmentAuditWarning
+                    : AssessmentAssessorPicker.RecordingAuditWarning;
+            }
+            catch (Exception)
+            {
+                try
+                {
+                    WriteRecordingAuditFailure(attempt, "RecordingAudit");
+                }
+                catch (Exception)
+                {
+                }
+
+                return AssessmentAssessorPicker.RecordingAuditWarning;
+            }
+        }
+
         private static void WriteCommittedRecordingAuditCore(AssessmentAttempt attempt)
+        {
+            var entry = BuildCommittedRecordingAudit(attempt);
+            if (entry != null)
+                EncryptedAudit.Write(entry);
+        }
+
+        private static EncryptedAuditWrite? BuildCommittedRecordingAudit(AssessmentAttempt attempt)
         {
             ArgumentNullException.ThrowIfNull(attempt);
             var type = EvaluationTypes.Normalize(attempt.EvaluationType);
@@ -340,25 +387,26 @@ namespace HR.Services.Assessments
 
             if (type == EvaluationTypes.Self && actorEmployeeId != attempt.EmployeeId)
             {
-                WriteRecordingAudit(
+                return BuildRecordingAudit(
                     attempt,
                     "SelfEnteredForAnother",
                     SelfEnteredForAnotherAuditMessage,
                     enteredForAnother: true,
                     selfRecord: false);
-                return;
             }
 
             if (IsSelfRecordedHrResult(type, attempt.EmployeeId, actorEmployeeId, hrOrAdmin)
                 && attempt.EvaluatorEmployeeId == null)
             {
-                WriteRecordingAudit(
+                return BuildRecordingAudit(
                     attempt,
                     "SelfRecord",
                     SelfResultAuditMessage,
                     enteredForAnother: false,
                     selfRecord: true);
             }
+
+            return null;
         }
 
         private static bool IsSelfRecordedHrResult(
@@ -391,14 +439,13 @@ namespace HR.Services.Assessments
             return false;
         }
 
-        private static void WriteRecordingAudit(
+        private static EncryptedAuditWrite BuildRecordingAudit(
             AssessmentAttempt attempt,
             string operation,
             string message,
             bool enteredForAnother,
             bool selfRecord)
-        {
-            EncryptedAudit.Write(new EncryptedAuditWrite
+            => new()
             {
                 Level = "Information",
                 Category = "Assessments.Attempt",
@@ -418,7 +465,186 @@ namespace HR.Services.Assessments
                     ["selfRecord"] = selfRecord ? "true" : "false",
                     ["noOtherRecorder"] = selfRecord ? "true" : "false"
                 }
+            };
+
+        private static void WriteRecordingAuditFailure(AssessmentAttempt attempt, string operation)
+        {
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Level = "Error",
+                Category = "Assessments.Attempt",
+                Operation = operation,
+                EntityType = "AssessmentAttempt",
+                EntityId = attempt.AttemptId.ToString(),
+                Outcome = "failure",
+                ActorUser = AuthSession.Current?.Username,
+                ActorRole = AuthSession.Current?.RoleLabel,
+                Message = "ثبت نتیجه ارزیابی در گزارش رمزنگاری‌شده تأیید نشد.",
+                Context = new Dictionary<string, string>
+                {
+                    ["employeeId"] = attempt.EmployeeId.ToString(),
+                    ["attemptId"] = attempt.AttemptId.ToString(),
+                    ["evaluationType"] = EvaluationTypes.Normalize(attempt.EvaluationType),
+                    ["auditConfirmed"] = "false"
+                }
             });
+        }
+
+        public static async Task<IReadOnlyList<RecordingAssessorOption>> ListRecordingAssessorOptionsAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            string? evaluationType)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            if (!IsHrOrAdmin(AuthSession.Current?.Roles))
+                throw new InvalidOperationException(AssessmentAssessorPicker.OptionsDeniedMessage);
+
+            var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
+            if (actorEmployeeId == employeeId)
+                throw new InvalidOperationException(AssessmentAssessorPicker.OptionsSelfDeniedMessage);
+
+            var type = EvaluationTypes.Normalize(evaluationType);
+            if (type == EvaluationTypes.Self)
+                throw new InvalidOperationException(SelfAssessorInvalidMessage);
+
+            if (!await db.Employees.AsNoTracking().AnyAsync(item => item.EmployeeId == employeeId && !item.IsDeleted))
+                throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
+
+            var today = DateTime.Today;
+            var people = await db.Employees.AsNoTracking()
+                .Where(item => !item.IsDeleted && item.EmployeeId != employeeId)
+                .Select(item => new
+                {
+                    item.EmployeeId,
+                    item.FirstName,
+                    item.LastName,
+                    EndDate = item.Supplement != null ? item.Supplement.EndDate : null,
+                    DepartmentId = item.Supplement != null ? item.Supplement.DepartmentId : null,
+                    Department = item.Supplement != null && item.Supplement.Department != null
+                        ? item.Supplement.Department.Title
+                        : null,
+                    Position = item.Supplement != null ? item.Supplement.PositionTitle : null
+                })
+                .ToListAsync();
+
+            var current = people
+                .Where(item => item.EndDate == null || item.EndDate.Value.Date >= today)
+                .ToList();
+
+            Guid? suggestedManagerId = null;
+            HashSet<Guid>? eligibleIds = null;
+            if (type == EvaluationTypes.Manager)
+            {
+                suggestedManagerId = await ResolveManagerEmployeeIdAsync(db, employeeId);
+                eligibleIds = suggestedManagerId is Guid managerId
+                    ? new HashSet<Guid> { managerId }
+                    : new HashSet<Guid>();
+            }
+            else if (type == EvaluationTypes.Peer)
+            {
+                eligibleIds = await LoadPeerIdsAsync(db, employeeId);
+            }
+
+            var options = new List<RecordingAssessorOption>
+            {
+                new()
+                {
+                    EmployeeId = null,
+                    FullName = AssessmentAssessorPicker.NoAssessorLabel,
+                    IsNoAssessor = true
+                }
+            };
+
+            foreach (var person in current.OrderBy(item => item.LastName).ThenBy(item => item.FirstName))
+            {
+                if (eligibleIds != null && !eligibleIds.Contains(person.EmployeeId))
+                    continue;
+                if (type is EvaluationTypes.ThreeSixty or EvaluationTypes.TechnicalExam
+                    && person.EmployeeId == employeeId)
+                {
+                    continue;
+                }
+
+                options.Add(new RecordingAssessorOption
+                {
+                    EmployeeId = person.EmployeeId,
+                    FullName = (person.FirstName + " " + person.LastName).Trim(),
+                    Department = person.Department,
+                    Position = person.Position,
+                    IsSuggested = suggestedManagerId == person.EmployeeId
+                });
+            }
+
+            return options;
+        }
+
+        public static async Task<Guid?> ApplyAssignmentAssessorRulesAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            string? evaluationType,
+            Guid? evaluatorEmployeeId)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            var type = EvaluationTypes.Normalize(evaluationType);
+            var named = NormalizeId(evaluatorEmployeeId);
+            if (named == null)
+                return null;
+
+            if (type == EvaluationTypes.TechnicalExam && named == employeeId)
+                return null;
+
+            if (type == EvaluationTypes.Self)
+            {
+                if (named != employeeId)
+                    throw new InvalidOperationException(SelfAssessorInvalidMessage);
+                return named;
+            }
+
+            if (!await db.Employees.AsNoTracking().AnyAsync(item => item.EmployeeId == named && !item.IsDeleted))
+                throw new InvalidOperationException(AssessmentAttemptPersistence.MissingEvaluatorMessage);
+
+            if (!await IsEligibleAssessorAsync(db, employeeId, type, named.Value))
+                throw new InvalidOperationException(IneligibleMessage(type, employeeId, named.Value));
+
+            return named;
+        }
+
+        private static async Task<HashSet<Guid>> LoadPeerIdsAsync(PersonnelDbContext db, Guid employeeId)
+        {
+            var employeeDept = await db.EmployeeSupplements.AsNoTracking()
+                .Where(item => item.EmployeeId == employeeId)
+                .Select(item => item.DepartmentId)
+                .FirstOrDefaultAsync();
+
+            var peers = new HashSet<Guid>();
+            if (employeeDept != null)
+            {
+                var sameDepartment = await db.EmployeeSupplements.AsNoTracking()
+                    .Where(item => item.DepartmentId == employeeDept && item.EmployeeId != employeeId)
+                    .Select(item => item.EmployeeId)
+                    .ToListAsync();
+                foreach (var id in sameDepartment)
+                    peers.Add(id);
+            }
+
+            var projectIds = await db.ProjectMembers.AsNoTracking()
+                .Where(item => item.EmployeeId == employeeId && item.IsActive && item.Project.Status == ProjectStatuses.Active)
+                .Select(item => item.ProjectId)
+                .ToListAsync();
+            if (projectIds.Count > 0)
+            {
+                var projectPeers = await db.ProjectMembers.AsNoTracking()
+                    .Where(item => item.EmployeeId != employeeId
+                        && item.IsActive
+                        && projectIds.Contains(item.ProjectId)
+                        && item.Project.Status == ProjectStatuses.Active)
+                    .Select(item => item.EmployeeId)
+                    .ToListAsync();
+                foreach (var id in projectPeers)
+                    peers.Add(id);
+            }
+
+            return peers;
         }
 
         public static async Task<bool> IsEligibleAssessorAsync(

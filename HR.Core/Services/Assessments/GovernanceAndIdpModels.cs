@@ -75,6 +75,17 @@ namespace HR.Services.Assessments
         public string? SuccessCriteria { get; set; }
         public string? Status { get; set; }
         public string? EffectivenessNote { get; set; }
+        public Guid? EmployeeId { get; set; }
+        public bool FromCompetencyGap { get; set; }
+        public bool ConfirmDuplicate { get; set; }
+    }
+
+    public sealed class IdpActionFromGapResult
+    {
+        public bool DuplicateWarning { get; set; }
+        public string? DuplicateWarningMessage { get; set; }
+        public IdpActionItemDto? ExistingAction { get; set; }
+        public IdpActionItemDto? Saved { get; set; }
     }
 
     public sealed class AssessmentAppealDto

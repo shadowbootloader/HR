@@ -29,6 +29,14 @@ namespace HR.Services.Data
         private FileStorageService? _storage;
         private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
 
+        public string? LastSelfAssessmentAuditWarning { get; private set; }
+
+        /// <summary>
+        /// وقتی این سرویس به تراکنش فراخوان می‌پیوندد، ممیزی خودارزیابی اینجا می‌ماند تا مالک تراکنش پس از commit آن را تأیید کند.
+        /// اگر فراخواننده‌ای بیرون از <see cref="EmployeeInterviewAtomicService"/> تراکنش را در اختیار دارد، باید این عضو را پس از commit بخواند و تأیید کند؛ نباید بی‌صدا از دست برود.
+        /// </summary>
+        public PendingRecordingAudit? PendingSelfAssessmentAudit { get; private set; }
+
         private PersonnelDbContext Db => _operation.Value ?? _owned!;
 
         private bool IsolateBorrowedTracker => _factory == null && !_ownsContext;
@@ -425,6 +433,7 @@ namespace HR.Services.Data
         public async Task<Employee> CreateAsync(Employee employee)
         {
             await using var operation = Enter();
+            ResetSelfAssessmentAuditState();
             AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
@@ -483,12 +492,19 @@ namespace HR.Services.Data
                         await Documents.SyncEmployeeAsync(Db, employee);
                         await Db.SaveChangesAsync();
                         if (employee.SelfAssessment != null)
-                            await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                        {
+                            var assessments = new AssessmentService(Db);
+                            await assessments.RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                            PendingSelfAssessmentAudit = assessments.PendingRecordingAudit;
+                            LastSelfAssessmentAuditWarning = assessments.LastRecordingAuditWarning;
+                        }
                         if (compensationReady)
                             await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, employee.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                         if (tx != null)
                             await tx.CommitAsync();
                         files.Succeed();
+                        if (ownsTransaction)
+                            await ConfirmSelfAssessmentAuditIfOwnedAsync();
                         return employee;
                     }
                     catch
@@ -521,11 +537,15 @@ namespace HR.Services.Data
                 {
                     if (Db.Database.CurrentTransaction == null)
                         throw new InvalidOperationException("Self-assessment must join the employee transaction.");
-                    await new AssessmentService(Db).RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                    var assessments = new AssessmentService(Db);
+                    await assessments.RecordSelfAssessmentAsync(employee.EmployeeId, ToScores(employee.SelfAssessment));
+                    PendingSelfAssessmentAudit = assessments.PendingRecordingAudit;
+                    LastSelfAssessmentAuditWarning = assessments.LastRecordingAuditWarning;
                 }
                 if (compensationReady)
                     await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, employee.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                 await tx.CommitAsync();
+                await ConfirmSelfAssessmentAuditIfOwnedAsync();
             }
             catch (DbUpdateException ex)
             {
@@ -536,6 +556,7 @@ namespace HR.Services.Data
         public async Task<Employee> UpdateAsync(Employee employee)
         {
             await using var operation = Enter();
+            ResetSelfAssessmentAuditState();
             AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
             await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
             AccessGuard.RequirePermission(PermissionKeys.EmployeesWrite);
@@ -730,12 +751,19 @@ namespace HR.Services.Data
                     await Documents.SyncEmployeeAsync(Db, existing);
                     await Db.SaveChangesAsync();
                     if (existing.SelfAssessment != null)
-                        await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                    {
+                        var assessments = new AssessmentService(Db);
+                        await assessments.RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                        PendingSelfAssessmentAudit = assessments.PendingRecordingAudit;
+                        LastSelfAssessmentAuditWarning = assessments.LastRecordingAuditWarning;
+                    }
                     if (compensationReady)
                         await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                     if (tx != null)
                         await tx.CommitAsync();
                     files.Succeed();
+                    if (ownsTransaction)
+                        await ConfirmSelfAssessmentAuditIfOwnedAsync();
                 }
                 catch
                 {
@@ -765,16 +793,44 @@ namespace HR.Services.Data
                 {
                     if (Db.Database.CurrentTransaction == null)
                         throw new InvalidOperationException("Self-assessment must join the employee transaction.");
-                    await new AssessmentService(Db).RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                    var assessments = new AssessmentService(Db);
+                    await assessments.RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                    PendingSelfAssessmentAudit = assessments.PendingRecordingAudit;
+                    LastSelfAssessmentAuditWarning = assessments.LastRecordingAuditWarning;
                 }
                 if (compensationReady)
                     await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);
                 await tx.CommitAsync();
+                await ConfirmSelfAssessmentAuditIfOwnedAsync();
             }
             catch (DbUpdateException ex)
             {
                 throw new InvalidOperationException(FormatJournalDbError(ex), ex);
             }
+        }
+
+        private void ResetSelfAssessmentAuditState()
+        {
+            LastSelfAssessmentAuditWarning = null;
+            PendingSelfAssessmentAudit = null;
+        }
+
+        private async Task ConfirmSelfAssessmentAuditIfOwnedAsync()
+        {
+            if (Db.Database.CurrentTransaction != null || PendingSelfAssessmentAudit == null)
+                return;
+
+            try
+            {
+                LastSelfAssessmentAuditWarning = await AssessmentAssessorRules.ConfirmPendingRecordingAuditAsync(
+                    PendingSelfAssessmentAudit);
+            }
+            catch (Exception)
+            {
+                LastSelfAssessmentAuditWarning = AssessmentAssessorPicker.SelfAssessmentAuditWarning;
+            }
+
+            PendingSelfAssessmentAudit = null;
         }
 
         private static void DetachLookups(Employee employee)

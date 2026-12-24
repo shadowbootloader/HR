@@ -147,6 +147,71 @@ namespace HR.Services.Assessments
             return snapshot.TalentRecommendations.FirstOrDefault(item => item.EmployeeId == employeeId);
         }
 
+        /// <summary>
+        /// شکاف‌های شایستگی یک کارمند از همان محاسبه <see cref="BuildAssignmentGaps"/>.
+        /// شایستگی بدون نمره ارزیابی‌نشده است و به‌عنوان شکاف از صفر برنمی‌گردد.
+        /// </summary>
+        public async Task<IReadOnlyList<EmployeeCompetencyGapRow>> LoadEmployeeCompetencyGapsAsync(Guid employeeId)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            if (employeeId == Guid.Empty)
+                throw new InvalidOperationException(JobProfileService.MissingEmployeeMessage);
+
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
+
+            await using var db = await _factory.CreateDbContextAsync();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
+
+            var employeeExists = await db.Employees.AsNoTracking()
+                .AnyAsync(item => item.EmployeeId == employeeId && !item.IsDeleted);
+            if (!employeeExists)
+                throw new InvalidOperationException(JobProfileService.MissingEmployeeMessage);
+
+            var analytics = new AssessmentAnalyticsService(_factory);
+            var jobProfiles = new JobProfileService(_factory);
+            var competencyProfile = await analytics.GetEmployeeCompetencyProfileAsync(employeeId);
+            var assignments = await jobProfiles.GetActiveJobProfilesAsync(new[] { employeeId });
+            assignments.TryGetValue(employeeId, out var assignment);
+
+            var breakdowns = BuildAssignmentGaps(assignment, competencyProfile);
+            var idByCode = competencyProfile.Competencies
+                .Where(item => !string.IsNullOrWhiteSpace(item.CompetencyCode))
+                .GroupBy(item => item.CompetencyCode.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().CompetencyId, StringComparer.OrdinalIgnoreCase);
+
+            if (assignment?.JobProfile?.CompetencyRequirements != null)
+            {
+                foreach (var requirement in assignment.JobProfile.CompetencyRequirements)
+                {
+                    var code = (requirement.CompetencyCode ?? string.Empty).Trim();
+                    if (code.Length == 0 || requirement.CompetencyId == Guid.Empty)
+                        continue;
+                    idByCode[code] = requirement.CompetencyId;
+                }
+            }
+
+            return breakdowns
+                .Where(item => item.ActualScore.HasValue && !item.IsMet)
+                .Select(item =>
+                {
+                    idByCode.TryGetValue(item.CompetencyCode, out var competencyId);
+                    return new EmployeeCompetencyGapRow
+                    {
+                        CompetencyId = competencyId,
+                        CompetencyCode = item.CompetencyCode,
+                        CompetencyTitle = item.CompetencyTitle,
+                        ActualScore = item.ActualScore!.Value,
+                        RequiredScore = item.RequiredScore,
+                        Gap = item.Gap,
+                        IsMandatory = item.IsMandatory
+                    };
+                })
+                .Where(item => item.CompetencyId != Guid.Empty)
+                .ToList();
+        }
+
         private async Task<IReadOnlyList<CandidateMatchRow>> BuildMatchesAsync(
             AssessmentAnalyticsService analytics,
             JobProfileService jobProfiles,
