@@ -554,47 +554,59 @@ namespace HR.Services.Assessments
             if (attemptIds.Count == 0)
                 return CompetencyScoreLoad.Empty;
 
-            var dimensionScores = await db.AttemptDimensionScores.AsNoTracking()
-                .Where(item => attemptIds.Contains(item.AttemptId) && item.CompetencyId != null)
-                .Select(item => new
-                {
-                    item.AttemptId,
-                    CompetencyId = item.CompetencyId!.Value,
-                    item.NormalizedScore,
-                    Code = item.Competency != null ? item.Competency.Code : string.Empty,
-                    Title = item.Competency != null ? item.Competency.Title : string.Empty
-                })
-                .ToListAsync();
+            var storedReadable = ReadableComparisonIds(attempts.Select(item => item.EmployeeId).Distinct());
+            var hasStoredScores = await db.AttemptDimensionScores.AsNoTracking()
+                .AnyAsync(item => attemptIds.Contains(item.AttemptId) && item.CompetencyId != null);
 
-            var attemptEmployee = attempts.ToDictionary(item => item.AttemptId, item => item.EmployeeId);
-            var employeeMap = employees.ToDictionary(item => item.EmployeeId);
-            var latest = new Dictionary<(Guid EmployeeId, Guid CompetencyId), CompetencyScoreRow>();
-
-            foreach (var score in dimensionScores)
+            if (hasStoredScores)
             {
-                if (!attemptEmployee.TryGetValue(score.AttemptId, out var employeeId))
-                    continue;
-                if (!employeeMap.TryGetValue(employeeId, out var employee))
-                    continue;
+                var readableAttemptIds = attempts
+                    .Where(item => storedReadable.Ids.Contains(item.EmployeeId))
+                    .Select(item => item.AttemptId)
+                    .ToList();
+                var latest = new Dictionary<(Guid EmployeeId, Guid CompetencyId), CompetencyScoreRow>();
+                if (readableAttemptIds.Count > 0)
+                {
+                    var dimensionScores = await db.AttemptDimensionScores.AsNoTracking()
+                        .Where(item => readableAttemptIds.Contains(item.AttemptId) && item.CompetencyId != null)
+                        .Select(item => new
+                        {
+                            item.AttemptId,
+                            CompetencyId = item.CompetencyId!.Value,
+                            item.NormalizedScore,
+                            Code = item.Competency != null ? item.Competency.Code : string.Empty,
+                            Title = item.Competency != null ? item.Competency.Title : string.Empty
+                        })
+                        .ToListAsync();
 
-                var key = (employeeId, score.CompetencyId);
-                latest[key] = new CompetencyScoreRow(
-                    employeeId,
-                    employee.DepartmentId,
-                    employee.DepartmentName,
-                    string.IsNullOrWhiteSpace(score.Code) ? score.CompetencyId.ToString("N") : score.Code,
-                    string.IsNullOrWhiteSpace(score.Title) ? score.Code : score.Title,
-                    Math.Round(score.NormalizedScore, 2));
+                    var attemptEmployee = attempts.ToDictionary(item => item.AttemptId, item => item.EmployeeId);
+                    var employeeMap = employees.ToDictionary(item => item.EmployeeId);
+
+                    foreach (var score in dimensionScores)
+                    {
+                        if (!attemptEmployee.TryGetValue(score.AttemptId, out var employeeId))
+                            continue;
+                        if (!employeeMap.TryGetValue(employeeId, out var employee))
+                            continue;
+
+                        var key = (employeeId, score.CompetencyId);
+                        latest[key] = new CompetencyScoreRow(
+                            employeeId,
+                            employee.DepartmentId,
+                            employee.DepartmentName,
+                            string.IsNullOrWhiteSpace(score.Code) ? score.CompetencyId.ToString("N") : score.Code,
+                            string.IsNullOrWhiteSpace(score.Title) ? score.Code : score.Title,
+                            Math.Round(score.NormalizedScore, 2));
+                    }
+                }
+
+                return new CompetencyScoreLoad(latest.Values.ToList(), storedReadable.LeftOut);
             }
 
-            if (latest.Count > 0)
-                return new CompetencyScoreLoad(latest.Values.ToList(), EmployeesLeftOut: false);
+            if (storedReadable.Ids.Count == 0)
+                return new CompetencyScoreLoad(new List<CompetencyScoreRow>(), storedReadable.LeftOut);
 
-            var fallbackReadable = ReadableComparisonIds(attempts.Select(item => item.EmployeeId).Distinct());
-            if (fallbackReadable.Ids.Count == 0)
-                return new CompetencyScoreLoad(new List<CompetencyScoreRow>(), fallbackReadable.LeftOut);
-
-            var fallback = await analytics.CompareEmployeesAsync(fallbackReadable.Ids);
+            var fallback = await analytics.CompareEmployeesAsync(storedReadable.Ids);
             var fallbackRows = new List<CompetencyScoreRow>();
             foreach (var employee in fallback.Employees)
             {
@@ -610,7 +622,7 @@ namespace HR.Services.Assessments
                 }
             }
 
-            return new CompetencyScoreLoad(fallbackRows, fallbackReadable.LeftOut);
+            return new CompetencyScoreLoad(fallbackRows, storedReadable.LeftOut);
         }
 
         private static (List<Guid> Ids, bool LeftOut) ReadableComparisonIds(IEnumerable<Guid> employeeIds)

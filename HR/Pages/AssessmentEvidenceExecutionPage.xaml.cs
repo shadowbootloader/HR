@@ -49,6 +49,7 @@ namespace HR.Pages
         private bool _suppressFilters;
         private readonly SearchDebounce _searchDebounce = new();
         private int _reloadVersion;
+        private readonly EvidenceReviewClickGuard _reviewGuard = new();
 
         public AssessmentEvidenceExecutionPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -193,6 +194,7 @@ namespace HR.Pages
                 ExecEmptyText.Visibility = snapshot.Assignments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
                 _evidenceRows = snapshot.EvidenceItems.ToList();
+                ApplyReviewGuardToRows();
                 EvidenceList.ItemsSource = _evidenceRows;
                 EvidenceEmptyText.Visibility = _evidenceRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 CriterionEvidenceList.ItemsSource = snapshot.CriterionEvidenceGroups;
@@ -518,8 +520,16 @@ namespace HR.Pages
 
         private void RefreshEvidenceList()
         {
+            ApplyReviewGuardToRows();
             EvidenceList.ItemsSource = null;
             EvidenceList.ItemsSource = _evidenceRows;
+        }
+
+        private void ApplyReviewGuardToRows()
+        {
+            var enabled = _reviewGuard.ReviewButtonsEnabled;
+            foreach (var row in _evidenceRows)
+                row.ReviewActionsEnabled = enabled;
         }
 
         private async void VerifyEvidence_Click(object sender, RoutedEventArgs e)
@@ -532,7 +542,11 @@ namespace HR.Pages
         {
             if (sender is not Button btn || btn.Tag is not int evidenceId)
                 return;
+            if (!_reviewGuard.TryBegin())
+                return;
 
+            ApplyReviewGuardToRows();
+            RefreshEvidenceList();
             try
             {
                 var note = EvidenceRejectReasonBox.Text;
@@ -555,6 +569,12 @@ namespace HR.Pages
             catch (Exception ex)
             {
                 StatusText.Text = ex.Message;
+            }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyReviewGuardToRows();
+                RefreshEvidenceList();
             }
         }
 

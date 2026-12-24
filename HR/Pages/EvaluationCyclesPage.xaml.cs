@@ -107,8 +107,8 @@ namespace HR.Pages
                 _busy = false;
             }
 
-            if (_reloadQueued || _eventView.HasPendingWork)
-                await RunLoadAsync(EvaluationCyclePageLoadTrigger.FilterChange);
+            if (_eventView.ShouldContinueAfterLoad(_reloadQueued))
+                await RunLoadAsync(EvaluationCyclePageLoadTrigger.PendingWork);
         }
 
         private void SyncSelectedCycleFromList()
