@@ -51,6 +51,7 @@ namespace HR
             _logger.LogInformation("HR application starting");
             StartupTiming.Mark("services-ready");
             WarmDatabase(_dbContextFactory);
+            DatabaseSchemaCheckHost.Start(_dbContextFactory, _logger);
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
 

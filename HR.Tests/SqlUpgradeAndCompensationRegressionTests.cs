@@ -805,7 +805,7 @@ public class SqlUpgradeAndCompensationRegressionTests
     }
 
     // Original CREATE TABLE columns from the first DbScript.sql baseline (cb2b8c8).
-    private static readonly Dictionary<string, string[]> OriginalCreateColumns = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly Dictionary<string, string[]> OriginalCreateColumns = new(StringComparer.OrdinalIgnoreCase)
     {
         ["Ability"] = ["AbilityId", "Title"],
         ["AbroadReason"] = ["AbroadReasonId", "Title"],
