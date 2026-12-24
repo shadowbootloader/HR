@@ -439,6 +439,7 @@ namespace HR.Services.Assessments
             await using var db = await _factory.CreateDbContextAsync();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             var ids = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.EvaluationCycleId == cycleId && item.SubmittedAt != null)
                 .Select(item => item.EmployeeId)
                 .Distinct()
@@ -502,6 +503,7 @@ namespace HR.Services.Assessments
                 .ToListAsync();
 
             var attemptQuery = db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.SubmittedAt != null);
             if (EmployeeReadAccess.IsSelfScoped)
             {
@@ -645,6 +647,7 @@ namespace HR.Services.Assessments
 
             var now = DateTime.UtcNow;
             var attempts = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => employeeIds.Contains(item.EmployeeId)
                     && item.Assessment.Code == TalentResultBasis.PromotionSuccessionCode
                     && item.SubmittedAt != null
@@ -745,6 +748,7 @@ namespace HR.Services.Assessments
             await using var db = await _factory.CreateDbContextAsync();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             var attempts = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => attemptIds.Contains(item.AttemptId))
                 .ToListAsync();
             return attempts.ToDictionary(

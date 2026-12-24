@@ -588,6 +588,30 @@
                     </DockPanel>
                 </StackPanel>
             </Border>
+            <Border x:Name="NonResponsePanel" DockPanel.Dock="Top" Margin="0,0,5,8" Padding="12,8"
+                    CornerRadius="14" Background="#111827" BorderBrush="#1E293B" BorderThickness="1">
+                <StackPanel FlowDirection="RightToLeft">
+                    <DockPanel LastChildFill="True">
+                        <TextBlock DockPanel.Dock="Right" Text="ثبت بدون پاسخ" Foreground="White" FontSize="14" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" FlowDirection="RightToLeft">
+                            <ComboBox x:Name="NonResponseTest" Width="220" Height="36" Margin="0,0,8,0"
+                                      Style="{StaticResource DarkOutlinedComboBox}" DisplayMemberPath="Title"/>
+                            <ComboBox x:Name="NonResponseDisposition" Width="180" Height="36" Margin="0,0,8,0"
+                                      Style="{StaticResource DarkOutlinedComboBox}">
+                                <ComboBoxItem Content="پاسخی دریافت نشده" Tag="Missing" IsSelected="True"/>
+                                <ComboBoxItem Content="بدون پاسخ" Tag="NoResponse"/>
+                                <ComboBoxItem Content="قابل مشاهده نبود" Tag="NotObservable"/>
+                                <ComboBoxItem Content="از پاسخ خودداری شد" Tag="Declined"/>
+                            </ComboBox>
+                            <Button x:Name="NonResponseRecordButton" Content="ثبت" Height="36" MinWidth="90"
+                                    Padding="14,0" Cursor="Hand" Click="NonResponseRecord_Click"
+                                    Background="#3B82F6" Foreground="White" BorderThickness="0"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <StackPanel x:Name="NonResponseList" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Border>
             <!-- هدر لیست آزمون‌ها -->
             <Border Height="42" DockPanel.Dock="Top"
                     CornerRadius="8"

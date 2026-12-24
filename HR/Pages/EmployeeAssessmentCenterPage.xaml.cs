@@ -64,6 +64,7 @@ namespace HR.Pages
                 BtnNewTest.Visibility = Visibility.Collapsed;
                 AssignPanel.Visibility = Visibility.Collapsed;
                 RecordingPanel.Visibility = Visibility.Collapsed;
+                NonResponsePanel.Visibility = Visibility.Collapsed;
             }
             AssignDue.SelectedDate = DateTime.Today.AddDays(30);
             Loaded += async (_, _) => await LoadPeopleAsync();
@@ -147,6 +148,18 @@ namespace HR.Pages
             BtnNewTest.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             AssignPanel.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             RecordingPanel.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
+            ApplyNonResponseVisibility();
+        }
+
+        private void ApplyNonResponseVisibility()
+        {
+            if (NonResponsePanel == null)
+                return;
+            var canManage = AssessmentAccess.CanManageAssessments;
+            var viewingSelf = _selected != null && AuthSession.Current?.EmployeeId == _selected.Id;
+            NonResponsePanel.Visibility = canManage && _selected != null && !viewingSelf
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private void PickerSearch_TextChanged(object sender, TextChangedEventArgs e)
@@ -243,6 +256,8 @@ namespace HR.Pages
                 _scoreChart.Series = Array.Empty<ISeries>();
             BindSide(Array.Empty<AttemptSummary>());
             UpdateFooterStats();
+            ApplyNonResponseVisibility();
+            NonResponseList?.Children.Clear();
         }
 
         private void ShowNoSelection()
@@ -297,6 +312,10 @@ namespace HR.Pages
             _definitions = definitions;
             _history = history;
             _pending = pending;
+            if (NonResponseTest != null)
+                NonResponseTest.ItemsSource = _definitions.ToList();
+            ApplyNonResponseVisibility();
+            await BindNonResponsesAsync();
 
             var person = _selected;
             if (person == null)
@@ -958,6 +977,112 @@ namespace HR.Pages
 
         private string SelectedRecordingEvaluationType()
             => (RecordingEvalType?.SelectedItem as ComboBoxItem)?.Tag as string ?? EvaluationTypes.Self;
+
+        private string SelectedNonResponseDisposition()
+            => (NonResponseDisposition?.SelectedItem as ComboBoxItem)?.Tag as string
+                ?? AssessmentResponseDispositions.Missing;
+
+        private async System.Threading.Tasks.Task BindNonResponsesAsync()
+        {
+            if (NonResponseList == null)
+                return;
+            NonResponseList.Children.Clear();
+            if (_selected == null || NonResponsePanel?.Visibility != Visibility.Visible)
+                return;
+
+            IReadOnlyList<NonResponseSummary> rows;
+            try
+            {
+                using var assessments = new AssessmentService(_dbContextFactory);
+                rows = await assessments.ListNonResponsesAsync(_selected.Id);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                NonResponsePanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "ثبت بدون پاسخ", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            foreach (var row in rows)
+            {
+                NonResponseList.Children.Add(new TextBlock
+                {
+                    Text = row.Title + " · " + row.DispositionLabel + " · " + row.RecordedAt.ToString("yyyy/MM/dd"),
+                    Foreground = System.Windows.Media.Brushes.White,
+                    FontSize = 13,
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
+            }
+        }
+
+        private async void NonResponseRecord_Click(object sender, RoutedEventArgs e)
+        {
+            if (!AssessmentAccess.CanManageAssessments)
+            {
+                MessageBox.Show(AssessmentAccess.TakeDeniedMessage);
+                return;
+            }
+            if (_selected == null)
+            {
+                MessageBox.Show("ابتدا کارمند را انتخاب کنید.");
+                return;
+            }
+            if (AuthSession.Current?.EmployeeId == _selected.Id)
+                return;
+            if (NonResponseTest?.SelectedItem is not AssessmentRecord test)
+            {
+                MessageBox.Show("آزمونی را برای ثبت بدون پاسخ انتخاب کنید.", "ثبت بدون پاسخ");
+                return;
+            }
+
+            var disposition = SelectedNonResponseDisposition();
+            var label = AssessmentResponseDispositions.Label(disposition);
+            var confirm = MessageBox.Show(
+                "ثبت «" + label + "» برای آزمون «" + test.Title + "» انجام شود؟",
+                "ثبت بدون پاسخ",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes)
+                return;
+
+            var person = _selected;
+            var cycleId = SelectedRecordingCycleId();
+            var evaluationType = SelectedRecordingEvaluationType();
+            var pickerVisible = AssessorPickerVisible();
+            Guid? evaluatorId;
+            try
+            {
+                using var gate = new AssessmentService(_dbContextFactory);
+                if (pickerVisible)
+                    evaluatorId = _choseNoAssessor ? null : _chosenAssessorId;
+                else
+                {
+                    var decision = await gate.PrepareRecordingAssessorAsync(person.Id, evaluationType);
+                    evaluatorId = decision.EvaluatorEmployeeId;
+                }
+
+                await gate.RecordNonResponseAsync(new NonResponseSave
+                {
+                    EmployeeId = person.Id,
+                    AssessmentCode = test.Code,
+                    EvaluationType = evaluationType,
+                    EvaluationCycleId = cycleId,
+                    EvaluatorEmployeeId = evaluatorId,
+                    Disposition = disposition
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "ثبت بدون پاسخ", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            await BindNonResponsesAsync();
+        }
 
         private void BindSelectedPerson(EmployeeModel? person)
         {

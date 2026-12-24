@@ -252,6 +252,7 @@ namespace HR.Services.Assessments
                 .ToListAsync();
 
             var attemptQuery = db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Include(a => a.Assessment)
                 .AsQueryable();
             if (selfScoped)
