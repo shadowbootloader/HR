@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using HR.Data;
+using HR.Data.Entities;
 using HR.Services.Data;
 using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 
 namespace HR.Tests;
@@ -254,12 +256,21 @@ public class DatabaseSchemaCheckTests : IDisposable
     }
 
     [Fact]
-    public void ClosedWindow_DoesNotClaimASecondMessage()
+    public async Task ClosedWindow_DoesNotClaimASecondMessage()
     {
-        DatabaseSchemaLogin.NotifyLoginShown();
-        Assert.False(DatabaseSchemaLogin.ShouldShowOutdatedMessage(windowOpen: false));
-        Assert.True(DatabaseSchemaLogin.ShouldShowOutdatedMessage(windowOpen: true));
-        Assert.False(DatabaseSchemaLogin.ShouldShowOutdatedMessage(windowOpen: true));
+        var ui = AttachLogin();
+        var expected = SampleSchema();
+        var reader = FakeSchemaReader.FromExpected(expected);
+        reader.RemoveTable("dbo", "AssessmentAttempt");
+        reader.ProbeErrors["dbo.AssessmentAttempt"] = 208;
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+
+        var first = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        var second = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(first.BlockSignIn);
+        Assert.True(second.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(2, ui.CloseCount);
     }
 
     [Fact]
@@ -653,6 +664,133 @@ public class DatabaseSchemaCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task Sqlite_TransactionDisposedWithoutCommit_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_FailedMultiRowSave_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        db.AppUsers.Add(NewUser("same-user"));
+        db.AppUsers.Add(NewUser("same-user"));
+        await Assert.ThrowsAnyAsync<Exception>(() => db.SaveChangesAsync());
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_FailedSaveInsideExplicitTransaction_ThenDispose_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            db.AppUsers.Add(NewUser("dup-user"));
+            db.AppUsers.Add(NewUser("dup-user"));
+            await Assert.ThrowsAnyAsync<Exception>(() => db.SaveChangesAsync());
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_Commit_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            db.AppUsers.Add(NewUser("commit-user"));
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_ExplicitRollback_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            db.AppUsers.Add(NewUser("rollback-user"));
+            await db.SaveChangesAsync();
+            await transaction.RollbackAsync();
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_OverlappingTransactions_StayBusyUntilBothEnd()
+    {
+        await using var firstStore = await SqlitePersonnelStore.CreateAsync();
+        await using var secondStore = await SqlitePersonnelStore.CreateAsync();
+        await using var first = firstStore.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using var second = secondStore.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using var firstTx = await first.Database.BeginTransactionAsync();
+        await using var secondTx = await second.Database.BeginTransactionAsync();
+        Assert.True(DatabaseSaveActivity.IsBusy);
+
+        await firstTx.DisposeAsync();
+        Assert.True(DatabaseSaveActivity.IsBusy);
+
+        await secondTx.CommitAsync();
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_WaitUntilIdle_CompletesAfterDisposeWithoutCommit()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        var transaction = await db.Database.BeginTransactionAsync();
+        Assert.True(DatabaseSaveActivity.IsBusy);
+
+        var wait = DatabaseSaveActivity.WaitUntilIdleAsync();
+        await transaction.DisposeAsync();
+        await wait.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task SubmitStartingAfterWatcherReadyCheck_DoesNotDeadlock_AndShowsOnce()
+    {
+        var ui = AttachLogin();
+        var reader = StartBlockedOutdated();
+        var submitStarted = new TaskCompletionSource<Task<DatabaseSchemaLoginDecision>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        DatabaseSchemaLogin.AfterWatcherReadyForTests = () =>
+        {
+            DatabaseSchemaLogin.BeginSubmit();
+            submitStarted.TrySetResult(DatabaseSchemaLogin.HandleSubmitGateAsync());
+            return Task.CompletedTask;
+        };
+        DatabaseSchemaLogin.StartWatching(ui);
+        reader.HoldCatalog!.TrySetResult();
+
+        var submit = await submitStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var gate = await submit.WaitAsync(TimeSpan.FromSeconds(5));
+        DatabaseSchemaLogin.EndSubmit();
+        Assert.NotNull(DatabaseSchemaLogin.WatchTask);
+        await DatabaseSchemaLogin.WatchTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(gate.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.True(ui.CloseCount >= 1);
+    }
+
+    [Fact]
     public async Task SaveInterceptor_ReleasesCount_OnSuccessFailureAndCancel()
     {
         var interceptor = DatabaseSaveActivityInterceptor.Instance;
@@ -674,6 +812,16 @@ public class DatabaseSchemaCheckTests : IDisposable
         await interceptor.SaveChangesFailedAsync(null!, CancellationToken.None);
         Assert.False(DatabaseSaveActivity.IsBusy);
     }
+
+    private static AppUser NewUser(string username)
+        => new()
+        {
+            AppUserId = Guid.NewGuid(),
+            Username = username,
+            DisplayName = username,
+            CreatedAt = DateTime.UtcNow,
+            IsActive = true
+        };
 
     private FakeUi AttachLogin()
     {

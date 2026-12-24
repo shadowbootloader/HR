@@ -4,41 +4,82 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 namespace HR.Services.Data
 {
     /// <summary>
-    /// Process-wide count of EF Core SaveChanges and explicit transactions.
-    /// Success, failure, and cancellation all release the count.
+    /// Process-wide EF Core save and explicit-transaction activity.
+    /// SaveChanges uses a counter. Explicit transactions are tracked by the
+    /// <see cref="DbTransaction"/> instance and pruned when they finish or are disposed.
     /// </summary>
     public static class DatabaseSaveActivity
     {
         private static readonly object Gate = new();
-        private static int _count;
+        private static readonly HashSet<DbTransaction> Transactions = new();
+        private static int _saveCount;
         private static TaskCompletionSource _idle = Completed();
 
-        public static bool IsBusy => Volatile.Read(ref _count) > 0;
-
-        public static IDisposable Enter()
+        public static bool IsBusy
         {
-            Increment();
-            return new Releaser();
-        }
-
-        public static void Increment()
-        {
-            lock (Gate)
+            get
             {
-                if (_count == 0)
-                    _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _count++;
+                lock (Gate)
+                {
+                    PruneFinished_NoLock();
+                    return _saveCount > 0 || Transactions.Count > 0;
+                }
             }
         }
 
-        public static void Decrement()
+        public static IDisposable Enter()
+        {
+            IncrementSave();
+            return new Releaser();
+        }
+
+        public static void IncrementSave()
         {
             lock (Gate)
             {
-                if (_count == 0)
+                PruneFinished_NoLock();
+                if (_saveCount == 0 && Transactions.Count == 0)
+                    _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _saveCount++;
+            }
+        }
+
+        public static void DecrementSave()
+        {
+            lock (Gate)
+            {
+                if (_saveCount > 0)
+                    _saveCount--;
+                PruneFinished_NoLock();
+                if (_saveCount == 0 && Transactions.Count == 0)
+                    _idle.TrySetResult();
+            }
+        }
+
+        public static void TrackTransaction(DbTransaction? transaction)
+        {
+            if (transaction == null)
+                return;
+
+            lock (Gate)
+            {
+                PruneFinished_NoLock();
+                if (IsFinished(transaction))
                     return;
-                _count--;
-                if (_count == 0)
+                if (_saveCount == 0 && Transactions.Count == 0)
+                    _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Transactions.Add(transaction);
+            }
+        }
+
+        public static void UntrackTransaction(DbTransaction? transaction)
+        {
+            lock (Gate)
+            {
+                if (transaction != null)
+                    Transactions.Remove(transaction);
+                PruneFinished_NoLock();
+                if (_saveCount == 0 && Transactions.Count == 0)
                     _idle.TrySetResult();
             }
         }
@@ -47,15 +88,23 @@ namespace HR.Services.Data
         {
             while (true)
             {
+                bool savesBusy;
+                bool transactionsBusy;
                 Task wait;
                 lock (Gate)
                 {
-                    if (_count == 0)
+                    PruneFinished_NoLock();
+                    savesBusy = _saveCount > 0;
+                    transactionsBusy = Transactions.Count > 0;
+                    if (!savesBusy && !transactionsBusy)
                         return;
                     wait = _idle.Task;
                 }
 
-                await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
+                if (savesBusy)
+                    await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
+                else
+                    await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -63,9 +112,25 @@ namespace HR.Services.Data
         {
             lock (Gate)
             {
-                _count = 0;
+                _saveCount = 0;
+                Transactions.Clear();
                 _idle.TrySetResult();
                 _idle = Completed();
+            }
+        }
+
+        private static void PruneFinished_NoLock()
+            => Transactions.RemoveWhere(IsFinished);
+
+        private static bool IsFinished(DbTransaction transaction)
+        {
+            try
+            {
+                return transaction.Connection == null;
+            }
+            catch (Exception)
+            {
+                return true;
             }
         }
 
@@ -83,7 +148,7 @@ namespace HR.Services.Data
             public void Dispose()
             {
                 if (Interlocked.Exchange(ref _disposed, 1) == 0)
-                    Decrement();
+                    DecrementSave();
             }
         }
     }
@@ -97,7 +162,7 @@ namespace HR.Services.Data
 
         public InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
         {
-            DatabaseSaveActivity.Increment();
+            DatabaseSaveActivity.IncrementSave();
             return result;
         }
 
@@ -106,13 +171,13 @@ namespace HR.Services.Data
             InterceptionResult<int> result,
             CancellationToken cancellationToken = default)
         {
-            DatabaseSaveActivity.Increment();
+            DatabaseSaveActivity.IncrementSave();
             return ValueTask.FromResult(result);
         }
 
         public int SavedChanges(SaveChangesCompletedEventData eventData, int result)
         {
-            DatabaseSaveActivity.Decrement();
+            DatabaseSaveActivity.DecrementSave();
             return result;
         }
 
@@ -121,25 +186,25 @@ namespace HR.Services.Data
             int result,
             CancellationToken cancellationToken = default)
         {
-            DatabaseSaveActivity.Decrement();
+            DatabaseSaveActivity.DecrementSave();
             return ValueTask.FromResult(result);
         }
 
         public void SaveChangesFailed(DbContextErrorEventData eventData)
-            => DatabaseSaveActivity.Decrement();
+            => DatabaseSaveActivity.DecrementSave();
 
         public Task SaveChangesFailedAsync(DbContextErrorEventData eventData, CancellationToken cancellationToken = default)
         {
-            DatabaseSaveActivity.Decrement();
+            DatabaseSaveActivity.DecrementSave();
             return Task.CompletedTask;
         }
 
         public void SaveChangesCanceled(DbContextEventData eventData)
-            => DatabaseSaveActivity.Decrement();
+            => DatabaseSaveActivity.DecrementSave();
 
         public Task SaveChangesCanceledAsync(DbContextEventData eventData, CancellationToken cancellationToken = default)
         {
-            DatabaseSaveActivity.Decrement();
+            DatabaseSaveActivity.DecrementSave();
             return Task.CompletedTask;
         }
 
@@ -148,7 +213,7 @@ namespace HR.Services.Data
             TransactionEndEventData eventData,
             DbTransaction result)
         {
-            DatabaseSaveActivity.Increment();
+            DatabaseSaveActivity.TrackTransaction(result);
             return result;
         }
 
@@ -158,43 +223,62 @@ namespace HR.Services.Data
             DbTransaction result,
             CancellationToken cancellationToken = default)
         {
-            DatabaseSaveActivity.Increment();
+            DatabaseSaveActivity.TrackTransaction(result);
+            return ValueTask.FromResult(result);
+        }
+
+        public DbTransaction TransactionUsed(
+            DbConnection connection,
+            TransactionEventData eventData,
+            DbTransaction result)
+        {
+            DatabaseSaveActivity.TrackTransaction(result);
+            return result;
+        }
+
+        public ValueTask<DbTransaction> TransactionUsedAsync(
+            DbConnection connection,
+            TransactionEventData eventData,
+            DbTransaction result,
+            CancellationToken cancellationToken = default)
+        {
+            DatabaseSaveActivity.TrackTransaction(result);
             return ValueTask.FromResult(result);
         }
 
         public void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData)
-            => DatabaseSaveActivity.Decrement();
+            => DatabaseSaveActivity.UntrackTransaction(transaction);
 
         public Task TransactionCommittedAsync(
             DbTransaction transaction,
             TransactionEndEventData eventData,
             CancellationToken cancellationToken = default)
         {
-            DatabaseSaveActivity.Decrement();
+            DatabaseSaveActivity.UntrackTransaction(transaction);
             return Task.CompletedTask;
         }
 
         public void TransactionRolledBack(DbTransaction transaction, TransactionEndEventData eventData)
-            => DatabaseSaveActivity.Decrement();
+            => DatabaseSaveActivity.UntrackTransaction(transaction);
 
         public Task TransactionRolledBackAsync(
             DbTransaction transaction,
             TransactionEndEventData eventData,
             CancellationToken cancellationToken = default)
         {
-            DatabaseSaveActivity.Decrement();
+            DatabaseSaveActivity.UntrackTransaction(transaction);
             return Task.CompletedTask;
         }
 
         public void TransactionFailed(DbTransaction transaction, TransactionErrorEventData eventData)
-            => DatabaseSaveActivity.Decrement();
+            => DatabaseSaveActivity.UntrackTransaction(transaction);
 
         public Task TransactionFailedAsync(
             DbTransaction transaction,
             TransactionErrorEventData eventData,
             CancellationToken cancellationToken = default)
         {
-            DatabaseSaveActivity.Decrement();
+            DatabaseSaveActivity.UntrackTransaction(transaction);
             return Task.CompletedTask;
         }
     }

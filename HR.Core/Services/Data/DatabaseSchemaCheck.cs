@@ -727,6 +727,7 @@ namespace HR.Services.Data
         private static int _watchStarted;
         private static Task? _watchTask;
         private static TaskCompletionSource _pulse = NewPulse();
+        internal static Func<Task>? AfterWatcherReadyForTests;
 
         public static DatabaseSchemaLoginPhase Phase
         {
@@ -750,6 +751,7 @@ namespace HR.Services.Data
                 _submitCount = 0;
                 _watchStarted = 0;
                 _watchTask = null;
+                AfterWatcherReadyForTests = null;
                 Pulse_NoLock();
             }
         }
@@ -841,12 +843,6 @@ namespace HR.Services.Data
                 ? EmptyDatabaseMessage
                 : OutdatedDatabaseMessage;
 
-        public static async Task<bool> IsBlockingAsync(TimeSpan? timeout = null)
-        {
-            var result = await DatabaseSchemaCheckHost.WaitAsync(timeout).ConfigureAwait(false);
-            return BlocksSignIn(result);
-        }
-
         public static async Task<DatabaseSchemaLoginDecision> HandleSubmitGateAsync(TimeSpan? timeout = null)
         {
             DatabaseSchemaCheckResult result;
@@ -903,21 +899,6 @@ namespace HR.Services.Data
             return DatabaseSchemaLoginDecision.Block(MessageFor(result));
         }
 
-        public static bool ShouldShowOutdatedMessage(bool windowOpen)
-        {
-            if (!windowOpen)
-                return false;
-            lock (Gate)
-            {
-                if (_phase == DatabaseSchemaLoginPhase.Shutdown)
-                    return false;
-                if (_claimedSession == _sessionId)
-                    return false;
-                _claimedSession = _sessionId;
-                return true;
-            }
-        }
-
         private static async Task WatchSafeAsync()
         {
             try
@@ -927,6 +908,9 @@ namespace HR.Services.Data
                     return;
                 if (!await WaitUntilWatcherReadyAsync().ConfigureAwait(false))
                     return;
+                var afterReady = AfterWatcherReadyForTests;
+                if (afterReady != null)
+                    await afterReady().ConfigureAwait(false);
                 await PresentBlockingAsync(result, ignoreSubmit: false).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -969,55 +953,110 @@ namespace HR.Services.Data
 
         private static async Task PresentBlockingAsync(DatabaseSchemaCheckResult result, bool ignoreSubmit)
         {
-            await PresentGate.WaitAsync().ConfigureAwait(false);
-            try
+            while (true)
             {
-                if (!ignoreSubmit && !await WaitUntilWatcherReadyAsync().ConfigureAwait(false))
+                if (!await WaitUntilPresentableAsync(ignoreSubmit).ConfigureAwait(false))
                     return;
 
-                if (DatabaseSaveActivity.IsBusy)
-                    await DatabaseSaveActivity.WaitUntilIdleAsync().ConfigureAwait(false);
-
-                DatabaseSchemaLoginPhase phase;
-                IDatabaseSchemaLoginUi? ui;
-                bool claimed;
-                lock (Gate)
+                await PresentGate.WaitAsync().ConfigureAwait(false);
+                try
                 {
-                    phase = _phase;
-                    ui = _ui;
-                    if (phase == DatabaseSchemaLoginPhase.Shutdown || ui == null)
+                    if (!IsPresentableNow(ignoreSubmit))
+                        continue;
+
+                    DatabaseSchemaLoginPhase phase;
+                    IDatabaseSchemaLoginUi? ui;
+                    bool claimed;
+                    lock (Gate)
+                    {
+                        phase = _phase;
+                        ui = _ui;
+                        if (phase == DatabaseSchemaLoginPhase.Shutdown || ui == null)
+                            return;
+                        if (_claimedSession == _sessionId)
+                        {
+                            claimed = false;
+                        }
+                        else
+                        {
+                            _claimedSession = _sessionId;
+                            claimed = true;
+                        }
+                    }
+
+                    if (!claimed)
+                    {
+                        if (phase == DatabaseSchemaLoginPhase.Login)
+                            await ui.CloseLoginAsync().ConfigureAwait(false);
                         return;
-                    if (_claimedSession == _sessionId)
-                    {
-                        claimed = false;
                     }
-                    else
-                    {
-                        _claimedSession = _sessionId;
-                        claimed = true;
-                    }
-                }
 
-                if (!claimed)
-                {
+                    await ui.ShowMessageAsync(MessageFor(result)).ConfigureAwait(false);
+
+                    lock (Gate)
+                        phase = _phase;
+
                     if (phase == DatabaseSchemaLoginPhase.Login)
                         await ui.CloseLoginAsync().ConfigureAwait(false);
                     return;
                 }
-
-                await ui.ShowMessageAsync(MessageFor(result)).ConfigureAwait(false);
-
-                lock (Gate)
-                    phase = _phase;
-
-                if (phase == DatabaseSchemaLoginPhase.Login)
-                    await ui.CloseLoginAsync().ConfigureAwait(false);
+                finally
+                {
+                    PresentGate.Release();
+                    lock (Gate)
+                        Pulse_NoLock();
+                }
             }
-            finally
+        }
+
+        private static bool IsPresentableNow(bool ignoreSubmit)
+        {
+            DatabaseSchemaLoginPhase phase;
+            int submit;
+            lock (Gate)
             {
-                PresentGate.Release();
+                phase = _phase;
+                submit = _submitCount;
+            }
+
+            if (phase == DatabaseSchemaLoginPhase.Shutdown)
+                return true;
+            if (!ignoreSubmit && submit > 0)
+                return false;
+            if (DatabaseSaveActivity.IsBusy)
+                return false;
+            if (!ignoreSubmit && phase is DatabaseSchemaLoginPhase.None or DatabaseSchemaLoginPhase.SignedIn)
+                return false;
+            return true;
+        }
+
+        private static async Task<bool> WaitUntilPresentableAsync(bool ignoreSubmit)
+        {
+            while (true)
+            {
+                if (IsPresentableNow(ignoreSubmit))
+                {
+                    lock (Gate)
+                        return _phase != DatabaseSchemaLoginPhase.Shutdown;
+                }
+
+                DatabaseSchemaLoginPhase phase;
+                Task pulse;
                 lock (Gate)
-                    Pulse_NoLock();
+                {
+                    phase = _phase;
+                    pulse = _pulse.Task;
+                }
+
+                if (phase == DatabaseSchemaLoginPhase.Shutdown)
+                    return false;
+                if (DatabaseSaveActivity.IsBusy)
+                {
+                    await DatabaseSaveActivity.WaitUntilIdleAsync().ConfigureAwait(false);
+                    continue;
+                }
+
+                await pulse.ConfigureAwait(false);
             }
         }
 
