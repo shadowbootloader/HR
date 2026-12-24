@@ -13,20 +13,29 @@ namespace HR.Pages
     {
         private readonly AssessmentDefinition _def;
         private readonly AssessmentSession _session;
+        private readonly AssessmentTestSaveRecovery? _recovery;
+        private readonly Func<Task<IReadOnlyList<RecordingAssessorOption>>>? _loadAssessorOptions;
         private readonly List<QuestionDefinition> _questions;
         private readonly List<QuestionSlot> _slots = new();
         private bool _saving;
+        private bool _bindingAssessor;
 
         private int PageSize => _def.QuestionsPerPage <= 0 ? 1 : _def.QuestionsPerPage;
         private int PageCount => Math.Max(1, (int)Math.Ceiling(_questions.Count / (double)PageSize));
 
         public event Func<AssessmentSession, Task>? Submitted;
 
-        public AssessmentTestShellPage(AssessmentDefinition definition, AssessmentSession session)
+        public AssessmentTestShellPage(
+            AssessmentDefinition definition,
+            AssessmentSession session,
+            AssessmentTestSaveRecovery? recovery = null,
+            Func<Task<IReadOnlyList<RecordingAssessorOption>>>? loadAssessorOptions = null)
         {
             InitializeComponent();
             _def = definition ?? throw new ArgumentNullException(nameof(definition));
             _session = session ?? throw new ArgumentNullException(nameof(session));
+            _recovery = recovery;
+            _loadAssessorOptions = loadAssessorOptions;
             _questions = (_def.Questions ?? new List<QuestionDefinition>()).OrderBy(q => q.Order).ToList();
             TitleText.Text = _def.Title;
 
@@ -42,6 +51,7 @@ namespace HR.Pages
                 _session.StartedAt = DateTime.Now;
             }
 
+            _recovery?.CaptureStartedAt(_session.StartedAt ?? DateTime.Now);
             Loaded += (_, __) => ShowPage(_session.CurrentIndex);
         }
 
@@ -121,6 +131,7 @@ namespace HR.Pages
         private void BtnPrev_Click(object sender, RoutedEventArgs e)
         {
             if (!AssessmentAccess.CanStartAttempt || _saving) return;
+            if (_recovery != null && !_recovery.CanLeavePage) return;
             SaveCurrentPage();
             ShowPage(_session.CurrentIndex - 1);
         }
@@ -128,9 +139,26 @@ namespace HR.Pages
         private async void BtnNext_Click(object sender, RoutedEventArgs e)
         {
             if (!AssessmentAccess.CanStartAttempt || _saving) return;
+            if (_recovery != null && !_recovery.CanSave) return;
             if (!SaveCurrentPage()) return;
             if (_session.CurrentIndex >= PageCount - 1)
             {
+                var choiceRefusal = _recovery?.ChoiceRefusal();
+                if (choiceRefusal != null)
+                {
+                    MessageBox.Show(choiceRefusal, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                var notice = _recovery?.NoticeBeforeSave();
+                if (!string.IsNullOrWhiteSpace(notice))
+                {
+                    MessageBox.Show(notice, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+
+                if (_recovery != null && !_recovery.TryBeginSave())
+                    return;
+
                 _saving = true;
                 BtnPrev.IsEnabled = false;
                 BtnNext.IsEnabled = false;
@@ -144,30 +172,129 @@ namespace HR.Pages
                 {
                     if (Submitted != null)
                         await Submitted(_session);
+                    _recovery?.MarkSaved();
                 }
                 catch (Exception ex)
                 {
+                    if (_recovery?.Saved == true)
+                    {
+                        _saving = true;
+                        BtnPrev.IsEnabled = false;
+                        BtnNext.IsEnabled = false;
+                        return;
+                    }
+
                     _session.Status = AssessmentStatus.InProgress;
                     _session.CompletedAt = null;
                     _saving = false;
+                    _recovery?.EndSaveFailed();
                     BtnPrev.IsEnabled = _session.CurrentIndex > 0;
                     BtnNext.IsEnabled = true;
-                    MessageBox.Show(ex.Message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    var message = _recovery?.DisplayMessageForRefusal(ex.Message) ?? ex.Message;
+                    if (string.Equals(message, ex.Message, StringComparison.Ordinal))
+                        MessageBox.Show(ex.Message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    else
+                        MessageBox.Show(message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    if (_recovery?.OpenPickerAfterRefusal(ex.Message) == true)
+                    {
+                        await LoadAssessorRecoveryOptionsAsync();
+                    }
                     return;
                 }
 
-                MessageBox.Show(
-                    result.Summary + Environment.NewLine + Environment.NewLine +
-                    "امتیاز کل: " + result.TotalScore.ToString("0.#") + Environment.NewLine +
-                    "سطح: " + result.LevelLabel,
-                    "نتیجه آزمون",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                _saving = true;
+                BtnPrev.IsEnabled = false;
+                BtnNext.IsEnabled = false;
+                try
+                {
+                    MessageBox.Show(
+                        result.Summary + Environment.NewLine + Environment.NewLine +
+                        "امتیاز کل: " + result.TotalScore.ToString("0.#") + Environment.NewLine +
+                        "سطح: " + result.LevelLabel,
+                        "نتیجه آزمون",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
 
-                if (NavigationService?.CanGoBack == true) NavigationService.GoBack();
+                    if (NavigationService?.CanGoBack == true) NavigationService.GoBack();
+                }
+                catch (Exception)
+                {
+                    _saving = true;
+                    BtnPrev.IsEnabled = false;
+                    BtnNext.IsEnabled = false;
+                }
                 return;
             }
             ShowPage(_session.CurrentIndex + 1);
+        }
+
+        private async void BtnRetryAssessorOptions_Click(object sender, RoutedEventArgs e)
+        {
+            if (_recovery == null || !_recovery.CanRetryOptionsLoad) return;
+            await LoadAssessorRecoveryOptionsAsync();
+        }
+
+        private void AssessorSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_bindingAssessor || _recovery == null) return;
+            _recovery.SetSearchTerm(AssessorSearch?.Text);
+            RenderAssessorRecoveryOptions();
+        }
+
+        private void RecordingAssessor_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_bindingAssessor || _recovery == null) return;
+            if (RecordingAssessor?.SelectedItem is RecordingAssessorOption option)
+                _recovery.Choose(option);
+        }
+
+        private async Task LoadAssessorRecoveryOptionsAsync()
+        {
+            if (_recovery == null || AssessorRecoveryPanel == null)
+                return;
+
+            AssessorRecoveryPanel.Visibility = Visibility.Visible;
+            AssessorRecoveryMessage.Text = AssessmentAssessorPicker.ChosenAssessorNoLongerEligibleMessage;
+            var generation = _recovery.BeginOptionsLoad();
+            BtnNext.IsEnabled = false;
+            try
+            {
+                IReadOnlyList<RecordingAssessorOption> options = Array.Empty<RecordingAssessorOption>();
+                if (_loadAssessorOptions != null)
+                    options = await _loadAssessorOptions();
+                _recovery.ApplyOptions(generation, options);
+            }
+            catch (Exception ex)
+            {
+                _recovery.FailOptionsLoad(generation, ex.Message);
+            }
+
+            if (!_recovery.ShouldApplyOptionsLoad(generation))
+                return;
+
+            RenderAssessorRecoveryOptions();
+            BtnNext.IsEnabled = _recovery.CanSave && !_saving;
+        }
+
+        private void RenderAssessorRecoveryOptions()
+        {
+            if (_recovery == null || RecordingAssessor == null) return;
+            AssessorRecoveryPanel.Visibility = _recovery.PickerVisible ? Visibility.Visible : Visibility.Collapsed;
+            var failed = !string.IsNullOrWhiteSpace(_recovery.OptionsLoadError);
+            AssessorOptionsError.Text = _recovery.OptionsLoadError ?? string.Empty;
+            AssessorOptionsError.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+            BtnRetryAssessorOptions.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+
+            _bindingAssessor = true;
+            try
+            {
+                RecordingAssessor.ItemsSource = _recovery.VisibleOptions;
+                RecordingAssessor.SelectedItem = _recovery.CurrentChoice;
+            }
+            finally
+            {
+                _bindingAssessor = false;
+            }
         }
 
         private QuestionSlot BuildSlot(QuestionDefinition q, int number, AnswerValue? saved)

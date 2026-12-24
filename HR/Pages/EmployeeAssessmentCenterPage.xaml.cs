@@ -529,43 +529,50 @@ namespace HR.Pages
                 EmployeeId = person.Id.ToString(),
                 Status = AssessmentStatus.NotStarted
             };
-            var pickerChosePerson = pickerVisible && _assessorChoiceMade && !_choseNoAssessor;
-            var shell = new AssessmentTestShellPage(definition, session);
+            var recovery = AssessmentTestSaveRecovery.Start(
+                person.Id,
+                AuthSession.Current?.EmployeeId,
+                AuthSession.Current?.Roles,
+                evaluationType,
+                cycleId,
+                evaluatorId,
+                DateTime.Now);
+            var shell = new AssessmentTestShellPage(
+                definition,
+                session,
+                recovery,
+                async () =>
+                {
+                    using var optionsService = new AssessmentService(_dbContextFactory);
+                    return await optionsService.ListRecordingAssessorOptionsAsync(person.Id, evaluationType);
+                });
             shell.Submitted += async submitted =>
             {
                 var result = submitted.Result ?? AssessmentScoringEngine.Compute(definition, submitted);
                 using var assessments = new AssessmentService(_dbContextFactory);
-                try
+                await assessments.SaveAttemptAsync(new AttemptSave
                 {
-                    await assessments.SaveAttemptAsync(new AttemptSave
+                    AttemptId = recovery.AttemptId,
+                    AssessmentCode = definition.Id,
+                    EmployeeId = recovery.EmployeeId,
+                    StartedAt = submitted.StartedAt ?? recovery.StartedAt,
+                    SubmittedAt = submitted.CompletedAt ?? DateTime.UtcNow,
+                    TotalScore = result.TotalScore,
+                    LevelLabel = result.LevelLabel,
+                    Summary = result.Summary,
+                    EvaluationCycleId = cycleId,
+                    EvaluationType = evaluationType,
+                    EvaluatorEmployeeId = recovery.EvaluatorForSave(),
+                    Answers = submitted.Answers.Select(pair => new AnswerSave
                     {
-                        AssessmentCode = definition.Id,
-                        EmployeeId = person.Id,
-                        StartedAt = submitted.StartedAt ?? DateTime.UtcNow,
-                        SubmittedAt = submitted.CompletedAt ?? DateTime.UtcNow,
-                        TotalScore = result.TotalScore,
-                        LevelLabel = result.LevelLabel,
-                        Summary = result.Summary,
-                        EvaluationCycleId = cycleId,
-                        EvaluationType = evaluationType,
-                        EvaluatorEmployeeId = evaluatorId,
-                        Answers = submitted.Answers.Select(pair => new AnswerSave
-                        {
-                            QuestionCode = pair.Key,
-                            OptionCode = pair.Value.SelectedOptionIds.FirstOrDefault(),
-                            NumericValue = pair.Value.Numeric,
-                            TextValue = pair.Value.Text,
-                            Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
-                        }).ToList()
-                    });
-                }
-                catch (Exception ex)
-                {
-                    var mapped = AssessmentAssessorPicker.MessageForChosenAssessorRefusal(pickerChosePerson, ex.Message);
-                    if (!string.Equals(mapped, ex.Message, StringComparison.Ordinal))
-                        throw new InvalidOperationException(mapped);
-                    throw;
-                }
+                        QuestionCode = pair.Key,
+                        OptionCode = pair.Value.SelectedOptionIds.FirstOrDefault(),
+                        NumericValue = pair.Value.Numeric,
+                        TextValue = pair.Value.Text,
+                        Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
+                    }).ToList()
+                });
+                recovery.MarkSaved();
 
                 if (!string.IsNullOrWhiteSpace(assessments.LastRecordingAuditWarning))
                 {
@@ -997,9 +1004,10 @@ namespace HR.Pages
             {
                 using var assessments = new AssessmentService(_dbContextFactory);
                 await assessments.AssignAsync(_selected.Id, test.Code, due);
-                MessageBox.Show(
-                    $"آزمون «{test.Title}» تا {due:yyyy/MM/dd} به {_selected.FullName} اختصاص داده شد و در نمای کلی او دیده می‌شود.",
-                    "اختصاص آزمون");
+                var assigned = $"آزمون «{test.Title}» تا {due:yyyy/MM/dd} به {_selected.FullName} اختصاص داده شد و در نمای کلی او دیده می‌شود.";
+                if (!string.IsNullOrWhiteSpace(assessments.LastAssignmentNotice))
+                    assigned += Environment.NewLine + Environment.NewLine + assessments.LastAssignmentNotice;
+                MessageBox.Show(assigned, "اختصاص آزمون");
                 await ReloadAssessmentsAsync();
             }
             catch (Exception ex)

@@ -70,6 +70,11 @@ namespace HR.Services.Assessments
 
     public sealed class AttemptSave
     {
+        /// <summary>
+        /// شناسه اختیاری همین نشست آزمون. اگر پر باشد کلید اصلی همان تلاش می‌شود تا ذخیره دوباره ردیف دوم نسازد.
+        /// فراخواننده‌ای که این مقدار را نفرستد مثل قبل شناسه تازه می‌گیرد.
+        /// </summary>
+        public Guid? AttemptId { get; set; }
         public string AssessmentCode { get; set; } = string.Empty;
         public Guid EmployeeId { get; set; }
         public DateTime StartedAt { get; set; }

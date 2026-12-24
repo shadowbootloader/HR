@@ -38,6 +38,8 @@ namespace HR.Services.Assessments
             "نتیجه درباره خود ثبت شد و ارزیاب ذخیره نشد.";
         public const string SelfEnteredForAnotherAuditMessage =
             "خودارزیابی برای کارمند دیگر ثبت شد.";
+        public const string StoredAssessorNoLongerEligibleNotice =
+            "ارزیاب قبلی دیگر واجد شرایط نیست؛ آزمون بدون ارزیاب دوباره تخصیص داده شد.";
 
         public static bool IsHrOrAdmin(IEnumerable<string>? roles)
             => AppRoles.CanManagePeople(roles);
@@ -513,29 +515,84 @@ namespace HR.Services.Assessments
             string? evaluationType,
             Guid? evaluatorEmployeeId)
         {
+            var decision = await EvaluateAssignmentAssessorAsync(db, employeeId, evaluationType, evaluatorEmployeeId);
+            if (decision.Outcome == AssignmentAssessorOutcome.Refused)
+                throw new InvalidOperationException(decision.RefusalMessage);
+            return decision.EvaluatorEmployeeId;
+        }
+
+        /// <summary>
+        /// همان منطق <see cref="ApplyAssignmentAssessorRulesAsync"/> را بدون پرتاب برای رد صلاحیت برمی‌گرداند.
+        /// شکست پایگاه یا هر خطای دیگر همچنان پرتاب می‌شود.
+        /// </summary>
+        public static async Task<AssignmentAssessorEligibility> EvaluateAssignmentAssessorAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            string? evaluationType,
+            Guid? evaluatorEmployeeId)
+        {
             ArgumentNullException.ThrowIfNull(db);
             var type = EvaluationTypes.Normalize(evaluationType);
             var named = NormalizeId(evaluatorEmployeeId);
             if (named == null)
-                return null;
+            {
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Kept,
+                    EvaluatorEmployeeId = null
+                };
+            }
 
             if (type == EvaluationTypes.TechnicalExam && named == employeeId)
-                return null;
+            {
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Dropped,
+                    EvaluatorEmployeeId = null
+                };
+            }
 
             if (type == EvaluationTypes.Self)
             {
                 if (named != employeeId)
-                    throw new InvalidOperationException(SelfAssessorInvalidMessage);
-                return named;
+                {
+                    return new AssignmentAssessorEligibility
+                    {
+                        Outcome = AssignmentAssessorOutcome.Refused,
+                        RefusalMessage = SelfAssessorInvalidMessage
+                    };
+                }
+
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Kept,
+                    EvaluatorEmployeeId = named
+                };
             }
 
             if (!await db.Employees.AsNoTracking().AnyAsync(item => item.EmployeeId == named && !item.IsDeleted))
-                throw new InvalidOperationException(AssessmentAttemptPersistence.MissingEvaluatorMessage);
+            {
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Refused,
+                    RefusalMessage = AssessmentAttemptPersistence.MissingEvaluatorMessage
+                };
+            }
 
             if (!await IsEligibleAssessorAsync(db, employeeId, type, named.Value))
-                throw new InvalidOperationException(IneligibleMessage(type, employeeId, named.Value));
+            {
+                return new AssignmentAssessorEligibility
+                {
+                    Outcome = AssignmentAssessorOutcome.Refused,
+                    RefusalMessage = IneligibleMessage(type, employeeId, named.Value)
+                };
+            }
 
-            return named;
+            return new AssignmentAssessorEligibility
+            {
+                Outcome = AssignmentAssessorOutcome.Kept,
+                EvaluatorEmployeeId = named
+            };
         }
 
         private static async Task<HashSet<Guid>> LoadPeerIdsAsync(PersonnelDbContext db, Guid employeeId)
@@ -690,5 +747,19 @@ namespace HR.Services.Assessments
     {
         public Guid? EvaluatorEmployeeId { get; init; }
         public string? Notice { get; init; }
+    }
+
+    public enum AssignmentAssessorOutcome
+    {
+        Kept,
+        Dropped,
+        Refused
+    }
+
+    public sealed class AssignmentAssessorEligibility
+    {
+        public AssignmentAssessorOutcome Outcome { get; init; }
+        public Guid? EvaluatorEmployeeId { get; init; }
+        public string? RefusalMessage { get; init; }
     }
 }

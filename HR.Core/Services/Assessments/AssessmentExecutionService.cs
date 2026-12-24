@@ -134,6 +134,10 @@ namespace HR.Services.Assessments
             if (!await db.Employees.AnyAsync(employee => employee.EmployeeId == save.Attempt.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
+            var replayId = await AssessmentAttemptPersistence.FindReplayAttemptIdAsync(db, save.Attempt, context);
+            if (replayId is Guid existingId)
+                return existingId;
+
             await AssessmentAttemptPersistence.ValidateContextAsync(
                 db, context, save.Attempt.EmployeeId, requireActiveProjectMembership: context.ProjectId != null, forRecording: true);
             context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(db, save.Attempt.EmployeeId, context);
@@ -151,9 +155,18 @@ namespace HR.Services.Assessments
                 await db.SaveChangesAsync();
                 await transaction.CommitAsync();
             }
-            catch
+            catch (Exception ex)
             {
                 await transaction.RollbackAsync();
+                AssessmentAttemptPersistence.DiscardAttemptGraph(db, attempt);
+                if (AssessmentAttemptPersistence.NormalizeAttemptId(save.Attempt.AttemptId) != null
+                    && (ex is DbUpdateException || AssessmentAttemptPersistence.IsPrimaryKeyConflict(ex)))
+                {
+                    var recovered = await AssessmentAttemptPersistence.FindReplayAttemptIdAsync(db, save.Attempt, context);
+                    if (recovered is Guid recoveredId)
+                        return recoveredId;
+                }
+
                 throw;
             }
 
