@@ -22,6 +22,7 @@ namespace HR.Services.Assessments
         public int? EditingPlanId { get; private set; }
         public int LoadGeneration { get; private set; }
         public int FormSession { get; private set; }
+        public int AccessEpoch { get; private set; }
         public bool PendingDuplicateConfirmation { get; private set; }
         public IReadOnlyList<EmployeeCompetencyGapRow> Gaps { get; private set; } = Array.Empty<EmployeeCompetencyGapRow>();
         public bool EmployeeLocked { get; private set; }
@@ -53,7 +54,50 @@ namespace HR.Services.Assessments
 
         public void EndDuplicateConfirmation() => PendingDuplicateConfirmation = false;
 
-        public void NoteAccessLost() => Reset();
+        public void NoteAccessLost()
+        {
+            AccessEpoch++;
+            Reset();
+        }
+
+        public IdpSaveContinuation ClassifyContinuation(int formSession, int accessEpoch)
+        {
+            if (accessEpoch != AccessEpoch)
+                return IdpSaveContinuation.AccessLost;
+            if (formSession != FormSession)
+                return IdpSaveContinuation.UserMovedOn;
+            return IdpSaveContinuation.Current;
+        }
+
+        public static IdpMovedOnNotice MovedOnSaveNotice(
+            bool created,
+            bool planSaved,
+            bool actionTyped,
+            bool actionSaved,
+            string targetRole,
+            string? error)
+        {
+            if (!planSaved)
+                return new IdpMovedOnNotice(false, "ذخیره برنامه", error ?? string.Empty);
+
+            if (actionTyped && !actionSaved)
+            {
+                var detail = string.IsNullOrWhiteSpace(error)
+                    ? PlanSavedActionNotSavedMessage + " " + targetRole
+                    : PlanSavedActionNotSavedMessage + " " + targetRole + " " + error;
+                return new IdpMovedOnNotice(false, "اقدام ذخیره نشد", detail);
+            }
+
+            return new IdpMovedOnNotice(
+                true,
+                created ? "برنامه ثبت شد" : "برنامه به‌روز شد",
+                targetRole);
+        }
+
+        public static IdpMovedOnNotice MovedOnActivateNotice(bool succeeded, string? error)
+            => succeeded
+                ? new IdpMovedOnNotice(true, "فعال شد", "برنامه توسعه فردی فعال شد.")
+                : new IdpMovedOnNotice(false, "فعال‌سازی برنامه", error ?? string.Empty);
 
         public static bool ShouldClearFormOnReloadError(bool unauthorizedAccess)
             => unauthorizedAccess;
@@ -243,4 +287,13 @@ namespace HR.Services.Assessments
             TargetLevelText = DefaultTargetLevel;
         }
     }
+
+    public enum IdpSaveContinuation
+    {
+        Current,
+        UserMovedOn,
+        AccessLost
+    }
+
+    public readonly record struct IdpMovedOnNotice(bool Success, string Title, string Message);
 }

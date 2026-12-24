@@ -350,6 +350,59 @@ public class IdpGapFormStateTests
         Assert.Equal(string.Empty, state.CurrentLevelText);
     }
 
+    [Fact]
+    public void UserMovedOn_WithTypedActionNotSaved_AsksForPlanSavedNotice()
+    {
+        var state = FilledGapForm(out _);
+        var session = state.CaptureSession();
+        var accessEpoch = state.AccessEpoch;
+        state.Reset();
+
+        Assert.Equal(IdpSaveContinuation.UserMovedOn, state.ClassifyContinuation(session, accessEpoch));
+        var notice = IdpGapFormState.MovedOnSaveNotice(true, true, true, false, "سرپرست", null);
+        Assert.False(notice.Success);
+        Assert.Contains(IdpGapFormState.PlanSavedActionNotSavedMessage, notice.Message, StringComparison.Ordinal);
+        Assert.Contains("سرپرست", notice.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UserMovedOn_WithEverythingSaved_UsesNormalSuccessNotice()
+    {
+        var state = FilledGapForm(out _);
+        var session = state.CaptureSession();
+        var accessEpoch = state.AccessEpoch;
+        state.BeginEditPlan(9, Guid.NewGuid());
+
+        Assert.Equal(IdpSaveContinuation.UserMovedOn, state.ClassifyContinuation(session, accessEpoch));
+        var notice = IdpGapFormState.MovedOnSaveNotice(true, true, true, true, "سرپرست", null);
+        Assert.True(notice.Success);
+        Assert.Equal("برنامه ثبت شد", notice.Title);
+        Assert.Equal("سرپرست", notice.Message);
+    }
+
+    [Fact]
+    public void AccessLost_StaysQuiet()
+    {
+        var state = FilledGapForm(out _);
+        var session = state.CaptureSession();
+        var accessEpoch = state.AccessEpoch;
+        state.NoteAccessLost();
+
+        Assert.Equal(IdpSaveContinuation.AccessLost, state.ClassifyContinuation(session, accessEpoch));
+    }
+
+    [Fact]
+    public void UserMovedOn_ThenAccessLost_AccessLostWins()
+    {
+        var state = FilledGapForm(out _);
+        var session = state.CaptureSession();
+        var accessEpoch = state.AccessEpoch;
+        state.Reset();
+        state.NoteAccessLost();
+
+        Assert.Equal(IdpSaveContinuation.AccessLost, state.ClassifyContinuation(session, accessEpoch));
+    }
+
     private static IdpGapFormState FilledGapForm(out EmployeeCompetencyGapRow gap)
     {
         var state = new IdpGapFormState();

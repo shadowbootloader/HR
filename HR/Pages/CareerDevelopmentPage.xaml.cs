@@ -594,6 +594,10 @@ namespace HR.Pages
             var actionSaveAttempted = false;
             var actionSaved = false;
             var session = _gapForm.CaptureSession();
+            var accessEpoch = _gapForm.AccessEpoch;
+            var typedAction = IdpActionBox.Text;
+            var targetRole = draft.TargetRoleTitle;
+            var createdNow = _editingIdpId == null;
             try
             {
                 IdpFormErrorText.Text = string.Empty;
@@ -617,11 +621,11 @@ namespace HR.Pages
                 }
 
                 IndividualDevelopmentPlanDto saved;
-                var createdNow = _editingIdpId == null;
                 if (createdNow)
                 {
                     saved = await _workspace.CreateIdpAsync(draft);
-                    if (!_gapForm.IsCurrentSession(session))
+                    planSavedThisClick = true;
+                    if (await StopIfSaveLeftFormAsync(session, accessEpoch, createdNow, planSavedThisClick, typedAction, actionSaved, targetRole, null))
                         return;
                     EnterIdpEditState(saved);
                     NotificationService.Success("برنامه ثبت شد", saved.TargetRoleTitle);
@@ -629,7 +633,8 @@ namespace HR.Pages
                 else
                 {
                     saved = await _workspace.UpdateIdpAsync(draft);
-                    if (!_gapForm.IsCurrentSession(session))
+                    planSavedThisClick = true;
+                    if (await StopIfSaveLeftFormAsync(session, accessEpoch, createdNow, planSavedThisClick, typedAction, actionSaved, targetRole, null))
                         return;
                     NotificationService.Success("برنامه به‌روز شد", saved.TargetRoleTitle);
                 }
@@ -653,7 +658,9 @@ namespace HR.Pages
                             FromCompetencyGap = true
                         };
                         var gapResult = await _workspace.SaveActionItemFromGapAsync(gapInput);
-                        if (!_gapForm.IsCurrentSession(session))
+                        if (gapResult.Saved != null)
+                            actionSaved = true;
+                        if (await StopIfSaveLeftFormAsync(session, accessEpoch, createdNow, planSavedThisClick, typedAction, actionSaved, targetRole, null))
                             return;
                         if (gapResult.DuplicateWarning)
                         {
@@ -664,7 +671,7 @@ namespace HR.Pages
                                 MessageBoxButton.YesNo,
                                 MessageBoxImage.Warning);
                             _gapForm.EndDuplicateConfirmation();
-                            if (!_gapForm.IsCurrentSession(session))
+                            if (await StopIfSaveLeftFormAsync(session, accessEpoch, createdNow, planSavedThisClick, typedAction, actionSaved, targetRole, null))
                                 return;
                             if (answer != MessageBoxResult.Yes)
                             {
@@ -675,7 +682,9 @@ namespace HR.Pages
 
                             gapInput.ConfirmDuplicate = true;
                             gapResult = await _workspace.SaveActionItemFromGapAsync(gapInput);
-                            if (!_gapForm.IsCurrentSession(session))
+                            if (gapResult.Saved != null)
+                                actionSaved = true;
+                            if (await StopIfSaveLeftFormAsync(session, accessEpoch, createdNow, planSavedThisClick, typedAction, actionSaved, targetRole, null))
                                 return;
                             if (gapResult.DuplicateWarning || gapResult.Saved == null)
                             {
@@ -702,21 +711,27 @@ namespace HR.Pages
                             ActionType = IdpActionTypeCombo.SelectedValue as string ?? IdpActionTypes.Training,
                             Description = IdpActionBox.Text
                         });
-                        if (!_gapForm.IsCurrentSession(session))
+                        if (await StopIfSaveLeftFormAsync(session, accessEpoch, createdNow, planSavedThisClick, typedAction, true, targetRole, null))
                             return;
                         actionSaved = true;
                     }
                 }
 
-                if (!_gapForm.IsCurrentSession(session))
+                if (await StopIfSaveLeftFormAsync(session, accessEpoch, createdNow, planSavedThisClick, typedAction, actionSaved || string.IsNullOrWhiteSpace(typedAction), targetRole, null))
                     return;
                 ResetIdpForm();
                 await ReloadAsync();
             }
             catch (Exception ex)
             {
-                if (!_gapForm.IsCurrentSession(session))
+                if (await StopIfSaveLeftFormAsync(session, accessEpoch, createdNow, planSavedThisClick, typedAction, actionSaved, targetRole, ex.Message))
                     return;
+                if (ex is UnauthorizedAccessException)
+                {
+                    _gapForm.NoteAccessLost();
+                    ResetIdpForm();
+                }
+
                 IdpFormErrorText.Text = IdpGapFormState.SaveFailureMessage(
                     planSavedThisClick,
                     actionSaveAttempted,
@@ -725,15 +740,47 @@ namespace HR.Pages
             }
         }
 
+        private async Task<bool> StopIfSaveLeftFormAsync(
+            int session,
+            int accessEpoch,
+            bool created,
+            bool planSaved,
+            string typedAction,
+            bool actionSaved,
+            string targetRole,
+            string? error)
+        {
+            var continuation = _gapForm.ClassifyContinuation(session, accessEpoch);
+            if (continuation == IdpSaveContinuation.Current)
+                return false;
+            if (continuation == IdpSaveContinuation.AccessLost)
+                return true;
+
+            var notice = IdpGapFormState.MovedOnSaveNotice(
+                created,
+                planSaved,
+                !string.IsNullOrWhiteSpace(typedAction),
+                actionSaved,
+                targetRole,
+                error);
+            if (notice.Success)
+                NotificationService.Success(notice.Title, notice.Message);
+            else
+                NotificationService.Warning(notice.Title, notice.Message);
+            await ReloadAsync();
+            return true;
+        }
+
         private async void ActivateIdp_Click(object sender, RoutedEventArgs e)
         {
             if (_editingIdpId == null)
                 return;
             var session = _gapForm.CaptureSession();
+            var accessEpoch = _gapForm.AccessEpoch;
             try
             {
                 await _workspace.TransitionIdpStatusAsync(_editingIdpId.Value, IdpStatuses.Active);
-                if (!_gapForm.IsCurrentSession(session))
+                if (await StopIfActivateLeftFormAsync(session, accessEpoch, succeeded: true, error: null))
                     return;
                 NotificationService.Success("فعال شد", "برنامه توسعه فردی فعال شد.");
                 ResetIdpForm();
@@ -741,10 +788,27 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                if (!_gapForm.IsCurrentSession(session))
+                if (await StopIfActivateLeftFormAsync(session, accessEpoch, succeeded: false, error: ex.Message))
                     return;
                 IdpFormErrorText.Text = ex.Message;
             }
+        }
+
+        private async Task<bool> StopIfActivateLeftFormAsync(int session, int accessEpoch, bool succeeded, string? error)
+        {
+            var continuation = _gapForm.ClassifyContinuation(session, accessEpoch);
+            if (continuation == IdpSaveContinuation.Current)
+                return false;
+            if (continuation == IdpSaveContinuation.AccessLost)
+                return true;
+
+            var notice = IdpGapFormState.MovedOnActivateNotice(succeeded, error);
+            if (notice.Success)
+                NotificationService.Success(notice.Title, notice.Message);
+            else
+                NotificationService.Warning(notice.Title, notice.Message);
+            await ReloadAsync();
+            return true;
         }
 
         private IdpFormDraft ReadIdpDraft()
