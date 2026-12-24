@@ -130,14 +130,14 @@ namespace HR.Services.Assessments
             Validate(prepared);
 
             if (!string.Equals(prepared.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
-                return await UpdateCycleOnceAsync(prepared, context, lastAttempt: true, activationRetry: false);
+                return await UpdateCycleOnceAsync(prepared, context, lastAttempt: true, expectActivation: false);
 
             var currentStatus = await PeekCycleStatusAsync(prepared.Id);
             if (string.Equals(currentStatus, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
-                return await UpdateCycleOnceAsync(prepared, context, lastAttempt: true, activationRetry: false);
+                return await UpdateCycleOnceAsync(prepared, context, lastAttempt: true, expectActivation: false);
 
             return await RunActivationAsync(
-                lastAttempt => UpdateCycleOnceAsync(prepared, context, lastAttempt, activationRetry: lastAttempt),
+                lastAttempt => UpdateCycleOnceAsync(prepared, context, lastAttempt, expectActivation: true),
                 prepared.Id);
         }
 
@@ -154,7 +154,7 @@ namespace HR.Services.Assessments
             EvaluationCycleRecord prepared,
             Dictionary<string, string> context,
             bool lastAttempt,
-            bool activationRetry)
+            bool expectActivation)
         {
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
@@ -166,7 +166,7 @@ namespace HR.Services.Assessments
                 await TestHookAfterCycleLoad();
             if (EvaluationCycleStatuses.IsClosed(entity.Status))
                 throw new InvalidOperationException(ClosedCycleMessage);
-            if (activationRetry
+            if (expectActivation
                 && string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
                 throw new InvalidOperationException(ConcurrentActivationMessage);
             if (await CodeTakenAsync(db, prepared.Code, entity.Id))
@@ -193,6 +193,9 @@ namespace HR.Services.Assessments
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             try
             {
+                // Exclusive lock first so a second activator waits instead of deadlocking on the later write.
+                await db.EvaluationCycles.Where(item => item.Id == entity.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(item => item.Status, item => item.Status));
                 await db.Entry(entity).ReloadAsync();
                 if (EvaluationCycleStatuses.IsClosed(entity.Status))
                     throw new InvalidOperationException(ClosedCycleMessage);

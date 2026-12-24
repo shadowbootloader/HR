@@ -189,7 +189,7 @@ public class EvaluationCycleSnapshotSqlTests
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
         SignInHr();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-        var pause = new PauseBeforeWriterProfileReadInterceptor();
+        var pause = new PauseBeforeAssignmentReadInterceptor();
         var factory = Factory(pause);
         var profiles = new JobProfileService(Factory());
         var cycles = new EvaluationCycleService(factory);
@@ -277,8 +277,9 @@ public class EvaluationCycleSnapshotSqlTests
         var cycle = await new EvaluationCycleService(factory).CreateCycleAsync(Cycle("SQL-TB-" + Suffix(), EvaluationCycleStatuses.Active));
 
         await using var read = factory.CreateDbContext();
-        var snapshot = await read.EvaluationCycleEmployeeSnapshots.SingleAsync(item => item.EmployeeId == employeeId
-            && item.CycleSnapshotId == read.EvaluationCycles.Single(item => item.Id == cycle.Id).SnapshotId);
+        var snapshotId = await read.EvaluationCycles.Where(item => item.Id == cycle.Id).Select(item => item.SnapshotId).SingleAsync();
+        var snapshot = await read.EvaluationCycleEmployeeSnapshots.SingleAsync(item =>
+            item.EmployeeId == employeeId && item.CycleSnapshotId == snapshotId);
         Assert.Equal(live[employeeId].Id, snapshot.EmployeeJobAssignmentId);
     }
 
@@ -510,7 +511,7 @@ public class EvaluationCycleSnapshotSqlTests
         }
     }
 
-    private sealed class PauseBeforeWriterProfileReadInterceptor : DbCommandInterceptor
+    private sealed class PauseBeforeAssignmentReadInterceptor : DbCommandInterceptor
     {
         private readonly TaskCompletionSource _paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -526,7 +527,8 @@ public class EvaluationCycleSnapshotSqlTests
             InterceptionResult<DbDataReader> result,
             CancellationToken cancellationToken = default)
         {
-            if (IsWriterProfileRead(command.CommandText) && Interlocked.Increment(ref _reads) == 1)
+            if (command.CommandText.Contains("EmployeeJobAssignment", StringComparison.OrdinalIgnoreCase)
+                && Interlocked.Increment(ref _reads) == 1)
             {
                 _paused.TrySetResult();
                 await _resume.Task.WaitAsync(cancellationToken);

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
@@ -517,6 +518,45 @@ public class EvaluationCycleSnapshotTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PeekPlannedThenWinnerActivates_DoesNotOverwriteWinnerTitle()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "hr-snap-peek-" + Guid.NewGuid().ToString("N") + ".db");
+        try
+        {
+            var connectionString = "Data Source=" + path + ";Cache=Shared;Default Timeout=30";
+            await using (var setup = OpenFile(connectionString))
+            {
+                await setup.Database.EnsureCreatedAsync();
+                await SeedLookupsOnAsync(setup);
+            }
+
+            SignIn(AppRoles.Hr);
+            var winnerFactory = new FileDbContextFactory(connectionString);
+            var cycles = new EvaluationCycleService(winnerFactory);
+            var created = await cycles.CreateCycleAsync(Sample("SNAP-PEEK", "پیش‌نویس"));
+            var loser = ActiveDraft(created);
+            loser.Title = "عنوان بازنده";
+            var interceptor = new ActivateWinnerAfterPeekInterceptor(winnerFactory, created.Id);
+            var racing = new EvaluationCycleService(new FileDbContextFactory(connectionString, interceptor));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => racing.UpdateCycleAsync(loser));
+            Assert.Equal(EvaluationCycleService.ConcurrentActivationMessage, error.Message);
+
+            await using var db = OpenFile(connectionString);
+            var stored = await db.EvaluationCycles.SingleAsync(item => item.Id == created.Id);
+            Assert.Equal("عنوان برنده", stored.Title);
+            Assert.Equal(EvaluationCycleStatuses.Active, stored.Status);
+            Assert.NotNull(stored.SnapshotId);
+            Assert.Equal(1, await db.EvaluationCycleSnapshots.CountAsync(item => item.EvaluationCycleId == created.Id));
+            Assert.Equal(1, await db.EvaluationCycleEvents.CountAsync(item =>
+                item.EvaluationCycleId == created.Id && item.ToStatus == EvaluationCycleStatuses.Active));
+        }
+        finally
+        {
+            try { File.Delete(path); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task WrappedDatabaseFailure_ReturnsPersianActivationMessage()
     {
         var created = await _cycles.CreateCycleAsync(Sample("SNAP-WRAP", "پیچیده"));
@@ -846,6 +886,40 @@ public class EvaluationCycleSnapshotTests : IAsyncLifetime
         public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void ReloadSettings() { }
         public void Dispose() { }
+    }
+
+    private sealed class ActivateWinnerAfterPeekInterceptor : DbCommandInterceptor
+    {
+        private readonly IDbContextFactory<PersonnelDbContext> _factory;
+        private readonly Guid _cycleId;
+        private int _cycleReads;
+
+        public ActivateWinnerAfterPeekInterceptor(IDbContextFactory<PersonnelDbContext> factory, Guid cycleId)
+        {
+            _factory = factory;
+            _cycleId = cycleId;
+        }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("EvaluationCycle", StringComparison.OrdinalIgnoreCase)
+                && !command.CommandText.Contains("EvaluationCycleEvent", StringComparison.OrdinalIgnoreCase)
+                && !command.CommandText.Contains("EvaluationCycleSnapshot", StringComparison.OrdinalIgnoreCase)
+                && Interlocked.Increment(ref _cycleReads) == 2)
+            {
+                var winner = new EvaluationCycleService(_factory);
+                var current = (await winner.ListCyclesAsync(includeInactive: true)).Single(item => item.Id == _cycleId);
+                var draft = ActiveDraft(current);
+                draft.Title = "عنوان برنده";
+                await winner.UpdateCycleAsync(draft);
+            }
+
+            return result;
+        }
     }
 
     private sealed class ThrowRetryableOnceInterceptor : SaveChangesInterceptor
