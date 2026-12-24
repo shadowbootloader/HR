@@ -1,5 +1,6 @@
 using HR.Data;
 using HR.Data.Entities;
+using HR.Services.Assessments;
 using HR.Services.Files;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,6 +21,14 @@ namespace HR.Services.Data
         private readonly IDbContextFactory<PersonnelDbContext>? _factory;
         private readonly FileStorageService? _storage;
         private readonly AsyncLocal<PersonnelDbContext?> _operation = new();
+
+        public string? LastSelfAssessmentAuditWarning { get; private set; }
+
+        /// <summary>
+        /// وقتی این سرویس به تراکنش فراخوان می‌پیوندد، ممیزی خودارزیابی اینجا می‌ماند تا مالک تراکنش پس از commit آن را تأیید کند.
+        /// فراخواننده باید این عضو را پس از commit بخواند و تأیید کند؛ نباید بی‌صدا از دست برود.
+        /// </summary>
+        public PendingRecordingAudit? PendingSelfAssessmentAudit { get; private set; }
 
         private PersonnelDbContext Db => _operation.Value ?? _owned
             ?? throw new InvalidOperationException("زمینه ذخیره کارمند در دسترس نیست.");
@@ -42,8 +51,16 @@ namespace HR.Services.Data
         public async Task<Employee> CreateAsync(Employee employee, IReadOnlyList<InterviewDraft>? interviewDrafts = null)
         {
             await using var operation = Enter();
+            ResetSelfAssessmentAuditState();
             return await ExecuteAsync(
-                () => new EmployeeService(Db, ownsContext: false, storage: _storage).CreateAsync(employee),
+                async () =>
+                {
+                    var employees = new EmployeeService(Db, ownsContext: false, storage: _storage);
+                    var saved = await employees.CreateAsync(employee);
+                    PendingSelfAssessmentAudit = employees.PendingSelfAssessmentAudit;
+                    LastSelfAssessmentAuditWarning = employees.LastSelfAssessmentAuditWarning;
+                    return saved;
+                },
                 employeeDrafts: interviewDrafts,
                 employeeId: () => employee.EmployeeId);
         }
@@ -51,13 +68,21 @@ namespace HR.Services.Data
         public async Task<Employee> UpdateAsync(Employee employee, IReadOnlyList<InterviewDraft>? interviewDrafts = null)
         {
             await using var operation = Enter();
+            ResetSelfAssessmentAuditState();
             if (employee == null) throw new ArgumentNullException(nameof(employee));
             // Snapshot before the outer borrowed tracker parks a tracked Employee.
             // Nested EmployeeService.UpdateAsync would otherwise clone the reverted instance.
             var payload = EmployeeUpdateGraph.Clone(employee);
             EmployeeChildGraph.StabilizeRemovedRequiredChildren(Db, payload.EmployeeId);
             return await ExecuteAsync(
-                () => new EmployeeService(Db, ownsContext: false, storage: _storage).UpdateAsync(payload),
+                async () =>
+                {
+                    var employees = new EmployeeService(Db, ownsContext: false, storage: _storage);
+                    var saved = await employees.UpdateAsync(payload);
+                    PendingSelfAssessmentAudit = employees.PendingSelfAssessmentAudit;
+                    LastSelfAssessmentAuditWarning = employees.LastSelfAssessmentAuditWarning;
+                    return saved;
+                },
                 employeeDrafts: interviewDrafts,
                 employeeId: () => payload.EmployeeId);
         }
@@ -81,6 +106,8 @@ namespace HR.Services.Data
                     if (tx != null)
                         await tx.CommitAsync();
                     files.Succeed();
+                    if (ownsTransaction)
+                        await ConfirmSelfAssessmentAuditIfOwnedAsync();
                     return saved;
                 }
                 catch
@@ -91,6 +118,30 @@ namespace HR.Services.Data
                     throw;
                 }
             });
+        }
+
+        private void ResetSelfAssessmentAuditState()
+        {
+            LastSelfAssessmentAuditWarning = null;
+            PendingSelfAssessmentAudit = null;
+        }
+
+        private async Task ConfirmSelfAssessmentAuditIfOwnedAsync()
+        {
+            if (Db.Database.CurrentTransaction != null || PendingSelfAssessmentAudit == null)
+                return;
+
+            try
+            {
+                LastSelfAssessmentAuditWarning = await AssessmentAssessorRules.ConfirmPendingRecordingAuditAsync(
+                    PendingSelfAssessmentAudit);
+            }
+            catch (Exception)
+            {
+                LastSelfAssessmentAuditWarning = AssessmentAssessorPicker.SelfAssessmentAuditWarning;
+            }
+
+            PendingSelfAssessmentAudit = null;
         }
 
         private async Task PersistInterviewsAsync(Guid employeeId, IReadOnlyList<InterviewDraft>? drafts)
