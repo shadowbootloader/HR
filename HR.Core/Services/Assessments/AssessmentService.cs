@@ -340,11 +340,18 @@ namespace HR.Services.Assessments
 
         public string? LastRecordingAuditWarning { get; private set; }
 
+        /// <summary>
+        /// وقتی <see cref="RecordSelfAssessmentAsync"/> به تراکنش فراخوان می‌پیوندد، ممیزی اینجا می‌ماند تا مالک تراکنش پس از commit آن را تأیید کند.
+        /// اگر فراخواننده‌ای بیرون از <c>EmployeeService</c> و <c>EmployeeInterviewAtomicService</c> تراکنش را در اختیار دارد، باید این عضو را پس از commit بخواند و تأیید کند؛ نباید بی‌صدا از دست برود.
+        /// </summary>
+        public PendingRecordingAudit? PendingRecordingAudit { get; private set; }
+
         public async Task<string?> RecordSelfAssessmentAsync(Guid employeeId, SelfAssessmentScores scores, DateTime? when = null)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             await using var operation = Enter();
             LastRecordingAuditWarning = null;
+            PendingRecordingAudit = null;
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
             await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
@@ -381,13 +388,21 @@ namespace HR.Services.Assessments
 
             if (committedAttemptId is Guid savedId)
             {
-                LastRecordingAuditWarning = await AssessmentAssessorRules.ConfirmCommittedRecordingAuditAsync(new AssessmentAttempt
+                var pending = new PendingRecordingAudit
                 {
                     AttemptId = savedId,
                     EmployeeId = employeeId,
                     EvaluationType = EvaluationTypes.Self,
                     EvaluatorEmployeeId = AuthSession.Current?.EmployeeId == employeeId ? employeeId : null
-                });
+                };
+                if (ownsTransaction)
+                {
+                    LastRecordingAuditWarning = await AssessmentAssessorRules.ConfirmPendingRecordingAuditAsync(pending);
+                }
+                else
+                {
+                    PendingRecordingAudit = pending;
+                }
             }
 
             return LastRecordingAuditWarning;

@@ -102,6 +102,39 @@ public class AssessmentAssessorPickerTests : IAsyncLifetime
     }
 
     [Fact]
+    public void Search_KeepsTheCurrentChoiceVisible_AndDropsAChoiceThatIsGone()
+    {
+        var manager = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
+        var other = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+        var none = new RecordingAssessorOption { IsNoAssessor = true, FullName = AssessmentAssessorPicker.NoAssessorLabel };
+        var chosen = new RecordingAssessorOption { EmployeeId = manager, FullName = "مدیر مستقیم", Department = "مالی" };
+        var unmatched = new RecordingAssessorOption { EmployeeId = other, FullName = "همتا دیگر", Department = "فروش" };
+        var options = new[] { none, chosen, unmatched };
+
+        var keptPerson = AssessmentAssessorPicker.FilterVisibleOptions(
+            options, "فروش", choiceMade: true, choseNoAssessor: false, chosenEmployeeId: manager);
+        Assert.Contains(keptPerson, item => item.EmployeeId == manager);
+        Assert.Contains(keptPerson, item => item.EmployeeId == other);
+        Assert.Equal(manager, AssessmentAssessorPicker.CurrentChoice(
+            keptPerson, true, false, manager)!.EmployeeId);
+
+        var keptNone = AssessmentAssessorPicker.FilterVisibleOptions(
+            options, "فروش", choiceMade: true, choseNoAssessor: true, chosenEmployeeId: null);
+        Assert.Contains(keptNone, item => item.IsNoAssessor);
+        Assert.True(AssessmentAssessorPicker.CurrentChoice(keptNone, true, true, null)!.IsNoAssessor);
+
+        var noChoice = AssessmentAssessorPicker.FilterVisibleOptions(
+            options, "فروش", choiceMade: false, choseNoAssessor: false, chosenEmployeeId: null);
+        Assert.DoesNotContain(noChoice, item => item.EmployeeId == manager);
+        Assert.Null(AssessmentAssessorPicker.CurrentChoice(noChoice, false, false, null));
+
+        var gone = AssessmentAssessorPicker.FilterVisibleOptions(
+            new[] { none, unmatched }, "فروش", choiceMade: true, choseNoAssessor: false, chosenEmployeeId: manager);
+        Assert.DoesNotContain(gone, item => item.EmployeeId == manager);
+        Assert.Null(AssessmentAssessorPicker.CurrentChoice(gone, true, false, manager));
+    }
+
+    [Fact]
     public async Task Options_FollowEachType_ExcludeTheEmployeeDeletedAndEndedPeople_AndMarkTheSuggestedManager()
     {
         var employeeId = await SeedEmployeeAsync("کارمند", "اصلی", "کارشناس");
@@ -609,7 +642,9 @@ public class AssessmentAssessorPickerTests : IAsyncLifetime
         Assert.Contains("AssessmentRecordingChoices.ShouldApplyLoad", code);
         Assert.Contains("ChosenAssessorNoLongerEligibleMessage", code);
         Assert.Contains("MessageForChosenAssessorRefusal", code);
+        Assert.Contains("AssessmentAssessorPicker.FilterVisibleOptions", code);
         Assert.Contains("decision.Notice", code);
+        Assert.Contains("RecordingAssessor.ItemsSource = null", code);
 
         var shell = File.ReadAllText(Path.Combine(root, "HR", "Pages", "AssessmentTestShellPage.xaml.cs"));
         Assert.Contains("_session.Status = AssessmentStatus.InProgress;", shell);

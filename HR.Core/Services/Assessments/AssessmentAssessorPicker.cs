@@ -87,6 +87,46 @@ namespace HR.Services.Assessments
                 || Contains(DisplayLabel(option), query);
         }
 
+        public static IReadOnlyList<RecordingAssessorOption> FilterVisibleOptions(
+            IReadOnlyList<RecordingAssessorOption> options,
+            string? term,
+            bool choiceMade,
+            bool choseNoAssessor,
+            Guid? chosenEmployeeId)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            return options
+                .Where(item => MatchesSearch(item, term)
+                    || IsCurrentChoice(item, choiceMade, choseNoAssessor, chosenEmployeeId))
+                .ToList();
+        }
+
+        public static RecordingAssessorOption? CurrentChoice(
+            IReadOnlyList<RecordingAssessorOption> options,
+            bool choiceMade,
+            bool choseNoAssessor,
+            Guid? chosenEmployeeId)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            if (!choiceMade)
+                return null;
+            return options.FirstOrDefault(item =>
+                IsCurrentChoice(item, true, choseNoAssessor, chosenEmployeeId));
+        }
+
+        private static bool IsCurrentChoice(
+            RecordingAssessorOption option,
+            bool choiceMade,
+            bool choseNoAssessor,
+            Guid? chosenEmployeeId)
+        {
+            if (!choiceMade)
+                return false;
+            if (choseNoAssessor)
+                return option.IsNoAssessor;
+            return chosenEmployeeId is Guid id && id != Guid.Empty && option.EmployeeId == id;
+        }
+
         public static string? StartRefusal(bool pickerVisible, bool hasChoice)
             => pickerVisible && !hasChoice ? ChoiceRequiredMessage : null;
 
@@ -139,5 +179,26 @@ namespace HR.Services.Assessments
     {
         public Guid AttemptId { get; init; }
         public string? AuditWarning { get; init; }
+    }
+
+    /// <summary>
+    /// ورودی ممیزی خودارزیابی که هنوز تأیید نشده است.
+    /// اگر فراخواننده تراکنش را در اختیار دارد، این مقدار را پس از commit بخواند و تأیید کند؛ نباید بی‌صدا از دست برود.
+    /// </summary>
+    public sealed class PendingRecordingAudit
+    {
+        public Guid AttemptId { get; init; }
+        public Guid EmployeeId { get; init; }
+        public string EvaluationType { get; init; } = EvaluationTypes.Self;
+        public Guid? EvaluatorEmployeeId { get; init; }
+
+        public AssessmentAttempt ToAttempt()
+            => new()
+            {
+                AttemptId = AttemptId,
+                EmployeeId = EmployeeId,
+                EvaluationType = EvaluationType,
+                EvaluatorEmployeeId = EvaluatorEmployeeId
+            };
     }
 }

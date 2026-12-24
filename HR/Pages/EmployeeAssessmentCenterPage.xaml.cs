@@ -854,21 +854,14 @@ namespace HR.Pages
         {
             if (RecordingAssessor == null) return;
             var term = AssessorSearch?.Text;
-            var visible = _assessorOptions
-                .Where(item => AssessmentAssessorPicker.MatchesSearch(item, term))
-                .ToList();
+            var visible = AssessmentAssessorPicker.FilterVisibleOptions(
+                _assessorOptions, term, _assessorChoiceMade, _choseNoAssessor, _chosenAssessorId);
             _bindingAssessor = true;
             try
             {
                 RecordingAssessor.ItemsSource = visible;
-                RecordingAssessorOption? restore = null;
-                if (_assessorChoiceMade)
-                {
-                    restore = visible.FirstOrDefault(item =>
-                        _choseNoAssessor ? item.IsNoAssessor : item.EmployeeId == _chosenAssessorId);
-                }
-
-                RecordingAssessor.SelectedItem = restore;
+                RecordingAssessor.SelectedItem = AssessmentAssessorPicker.CurrentChoice(
+                    visible, _assessorChoiceMade, _choseNoAssessor, _chosenAssessorId);
             }
             finally
             {
@@ -889,8 +882,22 @@ namespace HR.Pages
             _chosenAssessorId = null;
             _choseNoAssessor = false;
             _assessorChoiceMade = false;
+            _assessorOptions = new();
             if (AssessorSearch != null)
                 AssessorSearch.Text = string.Empty;
+            if (RecordingAssessor != null)
+            {
+                _bindingAssessor = true;
+                try
+                {
+                    RecordingAssessor.ItemsSource = null;
+                    RecordingAssessor.SelectedItem = null;
+                }
+                finally
+                {
+                    _bindingAssessor = false;
+                }
+            }
         }
 
         private void RecordingCycle_SelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -262,6 +262,12 @@ namespace HR.Services.Assessments
             }
         }
 
+        public static Task<string?> ConfirmPendingRecordingAuditAsync(PendingRecordingAudit pending)
+        {
+            ArgumentNullException.ThrowIfNull(pending);
+            return ConfirmCommittedRecordingAuditAsync(pending.ToAttempt());
+        }
+
         public static async Task<string?> ConfirmCommittedRecordingAuditAsync(AssessmentAttempt attempt)
         {
             try
