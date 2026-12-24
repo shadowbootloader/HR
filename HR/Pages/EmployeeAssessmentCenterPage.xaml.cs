@@ -572,6 +572,7 @@ namespace HR.Pages
                         Score = result.QuestionScores.TryGetValue(pair.Key, out var score) ? score : 0
                     }).ToList()
                 });
+                recovery.RememberStoredResult(assessments.LastSavedAttempt);
                 recovery.MarkSaved();
 
                 if (!string.IsNullOrWhiteSpace(assessments.LastRecordingAuditWarning))

@@ -174,6 +174,18 @@ namespace HR.Pages
                         await Submitted(_session);
                     _recovery?.MarkSaved();
                 }
+                catch (AttemptAlreadySavedException alreadySaved)
+                {
+                    _recovery?.MarkAlreadySaved(alreadySaved);
+                    _saving = true;
+                    BtnPrev.IsEnabled = false;
+                    BtnNext.IsEnabled = false;
+                    var dialog = _recovery?.FormatStoredResultDialog(alreadySaved.Message)
+                        ?? alreadySaved.Message;
+                    MessageBox.Show(dialog, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    if (NavigationService?.CanGoBack == true) NavigationService.GoBack();
+                    return;
+                }
                 catch (Exception ex)
                 {
                     if (_recovery?.Saved == true)
@@ -207,10 +219,14 @@ namespace HR.Pages
                 BtnNext.IsEnabled = false;
                 try
                 {
+                    var stored = _recovery?.StoredResult;
+                    var summary = stored?.Summary ?? result.Summary;
+                    var score = stored?.TotalScore ?? result.TotalScore;
+                    var level = stored?.LevelLabel ?? result.LevelLabel;
                     MessageBox.Show(
-                        result.Summary + Environment.NewLine + Environment.NewLine +
-                        "امتیاز کل: " + result.TotalScore.ToString("0.#") + Environment.NewLine +
-                        "سطح: " + result.LevelLabel,
+                        summary + Environment.NewLine + Environment.NewLine +
+                        "امتیاز کل: " + score.ToString("0.#") + Environment.NewLine +
+                        "سطح: " + level,
                         "نتیجه آزمون",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);

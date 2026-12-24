@@ -8,6 +8,7 @@ namespace HR.Services.Assessments
     public sealed class AssessmentTestSaveRecovery
     {
         public const string RetryOptionsLoadLabel = "بارگذاری دوباره فهرست";
+        public const string StoredResultLabel = "نتیجه ثبت‌شده";
 
         private List<RecordingAssessorOption> _options = new();
 
@@ -45,6 +46,7 @@ namespace HR.Services.Assessments
         public bool Saving { get; private set; }
         public bool OptionsLoading { get; private set; }
         public bool Saved { get; private set; }
+        public StoredAttemptResult? StoredResult { get; private set; }
         public int OptionsLoadGeneration { get; private set; }
         public string? OptionsLoadError { get; private set; }
         public string SearchTerm { get; private set; } = string.Empty;
@@ -119,6 +121,35 @@ namespace HR.Services.Assessments
             Saved = true;
             Saving = true;
             OptionsLoading = false;
+            PickerVisible = false;
+        }
+
+        public void RememberStoredResult(StoredAttemptResult? stored)
+            => StoredResult = stored;
+
+        public void MarkAlreadySaved(AttemptAlreadySavedException exception)
+        {
+            ArgumentNullException.ThrowIfNull(exception);
+            StoredResult = exception.ToStoredResult();
+            MarkSaved();
+        }
+
+        public string FormatStoredResultDialog(string message)
+        {
+            var stored = StoredResult;
+            var score = stored?.TotalScore is double value ? value.ToString("0.#") : "—";
+            var submitted = stored?.SubmittedAt is DateTime when ? when.ToString("yyyy/MM/dd HH:mm") : "—";
+            return message
+                + Environment.NewLine + Environment.NewLine
+                + StoredResultLabel
+                + Environment.NewLine
+                + (stored?.Summary ?? string.Empty)
+                + Environment.NewLine + Environment.NewLine
+                + "امتیاز کل: " + score
+                + Environment.NewLine
+                + "سطح: " + (stored?.LevelLabel ?? "—")
+                + Environment.NewLine
+                + "تاریخ ثبت: " + submitted;
         }
 
         public void EndSaveFailed()

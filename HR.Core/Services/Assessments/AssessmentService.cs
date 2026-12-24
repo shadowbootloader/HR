@@ -340,6 +340,8 @@ namespace HR.Services.Assessments
 
         public string? LastRecordingAuditWarning { get; private set; }
 
+        public StoredAttemptResult? LastSavedAttempt { get; private set; }
+
         /// <summary>
         /// پس از بازگشایی تخصیص تمام‌شده، اگر ارزیاب ذخیره‌شده دیگر واجد شرایط نباشد این پیام گذاشته می‌شود.
         /// در شروع هر <see cref="AssignAsync"/> پاک می‌شود و فقط پس از commit نوشته می‌شود.
@@ -928,6 +930,7 @@ namespace HR.Services.Assessments
 
             await using var operation = Enter();
             LastRecordingAuditWarning = null;
+            LastSavedAttempt = null;
             if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == save.EmployeeId && !employee.IsDeleted))
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
@@ -938,9 +941,12 @@ namespace HR.Services.Assessments
                 EvaluationCycleId = save.EvaluationCycleId
             };
             AssessmentAccess.RequireRecordAttempt(save.EmployeeId, context.EvaluationType);
-            var replayId = await AssessmentAttemptPersistence.FindReplayAttemptIdAsync(Db, save, context);
-            if (replayId is Guid existingId)
-                return (existingId, true);
+            var replay = await AssessmentAttemptPersistence.ResolveReplayAsync(Db, save, context, invokeLookupHook: true);
+            if (replay != null)
+            {
+                LastSavedAttempt = replay;
+                return (replay.AttemptId, true);
+            }
 
             AssessmentAttempt attempt;
             var submittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt;
@@ -956,9 +962,12 @@ namespace HR.Services.Assessments
             }
             catch (Exception)
             {
-                var recovered = await AssessmentAttemptPersistence.TryFindMatchingReplayAttemptIdAsync(Db, save, context);
-                if (recovered is Guid recoveredId)
-                    return (recoveredId, true);
+                var recovered = await AssessmentAttemptPersistence.ResolveReplayAsync(Db, save, context);
+                if (recovered != null)
+                {
+                    LastSavedAttempt = recovered;
+                    return (recovered.AttemptId, true);
+                }
                 throw;
             }
 
@@ -977,15 +986,19 @@ namespace HR.Services.Assessments
                 if (transaction != null) await transaction.RollbackAsync();
                 DiscardAttempt(attempt);
                 DiscardTrackedAssessmentState(includeCatalog: false, includeAssignments: true);
-                var recovered = await AssessmentAttemptPersistence.TryFindMatchingReplayAttemptIdAsync(Db, save, context);
-                if (recovered is Guid recoveredId)
-                    return (recoveredId, true);
+                var recovered = await AssessmentAttemptPersistence.ResolveReplayAsync(Db, save, context);
+                if (recovered != null)
+                {
+                    LastSavedAttempt = recovered;
+                    return (recovered.AttemptId, true);
+                }
                 throw;
             }
 
             if (ownsTransaction)
                 LastRecordingAuditWarning = await AssessmentAssessorRules.ConfirmCommittedRecordingAuditAsync(attempt);
 
+            LastSavedAttempt = AssessmentAttemptPersistence.ToStoredResult(attempt);
             return (attempt.AttemptId, false);
         }
 

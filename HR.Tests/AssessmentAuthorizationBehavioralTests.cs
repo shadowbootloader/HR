@@ -532,7 +532,7 @@ public class AssessmentAuthorizationBehavioralTests
         var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Assessments", "AssessmentService.cs"));
         Assert.StartsWith("AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);", FirstStatement(source, "SaveAttemptCoreAsync"));
         Assert.Contains("RequireRecordAttempt", MethodBody(source, "SaveAttemptCoreAsync"));
-        var replayAt = MethodBody(source, "SaveAttemptCoreAsync").IndexOf("FindReplayAttemptIdAsync", StringComparison.Ordinal);
+        var replayAt = MethodBody(source, "SaveAttemptCoreAsync").IndexOf("ResolveReplayAsync", StringComparison.Ordinal);
         var permissionAt = MethodBody(source, "SaveAttemptCoreAsync").IndexOf("RequirePermission", StringComparison.Ordinal);
         var recordAccessAt = MethodBody(source, "SaveAttemptCoreAsync").IndexOf("RequireRecordAttempt", StringComparison.Ordinal);
         Assert.True(permissionAt >= 0 && recordAccessAt > permissionAt && replayAt > recordAccessAt);
