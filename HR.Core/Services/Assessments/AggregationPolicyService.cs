@@ -40,7 +40,7 @@ namespace HR.Services.Assessments
                     ? null
                     : new Dictionary<string, string>
                     {
-                        ["lowPeerCountWarningConfirmed"] = draft.ConfirmLowPeerCount ? "true" : "false"
+                        ["lowPeerCountWarningConfirmed"] = LowPeerWarningWasConfirmed(draft) ? "true" : "false"
                     });
 
         public async Task<AggregationPolicyVersionRecord?> GetPublishedAsync(
@@ -175,6 +175,14 @@ namespace HR.Services.Assessments
             var policies = await query.ToListAsync(ct);
             return policies.FirstOrDefault(item =>
                 AggregationPolicyRules.NormalizeCode(item.Code) == normalizedCode);
+        }
+
+        internal static bool LowPeerWarningWasConfirmed(AggregationPolicyDraft draft)
+        {
+            var prepared = AggregationPolicyRules.Normalize(draft);
+            return draft.ConfirmLowPeerCount
+                && AggregationPolicyRules.ListsPeer(prepared)
+                && prepared.MinPeerCount is 1 or 2;
         }
 
         private static void RequirePolicyAccess()

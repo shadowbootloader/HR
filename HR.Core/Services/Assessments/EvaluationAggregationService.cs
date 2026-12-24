@@ -136,10 +136,10 @@ namespace HR.Services.Assessments
             if (cycle.AggregationPolicyVersionId == null)
                 throw new InvalidOperationException(NoPolicyMessage);
 
-            var loaded = await LoadCycleInputsAsync(db, cycle, ct);
-            var employeeIds = loaded.EmployeeIds;
+            var loaded = await LoadCycleInputsAsync(db, cycle, employeeId: null, ct);
+            var cycleEmployeeIds = CycleEmployeeIds(db, cycle.Id);
             var employees = await db.Employees.AsNoTracking()
-                .Where(item => employeeIds.Contains(item.EmployeeId) && !item.IsDeleted)
+                .Where(item => !item.IsDeleted && cycleEmployeeIds.Contains(item.EmployeeId))
                 .Select(item => new { item.EmployeeId, item.FirstName, item.LastName })
                 .ToListAsync(ct);
 
@@ -148,15 +148,16 @@ namespace HR.Services.Assessments
             var omitted = false;
             foreach (var employee in employees.OrderBy(item => item.LastName).ThenBy(item => item.FirstName).ThenBy(item => item.EmployeeId))
             {
-                var calculation = CalculateFor(loaded, employee.EmployeeId, cycle.EndDate);
-                var reasons = ReadinessReasons(calculation);
-                if (reasons.Count == 0 && calculation.TotalScore != null)
-                    continue;
                 if (callerId == employee.EmployeeId)
                 {
                     omitted = true;
                     continue;
                 }
+
+                var calculation = CalculateFor(loaded, employee.EmployeeId, cycle.EndDate);
+                var reasons = ReadinessReasons(calculation);
+                if (reasons.Count == 0 && calculation.TotalScore != null)
+                    continue;
 
                 rows.Add(new EvaluationAggregationReadinessRow
                 {
@@ -201,7 +202,7 @@ namespace HR.Services.Assessments
                 if (cycle.AggregationPolicyVersionId == null)
                     throw new InvalidOperationException(NoPolicyMessage);
 
-                var loaded = await LoadCycleInputsAsync(db, cycle, ct);
+                var loaded = await LoadCycleInputsAsync(db, cycle, employeeId, ct);
                 var calculation = CalculateFor(loaded, employeeId, cycle.EndDate);
                 var openAppeals = OpenAppealsFor(loaded, employeeId, calculation);
                 var now = DateTime.UtcNow;
@@ -251,7 +252,7 @@ namespace HR.Services.Assessments
                 .FirstOrDefaultAsync(item => item.Id == aggregateId, ct)
                 ?? throw new InvalidOperationException(MissingAggregateMessage);
 
-            return await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, preview.EvaluationCycleId, async () =>
+            var published = await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, preview.EvaluationCycleId, async () =>
             {
                 var aggregate = await db.EvaluationAggregates.FirstOrDefaultAsync(item => item.Id == aggregateId, ct)
                     ?? throw new InvalidOperationException(MissingAggregateMessage);
@@ -265,12 +266,12 @@ namespace HR.Services.Assessments
                 if (cycle.AggregationPolicyVersionId != aggregate.PolicyVersionId)
                     throw new InvalidOperationException(PolicyChangedMessage);
 
-                var loaded = await LoadCycleInputsAsync(db, cycle, ct);
+                var loaded = await LoadCycleInputsAsync(db, cycle, aggregate.EmployeeId, ct);
                 var calculation = CalculateFor(loaded, aggregate.EmployeeId, cycle.EndDate);
                 var openAppeals = OpenAppealsFor(loaded, aggregate.EmployeeId, calculation);
                 var stored = EvaluationAggregationBreakdown.Read(aggregate.BreakdownJson)
                     ?? throw new InvalidOperationException(InputsChangedMessage);
-                if (!EvaluationAggregationBreakdown.SameResult(stored, calculation, openAppeals))
+                if (!EvaluationAggregationBreakdown.SameResult(stored, calculation))
                     throw new InvalidOperationException(InputsChangedMessage);
 
                 if (aggregate.Score == null || calculation.TotalScore == null)
@@ -281,19 +282,7 @@ namespace HR.Services.Assessments
                 if (selfPublish && await HasOtherPublisherAsync(db, aggregate.EmployeeId))
                     throw new InvalidOperationException(SelfPublishDeniedMessage);
                 if (selfPublish)
-                {
                     notice = SelfPublishNotice;
-                    EncryptedAudit.Write(new EncryptedAuditWrite
-                    {
-                        Level = "Information",
-                        Category = "Assessments.Aggregation",
-                        Operation = "PublishOwnResult",
-                        EntityType = "EvaluationAggregate",
-                        EntityId = aggregate.Id.ToString(),
-                        Outcome = "success",
-                        Message = SelfPublishNotice
-                    });
-                }
 
                 var previous = await db.EvaluationAggregates
                     .Where(item => item.EvaluationCycleId == aggregate.EvaluationCycleId
@@ -321,14 +310,14 @@ namespace HR.Services.Assessments
                 var labels = new List<string>();
                 if (calculation.HasDisagreement)
                 {
-                    warnings.Add("Disagreement");
-                    labels.Add("اختلاف نمره منابع از آستانه بیشتر است.");
+                    warnings.Add(EvaluationAggregationLabels.DisagreementCode);
+                    labels.Add(EvaluationAggregationLabels.LabelFor(EvaluationAggregationLabels.DisagreementCode));
                 }
 
                 if (openAppeals.Count > 0)
                 {
-                    warnings.Add("OpenAppeal");
-                    labels.Add(OpenAppealWarning);
+                    warnings.Add(EvaluationAggregationLabels.OpenAppealCode);
+                    labels.Add(EvaluationAggregationLabels.LabelFor(EvaluationAggregationLabels.OpenAppealCode));
                 }
 
                 warnings.AddRange(calculation.WarningCodes);
@@ -342,6 +331,40 @@ namespace HR.Services.Assessments
                     Notice = notice
                 };
             });
+
+            if (published.Notice == SelfPublishNotice)
+            {
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Level = "Information",
+                    Category = "Assessments.Aggregation",
+                    Operation = "PublishOwnResult",
+                    EntityType = "EvaluationAggregate",
+                    EntityId = aggregateId.ToString(),
+                    Outcome = "success",
+                    Message = SelfPublishNotice
+                });
+            }
+
+            if (published.WarningCodes.Contains(EvaluationAggregationLabels.OpenAppealCode))
+            {
+                EncryptedAudit.Write(new EncryptedAuditWrite
+                {
+                    Level = "Information",
+                    Category = "Assessments.Aggregation",
+                    Operation = "PublishOpenAppeal",
+                    EntityType = "EvaluationAggregate",
+                    EntityId = aggregateId.ToString(),
+                    Outcome = "success",
+                    Message = EvaluationAggregationLabels.OpenAppealLabel,
+                    Context = new Dictionary<string, string>
+                    {
+                        ["openAppealAttemptIds"] = string.Join(",", published.Aggregate.OpenAppealAttemptIds)
+                    }
+                });
+            }
+
+            return published;
         }
 
         private static string PublishNoScoreMessage(EvaluationAggregationResult calculation)
@@ -390,10 +413,12 @@ namespace HR.Services.Assessments
             var changed = false;
             if (cycle.AggregationPolicyVersionId != null)
             {
-                var loaded = await LoadCycleInputsAsync(db, cycle, ct);
+                var loaded = await LoadCycleInputsAsync(db, cycle, employeeId, ct);
                 var fresh = CalculateFor(loaded, employeeId, cycle.EndDate);
                 var appeals = OpenAppealsFor(loaded, employeeId, fresh);
-                changed = document == null || !EvaluationAggregationBreakdown.SameResult(document, fresh, appeals);
+                changed = document == null
+                    || !EvaluationAggregationBreakdown.SameResult(document, fresh)
+                    || !EvaluationAggregationBreakdown.SameAppeals(document, appeals);
             }
 
             return ToHrView(published, document, calculation: null, changed, draftView);
@@ -468,7 +493,7 @@ namespace HR.Services.Assessments
                 CoveragePercent = item.CoveragePercent,
                 Missing = item.Missing,
                 MissingReasonCodes = item.MissingReasonCodes,
-                MissingReasonLabels = item.MissingReasonLabels
+                MissingReasonLabels = EvaluationAggregationLabels.LabelsFor(item.MissingReasonCodes)
             }).ToList()
             ?? document?.Sources.Select(item => new EvaluationAggregateHrSource
             {
@@ -478,7 +503,8 @@ namespace HR.Services.Assessments
                 ExpectedResponseCount = item.ExpectedResponseCount,
                 CoveragePercent = item.CoveragePercent,
                 Missing = item.Missing,
-                MissingReasonCodes = item.MissingReasonCodes
+                MissingReasonCodes = item.MissingReasonCodes,
+                MissingReasonLabels = EvaluationAggregationLabels.LabelsFor(item.MissingReasonCodes)
             }).ToList()
             ?? new List<EvaluationAggregateHrSource>();
 
@@ -490,7 +516,7 @@ namespace HR.Services.Assessments
                 WeightApplied = item.WeightApplied,
                 Included = item.Included,
                 ReasonCode = item.ExcludeReasonCode,
-                ReasonLabel = item.ExcludeReasonLabel
+                ReasonLabel = item.ExcludeReasonCode == null ? null : EvaluationAggregationLabels.LabelFor(item.ExcludeReasonCode)
             }).ToList()
             ?? document?.Components.Select(item => new EvaluationAggregateHrComponent
             {
@@ -499,23 +525,19 @@ namespace HR.Services.Assessments
                 Score = item.Score,
                 WeightApplied = item.Weight,
                 Included = item.Included,
-                ReasonCode = item.ReasonCode
+                ReasonCode = item.ReasonCode,
+                ReasonLabel = item.ReasonCode == null ? null : EvaluationAggregationLabels.LabelFor(item.ReasonCode)
             }).ToList()
             ?? new List<EvaluationAggregateHrComponent>();
 
             var warnings = calculation?.WarningCodes.ToList() ?? document?.WarningCodes.ToList() ?? new List<string>();
-            var labels = calculation?.WarningLabels.ToList() ?? new List<string>();
-            if (document?.HasDisagreement == true && !warnings.Contains("Disagreement"))
-            {
-                warnings.Add("Disagreement");
-                labels.Add("اختلاف نمره منابع از آستانه بیشتر است.");
-            }
+            if (document?.HasDisagreement == true && !warnings.Contains(EvaluationAggregationLabels.DisagreementCode))
+                warnings.Add(EvaluationAggregationLabels.DisagreementCode);
 
-            if ((document?.OpenAppealAttemptIds?.Count ?? 0) > 0 && !warnings.Contains("OpenAppeal"))
-            {
-                warnings.Add("OpenAppeal");
-                labels.Add(OpenAppealWarning);
-            }
+            if ((document?.OpenAppealAttemptIds?.Count ?? 0) > 0 && !warnings.Contains(EvaluationAggregationLabels.OpenAppealCode))
+                warnings.Add(EvaluationAggregationLabels.OpenAppealCode);
+
+            var labels = EvaluationAggregationLabels.LabelsFor(warnings).ToList();
 
             return new EvaluationAggregateHrView
             {
@@ -602,49 +624,77 @@ namespace HR.Services.Assessments
                 ? decimal.Round(number, 4, MidpointRounding.AwayFromZero)
                 : null;
 
+        private static IQueryable<Guid> CycleEmployeeIds(PersonnelDbContext db, Guid cycleId)
+        {
+            var fromAttempts = db.AssessmentAttempts.AsNoTracking()
+                .Where(item => item.EvaluationCycleId == cycleId)
+                .Select(item => item.EmployeeId);
+            var fromAssignments = db.AssessmentAssignments.AsNoTracking()
+                .Where(item => item.EvaluationCycleId == cycleId)
+                .Select(item => item.EmployeeId);
+            var fromSnapshots =
+                from snapshot in db.EvaluationCycleSnapshots.AsNoTracking()
+                join row in db.EvaluationCycleEmployeeSnapshots.AsNoTracking()
+                    on snapshot.Id equals row.CycleSnapshotId
+                where snapshot.EvaluationCycleId == cycleId
+                select row.EmployeeId;
+            return fromAttempts.Union(fromAssignments).Union(fromSnapshots);
+        }
+
         private static async Task<CycleAggregationInputs> LoadCycleInputsAsync(
             PersonnelDbContext db,
             EvaluationCycle cycle,
+            Guid? employeeId,
             CancellationToken ct)
         {
             var policy = await LoadPolicyAsync(db, cycle.AggregationPolicyVersionId!.Value, ct);
-            var attempts = await (
+            var attemptQuery =
                 from attempt in db.AssessmentAttempts.AsNoTracking()
                 join assessment in db.Assessments.AsNoTracking()
                     on attempt.AssessmentId equals assessment.AssessmentId
                 where attempt.EvaluationCycleId == cycle.Id
-                select new AggregationAttemptInput
+                select new { attempt, assessment };
+            if (employeeId is Guid scopedEmployee)
+                attemptQuery = attemptQuery.Where(item => item.attempt.EmployeeId == scopedEmployee);
+
+            var attempts = await attemptQuery
+                .Select(item => new AggregationAttemptInput
                 {
-                    AttemptId = attempt.AttemptId,
-                    AssessmentId = attempt.AssessmentId,
-                    EmployeeId = attempt.EmployeeId,
-                    EvaluationType = attempt.EvaluationType,
-                    EvaluatorEmployeeId = attempt.EvaluatorEmployeeId,
-                    RecordedByUserId = attempt.RecordedByUserId,
-                    ProjectId = attempt.ProjectId,
-                    SubmittedAt = attempt.SubmittedAt,
-                    TotalScore = attempt.TotalScore,
-                    ResponseDisposition = attempt.ResponseDisposition,
-                    EvaluationAxis = assessment.EvaluationAxis,
-                    NormalizeTo100 = assessment.NormalizeTo100,
-                    ValidUntil = attempt.ValidUntil
+                    AttemptId = item.attempt.AttemptId,
+                    AssessmentId = item.attempt.AssessmentId,
+                    EmployeeId = item.attempt.EmployeeId,
+                    EvaluationType = item.attempt.EvaluationType,
+                    EvaluatorEmployeeId = item.attempt.EvaluatorEmployeeId,
+                    RecordedByUserId = item.attempt.RecordedByUserId,
+                    ProjectId = item.attempt.ProjectId,
+                    SubmittedAt = item.attempt.SubmittedAt,
+                    TotalScore = item.attempt.TotalScore,
+                    ResponseDisposition = item.attempt.ResponseDisposition,
+                    EvaluationAxis = item.assessment.EvaluationAxis,
+                    NormalizeTo100 = item.assessment.NormalizeTo100,
+                    ValidUntil = item.attempt.ValidUntil
                 }).ToListAsync(ct);
 
-            var assignments = await (
+            var assignmentQuery =
                 from assignment in db.AssessmentAssignments.AsNoTracking()
                 join assessment in db.Assessments.AsNoTracking()
                     on assignment.AssessmentId equals assessment.AssessmentId
                 where assignment.EvaluationCycleId == cycle.Id
-                select new AggregationAssignmentInput
+                select new { assignment, assessment };
+            if (employeeId is Guid assignmentEmployee)
+                assignmentQuery = assignmentQuery.Where(item => item.assignment.EmployeeId == assignmentEmployee);
+
+            var assignments = await assignmentQuery
+                .Select(item => new AggregationAssignmentInput
                 {
-                    AssignmentId = assignment.AssignmentId,
-                    AssessmentId = assignment.AssessmentId,
-                    EmployeeId = assignment.EmployeeId,
-                    EvaluationType = assignment.EvaluationType,
-                    EvaluatorEmployeeId = assignment.EvaluatorEmployeeId,
-                    ProjectId = assignment.ProjectId,
-                    Status = assignment.Status,
-                    EvaluationAxis = assessment.EvaluationAxis
+                    AssignmentId = item.assignment.AssignmentId,
+                    AssessmentId = item.assignment.AssessmentId,
+                    EmployeeId = item.assignment.EmployeeId,
+                    EvaluationType = item.assignment.EvaluationType,
+                    EvaluatorEmployeeId = item.assignment.EvaluatorEmployeeId,
+                    ProjectId = item.assignment.ProjectId,
+                    Status = item.assignment.Status,
+                    EvaluationAxis = item.assessment.EvaluationAxis
                 }).ToListAsync(ct);
 
             var employeeIds = attempts.Select(item => item.EmployeeId)
@@ -660,8 +710,11 @@ namespace HR.Services.Assessments
             var jobProfiles = new Dictionary<Guid, Guid?>();
             if (snapshot != null)
             {
-                var rows = await db.EvaluationCycleEmployeeSnapshots.AsNoTracking()
-                    .Where(item => item.CycleSnapshotId == snapshot.Id)
+                var snapshotRows = db.EvaluationCycleEmployeeSnapshots.AsNoTracking()
+                    .Where(item => item.CycleSnapshotId == snapshot.Id);
+                if (employeeId is Guid snapshotEmployee)
+                    snapshotRows = snapshotRows.Where(item => item.EmployeeId == snapshotEmployee);
+                var rows = await snapshotRows
                     .Select(item => new { item.EmployeeId, item.JobProfileVersionId })
                     .ToListAsync(ct);
                 foreach (var row in rows)
@@ -672,20 +725,27 @@ namespace HR.Services.Assessments
                 }
             }
 
-            var accounts = await db.AppUsers.AsNoTracking()
-                .Where(item => item.EmployeeId != null && employeeIds.Contains(item.EmployeeId.Value))
+            var cycleEmployeeIds = CycleEmployeeIds(db, cycle.Id);
+            var accountQuery = db.AppUsers.AsNoTracking()
+                .Where(item => item.EmployeeId != null && cycleEmployeeIds.Contains(item.EmployeeId.Value));
+            if (employeeId is Guid accountEmployee)
+                accountQuery = accountQuery.Where(item => item.EmployeeId == accountEmployee);
+            var accounts = await accountQuery
                 .Select(item => new { item.AppUserId, EmployeeId = item.EmployeeId!.Value })
                 .ToListAsync(ct);
             var accountsByEmployee = accounts
                 .GroupBy(item => item.EmployeeId)
                 .ToDictionary(group => group.Key, group => (IReadOnlyCollection<Guid>)group.Select(item => item.AppUserId).ToList());
 
-            var attemptIds = attempts.Select(item => item.AttemptId).ToList();
-            var appeals = attemptIds.Count == 0
-                ? new List<AssessmentAppeal>()
-                : await db.AssessmentAppeals.AsNoTracking()
-                    .Where(item => attemptIds.Contains(item.AttemptId))
-                    .ToListAsync(ct);
+            var appealQuery =
+                from appeal in db.AssessmentAppeals.AsNoTracking()
+                join attempt in db.AssessmentAttempts.AsNoTracking()
+                    on appeal.AttemptId equals attempt.AttemptId
+                where attempt.EvaluationCycleId == cycle.Id
+                select appeal;
+            if (employeeId is Guid appealEmployee)
+                appealQuery = appealQuery.Where(item => item.EmployeeId == appealEmployee);
+            var appeals = await appealQuery.ToListAsync(ct);
 
             return new CycleAggregationInputs
             {
@@ -780,18 +840,17 @@ namespace HR.Services.Assessments
                 for (var i = 0; i < source.MissingReasonCodes.Count; i++)
                 {
                     var code = source.MissingReasonCodes[i];
-                    var label = i < source.MissingReasonLabels.Count ? source.MissingReasonLabels[i] : code;
-                    if (reasons.All(item => item.Code != code || item.Label != source.EvaluationType + ":" + label))
-                        reasons.Add((source.EvaluationType + ":" + code, source.EvaluationType + " — " + label));
+                    var label = EvaluationAggregationLabels.LabelFor(code);
+                    var sourceName = AssessmentNonResponseUi.EvaluationTypeLabel(source.EvaluationType);
+                    if (reasons.All(item => item.Code != source.EvaluationType + ":" + code))
+                        reasons.Add((source.EvaluationType + ":" + code, sourceName + " — " + label));
                 }
             }
 
             foreach (var code in calculation.WarningCodes)
             {
                 var index = calculation.WarningCodes.ToList().IndexOf(code);
-                var label = index >= 0 && index < calculation.WarningLabels.Count
-                    ? calculation.WarningLabels[index]
-                    : code;
+                var label = EvaluationAggregationLabels.LabelFor(code);
                 if (reasons.All(item => item.Code != code))
                     reasons.Add((code, label));
             }
@@ -819,6 +878,10 @@ namespace HR.Services.Assessments
                 if (candidate.IsHrOrAdmin && candidate.CanDecideAppeals)
                     return true;
             }
+
+            // LoadReviewerCatalogAsync already keeps only active accounts.
+            // OtherAccountsThatCanWrite is the shared account source; publish still
+            // requires HR/Admin and CareerDevelopment.Write.
 
             return false;
         }

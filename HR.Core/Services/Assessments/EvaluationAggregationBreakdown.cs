@@ -107,8 +107,7 @@ namespace HR.Services.Assessments
 
         public static bool SameResult(
             EvaluationAggregationBreakdownDocument stored,
-            EvaluationAggregationResult fresh,
-            IReadOnlyList<Guid> openAppealAttemptIds)
+            EvaluationAggregationResult fresh)
         {
             if (stored.TotalScore != fresh.TotalScore)
                 return false;
@@ -155,6 +154,13 @@ namespace HR.Services.Assessments
                 }
             }
 
+            return true;
+        }
+
+        public static bool SameAppeals(
+            EvaluationAggregationBreakdownDocument stored,
+            IReadOnlyList<Guid> openAppealAttemptIds)
+        {
             var storedAppeals = (stored.OpenAppealAttemptIds ?? new List<Guid>()).OrderBy(item => item).ToList();
             var freshAppeals = openAppealAttemptIds.OrderBy(item => item).ToList();
             return storedAppeals.SequenceEqual(freshAppeals);
