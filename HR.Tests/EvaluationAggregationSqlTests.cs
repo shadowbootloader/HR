@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Reflection;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
@@ -103,6 +105,109 @@ public class EvaluationAggregationSqlTests
         var failure = Assert.Single(outcomes, item => item.Error != null);
         Assert.IsType<InvalidOperationException>(failure.Error);
         Assert.Equal(EvaluationAggregationService.NotDraftMessage, failure.Error!.Message);
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TwoPcsPublishingSameCycle_DatabaseLockAloneSerializes(bool sameDraft)
+    {
+        await ReadyAsync();
+        var factory = Factory();
+        SignInHr();
+        var seeded = await SeedPublishableAsync(factory);
+        var firstDraft = await new EvaluationAggregationService(factory).ComputeAsync(seeded.CycleId, seeded.EmployeeId);
+        var secondDraftId = sameDraft ? firstDraft.AggregateId : await CloneDraftAsync(factory, firstDraft.AggregateId);
+
+        var probeCalls = 0;
+        Exception? probeError = null;
+        Task<(EvaluationAggregatePublishResult? Result, Exception? Error)>? secondTask = null;
+        EvaluationCycleAggregationCoordinator.AfterLockProbe = async cycleId =>
+        {
+            if (cycleId != seeded.CycleId)
+                return;
+
+            var call = Interlocked.Increment(ref probeCalls);
+            try
+            {
+                if (call == 1)
+                {
+                    RemoveCycleGate(seeded.CycleId);
+                    secondTask = Task.Run(() => WrapPublish(
+                        new EvaluationAggregationService(factory).PublishAsync(secondDraftId)));
+                    await WaitUntilSecondPublisherIsBlockedAsync(secondTask);
+                    Assert.Equal(1, Volatile.Read(ref probeCalls));
+                    return;
+                }
+
+                if (call == 2)
+                {
+                    await using var db = factory.CreateDbContext();
+                    var firstRow = await db.EvaluationAggregates.SingleAsync(item => item.Id == firstDraft.AggregateId);
+                    Assert.Equal(EvaluationAggregateStatuses.Published, firstRow.Status);
+                }
+            }
+            catch (Exception ex)
+            {
+                probeError = ex;
+                throw;
+            }
+        };
+
+        (EvaluationAggregatePublishResult? Result, Exception? Error) firstOutcome = (null, null);
+        try
+        {
+            firstOutcome = await WrapPublish(
+                new EvaluationAggregationService(factory).PublishAsync(firstDraft.AggregateId))
+                .WaitAsync(TimeSpan.FromSeconds(30));
+            if (secondTask != null)
+                await secondTask.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            EvaluationCycleAggregationCoordinator.AfterLockProbe = null;
+            if (secondTask != null && !secondTask.IsCompleted)
+            {
+                try { await secondTask.WaitAsync(TimeSpan.FromSeconds(10)); }
+                catch (TimeoutException) { }
+            }
+        }
+
+        if (probeError != null)
+            Assert.Fail("Probe failed: " + probeError);
+        Assert.Equal(2, probeCalls);
+        Assert.NotNull(secondTask);
+        var secondOutcome = await secondTask!;
+        AssertNoRawDatabaseError(firstOutcome.Error);
+        AssertNoRawDatabaseError(secondOutcome.Error);
+
+        await using var verify = factory.CreateDbContext();
+        var published = await verify.EvaluationAggregates
+            .Where(item => item.EmployeeId == seeded.EmployeeId
+                && item.EvaluationCycleId == seeded.CycleId
+                && item.Status == EvaluationAggregateStatuses.Published)
+            .ToListAsync();
+        Assert.Single(published);
+
+        if (!sameDraft)
+        {
+            Assert.Null(firstOutcome.Error);
+            Assert.Null(secondOutcome.Error);
+            var firstRow = await verify.EvaluationAggregates.SingleAsync(item => item.Id == firstDraft.AggregateId);
+            var secondRow = await verify.EvaluationAggregates.SingleAsync(item => item.Id == secondDraftId);
+            Assert.Equal(EvaluationAggregateStatuses.Superseded, firstRow.Status);
+            Assert.Equal(EvaluationAggregateStatuses.Published, secondRow.Status);
+            Assert.Equal(firstDraft.AggregateId, secondRow.PreviousAggregateId);
+        }
+        else
+        {
+            Assert.Null(firstOutcome.Error);
+            var refused = Assert.IsType<InvalidOperationException>(secondOutcome.Error);
+            Assert.Equal(EvaluationAggregationService.NotDraftMessage, refused.Message);
+            var row = await verify.EvaluationAggregates.SingleAsync(item => item.Id == firstDraft.AggregateId);
+            Assert.Equal(EvaluationAggregateStatuses.Published, row.Status);
+            Assert.Null(row.PreviousAggregateId);
+        }
     }
 
     [SkippableFact]
@@ -446,21 +551,29 @@ public class EvaluationAggregationSqlTests
     private static async Task<Guid> SeedAdminAsync(SqlAggregationFactory factory, string username = "admin-sql")
         => await SeedUserAsync(factory, username, AppRoles.Admin);
 
+    private static async Task EnsureRolesAsync(PersonnelDbContext db)
+    {
+        var existing = await db.Roles.Select(item => item.Name).ToListAsync();
+        var nextId = (byte)((await db.Roles.Select(item => (int?)item.RoleId).MaxAsync() ?? 0) + 1);
+        foreach (var name in AppRoles.All)
+        {
+            if (existing.Any(item => string.Equals(item, name, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            db.Roles.Add(new Role { RoleId = nextId++, Name = name });
+        }
+
+        if (db.ChangeTracker.HasChanges())
+            await db.SaveChangesAsync();
+    }
+
     private static async Task<Guid> SeedUserAsync(SqlAggregationFactory factory, string username, string role)
     {
         await using var db = factory.CreateDbContext();
-        if (!await db.Roles.AnyAsync())
-        {
-            db.Roles.AddRange(
-                new Role { RoleId = 1, Name = AppRoles.Admin },
-                new Role { RoleId = 2, Name = AppRoles.Hr },
-                new Role { RoleId = 3, Name = AppRoles.Viewer },
-                new Role { RoleId = 4, Name = AppRoles.DepartmentManager },
-                new Role { RoleId = 5, Name = AppRoles.Employee });
-            await db.SaveChangesAsync();
-        }
-
-        var roleId = await db.Roles.Where(item => item.Name == role).Select(item => item.RoleId).SingleAsync();
+        await EnsureRolesAsync(db);
+        var roleId = await db.Roles
+            .Where(item => item.Name.ToLower() == role.ToLower())
+            .Select(item => item.RoleId)
+            .SingleAsync();
         var userId = Guid.NewGuid();
         db.AppUsers.Add(new AppUser
         {
@@ -486,6 +599,65 @@ public class EvaluationAggregationSqlTests
     {
         try { return (await task, null); }
         catch (Exception ex) { return (null, ex); }
+    }
+
+    private static void RemoveCycleGate(Guid cycleId)
+    {
+        var field = typeof(EvaluationCycleAggregationCoordinator).GetField(
+            "Gates", BindingFlags.NonPublic | BindingFlags.Static);
+        if (field == null)
+        {
+            Assert.Fail("EvaluationCycleAggregationCoordinator.Gates was not found; the database-lock test cannot bypass the in-process gate.");
+            return;
+        }
+
+        if (field.GetValue(null) is not ConcurrentDictionary<Guid, SemaphoreSlim> gates)
+        {
+            Assert.Fail("EvaluationCycleAggregationCoordinator.Gates is not the expected dictionary.");
+            return;
+        }
+
+        if (!gates.TryRemove(cycleId, out _))
+            Assert.Fail("The in-process gate for this cycle was not removed, so the second publisher would not reach the database lock.");
+    }
+
+    private async Task WaitUntilSecondPublisherIsBlockedAsync(
+        Task<(EvaluationAggregatePublishResult? Result, Exception? Error)> secondTask)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (secondTask.IsCompleted)
+                Assert.Fail("The second publisher finished before the database row lock blocked it.");
+
+            await using var connection = new SqlConnection(_sql.ConnectionString);
+            await connection.OpenAsync();
+            IsolatedLeaveSqlDatabase.AssertOpenThrowawayCatalog(connection.Database, _sql.DatabaseName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT COUNT(*)
+                FROM sys.dm_tran_locks
+                WHERE request_status = N'WAIT'
+                  AND resource_database_id = DB_ID()
+                """;
+            var waiting = Convert.ToInt32(await command.ExecuteScalarAsync());
+            if (waiting > 0)
+                return;
+
+            await Task.Delay(50);
+        }
+
+        Assert.Fail("No waiting database lock appeared within 10 seconds.");
+    }
+
+    private static void AssertNoRawDatabaseError(Exception? error)
+    {
+        for (var current = error; current != null; current = current.InnerException)
+        {
+            Assert.False(current is DbUpdateException, current.Message);
+            Assert.False(current is SqlException, current.Message);
+            Assert.DoesNotContain("deadlock", current.Message, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     private static async Task<(EvaluationAggregatePublishResult? Result, Exception? Error)> WrapPublish(

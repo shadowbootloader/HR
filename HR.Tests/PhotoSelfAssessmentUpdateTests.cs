@@ -21,10 +21,18 @@ public class PhotoSelfAssessmentUpdateTests
         var storage = Path.Combine(Path.GetTempPath(), "hr-photo-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(storage);
         Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, storage);
-        SignInHr();
 
         try
         {
+            var recorder = await SeedHrAccountAsync();
+            AuthSession.SignIn(new CurrentUser
+            {
+                UserId = recorder,
+                Username = "photo-" + recorder.ToString("N")[..8],
+                DisplayName = "عکس",
+                Roles = new[] { AppRoles.Hr }
+            });
+
             await using var db = new PersonnelDbContext(
                 new DbContextOptionsBuilder<PersonnelDbContext>()
                     .UseSqlServer(_sql.PersonnelConnection, sql => sql.UseHierarchyId())
@@ -144,6 +152,12 @@ public class PhotoSelfAssessmentUpdateTests
 
             var listed = await new EmployeeService(readBack).GetAllAsync();
             Assert.Equal(portrait, EmployeePhotos.PortraitPath(listed.Single(item => item.EmployeeId == id).PersonFiles));
+
+            var attempts = await readBack.AssessmentAttempts
+                .Where(item => item.EmployeeId == id && item.Assessment.Code == HR.Services.Assessments.SelfAssessmentCatalog.Code)
+                .ToListAsync();
+            Assert.NotEmpty(attempts);
+            Assert.All(attempts, item => Assert.Equal(recorder, item.RecordedByUserId));
         }
         finally
         {
@@ -152,14 +166,35 @@ public class PhotoSelfAssessmentUpdateTests
         }
     }
 
-    private static void SignInHr()
-        => AuthSession.SignIn(new CurrentUser
+    private async Task<Guid> SeedHrAccountAsync()
+    {
+        await using var db = new PersonnelDbContext(
+            new DbContextOptionsBuilder<PersonnelDbContext>()
+                .UseSqlServer(_sql.PersonnelConnection, sql => sql.UseHierarchyId())
+                .Options);
+        var hrRole = await db.Roles.FirstOrDefaultAsync(item => item.Name.ToLower() == AppRoles.Hr.ToLower());
+        if (hrRole == null)
         {
-            UserId = Guid.NewGuid(),
-            Username = "photo",
+            var nextId = (byte)((await db.Roles.Select(item => (int?)item.RoleId).MaxAsync() ?? 0) + 1);
+            hrRole = new Role { RoleId = nextId, Name = AppRoles.Hr };
+            db.Roles.Add(hrRole);
+            await db.SaveChangesAsync();
+        }
+
+        var userId = Guid.NewGuid();
+        var username = "photo-" + userId.ToString("N")[..8];
+        db.AppUsers.Add(new AppUser
+        {
+            AppUserId = userId,
+            Username = username,
             DisplayName = "عکس",
-            Roles = new[] { AppRoles.Hr }
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
         });
+        db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = hrRole.RoleId });
+        await db.SaveChangesAsync();
+        return userId;
+    }
 
     private static string Stage(string name)
     {
