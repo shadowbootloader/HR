@@ -52,6 +52,7 @@ namespace HR.Pages
         private bool _suppressFilters;
         private readonly SearchDebounce _searchDebounce = new();
         private int _reloadVersion;
+        private string? _statusSuccessMessage;
         private readonly EvidenceReviewClickGuard _reviewGuard = new();
 
         public AssessmentEvidenceExecutionPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
@@ -74,6 +75,7 @@ namespace HR.Pages
         private async Task ReloadAsync(string? successMessage)
         {
             var version = ++_reloadVersion;
+            _statusSuccessMessage = string.IsNullOrEmpty(successMessage) ? null : successMessage;
             try
             {
                 StatusText.Text = AssessmentEvidenceReloadStatus.AtStart(successMessage);
@@ -549,7 +551,10 @@ namespace HR.Pages
                     return;
                 }
 
-                StatusText.Text = ex.Message;
+                StatusText.Text = AssessmentEvidenceReloadStatus.AfterHistoryError(
+                    StatusText.Text,
+                    _statusSuccessMessage,
+                    ex.Message);
                 current.HistoryOpen = false;
                 current.HistoryMessage = string.Empty;
                 current.HistoryEvents = Array.Empty<AssessmentEvidenceHistoryEvent>();
