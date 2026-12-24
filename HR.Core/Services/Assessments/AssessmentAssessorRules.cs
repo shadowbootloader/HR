@@ -61,7 +61,7 @@ namespace HR.Services.Assessments
         }
 
         public static bool ShouldHidePeerAssessor(string? evaluationType, Guid assessedEmployeeId, Guid? assessorEmployeeId)
-            => EvaluationTypes.Normalize(evaluationType) == EvaluationTypes.Peer
+            => TreatsEvaluationTypeAsPeer(evaluationType)
                 && assessorEmployeeId is Guid id
                 && id != Guid.Empty
                 && !CanSeePeerAssessor(assessedEmployeeId, assessorEmployeeId);
@@ -124,38 +124,55 @@ namespace HR.Services.Assessments
             return assignment;
         }
 
-        public static string? VisiblePeerEvidenceName(string? evaluationType, Guid assessedEmployeeId, string? storedName)
+        internal static bool TreatsEvaluationTypeAsPeer(string? evaluationType)
+        {
+            if (string.IsNullOrWhiteSpace(evaluationType))
+                return true;
+            var normalized = EvaluationTypes.Normalize(evaluationType);
+            return !EvaluationTypes.IsDefined(normalized) || normalized == EvaluationTypes.Peer;
+        }
+
+        public static string? VisiblePeerEvidenceName(
+            string? evaluationType,
+            Guid assessedEmployeeId,
+            string? storedName,
+            IReadOnlyList<PeerEvidenceNameAccount> accounts)
         {
             if (string.IsNullOrWhiteSpace(storedName))
                 return storedName;
-            if (EvaluationTypes.Normalize(evaluationType) != EvaluationTypes.Peer)
+            if (!TreatsEvaluationTypeAsPeer(evaluationType))
                 return storedName;
-            return CanSeePeerEvidenceName(assessedEmployeeId, storedName)
+            return CanSeePeerEvidenceName(assessedEmployeeId, storedName, accounts)
                 ? storedName
                 : ConfidentialAssessorLabel;
         }
 
-        public static void MaskEvidence(AssessmentEvidence evidence, string? evaluationType)
+        public static void MaskEvidence(
+            AssessmentEvidence evidence,
+            string? evaluationType,
+            IReadOnlyList<PeerEvidenceNameAccount> accounts)
         {
             ArgumentNullException.ThrowIfNull(evidence);
+            ArgumentNullException.ThrowIfNull(accounts);
             if (evidence.AttemptId == null)
                 return;
             var type = string.IsNullOrWhiteSpace(evaluationType) ? EvaluationTypes.Peer : evaluationType;
-            evidence.RecordedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.RecordedBy);
-            evidence.VerifiedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.VerifiedBy);
+            evidence.RecordedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.RecordedBy, accounts);
+            evidence.VerifiedBy = VisiblePeerEvidenceName(type, evidence.EmployeeId, evidence.VerifiedBy, accounts);
         }
 
         public static AssessmentEvidence DetachAndMaskEvidence(
             DbContext db,
             AssessmentEvidence evidence,
-            string? evaluationType)
+            string? evaluationType,
+            IReadOnlyList<PeerEvidenceNameAccount> accounts)
         {
             ArgumentNullException.ThrowIfNull(db);
             ArgumentNullException.ThrowIfNull(evidence);
             var entry = db.Entry(evidence);
             if (entry.State != EntityState.Detached)
                 entry.State = EntityState.Detached;
-            MaskEvidence(evidence, evaluationType);
+            MaskEvidence(evidence, evaluationType, accounts);
             return evidence;
         }
 
@@ -174,15 +191,88 @@ namespace HR.Services.Assessments
                 return;
 
             var types = await LoadAttemptEvaluationTypesAsync(db, attemptIds);
+            var accounts = await LoadAccountsForEvidenceNamesIfNeededAsync(db, rows, types);
 
             foreach (var row in rows)
             {
                 if (row.AttemptId is Guid attemptId)
                 {
                     types.TryGetValue(attemptId, out var evaluationType);
-                    MaskEvidence(row, evaluationType);
+                    MaskEvidence(row, evaluationType, accounts);
                 }
             }
+        }
+
+        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadAccountsForEvidenceNamesIfNeededAsync(
+            PersonnelDbContext db,
+            Guid assessedEmployeeId,
+            Guid? attemptId,
+            string? evaluationType,
+            string? recordedBy,
+            string? verifiedBy)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            if (!NeedsAccountsForEvidenceName(assessedEmployeeId, attemptId, evaluationType, recordedBy, verifiedBy))
+                return Array.Empty<PeerEvidenceNameAccount>();
+            return await LoadAccountsForEvidenceNamesAsync(db);
+        }
+
+        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadAccountsForEvidenceNamesIfNeededAsync(
+            PersonnelDbContext db,
+            IReadOnlyList<AssessmentEvidence> rows,
+            IReadOnlyDictionary<Guid, string> types)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            ArgumentNullException.ThrowIfNull(rows);
+            ArgumentNullException.ThrowIfNull(types);
+            foreach (var row in rows)
+            {
+                if (row.AttemptId is not Guid attemptId)
+                    continue;
+                types.TryGetValue(attemptId, out var evaluationType);
+                if (NeedsAccountsForEvidenceName(
+                    row.EmployeeId, attemptId, evaluationType, row.RecordedBy, row.VerifiedBy))
+                {
+                    return await LoadAccountsForEvidenceNamesAsync(db);
+                }
+            }
+
+            return Array.Empty<PeerEvidenceNameAccount>();
+        }
+
+        internal static async Task<IReadOnlyList<PeerEvidenceNameAccount>> LoadAccountsForEvidenceNamesAsync(
+            PersonnelDbContext db)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            return await db.AppUsers.AsNoTracking()
+                .Select(item => new PeerEvidenceNameAccount
+                {
+                    UserId = item.AppUserId,
+                    Username = item.Username,
+                    DisplayName = item.DisplayName
+                })
+                .ToListAsync();
+        }
+
+        private static bool NeedsAccountsForEvidenceName(
+            Guid assessedEmployeeId,
+            Guid? attemptId,
+            string? evaluationType,
+            string? recordedBy,
+            string? verifiedBy)
+        {
+            if (attemptId == null)
+                return false;
+            var current = AuthSession.Current;
+            if (current == null || current.UserId == Guid.Empty)
+                return false;
+            if (current.EmployeeId == assessedEmployeeId)
+                return false;
+            if (IsHrOrAdmin(current.Roles))
+                return false;
+            if (!TreatsEvaluationTypeAsPeer(evaluationType))
+                return false;
+            return !string.IsNullOrWhiteSpace(recordedBy) || !string.IsNullOrWhiteSpace(verifiedBy);
         }
 
         internal static async Task<Dictionary<Guid, string>> LoadAttemptEvaluationTypesAsync(
@@ -200,7 +290,10 @@ namespace HR.Services.Assessments
                 .ToDictionaryAsync(item => item.AttemptId, item => item.EvaluationType);
         }
 
-        private static bool CanSeePeerEvidenceName(Guid assessedEmployeeId, string storedName)
+        private static bool CanSeePeerEvidenceName(
+            Guid assessedEmployeeId,
+            string storedName,
+            IReadOnlyList<PeerEvidenceNameAccount> accounts)
         {
             var current = AuthSession.Current;
             if (current == null)
@@ -209,7 +302,34 @@ namespace HR.Services.Assessments
                 return false;
             if (IsHrOrAdmin(current.Roles))
                 return true;
-            return AssessmentEvidenceService.IsCurrentSubmitter(storedName);
+            if (current.UserId == Guid.Empty)
+                return false;
+
+            var stored = storedName.Trim();
+            Guid? matchedUserId = null;
+            foreach (var account in accounts)
+            {
+                if (!AccountCouldMatchEvidenceName(account, stored))
+                    continue;
+                if (matchedUserId is Guid existing && existing != account.UserId)
+                    return false;
+                matchedUserId = account.UserId;
+            }
+
+            return matchedUserId == current.UserId
+                && AssessmentEvidenceService.IsCurrentSubmitter(storedName);
+        }
+
+        private static bool AccountCouldMatchEvidenceName(PeerEvidenceNameAccount account, string storedTrimmed)
+        {
+            if (!string.IsNullOrWhiteSpace(account.Username)
+                && string.Equals(storedTrimmed, account.Username.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return !string.IsNullOrWhiteSpace(account.DisplayName)
+                && string.Equals(storedTrimmed, account.DisplayName.Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
         public static async Task<AttemptExecutionContext> ApplyRecordingRulesAsync(
@@ -875,5 +995,12 @@ namespace HR.Services.Assessments
         public AssignmentAssessorOutcome Outcome { get; init; }
         public Guid? EvaluatorEmployeeId { get; init; }
         public string? RefusalMessage { get; init; }
+    }
+
+    public sealed class PeerEvidenceNameAccount
+    {
+        public Guid UserId { get; init; }
+        public string Username { get; init; } = string.Empty;
+        public string? DisplayName { get; init; }
     }
 }
