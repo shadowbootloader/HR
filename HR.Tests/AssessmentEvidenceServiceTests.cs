@@ -733,13 +733,19 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
     [Fact]
     public async Task SelfReview_LoggingDisabled_ThrowsAndLeavesRowUnchanged()
     {
-        await AssertSelfReviewRefusedWithLoggerAsync(enabled: false, withKey: true);
+        await AssertSelfReviewRefusedWithLoggerAsync(
+            enabled: false,
+            withKey: true,
+            AssessmentEvidenceService.SelfReviewAuditLoggingDisabledMessage);
     }
 
     [Fact]
     public async Task SelfReview_MissingPublicKey_ThrowsAndLeavesRowUnchanged()
     {
-        await AssertSelfReviewRefusedWithLoggerAsync(enabled: true, withKey: false);
+        await AssertSelfReviewRefusedWithLoggerAsync(
+            enabled: true,
+            withKey: false,
+            AssessmentEvidenceService.SelfReviewAuditMissingPublicKeyMessage);
     }
 
     [Fact]
@@ -1007,8 +1013,8 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
         Assert.DoesNotContain("Reviewer", names);
 
         var listed = Assert.Single(await _service.ListEvidenceAsync(employeeId: own, attemptId: attemptId));
-        Assert.Equal("مدارک منابع انسانی", listed.RecordedBy);
-        Assert.Equal("بازبین مدارک", listed.VerifiedBy);
+        Assert.Equal(AssessmentAssessorRules.ConfidentialAssessorLabel, listed.RecordedBy);
+        Assert.Equal(AssessmentAssessorRules.ConfidentialAssessorLabel, listed.VerifiedBy);
     }
 
     [Fact]
@@ -1127,7 +1133,7 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
         return await _service.RecordEvidenceAsync(employee, EvidenceTypes.Document, "خودبازبینی");
     }
 
-    private async Task AssertSelfReviewRefusedWithLoggerAsync(bool enabled, bool withKey)
+    private async Task AssertSelfReviewRefusedWithLoggerAsync(bool enabled, bool withKey, string expectedMessage)
     {
         var evidence = await SeedSelfReviewEvidenceAsync();
         var root = Path.Combine(Path.GetTempPath(), "hr-elog-off-" + Guid.NewGuid().ToString("N"));
@@ -1147,7 +1153,7 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
 
         try
         {
-            await AssertSelfReviewRefusedAndUnchangedAsync(evidence);
+            await AssertSelfReviewRefusedAndUnchangedAsync(evidence, expectedMessage);
         }
         finally
         {
@@ -1157,12 +1163,14 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
         }
     }
 
-    private async Task AssertSelfReviewRefusedAndUnchangedAsync(AssessmentEvidence evidence)
+    private async Task AssertSelfReviewRefusedAndUnchangedAsync(
+        AssessmentEvidence evidence,
+        string? expectedMessage = null)
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             _service.VerifyEvidenceAsync(
                 evidence.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت خودبازبینی"));
-        Assert.Equal(AssessmentEvidenceService.SelfReviewAuditUnconfirmedMessage, refused.Message);
+        Assert.Equal(expectedMessage ?? AssessmentEvidenceService.SelfReviewAuditUnconfirmedMessage, refused.Message);
         Assert.False(_service.NoteWasUsed);
 
         await using var db = _store.Open();
