@@ -38,6 +38,10 @@ namespace HR.Services.Assessments
             "نتیجه درباره خود ثبت شد و ارزیاب ذخیره نشد.";
         public const string SelfEnteredForAnotherAuditMessage =
             "خودارزیابی برای کارمند دیگر ثبت شد.";
+        public const string NonResponseSelfResultAuditMessage =
+            "ثبت بدون پاسخ درباره خود انجام شد و ارزیاب ذخیره نشد.";
+        public const string NonResponseSelfEnteredForAnotherAuditMessage =
+            "ثبت بدون پاسخ خودارزیابی برای کارمند دیگر انجام شد.";
         public const string StoredAssessorNoLongerEligibleNotice =
             "ارزیاب قبلی دیگر واجد شرایط نیست؛ آزمون بدون ارزیاب دوباره تخصیص داده شد.";
 
@@ -523,12 +527,13 @@ namespace HR.Services.Assessments
             var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
             var hrOrAdmin = IsHrOrAdmin(AuthSession.Current?.Roles);
 
+            var nonResponse = AssessmentResponseDispositions.IsNonResponse(attempt.ResponseDisposition);
             if (type == EvaluationTypes.Self && actorEmployeeId != attempt.EmployeeId)
             {
                 return BuildRecordingAudit(
                     attempt,
                     "SelfEnteredForAnother",
-                    SelfEnteredForAnotherAuditMessage,
+                    nonResponse ? NonResponseSelfEnteredForAnotherAuditMessage : SelfEnteredForAnotherAuditMessage,
                     enteredForAnother: true,
                     selfRecord: false);
             }
@@ -539,7 +544,7 @@ namespace HR.Services.Assessments
                 return BuildRecordingAudit(
                     attempt,
                     "SelfRecord",
-                    SelfResultAuditMessage,
+                    nonResponse ? NonResponseSelfResultAuditMessage : SelfResultAuditMessage,
                     enteredForAnother: false,
                     selfRecord: true);
             }

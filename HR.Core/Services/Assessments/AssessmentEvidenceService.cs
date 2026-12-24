@@ -325,6 +325,7 @@ namespace HR.Services.Assessments
             RequireEvidenceRead();
 
             var attempt = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.AttemptId == attemptId)
                 .Select(item => new { item.EmployeeId })
                 .FirstOrDefaultAsync()
@@ -784,6 +785,7 @@ namespace HR.Services.Assessments
                 return;
 
             var attempt = await db.AssessmentAttempts.AsNoTracking()
+                .WhereCompletedResult()
                 .Where(item => item.AttemptId == id)
                 .Select(item => new { item.EmployeeId })
                 .FirstOrDefaultAsync()
