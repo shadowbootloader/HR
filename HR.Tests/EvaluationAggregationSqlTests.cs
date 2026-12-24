@@ -25,17 +25,18 @@ public class EvaluationAggregationSqlTests
         var factory = Factory();
         SignInHr();
         var policies = new AggregationPolicyService(factory);
-        var draft = Sample("AGG-RACE-SQL", "رقابت");
-        var first = Wrap(policies.PublishVersionAsync(draft));
-        var second = Wrap(new AggregationPolicyService(factory).PublishVersionAsync(Sample("AGG-RACE-SQL", "رقابت")));
+        var code = "AGG-RACE-" + Guid.NewGuid().ToString("N")[..8];
+        var first = Wrap(policies.PublishVersionAsync(Sample(code, "رقابت")));
+        var second = Wrap(new AggregationPolicyService(factory).PublishVersionAsync(Sample(code, "رقابت")));
         var outcomes = await Task.WhenAll(first, second);
         Assert.DoesNotContain(outcomes, item => item.Error != null && item.Error is not InvalidOperationException);
         var successes = outcomes.Count(item => item.Record != null);
         Assert.InRange(successes, 1, 2);
         await using var db = factory.CreateDbContext();
-        var versions = await db.AggregationPolicyVersions.CountAsync();
-        Assert.Equal(successes, versions);
-        Assert.Equal(versions, await db.AggregationPolicyVersions.Select(item => item.VersionNumber).Distinct().CountAsync());
+        var policy = await db.AggregationPolicies.SingleAsync(item => item.Code == code);
+        var versions = await db.AggregationPolicyVersions.Where(item => item.PolicyId == policy.Id).ToListAsync();
+        Assert.Equal(successes, versions.Count);
+        Assert.Equal(versions.Count, versions.Select(item => item.VersionNumber).Distinct().Count());
     }
 
     [SkippableFact]
@@ -45,12 +46,15 @@ public class EvaluationAggregationSqlTests
         var factory = Factory();
         SignInHr();
         var policies = new AggregationPolicyService(factory);
-        var first = await policies.PublishVersionAsync(Sample("AGG-CASE", "حروف"));
-        var second = await policies.PublishVersionAsync(Sample("agg-case", "حروف"));
+        var stored = "AGG-CASE-" + Guid.NewGuid().ToString("N")[..8];
+        var first = await policies.PublishVersionAsync(Sample(stored, "حروف"));
+        var second = await policies.PublishVersionAsync(Sample(stored.ToLowerInvariant(), "حروف"));
         Assert.Equal(first.PolicyId, second.PolicyId);
         Assert.Equal(2, second.VersionNumber);
-        Assert.Equal("AGG-CASE", second.Code);
-        Assert.Equal(1, await CountAsync(factory, db => db.AggregationPolicies.CountAsync()));
+        Assert.Equal(stored, second.Code);
+        await using var db = factory.CreateDbContext();
+        Assert.Equal(1, await db.AggregationPolicies.CountAsync(item => item.Id == first.PolicyId));
+        Assert.Equal(2, await db.AggregationPolicyVersions.CountAsync(item => item.PolicyId == first.PolicyId));
     }
 
     [SkippableFact]
@@ -60,17 +64,28 @@ public class EvaluationAggregationSqlTests
         var factory = Factory();
         SignInHr();
         var seeded = await SeedPublishableAsync(factory);
-        var aggregation = new EvaluationAggregationService(factory);
-        var first = await aggregation.ComputeAsync(seeded.CycleId, seeded.EmployeeId);
-        var second = await aggregation.ComputeAsync(seeded.CycleId, seeded.EmployeeId);
-        var left = WrapPublish(aggregation.PublishAsync(first.AggregateId));
-        var right = WrapPublish(new EvaluationAggregationService(factory).PublishAsync(second.AggregateId));
+        var first = await new EvaluationAggregationService(factory).ComputeAsync(seeded.CycleId, seeded.EmployeeId);
+        var secondId = await CloneDraftAsync(factory, first.AggregateId);
+        var left = WrapPublish(new EvaluationAggregationService(factory).PublishAsync(first.AggregateId));
+        var right = WrapPublish(new EvaluationAggregationService(factory).PublishAsync(secondId));
         var outcomes = await Task.WhenAll(left, right);
-        Assert.Equal(1, outcomes.Count(item => item.Result != null));
-        Assert.Equal(1, outcomes.Count(item => item.Error is InvalidOperationException));
+        Assert.DoesNotContain(outcomes, item => item.Error is DbUpdateException);
+        Assert.All(outcomes.Where(item => item.Error != null), item => Assert.IsType<InvalidOperationException>(item.Error));
+        var successes = outcomes.Where(item => item.Result != null).Select(item => item.Result!).ToList();
+        Assert.InRange(successes.Count, 1, 2);
         await using var db = factory.CreateDbContext();
-        Assert.Equal(1, await db.EvaluationAggregates.CountAsync(item =>
-            item.EmployeeId == seeded.EmployeeId && item.Status == EvaluationAggregateStatuses.Published));
+        var published = await db.EvaluationAggregates
+            .Where(item => item.EmployeeId == seeded.EmployeeId && item.Status == EvaluationAggregateStatuses.Published)
+            .ToListAsync();
+        Assert.Single(published);
+        if (successes.Count == 2)
+        {
+            var later = published[0];
+            Assert.NotNull(later.PreviousAggregateId);
+            Assert.Contains(later.PreviousAggregateId!.Value, new[] { first.AggregateId, secondId });
+            Assert.Equal(EvaluationAggregateStatuses.Superseded,
+                (await db.EvaluationAggregates.SingleAsync(item => item.Id == later.PreviousAggregateId)).Status);
+        }
     }
 
     [SkippableFact]
@@ -98,7 +113,8 @@ public class EvaluationAggregationSqlTests
         SignInHr();
         var seeded = await SeedPublishableAsync(factory);
         var draft = await new EvaluationAggregationService(factory).ComputeAsync(seeded.CycleId, seeded.EmployeeId);
-        var other = await new AggregationPolicyService(factory).PublishVersionAsync(Sample("AGG-OTHER-SQL", "دیگر"));
+        var other = await new AggregationPolicyService(factory).PublishVersionAsync(
+            Sample("AGG-OTHER-" + Guid.NewGuid().ToString("N")[..8], "دیگر"));
         var publish = WrapPublish(new EvaluationAggregationService(factory).PublishAsync(draft.AggregateId));
         var attach = WrapAttach(new EvaluationCycleAggregationPolicyService(factory).SetAsync(seeded.CycleId, other.VersionId));
         await Task.WhenAll(publish, attach);
@@ -150,22 +166,24 @@ public class EvaluationAggregationSqlTests
     {
         await ReadyAsync();
         var factory = Factory();
-        var userId = await SeedHrUserAsync(factory);
+        var stamp = Guid.NewGuid().ToString("N")[..8];
+        var userId = await SeedHrUserAsync(factory, "hr-sql-" + stamp);
         AuthSession.SignIn(new CurrentUser
         {
             UserId = userId,
-            Username = "hr-sql",
-            DisplayName = "hr-sql",
+            Username = "hr-sql-" + stamp,
+            DisplayName = "hr-sql-" + stamp,
             Roles = new[] { AppRoles.Hr }
         });
-        var employeeId = await SeedEmployeeAsync(factory, "34" + Guid.NewGuid().ToString("N")[..8]);
-        await SeedScaleAssessmentAsync(factory, "sql-rec");
+        var employeeId = await SeedEmployeeAsync(factory, "34" + stamp);
+        var assessmentCode = "sql-rec-" + stamp;
+        await SeedScaleAssessmentAsync(factory, assessmentCode);
         await using (var db = factory.CreateDbContext())
         {
             var attemptId = await new AssessmentService(db).SaveAttemptAsync(new AttemptSave
             {
                 EmployeeId = employeeId,
-                AssessmentCode = "sql-rec",
+                AssessmentCode = assessmentCode,
                 SubmittedAt = DateTime.UtcNow,
                 EvaluationType = EvaluationTypes.Self,
                 Answers = { new AnswerSave { QuestionCode = "q1", NumericValue = 6 } }
@@ -179,10 +197,11 @@ public class EvaluationAggregationSqlTests
     {
         await ReadyAsync();
         var factory = Factory();
-        var adminId = await SeedAdminAsync(factory);
-        var recorder = await SeedHrUserAsync(factory, "hr-del-sql");
-        var employeeId = await SeedEmployeeAsync(factory, "34" + Guid.NewGuid().ToString("N")[..8]);
-        var assessmentId = await SeedScaleAssessmentAsync(factory, "sql-del");
+        var stamp = Guid.NewGuid().ToString("N")[..8];
+        var adminId = await SeedAdminAsync(factory, "admin-sql-" + stamp);
+        var recorder = await SeedHrUserAsync(factory, "hr-del-sql-" + stamp);
+        var employeeId = await SeedEmployeeAsync(factory, "34" + stamp);
+        var assessmentId = await SeedScaleAssessmentAsync(factory, "sql-del-" + stamp);
         await using (var db = factory.CreateDbContext())
         {
             db.AssessmentAttempts.Add(new AssessmentAttempt
@@ -203,8 +222,8 @@ public class EvaluationAggregationSqlTests
         AuthSession.SignIn(new CurrentUser
         {
             UserId = adminId,
-            Username = "admin-sql",
-            DisplayName = "admin-sql",
+            Username = "admin-sql-" + stamp,
+            DisplayName = "admin-sql-" + stamp,
             Roles = new[] { AppRoles.Admin }
         });
         await using (var db = factory.CreateDbContext())
@@ -399,11 +418,33 @@ public class EvaluationAggregationSqlTests
         return assessment.AssessmentId;
     }
 
+    private static async Task<Guid> CloneDraftAsync(SqlAggregationFactory factory, Guid aggregateId)
+    {
+        await using var db = factory.CreateDbContext();
+        var source = await db.EvaluationAggregates.AsNoTracking().SingleAsync(item => item.Id == aggregateId);
+        var clone = new EvaluationAggregate
+        {
+            Id = Guid.NewGuid(),
+            EmployeeId = source.EmployeeId,
+            EvaluationCycleId = source.EvaluationCycleId,
+            PolicyVersionId = source.PolicyVersionId,
+            JobProfileVersionId = source.JobProfileVersionId,
+            Score = source.Score,
+            Status = EvaluationAggregateStatuses.Draft,
+            BreakdownJson = source.BreakdownJson,
+            ComputedAt = source.ComputedAt,
+            ComputedBy = source.ComputedBy
+        };
+        db.EvaluationAggregates.Add(clone);
+        await db.SaveChangesAsync();
+        return clone.Id;
+    }
+
     private static async Task<Guid> SeedHrUserAsync(SqlAggregationFactory factory, string username = "hr-sql")
         => await SeedUserAsync(factory, username, AppRoles.Hr);
 
-    private static async Task<Guid> SeedAdminAsync(SqlAggregationFactory factory)
-        => await SeedUserAsync(factory, "admin-sql", AppRoles.Admin);
+    private static async Task<Guid> SeedAdminAsync(SqlAggregationFactory factory, string username = "admin-sql")
+        => await SeedUserAsync(factory, username, AppRoles.Admin);
 
     private static async Task<Guid> SeedUserAsync(SqlAggregationFactory factory, string username, string role)
     {

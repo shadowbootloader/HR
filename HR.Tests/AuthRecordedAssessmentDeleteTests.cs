@@ -65,6 +65,20 @@ public class AuthRecordedAssessmentDeleteTests : IAsyncLifetime
     }
 
     [Fact]
+    public void RecordedAssessmentDeleteConflict_MapsOnlyThatForeignKey()
+    {
+        var recorded = new DbUpdateException(
+            "save failed",
+            new InvalidOperationException("FOREIGN KEY constraint failed: AssessmentAttempt.RecordedByUserId"));
+        Assert.True(AuthService.IsRecordedAssessmentDeleteConflict(recorded));
+
+        var other = new DbUpdateException(
+            "save failed",
+            new InvalidOperationException("FOREIGN KEY constraint failed: UserRole.AppUserId"));
+        Assert.False(AuthService.IsRecordedAssessmentDeleteConflict(other));
+    }
+
+    [Fact]
     public async Task Delete_AccountThatRecordedNothing_StillSucceeds()
     {
         var admin = await SeedUserAsync("admin-ok", AppRoles.Admin);

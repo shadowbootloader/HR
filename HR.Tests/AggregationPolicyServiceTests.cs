@@ -247,6 +247,16 @@ public class AggregationPolicyServiceTests : IAsyncLifetime
         };
         noPeer.MinPeerCount = 0;
         Assert.Equal(1, (await _policies.PublishVersionAsync(noPeer)).VersionNumber);
+
+        var confirmedLow = Sample("AGG-AUD", "ممیزی");
+        confirmedLow.MinPeerCount = 2;
+        confirmedLow.ConfirmLowPeerCount = true;
+        Assert.True(AggregationPolicyService.LowPeerWarningWasConfirmed(confirmedLow));
+
+        var confirmedHigh = Sample("AGG-AUD3", "ممیزی سه");
+        confirmedHigh.MinPeerCount = 3;
+        confirmedHigh.ConfirmLowPeerCount = true;
+        Assert.False(AggregationPolicyService.LowPeerWarningWasConfirmed(confirmedHigh));
     }
 
     [Fact]

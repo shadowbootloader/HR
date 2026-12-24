@@ -501,6 +501,174 @@ public class EvaluationAggregationServiceTests : IAsyncLifetime
         Assert.Equal(PermissionDenied, error.Message);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task HrRead_RestoresPersianLabels_ForSelfProblems(bool redistribute, bool enteredBySomeoneElse)
+    {
+        var world = await SeedWorldAsync(
+            peerCount: 0,
+            minPeers: 0,
+            includePeer: false,
+            redistribute: redistribute);
+        await MarkSelfAttemptsUnknownAsync(world);
+        if (enteredBySomeoneElse)
+            await AddAttemptAsync(world, EvaluationTypes.Self, 70, evaluator: world.ManagerId, recorder: null);
+        else
+            await AddAttemptAsync(world, EvaluationTypes.Self, 70, evaluator: null, recorder: null);
+
+        var computed = await _aggregation.ComputeAsync(world.CycleId, world.EmployeeId);
+        var read = Assert.IsType<EvaluationAggregateHrView>(
+            await _aggregation.GetPublishedAsync(world.CycleId, world.EmployeeId));
+        Assert.Equal(computed.AggregateId, read.CurrentDraft?.AggregateId ?? read.AggregateId);
+        var draft = read.Status == EvaluationAggregateStatuses.Draft ? read : read.CurrentDraft!;
+        Assert.Equal(
+            computed.Sources.SelectMany(item => item.MissingReasonLabels).ToArray(),
+            draft.Sources.SelectMany(item => item.MissingReasonLabels).ToArray());
+        Assert.Equal(
+            computed.Components.Select(item => item.ReasonLabel).ToArray(),
+            draft.Components.Select(item => item.ReasonLabel).ToArray());
+        Assert.Equal(computed.WarningLabels, draft.WarningLabels);
+        Assert.All(draft.Sources.SelectMany(item => item.MissingReasonLabels), label => Assert.False(string.IsNullOrWhiteSpace(label)));
+        Assert.DoesNotContain(draft.Sources.SelectMany(item => item.MissingReasonCodes), code =>
+            draft.Sources.SelectMany(item => item.MissingReasonLabels).Contains(code));
+        if (enteredBySomeoneElse)
+            Assert.Contains(EvaluationAggregationCalculator.SelfEnteredBySomeoneElseLabel, draft.Sources.SelectMany(item => item.MissingReasonLabels).Concat(draft.WarningLabels));
+        else
+            Assert.Contains(EvaluationAggregationCalculator.SelfNoRecordedAssessorLabel, draft.Sources.SelectMany(item => item.MissingReasonLabels).Concat(draft.WarningLabels));
+    }
+
+    [Fact]
+    public async Task Publish_OpenAppealAfterCompute_WarnsAndRecords_ResolvedAppealDoesNotWarn_ScoreChangeStillRefuses()
+    {
+        var world = await SeedWorldAsync(peerCount: 3, minPeers: 3);
+        var draft = await _aggregation.ComputeAsync(world.CycleId, world.EmployeeId);
+        var attemptId = draft.Components.First(item => item.Included).AttemptId;
+        int appealId;
+        await using (var db = _store.Open())
+        {
+            var appeal = new AssessmentAppeal
+            {
+                EmployeeId = world.EmployeeId,
+                AttemptId = attemptId,
+                Reason = "اعتراض",
+                Status = AppealStatuses.Submitted,
+                SubmittedAt = DateTime.UtcNow
+            };
+            db.AssessmentAppeals.Add(appeal);
+            await db.SaveChangesAsync();
+            appealId = appeal.Id;
+        }
+
+        var published = await _aggregation.PublishAsync(draft.AggregateId);
+        Assert.Contains(EvaluationAggregationLabels.OpenAppealCode, published.WarningCodes);
+        Assert.Contains(EvaluationAggregationLabels.OpenAppealLabel, published.WarningLabels);
+        Assert.Contains(attemptId, published.Aggregate.OpenAppealAttemptIds);
+
+        var secondWorld = await SeedWorldAsync(peerCount: 3, minPeers: 3, codeSuffix: "R");
+        var secondDraft = await _aggregation.ComputeAsync(secondWorld.CycleId, secondWorld.EmployeeId);
+        var secondAttempt = secondDraft.Components.First(item => item.Included).AttemptId;
+        await using (var db = _store.Open())
+        {
+            db.AssessmentAppeals.Add(new AssessmentAppeal
+            {
+                EmployeeId = secondWorld.EmployeeId,
+                AttemptId = secondAttempt,
+                Reason = "اعتراض",
+                Status = AppealStatuses.Submitted,
+                SubmittedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var recomputed = await _aggregation.ComputeAsync(secondWorld.CycleId, secondWorld.EmployeeId);
+        await using (var db = _store.Open())
+        {
+            var appeal = await db.AssessmentAppeals.SingleAsync(item => item.AttemptId == secondAttempt);
+            appeal.Status = AppealStatuses.Rejected;
+            await db.SaveChangesAsync();
+        }
+
+        var resolved = await _aggregation.PublishAsync(recomputed.AggregateId);
+        Assert.DoesNotContain(EvaluationAggregationLabels.OpenAppealCode, resolved.WarningCodes);
+
+        var third = await SeedWorldAsync(peerCount: 3, minPeers: 3, codeSuffix: "S");
+        var thirdDraft = await _aggregation.ComputeAsync(third.CycleId, third.EmployeeId);
+        await using (var db = _store.Open())
+        {
+            var attempt = await db.AssessmentAttempts.FirstAsync(item =>
+                item.EmployeeId == third.EmployeeId && item.EvaluationType == EvaluationTypes.Manager);
+            attempt.TotalScore = 11;
+            await db.SaveChangesAsync();
+        }
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _aggregation.PublishAsync(thirdDraft.AggregateId));
+        Assert.Equal(EvaluationAggregationService.InputsChangedMessage, refused.Message);
+        _ = appealId;
+    }
+
+    [Fact]
+    public async Task Readiness_OmitsCallerInBothStates_AndUsesPersianSourceNames()
+    {
+        var problem = await SeedWorldAsync(peerCount: 1, minPeers: 3);
+        var healthy = await SeedWorldAsync(peerCount: 3, minPeers: 3, codeSuffix: "H");
+        await LinkAccountEmployeeAsync("hr", problem.EmployeeId);
+        SignIn(AppRoles.Hr, problem.EmployeeId);
+        var problemReady = await _aggregation.GetReadinessAsync(problem.CycleId);
+        Assert.True(problemReady.OwnRowOmitted);
+        Assert.DoesNotContain(problemReady.Employees, item => item.EmployeeId == problem.EmployeeId);
+
+        SignIn(AppRoles.Hr);
+        var listed = await _aggregation.GetReadinessAsync(problem.CycleId);
+        var row = Assert.Single(listed.Employees, item => item.EmployeeId == problem.EmployeeId);
+        Assert.Contains(row.ReasonLabels, label => label.StartsWith(AssessmentNonResponseUi.PeerLabel, StringComparison.Ordinal));
+        Assert.DoesNotContain(row.ReasonLabels, label => label.Contains("Peer", StringComparison.Ordinal));
+        Assert.DoesNotContain(row.ReasonLabels, label => label.Contains("Self", StringComparison.Ordinal));
+
+        await LinkAccountEmployeeAsync("hr", healthy.EmployeeId);
+        SignIn(AppRoles.Hr, healthy.EmployeeId);
+        var healthyReady = await _aggregation.GetReadinessAsync(healthy.CycleId);
+        Assert.True(healthyReady.OwnRowOmitted);
+        Assert.DoesNotContain(healthyReady.Employees, item => item.EmployeeId == healthy.EmployeeId);
+    }
+
+    [Fact]
+    public async Task SelfPublish_OtherHrWithoutCareerWrite_DoesNotBlock()
+    {
+        var world = await SeedWorldAsync(peerCount: 3, minPeers: 3);
+        var selfHr = await SeedAccountAsync("hr-self-pub", AppRoles.Hr, world.EmployeeId);
+        var otherHr = await SeedAccountAsync("hr-other-pub", AppRoles.Hr, employeeId: null);
+        await EnsurePermissionSchemaAsync();
+        await using (var db = _store.Open())
+        {
+            db.UserPermissionOverrides.Add(new UserPermissionOverride
+            {
+                Id = Guid.NewGuid(),
+                AppUserId = otherHr,
+                PermissionKey = PermissionKeys.CareerDevelopmentWrite,
+                Effect = PermissionOverrideEffects.Deny,
+                UpdatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = selfHr,
+            Username = "hr-self-pub",
+            DisplayName = "hr-self-pub",
+            EmployeeId = world.EmployeeId,
+            Roles = new[] { AppRoles.Hr }
+        });
+        PermissionRuntime.Clear();
+        var draft = await _aggregation.ComputeAsync(world.CycleId, world.EmployeeId);
+        var published = await _aggregation.PublishAsync(draft.AggregateId);
+        Assert.Equal(EvaluationAggregationService.SelfPublishNotice, published.Notice);
+    }
+
     [Fact]
     public async Task NothingPublished_IsNullForNonHr()
     {
