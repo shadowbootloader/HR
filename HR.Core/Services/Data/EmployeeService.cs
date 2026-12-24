@@ -1040,6 +1040,8 @@ namespace HR.Services.Data
                 AuthBorrowedContextTracker.ThrowIfHardDeleteConflict(db, employeeId, verified);
                 parked.ParkUsers(db);
 
+                await EmployeeHardDeleteBlockers.ThrowIfBlockedAsync(db, employeeId, cancellationToken);
+
                 var employee = await db.Employees
                     .Include(e => e.Supplement)
                     .Include(e => e.SelfAssessment)
@@ -1131,7 +1133,16 @@ namespace HR.Services.Data
                 if (employee.Supplement != null) db.Remove(employee.Supplement);
                 if (employee.SelfAssessment != null) db.Remove(employee.SelfAssessment);
                 db.Employees.Remove(employee);
-                await db.SaveChangesAsync(cancellationToken);
+                try
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+                catch (Exception ex) when (EmployeeHardDeleteBlockers.IsForeignKeyFailure(ex))
+                {
+                    throw new EmployeeHardDeleteBlockedException(
+                        EmployeeHardDeleteBlockers.RaceRefusalMessage,
+                        ex);
+                }
                 await AuthBorrowedContextTracker.RefreshTrackedEmployeeLinksAsync(db, employeeId, cancellationToken);
                 if (tx != null)
                     await tx.CommitAsync(cancellationToken);
