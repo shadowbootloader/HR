@@ -21,6 +21,8 @@ namespace HR.Services.Assessments
         public string TargetLevelText { get; set; } = DefaultTargetLevel;
         public int? EditingPlanId { get; private set; }
         public int LoadGeneration { get; private set; }
+        public int FormSession { get; private set; }
+        public bool PendingDuplicateConfirmation { get; private set; }
         public IReadOnlyList<EmployeeCompetencyGapRow> Gaps { get; private set; } = Array.Empty<EmployeeCompetencyGapRow>();
         public bool EmployeeLocked { get; private set; }
         public string FormTitle { get; private set; } = "برنامه توسعه فردی جدید";
@@ -39,7 +41,25 @@ namespace HR.Services.Assessments
             RestoreDefaultLevels();
             ClearGapSession(clearPrefillText: true);
             LoadGeneration++;
+            FormSession++;
+            PendingDuplicateConfirmation = false;
         }
+
+        public int CaptureSession() => FormSession;
+
+        public bool IsCurrentSession(int session) => session == FormSession;
+
+        public void BeginDuplicateConfirmation() => PendingDuplicateConfirmation = true;
+
+        public void EndDuplicateConfirmation() => PendingDuplicateConfirmation = false;
+
+        public void NoteAccessLost() => Reset();
+
+        public static bool ShouldClearFormOnReloadError(bool unauthorizedAccess)
+            => unauthorizedAccess;
+
+        public bool ShouldApplyGapLoadError(int generation)
+            => generation == LoadGeneration;
 
         public void SetFormEmployee(Guid employeeId)
         {
@@ -134,6 +154,8 @@ namespace HR.Services.Assessments
             SaveButtonText = "ذخیره تغییرات";
             ClearGapSession(clearPrefillText: gapOriginated);
             LoadGeneration++;
+            FormSession++;
+            PendingDuplicateConfirmation = false;
         }
 
         public void AfterPlanCreated(int planId, Guid employeeId)

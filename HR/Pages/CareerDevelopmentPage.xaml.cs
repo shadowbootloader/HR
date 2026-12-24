@@ -90,6 +90,11 @@ namespace HR.Pages
                     _shownKey = null;
                     BindKpis();
                     ClearDeniedCareerView();
+                    if (IdpGapFormState.ShouldClearFormOnReloadError(unauthorizedAccess: true))
+                    {
+                        _gapForm.NoteAccessLost();
+                        ResetIdpForm();
+                    }
                 }
 
                 StatusText.Text = ex.Message;
@@ -440,11 +445,12 @@ namespace HR.Pages
                 return;
             }
 
+            var generation = 0;
             try
             {
                 IdpFormErrorText.Text = string.Empty;
                 SyncGapFormFromUi();
-                var generation = _gapForm.BeginGapLoad(employee.EmployeeId, _editingIdpId);
+                generation = _gapForm.BeginGapLoad(employee.EmployeeId, _editingIdpId);
                 var gaps = await _workspace.LoadEmployeeCompetencyGapsAsync(employee.EmployeeId);
                 if (!_gapForm.TryFinishGapLoad(
                         generation,
@@ -462,6 +468,14 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
+                if (!_gapForm.ShouldApplyGapLoadError(generation))
+                    return;
+                if (ex is UnauthorizedAccessException)
+                {
+                    _gapForm.NoteAccessLost();
+                    ResetIdpForm();
+                }
+
                 IdpFormErrorText.Text = ex.Message;
             }
         }
@@ -579,6 +593,7 @@ namespace HR.Pages
             var planSavedThisClick = false;
             var actionSaveAttempted = false;
             var actionSaved = false;
+            var session = _gapForm.CaptureSession();
             try
             {
                 IdpFormErrorText.Text = string.Empty;
@@ -606,12 +621,16 @@ namespace HR.Pages
                 if (createdNow)
                 {
                     saved = await _workspace.CreateIdpAsync(draft);
+                    if (!_gapForm.IsCurrentSession(session))
+                        return;
                     EnterIdpEditState(saved);
                     NotificationService.Success("برنامه ثبت شد", saved.TargetRoleTitle);
                 }
                 else
                 {
                     saved = await _workspace.UpdateIdpAsync(draft);
+                    if (!_gapForm.IsCurrentSession(session))
+                        return;
                     NotificationService.Success("برنامه به‌روز شد", saved.TargetRoleTitle);
                 }
 
@@ -634,13 +653,19 @@ namespace HR.Pages
                             FromCompetencyGap = true
                         };
                         var gapResult = await _workspace.SaveActionItemFromGapAsync(gapInput);
+                        if (!_gapForm.IsCurrentSession(session))
+                            return;
                         if (gapResult.DuplicateWarning)
                         {
+                            _gapForm.BeginDuplicateConfirmation();
                             var answer = MessageBox.Show(
                                 gapResult.DuplicateWarningMessage ?? "اقدام باز مشابهی وجود دارد.",
                                 "اقدام تکراری",
                                 MessageBoxButton.YesNo,
                                 MessageBoxImage.Warning);
+                            _gapForm.EndDuplicateConfirmation();
+                            if (!_gapForm.IsCurrentSession(session))
+                                return;
                             if (answer != MessageBoxResult.Yes)
                             {
                                 IdpFormErrorText.Text = IdpGapFormState.PlanSavedActionNotSavedMessage
@@ -650,6 +675,8 @@ namespace HR.Pages
 
                             gapInput.ConfirmDuplicate = true;
                             gapResult = await _workspace.SaveActionItemFromGapAsync(gapInput);
+                            if (!_gapForm.IsCurrentSession(session))
+                                return;
                             if (gapResult.DuplicateWarning || gapResult.Saved == null)
                             {
                                 IdpFormErrorText.Text = IdpGapFormState.PlanSavedActionNotSavedMessage
@@ -675,15 +702,21 @@ namespace HR.Pages
                             ActionType = IdpActionTypeCombo.SelectedValue as string ?? IdpActionTypes.Training,
                             Description = IdpActionBox.Text
                         });
+                        if (!_gapForm.IsCurrentSession(session))
+                            return;
                         actionSaved = true;
                     }
                 }
 
+                if (!_gapForm.IsCurrentSession(session))
+                    return;
                 ResetIdpForm();
                 await ReloadAsync();
             }
             catch (Exception ex)
             {
+                if (!_gapForm.IsCurrentSession(session))
+                    return;
                 IdpFormErrorText.Text = IdpGapFormState.SaveFailureMessage(
                     planSavedThisClick,
                     actionSaveAttempted,
@@ -696,15 +729,20 @@ namespace HR.Pages
         {
             if (_editingIdpId == null)
                 return;
+            var session = _gapForm.CaptureSession();
             try
             {
                 await _workspace.TransitionIdpStatusAsync(_editingIdpId.Value, IdpStatuses.Active);
+                if (!_gapForm.IsCurrentSession(session))
+                    return;
                 NotificationService.Success("فعال شد", "برنامه توسعه فردی فعال شد.");
                 ResetIdpForm();
                 await ReloadAsync();
             }
             catch (Exception ex)
             {
+                if (!_gapForm.IsCurrentSession(session))
+                    return;
                 IdpFormErrorText.Text = ex.Message;
             }
         }

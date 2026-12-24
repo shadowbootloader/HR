@@ -256,6 +256,112 @@ public class IdpGapFormStateTests
         Assert.Empty(state.Gaps);
     }
 
+    [Fact]
+    public void AccessLoss_ClearsGapsPickPrefillAndLevels()
+    {
+        var state = FilledGapForm(out var gap);
+        state.BeginDuplicateConfirmation();
+
+        state.NoteAccessLost();
+
+        Assert.Empty(state.Gaps);
+        Assert.Null(state.GapsEmployeeId);
+        Assert.Null(state.SelectedCompetencyId);
+        Assert.Equal(string.Empty, state.ActionText);
+        Assert.Equal(IdpGapFormState.DefaultCurrentLevel, state.CurrentLevelText);
+        Assert.Equal(IdpGapFormState.DefaultTargetLevel, state.TargetLevelText);
+        Assert.False(state.PendingDuplicateConfirmation);
+        Assert.Null(state.EditingPlanId);
+        Assert.NotEqual(gap.CompetencyId, state.SelectedCompetencyId);
+    }
+
+    [Fact]
+    public void LateGapLoad_AfterAccessLoss_IsIgnored()
+    {
+        var state = new IdpGapFormState();
+        var employee = Guid.NewGuid();
+        var gap = Gap("leadership", "رهبری", 50, 80, 30);
+        state.SetFormEmployee(employee);
+        var generation = state.BeginGapLoad(employee, planId: null);
+
+        state.NoteAccessLost();
+
+        Assert.False(state.TryFinishGapLoad(generation, employee, null, new[] { gap }, "نباید برگردد", "1", "1"));
+        Assert.False(state.ShouldApplyGapLoadError(generation));
+        Assert.Empty(state.Gaps);
+        Assert.Equal(string.Empty, state.ActionText);
+    }
+
+    [Fact]
+    public void LatePlanSave_AfterAccessLoss_DoesNotContinue()
+    {
+        var state = FilledGapForm(out _);
+        var session = state.CaptureSession();
+
+        state.NoteAccessLost();
+
+        Assert.False(state.IsCurrentSession(session));
+        Assert.False(state.EmployeeLocked);
+        Assert.Null(state.EditingPlanId);
+    }
+
+    [Fact]
+    public void DuplicateConfirm_AfterAccessLoss_IsNotSent()
+    {
+        var state = FilledGapForm(out _);
+        var session = state.CaptureSession();
+        state.BeginDuplicateConfirmation();
+
+        state.NoteAccessLost();
+
+        Assert.False(state.PendingDuplicateConfirmation);
+        Assert.False(state.IsCurrentSession(session));
+    }
+
+    [Fact]
+    public void NewFormAfterAccessLoss_IsNotTouchedByOldSave()
+    {
+        var state = FilledGapForm(out _);
+        var oldSession = state.CaptureSession();
+        state.NoteAccessLost();
+
+        state.ActionText = "فرم جدید کاربر";
+        state.CurrentLevelText = "3";
+        state.TargetLevelText = "5";
+        var newSession = state.CaptureSession();
+
+        Assert.False(state.IsCurrentSession(oldSession));
+        Assert.True(state.IsCurrentSession(newSession));
+        Assert.Equal("فرم جدید کاربر", state.ActionText);
+        Assert.Equal("3", state.CurrentLevelText);
+        Assert.Equal("5", state.TargetLevelText);
+    }
+
+    [Fact]
+    public void OrdinaryReloadError_LeavesFormAlone()
+    {
+        var state = FilledGapForm(out var gap);
+        var session = state.CaptureSession();
+
+        Assert.False(IdpGapFormState.ShouldClearFormOnReloadError(unauthorizedAccess: false));
+        Assert.True(state.IsCurrentSession(session));
+        Assert.Equal(gap.CompetencyId, state.SelectedCompetencyId);
+        Assert.Contains("رهبری", state.ActionText, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, state.CurrentLevelText);
+    }
+
+    private static IdpGapFormState FilledGapForm(out EmployeeCompetencyGapRow gap)
+    {
+        var state = new IdpGapFormState();
+        var employee = Guid.NewGuid();
+        gap = Gap("leadership", "رهبری", 50, 80, 30);
+        state.SetFormEmployee(employee);
+        var generation = state.BeginGapLoad(employee, planId: 4);
+        Assert.True(state.TryApplyGapLoad(generation, employee, 4, new[] { gap }));
+        state.Pick(gap);
+        return state;
+    }
+
     private static EmployeeCompetencyGapRow Gap(
         string code,
         string title,
