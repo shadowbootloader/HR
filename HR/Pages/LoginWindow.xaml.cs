@@ -20,16 +20,27 @@ namespace HR.Pages
             _dbContextFactory = dbContextFactory;
             _auth = new AuthService(dbContextFactory);
             InitializeComponent();
-            Loaded += async (_, _) =>
-            {
-                await PrepareAsync();
-                _ = WatchSchemaAsync();
-            };
+            Loaded += async (_, _) => await PrepareAsync();
             Closed += (_, _) =>
             {
                 _closed = true;
                 _auth.Dispose();
             };
+        }
+
+        internal void CloseForSchemaCheck()
+        {
+            if (_closed)
+                return;
+
+            try
+            {
+                DialogResult = false;
+            }
+            catch (InvalidOperationException)
+            {
+                Close();
+            }
         }
 
         private async System.Threading.Tasks.Task PrepareAsync()
@@ -40,10 +51,11 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                if (await TryCloseIfOutdatedAsync())
+                var decision = await DatabaseSchemaLogin.HandlePrepareFailureAsync();
+                if (decision.BlockSignIn)
                     return;
 
-                ErrorText.Text = "اتصال به پایگاه برقرار نشد. اسکریپت ارتقای HR/DB/DbUpgrade.sql را اجرا کنید."
+                ErrorText.Text = decision.Message
                     + Environment.NewLine + ex.GetBaseException().Message;
                 SubmitButton.IsEnabled = false;
                 HR.StartupTiming.Mark("login-usable");
@@ -65,9 +77,11 @@ namespace HR.Pages
         {
             ErrorText.Text = string.Empty;
             SubmitButton.IsEnabled = false;
+            DatabaseSchemaLogin.BeginSubmit();
             try
             {
-                if (await TryCloseIfOutdatedAsync())
+                var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+                if (gate.BlockSignIn)
                     return;
 
                 if (_bootstrap)
@@ -90,6 +104,7 @@ namespace HR.Pages
                         ActorUser = created.Username,
                         ActorRole = created.RoleLabel
                     });
+                    DatabaseSchemaLogin.NotifySignedIn();
                     DialogResult = true;
                     return;
                 }
@@ -120,6 +135,7 @@ namespace HR.Pages
                     ActorUser = result.User.Username,
                     ActorRole = result.User.RoleLabel
                 });
+                DatabaseSchemaLogin.NotifySignedIn();
                 DialogResult = true;
             }
             catch (Exception ex)
@@ -128,58 +144,10 @@ namespace HR.Pages
             }
             finally
             {
+                DatabaseSchemaLogin.EndSubmit();
                 if (!_closed)
                     SubmitButton.IsEnabled = true;
             }
-        }
-
-        private async System.Threading.Tasks.Task WatchSchemaAsync()
-        {
-            try
-            {
-                await TryCloseIfOutdatedAsync();
-            }
-            catch (Exception)
-            {
-            }
-        }
-
-        private async System.Threading.Tasks.Task<bool> TryCloseIfOutdatedAsync()
-        {
-            if (_closed)
-                return false;
-
-            bool outdated;
-            try
-            {
-                outdated = await DatabaseSchemaLogin.IsOutdatedAsync();
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-
-            if (!outdated || _closed)
-                return outdated && _closed;
-
-            if (!DatabaseSchemaLogin.ShouldShowOutdatedMessage(!_closed))
-                return true;
-
-            if (_closed)
-                return true;
-
-            MessageBox.Show(
-                DatabaseSchemaLogin.OutdatedDatabaseMessage,
-                "پایگاه داده",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            if (!_closed)
-            {
-                DialogResult = false;
-                Close();
-            }
-
-            return true;
         }
     }
 }
