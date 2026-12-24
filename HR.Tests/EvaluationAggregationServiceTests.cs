@@ -670,6 +670,35 @@ public class EvaluationAggregationServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task HardDelete_EmployeeWithComputedResult_IsRefused_AndRowsRemain()
+    {
+        var world = await SeedWorldAsync(peerCount: 3, minPeers: 3);
+        var draft = await _aggregation.ComputeAsync(world.CycleId, world.EmployeeId);
+        var storageRoot = Path.Combine(Path.GetTempPath(), "hr-agg-del-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(storageRoot);
+        try
+        {
+            await using var db = _store.Open();
+            var error = await Assert.ThrowsAsync<HR.Services.Data.EmployeeHardDeleteBlockedException>(() =>
+                new HR.Services.Data.EmployeeService(db, storage: new HR.Services.Files.FileStorageService(storageRoot))
+                    .HardDeleteAsync(world.EmployeeId));
+            Assert.Contains("حذف دائمی", error.Message);
+        }
+        finally
+        {
+            try { Directory.Delete(storageRoot, recursive: true); } catch (IOException) { }
+        }
+
+        await using var fresh = _store.Open();
+        Assert.True(await fresh.Employees.AnyAsync(item => item.EmployeeId == world.EmployeeId));
+        Assert.True(await fresh.EvaluationAggregates.AnyAsync(item => item.Id == draft.AggregateId));
+        Assert.True(await fresh.EvaluationAggregateComponents.AnyAsync(item => item.AggregateId == draft.AggregateId));
+        Assert.True(await fresh.EvaluationSourceResults.AnyAsync(item =>
+            item.EmployeeId == world.EmployeeId && item.EvaluationCycleId == world.CycleId));
+        Assert.True(await fresh.AssessmentAttempts.AnyAsync(item => item.EmployeeId == world.EmployeeId));
+    }
+
+    [Fact]
     public async Task NothingPublished_IsNullForNonHr()
     {
         var world = await SeedWorldAsync(peerCount: 3, minPeers: 3);
