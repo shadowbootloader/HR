@@ -321,14 +321,17 @@
                                                             <Button Content="در حال انجام" Style="{StaticResource SuccessButton}" Margin="0,0,6,0"
                                                                     Tag="{Binding AssignmentId}"
                                                                     Visibility="{Binding CanMarkInProgress, Converter={StaticResource BoolToVis}}"
+                                                                    IsEnabled="{Binding WriteActionsEnabled}"
                                                                     Click="MarkAssignmentInProgress_Click"/>
                                                             <Button Content="بازگشت به اختصاص" Style="{StaticResource GhostButton}" Height="30" FontSize="12" Margin="0,0,6,0"
                                                                     Tag="{Binding AssignmentId}"
                                                                     Visibility="{Binding CanMarkAssigned, Converter={StaticResource BoolToVis}}"
+                                                                    IsEnabled="{Binding WriteActionsEnabled}"
                                                                     Click="MarkAssignmentAssigned_Click"/>
                                                             <Button Content="لغو" Style="{StaticResource DangerButton}"
                                                                     Tag="{Binding AssignmentId}"
                                                                     Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}"
+                                                                    IsEnabled="{Binding WriteActionsEnabled}"
                                                                     Click="CancelAssignment_Click"/>
                                                         </StackPanel>
                                                         <StackPanel>
@@ -578,6 +581,7 @@
                                                         <Button DockPanel.Dock="Left" Content="ثبت رفع مانع" Style="{StaticResource SuccessButton}"
                                                                 VerticalAlignment="Center" Tag="{Binding Id}"
                                                                 Visibility="{Binding CanResolve, Converter={StaticResource BoolToVis}}"
+                                                                IsEnabled="{Binding WriteActionsEnabled}"
                                                                 Click="ResolveBarrier_Click"/>
                                                         <StackPanel>
                                                             <WrapPanel Margin="0,0,0,4">
@@ -720,6 +724,7 @@
                                                         <Button DockPanel.Dock="Left" Content="حذف پیوند" Style="{StaticResource DangerButton}"
                                                                 VerticalAlignment="Center" Tag="{Binding}"
                                                                 Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}"
+                                                                IsEnabled="{Binding WriteActionsEnabled}"
                                                                 Click="RemoveDocumentLink_Click"/>
                                                         <StackPanel>
                                                             <WrapPanel Margin="0,0,0,4">
