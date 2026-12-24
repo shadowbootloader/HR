@@ -702,7 +702,7 @@ namespace HR.Services.Assessments
         {
             await using var db = await _factory.CreateDbContextAsync();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            return await EvaluationCycleSnapshotReader.LoadAsync(db, cycleId, employeeIds);
+            return await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, cycleId, employeeIds);
         }
 
         private static EmployeeJobAssignmentRecord AssignmentFromSnapshot(EvaluationCycleEmployeeSnapshotRead snapshot)
