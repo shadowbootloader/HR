@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -38,9 +39,9 @@ namespace HR.Pages
         private bool _reloadQueued;
         private readonly SearchDebounce _searchDebounce = new();
         private string? _shownKey;
-        private string? _nineBoxShownKey;
-        private string? _idpShownKey;
-        private string? _appealShownKey;
+        private readonly CareerTabFill _nineBoxFill = new();
+        private readonly CareerTabFill _idpFill = new();
+        private readonly CareerTabFill _appealFill = new();
         private readonly Dictionary<int, string> _boxShownKeys = new();
         private readonly Dictionary<int, ObservableCollection<NineBoxEmployeeCard>> _boxCards = new();
         private readonly ObservableCollection<NineBoxEmployeeCard> _insufficientCards = new();
@@ -58,14 +59,19 @@ namespace HR.Pages
             ResetIdpForm();
 
             Loaded += async (_, _) => await ReloadAsync();
-            Unloaded += (_, _) => _fillGeneration++;
+            Unloaded += (_, _) =>
+            {
+                _fillGeneration++;
+                _nineBoxFill.CancelFill();
+                _idpFill.CancelFill();
+                _appealFill.CancelFill();
+            };
         }
 
         public async Task ReloadAsync()
         {
             if (_busy)
             {
-                _fillGeneration++;
                 _reloadQueued = true;
                 _reloadWaiter ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 await _reloadWaiter.Task;
@@ -82,13 +88,24 @@ namespace HR.Pages
                 _appeals = await _workspace.LoadAppealsAsync(ReadAppealFilter());
                 ApplyManageVisibility(_idps.CanManage);
                 var key = DisplayedPageComparison.CareerKey(_tab, _idpStatusFilter, _appealStatusFilter, _nineBox, _idps, _appeals);
-                if (key == _shownKey)
+                var tabKey = OpenTabKey();
+                if (OpenTabFill().ShouldSkipBind(_shownKey, key, tabKey))
                 {
                     ShowPreservedAppealAuditWarning();
                     if (IdpProgressBarrierViewState.ShouldRefreshAfterUnchangedPageReload)
                         await RefreshSelectedIdpContextAfterReloadAsync();
                     return;
                 }
+                if (key == _shownKey)
+                {
+                    await BindVisibleTabAsync();
+                    ShowPreservedAppealAuditWarning();
+                    if (IdpProgressBarrierViewState.ShouldRefreshAfterUnchangedPageReload)
+                        await RefreshSelectedIdpContextAfterReloadAsync();
+                    return;
+                }
+                if (OpenTabFill().ShouldCancelFillForReload(loadedDataUnchanged: false))
+                    _fillGeneration++;
                 _shownKey = key;
                 BindLookups();
                 BindKpis();
@@ -105,9 +122,9 @@ namespace HR.Pages
                     _idps = null;
                     _appeals = null;
                     _shownKey = null;
-                    _nineBoxShownKey = null;
-                    _idpShownKey = null;
-                    _appealShownKey = null;
+                    _nineBoxFill.CancelFill();
+                    _idpFill.CancelFill();
+                    _appealFill.CancelFill();
                     _boxShownKeys.Clear();
                     _insufficientShownKey = null;
                     _fillGeneration++;
@@ -295,37 +312,63 @@ namespace HR.Pages
         private async Task BindVisibleTabAsync()
         {
             var generation = ++_fillGeneration;
-            if (_tab == "idp")
+            var fill = OpenTabFill();
+            fill.BeginFill();
+            LoadingText.Visibility = Visibility.Visible;
+            try
             {
-                var key = DisplayedPageComparison.IdpKey(_idps);
-                if (key == _idpShownKey)
+                if (_tab == "idp")
+                {
+                    var key = DisplayedPageComparison.IdpKey(_idps);
+                    BindIdps();
+                    if (generation == _fillGeneration)
+                        fill.CompleteFill(key);
                     return;
-                BindIdps();
-                _idpShownKey = key;
-                return;
-            }
+                }
 
-            if (_tab == "appeals")
-            {
-                var key = DisplayedPageComparison.AppealKey(_appeals);
-                if (key == _appealShownKey)
+                if (_tab == "appeals")
+                {
+                    var key = DisplayedPageComparison.AppealKey(_appeals);
+                    await BindAppealsAsync(generation);
+                    if (generation == _fillGeneration)
+                        fill.CompleteFill(key);
+                    else
+                        fill.CancelFill();
                     return;
-                await BindAppealsAsync(generation);
+                }
+
+                var nineBoxKey = DisplayedPageComparison.NineBoxKey(_nineBox);
+                var offset = NineBoxScroll?.VerticalOffset ?? 0;
+                await BindNineBoxAsync(generation);
+                if (generation != _fillGeneration)
+                {
+                    fill.CancelFill();
+                    return;
+                }
+                fill.CompleteFill(nineBoxKey);
+                NineBoxScroll?.ScrollToVerticalOffset(offset);
+            }
+            catch
+            {
+                fill.FailFill();
+                throw;
+            }
+            finally
+            {
                 if (generation == _fillGeneration)
-                    _appealShownKey = key;
-                return;
+                    LoadingText.Visibility = Visibility.Collapsed;
             }
-
-            var nineBoxKey = DisplayedPageComparison.NineBoxKey(_nineBox);
-            if (nineBoxKey == _nineBoxShownKey)
-                return;
-            var offset = NineBoxScroll?.VerticalOffset ?? 0;
-            await BindNineBoxAsync(generation);
-            if (generation != _fillGeneration)
-                return;
-            _nineBoxShownKey = nineBoxKey;
-            NineBoxScroll?.ScrollToVerticalOffset(offset);
         }
+
+        private CareerTabFill OpenTabFill()
+            => _tab == "idp" ? _idpFill : _tab == "appeals" ? _appealFill : _nineBoxFill;
+
+        private string OpenTabKey()
+            => _tab == "idp"
+                ? DisplayedPageComparison.IdpKey(_idps)
+                : _tab == "appeals"
+                    ? DisplayedPageComparison.AppealKey(_appeals)
+                    : DisplayedPageComparison.NineBoxKey(_nineBox);
 
         private async Task BindBoxAsync(int boxNumber, ItemsControl items, TextBlock countText, int generation)
         {
@@ -353,13 +396,19 @@ namespace HR.Pages
         private async Task FillAsync<T>(ObservableCollection<T> target, IReadOnlyList<T> source, int generation)
         {
             target.Clear();
-            foreach (var batch in CareerCardFill.Batches(source.Count))
+            var started = Stopwatch.StartNew();
+            var added = 0;
+            for (var index = 0; index < source.Count; index++)
             {
                 if (generation != _fillGeneration)
                     return;
-                for (var index = batch.Start; index < batch.Start + batch.Count; index++)
-                    target.Add(source[index]);
+                target.Add(source[index]);
+                added++;
+                if (!CareerCardFill.ShouldYield(started.Elapsed, added, index < source.Count - 1))
+                    continue;
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
+                started.Restart();
+                added = 0;
             }
         }
 
@@ -449,7 +498,8 @@ namespace HR.Pages
             _tab = tab;
             ShowTab(tab);
             ApplyManageVisibility(_idps?.CanManage == true);
-            await BindVisibleTabAsync();
+            if (_nineBox != null || _idps != null || _appeals != null)
+                await BindVisibleTabAsync();
             await ReloadAsync();
         }
 
