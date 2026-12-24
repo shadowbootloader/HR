@@ -126,7 +126,11 @@ namespace HR.Services.Data
         {
             HR.Services.Auth.EmployeeReadAccess.RequireAuthenticated();
             await HR.Services.Auth.EmployeeReadAccess.EnsureLiveSessionAsync(_db);
-            var rows = await _db.Employees.AsNoTracking()
+            if (!HR.Services.Auth.EmployeeReadAccess.CanReadDirectory
+                && HR.Services.Auth.AuthSession.Current?.EmployeeId == null)
+                return new Dictionary<Guid, ProfileReport>();
+
+            var rows = await HR.Services.Auth.EmployeeReadAccess.RestrictToVisibleEmployees(_db.Employees.AsNoTracking())
                 .Select(employee => new ProfileSignalsRow
                 {
                     Id = employee.EmployeeId,
@@ -156,8 +160,9 @@ namespace HR.Services.Data
 
         public async Task<ProfileReport?> ReadAsync(Guid employeeId)
         {
-            HR.Services.Auth.EmployeeReadAccess.RequireAuthenticated();
+            HR.Services.Auth.EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await HR.Services.Auth.EmployeeReadAccess.EnsureLiveSessionAsync(_db);
+            HR.Services.Auth.EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             var row = await _db.Employees.AsNoTracking()
                 .Where(employee => employee.EmployeeId == employeeId)
                 .Select(employee => new ProfileSignalsRow
