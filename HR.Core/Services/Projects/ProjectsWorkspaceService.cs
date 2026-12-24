@@ -189,7 +189,13 @@ namespace HR.Services.Projects
 
         public async Task<ProjectDetailSnapshot> LoadDetailAsync(int projectId, bool includeInactiveMembers = false, int candidateTopN = 8)
         {
-            AccessGuard.RequireAuthenticated();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsRead);
+            await using (var db = await _factory.CreateDbContextAsync())
+            {
+                await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+                AccessGuard.RequirePermission(PermissionKeys.ProjectsRead);
+            }
+
             var project = await _projects.GetByIdAsync(projectId)
                 ?? throw new InvalidOperationException(ProjectService.MissingProjectMessage);
 

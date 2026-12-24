@@ -216,9 +216,10 @@ namespace HR.Services.Assessments
             int projectId,
             CancellationToken ct = default)
         {
-            EmployeeReadAccess.RequireAuthenticated();
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsRead);
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.ProjectsRead);
 
             var project = await db.Projects.AsNoTracking()
                 .Where(item => item.Id == projectId)
