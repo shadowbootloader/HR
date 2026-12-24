@@ -18,6 +18,9 @@ public class EvaluationAggregationCalculatorTests
     private static readonly Guid AssessmentManager = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid AssessmentPeer = Guid.Parse("33333333-3333-3333-3333-333333333333");
     private static readonly Guid AssessmentPeerB = Guid.Parse("44444444-4444-4444-4444-444444444444");
+    private static readonly Guid AssessmentPeerC = Guid.Parse("55555555-5555-5555-5555-555555555555");
+    private static readonly Guid PeerC = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
+    private static readonly Guid PeerD = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
     private static readonly DateTime CycleEnd = new(2026, 6, 30);
     private static readonly DateTime OnTime = new(2026, 6, 15, 12, 0, 0, DateTimeKind.Utc);
 
@@ -292,6 +295,85 @@ public class EvaluationAggregationCalculatorTests
     }
 
     [Fact]
+    public void Rounding_DivisionResidueMustNotFlipMidpoint()
+    {
+        var policy = StartingPolicy();
+        policy.MinPeerCount = 3;
+        policy.Sources = new[]
+        {
+            Weight(EvaluationTypes.Self, 70m),
+            Weight(EvaluationTypes.Peer, 30m)
+        };
+        var result = EvaluationAggregationCalculator.Compute(
+            policy,
+            CycleEnd,
+            new[]
+            {
+                Attempt("81000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 0, EmployeeId),
+                Attempt("81000000-0000-0000-0000-000000000002", AssessmentPeer, EvaluationTypes.Peer, 66.68, PeerA),
+                Attempt("81000000-0000-0000-0000-000000000003", AssessmentPeer, EvaluationTypes.Peer, 66.68, PeerB),
+                Attempt("81000000-0000-0000-0000-000000000004", AssessmentPeer, EvaluationTypes.Peer, 66.69, ManagerId)
+            },
+            Array.Empty<AggregationAssignmentInput>());
+
+        // Peer = (66.68 + 66.68 + 66.69) / 3 = 200.05 / 3
+        // Total = 0.70*0 + 0.30*(200.05/3) = 20.005 -> 20.01
+        Assert.Equal(20.01m, result.TotalScore);
+
+        var residue = EvaluationAggregationCalculator.Compute(
+            policy,
+            CycleEnd,
+            new[]
+            {
+                Attempt("81000000-0000-0000-0000-000000000005", AssessmentSelf, EvaluationTypes.Self, 0, EmployeeId),
+                Attempt("81000000-0000-0000-0000-000000000006", AssessmentPeer, EvaluationTypes.Peer, 7.98, PeerA),
+                Attempt("81000000-0000-0000-0000-000000000007", AssessmentPeer, EvaluationTypes.Peer, 7.98, PeerB),
+                Attempt("81000000-0000-0000-0000-000000000008", AssessmentPeer, EvaluationTypes.Peer, 7.99, ManagerId)
+            },
+            Array.Empty<AggregationAssignmentInput>());
+
+        // Peer = (7.98 + 7.98 + 7.99) / 3 = 23.95 / 3
+        // Total = 0.30 * (23.95 / 3) = 2.395 -> 2.40
+        Assert.Equal(2.40m, residue.TotalScore);
+    }
+
+    [Theory]
+    [InlineData(AggregationMissingSourcePolicies.Skip)]
+    [InlineData(AggregationMissingSourcePolicies.Redistribute)]
+    public void Rounding_RescaledSkipOrRedistribute_Midpoint(string missingPolicy)
+    {
+        var policy = StartingPolicy();
+        policy.MissingSourcePolicy = missingPolicy;
+        policy.MinPeerCount = 2;
+        policy.Sources = new[]
+        {
+            Weight(EvaluationTypes.Self, 5m),
+            Weight(EvaluationTypes.Manager, 85m),
+            Weight(EvaluationTypes.Peer, 10m)
+        };
+        var result = EvaluationAggregationCalculator.Compute(
+            policy,
+            CycleEnd,
+            new[]
+            {
+                Attempt("82000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 0, EmployeeId),
+                Attempt("82000000-0000-0000-0000-000000000002", AssessmentManager, EvaluationTypes.Manager, 1.89, ManagerId)
+            },
+            new[]
+            {
+                Assignment(AssessmentSelf, EvaluationTypes.Self, EmployeeId),
+                Assignment(AssessmentManager, EvaluationTypes.Manager, ManagerId),
+                Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerA),
+                Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerB)
+            });
+
+        // Peer missing. Remaining Self 5 + Manager 85 = 90.
+        // Total = (85/90)*1.89 = 160.65/90 = 1.785 -> 1.79
+        Assert.True(Source(result, EvaluationTypes.Peer).Missing);
+        Assert.Equal(1.79m, result.TotalScore);
+    }
+
+    [Fact]
     public void ExclusionReasons_EachFirstMatch()
     {
         var policy = StartingPolicy();
@@ -515,6 +597,59 @@ public class EvaluationAggregationCalculatorTests
             var shuffledAssignments = Shuffle(assignments, seed * 17 + 3);
             var again = Snapshot(EvaluationAggregationCalculator.Compute(
                 policy, CycleEnd, shuffledAttempts, shuffledAssignments));
+            Assert.Equal(baseline, again);
+        }
+    }
+
+    [Fact]
+    public void Shuffle_FourPeersWithRepeatingAverages_SameEntireOutput()
+    {
+        var policy = StartingPolicy();
+        policy.MinPeerCount = 4;
+        policy.Sources = new[] { Weight(EvaluationTypes.Peer, 100m) };
+        var attempts = new[]
+        {
+            Attempt("e1000000-0000-0000-0000-000000000001", AssessmentPeer, EvaluationTypes.Peer, 10, PeerA),
+            Attempt("e1000000-0000-0000-0000-000000000002", AssessmentPeerB, EvaluationTypes.Peer, 10, PeerA),
+            Attempt("e1000000-0000-0000-0000-000000000003", AssessmentPeerC, EvaluationTypes.Peer, 11, PeerA),
+            Attempt("e1000000-0000-0000-0000-000000000004", AssessmentPeer, EvaluationTypes.Peer, 20, PeerB),
+            Attempt("e1000000-0000-0000-0000-000000000005", AssessmentPeerB, EvaluationTypes.Peer, 20, PeerB),
+            Attempt("e1000000-0000-0000-0000-000000000006", AssessmentPeerC, EvaluationTypes.Peer, 21, PeerB),
+            Attempt("e1000000-0000-0000-0000-000000000007", AssessmentPeer, EvaluationTypes.Peer, 30, PeerC),
+            Attempt("e1000000-0000-0000-0000-000000000008", AssessmentPeerB, EvaluationTypes.Peer, 30, PeerC),
+            Attempt("e1000000-0000-0000-0000-000000000009", AssessmentPeerC, EvaluationTypes.Peer, 31, PeerC),
+            Attempt("e1000000-0000-0000-0000-00000000000a", AssessmentPeer, EvaluationTypes.Peer, 40, PeerD),
+            Attempt("e1000000-0000-0000-0000-00000000000b", AssessmentPeerB, EvaluationTypes.Peer, 40, PeerD),
+            Attempt("e1000000-0000-0000-0000-00000000000c", AssessmentPeerC, EvaluationTypes.Peer, 41, PeerD)
+        };
+        var assignments = new[]
+        {
+            Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerA),
+            Assignment(AssessmentPeerB, EvaluationTypes.Peer, PeerA),
+            Assignment(AssessmentPeerC, EvaluationTypes.Peer, PeerA),
+            Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerB),
+            Assignment(AssessmentPeerB, EvaluationTypes.Peer, PeerB),
+            Assignment(AssessmentPeerC, EvaluationTypes.Peer, PeerB),
+            Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerC),
+            Assignment(AssessmentPeerB, EvaluationTypes.Peer, PeerC),
+            Assignment(AssessmentPeerC, EvaluationTypes.Peer, PeerC),
+            Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerD),
+            Assignment(AssessmentPeerB, EvaluationTypes.Peer, PeerD),
+            Assignment(AssessmentPeerC, EvaluationTypes.Peer, PeerD)
+        };
+
+        // Peer averages: 31/3, 61/3, 91/3, 121/3. Source = (304/3)/4 = 76/3 = 25.333... -> 25.33
+        var baselineResult = EvaluationAggregationCalculator.Compute(policy, CycleEnd, attempts, assignments);
+        Assert.Equal(25.33m, baselineResult.TotalScore);
+        var baseline = Snapshot(baselineResult);
+
+        foreach (var seed in new[] { 1, 2, 3, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47 })
+        {
+            var again = Snapshot(EvaluationAggregationCalculator.Compute(
+                policy,
+                CycleEnd,
+                Shuffle(attempts, seed),
+                Shuffle(assignments, seed * 17 + 3)));
             Assert.Equal(baseline, again);
         }
     }

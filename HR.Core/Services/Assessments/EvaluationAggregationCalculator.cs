@@ -20,8 +20,10 @@ namespace HR.Services.Assessments
     /// پاسخ دیرهنگام: همان مرز تاریخ بررسی «چرخه پایان یافته» هنگام ذخیره نتیجه در
     /// <c>AssessmentAttemptPersistence.RequireCycleOpenForRecordingAsync</c>
     /// یعنی <c>submittedAt.Date &gt; cycleEndDate.Date</c>. روز پایان هنوز دیرهنگام نیست.
-    /// مبنای ذخیره <c>SubmittedAt</c> همان <c>DateTime.UtcNow</c> است؛ ماشین‌حساب ساعت ندارد
-    /// و تاریخ تقویمی مقدار ورودی را با تاریخ پایان چرخه مقایسه می‌کند.
+    /// بررسی ذخیره تاریخ محلی امروز را با تاریخ پایان چرخه مقایسه می‌کند.
+    /// در مسیر آزمون، <c>AssessmentTestShellPage</c> زمان تکمیل را با <c>DateTime.Now</c> می‌گذارد
+    /// و <c>EmployeeAssessmentCenterPage</c> همان مقدار را ذخیره می‌کند؛ <c>DateTime.UtcNow</c> فقط پشتیبان است.
+    /// فراخوان باید مقدار ذخیره‌شده را بدون تبدیل منطقه زمانی بدهد.
     /// </para>
     /// <para>
     /// وقتی سیاست <c>Fail</c> نمره کل را خالی می‌گذارد، سهم وزن همه مؤلفه‌ها خالی می‌ماند
@@ -165,6 +167,8 @@ namespace HR.Services.Assessments
                 decimal weighted = 0m;
                 foreach (var source in presentSources)
                     weighted += effectiveWeights[source.EvaluationType] * source.Score!.Value / 100m;
+                // Drop the 28-digit division residue so a true midpoint is not rounded down.
+                weighted = decimal.Round(weighted, 10, MidpointRounding.AwayFromZero);
                 total = decimal.Round(weighted, 2, MidpointRounding.AwayFromZero);
                 publishable = true;
             }
@@ -203,6 +207,7 @@ namespace HR.Services.Assessments
         /// <summary>
         /// مرز تاریخ همان بررسی پایان چرخه هنگام ذخیره نتیجه است:
         /// روز ارسال بعد از روز پایان چرخه دیرهنگام است.
+        /// مقدار ارسال باید همان زمان ذخیره‌شده باشد و تبدیل نشود.
         /// </summary>
         public static bool IsLate(DateTime submittedAt, DateTime cycleEndDate)
             => submittedAt.Date > cycleEndDate.Date;
@@ -289,11 +294,18 @@ namespace HR.Services.Assessments
         private static decimal ScoreSource(string evaluationType, List<ClassifiedAttempt> included)
         {
             if (evaluationType == EvaluationTypes.Self)
-                return included.Average(item => item.RawScore!.Value);
+            {
+                return included
+                    .OrderBy(item => item.Attempt.AttemptId)
+                    .Average(item => item.RawScore!.Value);
+            }
 
             var assessorAverages = included
                 .GroupBy(item => item.AssessorKey)
-                .Select(group => group.Average(item => item.RawScore!.Value))
+                .OrderBy(group => group.Key)
+                .Select(group => group
+                    .OrderBy(item => item.Attempt.AttemptId)
+                    .Average(item => item.RawScore!.Value))
                 .ToList();
             return assessorAverages.Average();
         }
