@@ -107,6 +107,8 @@ namespace HR.Services.Assessments
         public bool OriginalScorerRecorded { get; set; } = true;
         public string ScorerStatusLabel { get; set; } = string.Empty;
         public Guid? OriginalScorerEmployeeId { get; set; }
+        public bool AssessorIdentityConfidential { get; set; }
+        public string AssessorIdentityLabel { get; set; } = string.Empty;
         public string? AuditWarning { get; set; }
     }
 

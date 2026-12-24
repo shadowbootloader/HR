@@ -472,27 +472,26 @@ namespace HR.Pages
             var definition = AssessmentDefinitionMapper.ToDefinition(record);
             var cycleId = SelectedRecordingCycleId();
             var evaluationType = SelectedRecordingEvaluationType();
-            var evaluatorId = evaluationType == EvaluationTypes.Self
-                ? null
-                : AuthSession.Current?.EmployeeId;
+            Guid? evaluatorId;
             try
             {
                 using var gate = new AssessmentService(_dbContextFactory);
+                var decision = await gate.PrepareRecordingAssessorAsync(person.Id, evaluationType);
+                evaluatorId = decision.EvaluatorEmployeeId;
                 await gate.EnsureRecordingAllowedAsync(person.Id, definition.Id, cycleId, evaluationType, evaluatorId);
+                if (!string.IsNullOrWhiteSpace(decision.Notice))
+                {
+                    MessageBox.Show(
+                        decision.Notice,
+                        "ثبت ارزیابی",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
             }
             catch (Exception ex)
             {
                 MessageBox.Show(ex.Message, "ثبت ارزیابی", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
-            }
-
-            if (evaluationType != EvaluationTypes.Self && evaluatorId == null)
-            {
-                MessageBox.Show(
-                    "حساب شما به کارمند وصل نیست؛ ارزیاب این ارزیابی ثبت نمی‌شود.",
-                    "ثبت ارزیابی",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
             }
 
             var session = new AssessmentSession

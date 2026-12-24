@@ -434,6 +434,8 @@ namespace HR.Services.Assessments
         public string ReviewerLabel { get; init; } = CareerDevelopmentUiLabels.Unassigned;
         public string ScorerStatusLabel { get; init; } = string.Empty;
         public bool HasScorerStatus => !string.IsNullOrWhiteSpace(ScorerStatusLabel);
+        public bool AssessorIdentityConfidential { get; init; }
+        public string AssessorIdentityLabel { get; init; } = string.Empty;
         public string ReviewBlockedReason { get; init; } = string.Empty;
         public string SelfReviewHint { get; init; } = string.Empty;
         public string? ReviewNotes { get; init; }

@@ -170,11 +170,38 @@ public class DefaultAssessmentsCatalogTests
         Assert.Equal(EvaluationAxes.Performance, all["probation-onboarding"].EvaluationAxis);
         Assert.Equal(EvaluationAxes.General, all["employee-360"].EvaluationAxis);
         Assert.Contains("محبوبیت‌سنجی نیست", all["employee-360"].Description);
+        AssertEmployeeThreeSixtyDefinition(all["employee-360"]);
 
         var kirkpatrick = all["training-idp-kirkpatrick"];
         Assert.Equal(EvaluationAxes.General, kirkpatrick.EvaluationAxis);
         Assert.Equal(new[] { "یادگیری", "انتقال به محیط کار", "نتیجه و بهبود خروجی", "اثر پایدار و قابل انتساب" },
             kirkpatrick.Dimensions.Select(item => item.Title).ToArray());
+    }
+
+    [Fact]
+    public void EmployeeThreeSixty_PinsDimensionWeightsAndDimensionWeightedMode()
+    {
+        // WP-L01 is expected to rewrite these tests deliberately.
+        var definition = DefaultAssessmentsCatalog.All().Single(item => item.Code == "employee-360");
+        AssertEmployeeThreeSixtyDefinition(definition);
+    }
+
+    [Fact]
+    public void EmployeeThreeSixty_RealScorer_UsesUnequalDimensionWeights()
+    {
+        // WP-L01 is expected to rewrite these tests deliberately.
+        var definition = DefaultAssessmentsCatalog.All().Single(item => item.Code == "employee-360");
+        AssertEmployeeThreeSixtyDefinition(definition);
+        var assessment = AssessmentService.ToEntity(definition, "catalog-test");
+        var answers = EmployeeThreeSixtyAnswers(assessment, self: "l5", peer: "l1", manager: "l3");
+
+        var scored = AssessmentAttemptScorer.Score(assessment, answers);
+
+        Assert.Equal(100, scored.Dimensions.Single(item => item.DimensionKey == "self-evidence").NormalizedScore);
+        Assert.Equal(0, scored.Dimensions.Single(item => item.DimensionKey == "peer-behavior").NormalizedScore);
+        Assert.Equal(50, scored.Dimensions.Single(item => item.DimensionKey == "manager-view").NormalizedScore);
+        Assert.Equal(52.5, scored.TotalScore);
+        Assert.NotEqual(50, scored.TotalScore);
     }
 
     [Fact]
@@ -378,6 +405,49 @@ public class DefaultAssessmentsCatalogTests
         {
             AuthSession.SignOut();
         }
+    }
+
+    private static void AssertEmployeeThreeSixtyDefinition(AssessmentRecord definition)
+    {
+        Assert.Equal("dimensionWeighted", definition.ScoringMode);
+        Assert.Equal(3, definition.Dimensions.Count);
+        Assert.Equal("self-evidence", definition.Dimensions[0].Key);
+        Assert.Equal(0.4, definition.Dimensions[0].Weight);
+        Assert.Equal("peer-behavior", definition.Dimensions[1].Key);
+        Assert.Equal(0.35, definition.Dimensions[1].Weight);
+        Assert.Equal("manager-view", definition.Dimensions[2].Key);
+        Assert.Equal(0.25, definition.Dimensions[2].Weight);
+    }
+
+    private static List<AnswerSave> EmployeeThreeSixtyAnswers(
+        Assessment assessment,
+        string self,
+        string peer,
+        string manager)
+    {
+        var answers = new List<AnswerSave>();
+        foreach (var question in assessment.Questions.OrderBy(item => item.SortOrder))
+        {
+            var answer = new AnswerSave { QuestionCode = question.Code };
+            if (question.QuestionType == "TextLong")
+            {
+                answer.TextValue = "شاهد قابل راستی‌آزمایی برای آزمون ۳۶۰.";
+            }
+            else
+            {
+                answer.OptionCode = question.DimensionKey switch
+                {
+                    "self-evidence" => self,
+                    "peer-behavior" => peer,
+                    "manager-view" => manager,
+                    _ => throw new InvalidOperationException(question.DimensionKey)
+                };
+            }
+
+            answers.Add(answer);
+        }
+
+        return answers;
     }
 
     private static AttemptSave HighAttempt(Guid employeeId, Assessment assessment, DateTime submittedAt)

@@ -109,7 +109,7 @@ namespace HR.Services.Assessments
                     AssignmentStatuses.IsOpen(item.Status)
                     && EvaluationTypes.Normalize(item.EvaluationType) == EvaluationTypes.Self
                     && item.EvaluationCycleId == null
-                    && item.EvaluatorEmployeeId == null
+                    && IsSelfAssessorSlot(item.EvaluatorEmployeeId, item.EmployeeId)
                     && item.ProjectId == null);
             }
 
@@ -389,6 +389,37 @@ namespace HR.Services.Assessments
             => assignment.ProjectId == attempt.ProjectId
                 && assignment.EvaluationCycleId == attempt.EvaluationCycleId
                 && EvaluationTypes.Normalize(assignment.EvaluationType) == EvaluationTypes.Normalize(attempt.EvaluationType)
-                && assignment.EvaluatorEmployeeId == attempt.EvaluatorEmployeeId;
+                && SameAssessor(assignment, attempt);
+
+        private static bool SameAssessor(AssessmentAssignment assignment, AssessmentAttempt attempt)
+        {
+            if (EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self
+                && EvaluationTypes.Normalize(assignment.EvaluationType) == EvaluationTypes.Self)
+            {
+                return SelfAssessorsMatch(
+                    assignment.EvaluatorEmployeeId,
+                    attempt.EvaluatorEmployeeId,
+                    attempt.EmployeeId);
+            }
+
+            return assignment.EvaluatorEmployeeId == attempt.EvaluatorEmployeeId;
+        }
+
+        /// <summary>
+        /// خودارزیابی بدون ارزیاب و خودارزیابی با شناسه خود کارمند یک نفر حساب می‌شوند.
+        /// </summary>
+        internal static bool SelfAssessorsMatch(Guid? left, Guid? right, Guid employeeId)
+        {
+            var leftSelf = IsSelfAssessorSlot(left, employeeId);
+            var rightSelf = IsSelfAssessorSlot(right, employeeId);
+            if (leftSelf && rightSelf)
+                return true;
+            return left == right;
+        }
+
+        private static bool IsSelfAssessorSlot(Guid? evaluatorEmployeeId, Guid employeeId)
+            => evaluatorEmployeeId == null
+                || evaluatorEmployeeId == Guid.Empty
+                || evaluatorEmployeeId == employeeId;
     }
 }

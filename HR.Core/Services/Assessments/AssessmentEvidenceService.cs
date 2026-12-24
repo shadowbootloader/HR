@@ -576,7 +576,7 @@ namespace HR.Services.Assessments
                     && string.Equals(submitter, current.DisplayName.Trim(), StringComparison.Ordinal));
         }
 
-        private static async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync(PersonnelDbContext db)
+        internal static async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync(PersonnelDbContext db)
         {
             var users = await db.AppUsers.AsNoTracking()
                 .Include(item => item.Roles).ThenInclude(link => link.Role)
@@ -612,7 +612,8 @@ namespace HR.Services.Assessments
                     CanDecideAppeals = PermissionService.ResolveOne(
                         PermissionKeys.CareerDevelopmentWrite, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
                     CanReadDirectory = PermissionService.ResolveOne(
-                        PermissionKeys.EmployeesRead, roles, rules, userOverrides, lastAdminSafety: false).Allowed
+                        PermissionKeys.EmployeesRead, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
+                    IsHrOrAdmin = AppRoles.CanManagePeople(roles)
                 });
             }
 
