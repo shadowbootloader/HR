@@ -265,7 +265,7 @@ public class ReportsDepartmentScoreDifferenceUnansweredTests : IAsyncLifetime
             Title = "مقایسه بعد بی‌پاسخ",
             StartDate = new DateTime(2026, 1, 1),
             EndDate = new DateTime(2026, 3, 31),
-            Status = EvaluationCycleStatuses.Active,
+            Status = EvaluationCycleStatuses.Planned,
             IsActive = true
         });
         return new Seeded(cycle.Id, departmentA, departmentB, assessmentId, competencyId, qAnswered, qOptional, qNote);

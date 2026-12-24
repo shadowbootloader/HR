@@ -129,6 +129,16 @@ public class EvaluationCycleSnapshotSqlTests
     }
 
     [SkippableFact]
+    public async Task Reader_LoadsTwoThousandAndTwentyFiveHundredIds()
+    {
+        Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
+        SignInHr();
+        var factory = Factory();
+        await AssertReaderIdCountAsync(factory, 2000, "SQL-R2K-" + Suffix());
+        await AssertReaderIdCountAsync(factory, 2500, "SQL-R25-" + Suffix());
+    }
+
+    [SkippableFact]
     public async Task DepartmentDelete_WithJobProfile_RefusesInPersian()
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
@@ -345,6 +355,76 @@ public class EvaluationCycleSnapshotSqlTests
         Assert.Equal(liveTitle, (await db.JobProfiles.SingleAsync(item => item.Id == profileId)).Title);
         Assert.Equal(liveWeight, (await db.JobProfileKpis.SingleAsync(item =>
             item.JobProfileId == profileId && item.Code == "QTY")).WeightPercent);
+    }
+
+    private static async Task AssertReaderIdCountAsync(
+        IDbContextFactory<PersonnelDbContext> factory,
+        int count,
+        string cycleCode)
+    {
+        var cycle = await new EvaluationCycleService(factory).CreateCycleAsync(Cycle(cycleCode, EvaluationCycleStatuses.Planned));
+        var snapshotId = Guid.NewGuid();
+        var ids = new List<Guid>(count);
+        await using (var db = factory.CreateDbContext())
+        {
+            if (!await db.Genders.AnyAsync())
+            {
+                db.Genders.Add(new Gender { GenderId = 1, Title = "مرد" });
+                db.Genders.Add(new Gender { GenderId = 2, Title = "زن" });
+                db.MaritalStatuses.Add(new MaritalStatus { MaritalStatusId = 1, Title = "مجرد" });
+                await db.SaveChangesAsync();
+            }
+
+            db.EvaluationCycleSnapshots.Add(new EvaluationCycleSnapshot
+            {
+                Id = snapshotId,
+                EvaluationCycleId = cycle.Id,
+                TakenAt = DateTime.UtcNow,
+                TakenBy = "sql-reader-test"
+            });
+            for (var i = 0; i < count; i++)
+            {
+                var employee = new Employee
+                {
+                    EmployeeId = Guid.NewGuid(),
+                    FirstName = "آوا",
+                    LastName = "خواندن",
+                    FatherName = "حسن",
+                    NationalCode = (3000000000L + Math.Abs(cycleCode.GetHashCode() % 100000) * 10000L + i).ToString(),
+                    BirthCertificateNumber = "123",
+                    BirthDate = new DateTime(1992, 3, 4),
+                    IssueDate = new DateTime(1992, 3, 5),
+                    Email = cycleCode.ToLowerInvariant() + "-" + i + "@example.com",
+                    InsuranceNumber = "1234567890",
+                    GenderId = 2,
+                    MaritalStatusId = 1
+                };
+                db.Employees.Add(employee);
+                ids.Add(employee.EmployeeId);
+                db.EvaluationCycleEmployeeSnapshots.Add(new EvaluationCycleEmployeeSnapshot
+                {
+                    Id = Guid.NewGuid(),
+                    CycleSnapshotId = snapshotId,
+                    EmployeeId = employee.EmployeeId
+                });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var missing = Guid.NewGuid();
+        await using (var db = factory.CreateDbContext())
+        {
+            var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(
+                db,
+                cycle.Id,
+                ids.Concat(new[] { missing }).ToList());
+            Assert.True(result.HasSnapshot);
+            Assert.Equal(count + 1, result.Employees.Count);
+            Assert.All(ids, id =>
+                Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithoutJobProfile, result.Employees[id].Kind));
+            Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.NotInSnapshot, result.Employees[missing].Kind);
+        }
     }
 
     private SqlDbContextFactory Factory(params IInterceptor[] interceptors)

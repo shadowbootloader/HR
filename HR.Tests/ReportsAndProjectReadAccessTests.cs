@@ -285,7 +285,7 @@ public class ReportsAndProjectReadAccessTests : IAsyncLifetime
             Title = "دوره گزارش",
             StartDate = new DateTime(2026, 1, 1),
             EndDate = new DateTime(2026, 3, 31),
-            Status = EvaluationCycleStatuses.Active,
+            Status = EvaluationCycleStatuses.Planned,
             IsActive = true
         });
 

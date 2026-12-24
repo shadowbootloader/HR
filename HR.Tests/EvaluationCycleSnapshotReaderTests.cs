@@ -322,6 +322,87 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MissingCycleId_IsCycleHasNoSnapshotForEveryId()
+    {
+        var first = await SeedEmployeeAsync("نیست-یک");
+        var second = await SeedEmployeeAsync("نیست-دو");
+        var missingCycleId = Guid.NewGuid();
+
+        await using var db = _store.Open();
+        var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(
+            db,
+            missingCycleId,
+            new[] { first.EmployeeId, second.EmployeeId });
+        Assert.False(result.HasSnapshot);
+        Assert.Null(result.SnapshotId);
+        Assert.Equal(2, result.Employees.Count);
+        Assert.All(result.Employees.Values, answer =>
+        {
+            Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.CycleHasNoSnapshot, answer.Kind);
+            Assert.Null(answer.JobProfileVersionId);
+            Assert.Empty(answer.Requirements);
+        });
+        Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.CycleHasNoSnapshot, result.Employees[first.EmployeeId].Kind);
+        Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.CycleHasNoSnapshot, result.Employees[second.EmployeeId].Kind);
+    }
+
+    [Fact]
+    public async Task TwoThousandIds_ReturnAnswerForEachWithFixedCommandCount()
+    {
+        var created = await _cycles.CreateCycleAsync(Sample("READ-2K", "دوهزار"));
+        var snapshotId = Guid.NewGuid();
+        var inSnapshot = new List<Guid>(2000);
+        await using (var db = _store.Open())
+        {
+            db.EvaluationCycleSnapshots.Add(new EvaluationCycleSnapshot
+            {
+                Id = snapshotId,
+                EvaluationCycleId = created.Id,
+                TakenAt = DateTime.UtcNow,
+                TakenBy = "reader-test"
+            });
+            for (var i = 0; i < 2000; i++)
+            {
+                var employee = SqlitePersonnelStore.NewEmployee(
+                    (2000000000 + i).ToString(),
+                    $"read-2k-{i}@example.com");
+                db.Employees.Add(employee);
+                inSnapshot.Add(employee.EmployeeId);
+                db.EvaluationCycleEmployeeSnapshots.Add(new EvaluationCycleEmployeeSnapshot
+                {
+                    Id = Guid.NewGuid(),
+                    CycleSnapshotId = snapshotId,
+                    EmployeeId = employee.EmployeeId
+                });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var missing = Guid.NewGuid();
+        var requested = inSnapshot.Concat(new[] { missing }).ToList();
+        var recorder = new RecordingInterceptor();
+        await using (var db = _store.Open(recorder))
+        {
+            recorder.CommandTexts.Clear();
+            var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, created.Id, requested);
+            Assert.True(result.HasSnapshot);
+            Assert.Equal(2001, result.Employees.Count);
+            Assert.All(inSnapshot, id =>
+                Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithoutJobProfile, result.Employees[id].Kind));
+            Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.NotInSnapshot, result.Employees[missing].Kind);
+            Assert.Equal(2, recorder.CommandTexts.Count);
+        }
+    }
+
+    [Fact]
+    public void SqlServer_TranslatesTwoThousandAndTwentyFiveHundredIdsWithoutExceedingParameterLimit()
+    {
+        AssertSqlServerIdList(2000, expectOpenJson: false, maxParameters: 2100);
+        AssertSqlServerIdList(2500, expectOpenJson: true, maxParameters: 2100);
+    }
+
+    [Fact]
     public async Task QueryCount_StaysFixed_ForTwoAndFiftyEmployees()
     {
         var fewIds = await SeedEmployeesWithProfileAsync(2, "کم", "JP-Q2");
@@ -361,6 +442,27 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
             text.Contains("INSERT", StringComparison.OrdinalIgnoreCase)
             || text.Contains("UPDATE", StringComparison.OrdinalIgnoreCase)
             || text.Contains("DELETE", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void AssertSqlServerIdList(int count, bool expectOpenJson, int maxParameters)
+    {
+        var ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToList();
+        var snapshot = Guid.NewGuid();
+        var options = new DbContextOptionsBuilder<PersonnelDbContext>()
+            .UseSqlServer(
+                "Server=127.0.0.1,1;Database=unused;Connect Timeout=1;Pooling=false;TrustServerCertificate=True",
+                sql => sql.UseHierarchyId())
+            .Options;
+        using var db = new PersonnelDbContext(options);
+        var sql = db.EvaluationCycleEmployeeSnapshots.AsNoTracking()
+            .Where(item => item.CycleSnapshotId == snapshot && ids.Contains(item.EmployeeId))
+            .Select(item => new { item.EmployeeId, item.EmployeeJobAssignmentId, item.JobProfileVersionId })
+            .ToQueryString();
+        var declareCount = sql.Split('\n').Count(line => line.Contains("DECLARE @", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(expectOpenJson, sql.Contains("OPENJSON", StringComparison.OrdinalIgnoreCase));
+        Assert.InRange(declareCount, 1, maxParameters);
+        if (!expectOpenJson)
+            Assert.Equal(count + 1, declareCount);
     }
 
     private async Task<int> CountReaderCommandsAsync(Guid cycleId, IReadOnlyList<Guid> employeeIds)

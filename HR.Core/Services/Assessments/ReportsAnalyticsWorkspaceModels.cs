@@ -14,6 +14,9 @@ namespace HR.Services.Assessments
         public const string AccessDenied = "برای مشاهده گزارش‌های سرمایه انسانی باید وارد سامانه شوید.";
         public const string DefaultTargetHint = "هدف پیش‌فرض شایستگی ۷۰ است؛ در صورت وجود پروفایل شغلی، سطح الزامی همان شغل استفاده می‌شود.";
         public const string CompetencyAccessNotice = "برخی کارکنان به‌خاطر دسترسی این حساب در بخش شایستگی نیامده‌اند.";
+        public const string SnapshotNoJobProfileNoticeSuffix = " نفر شناسنامه شغلی در این دوره ندارند و از محاسبه شکاف کنار گذاشته شدند.";
+        public const string SnapshotLateJoinerNoticeSuffix = " نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی.";
+        public const string SnapshotLateJoinerRowSuffix = " نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی";
         public const string ManagerScoreCompareOnlyManagers = "در این بخش فقط ارزیابی مدیران مقایسه می‌شود.";
         public const string ManagerScoreCompareSelectCycle = "برای مقایسه دپارتمان‌ها یک چرخه ارزیابی را انتخاب کنید.";
         public const string ManagerScoreCompareInsufficientPrefix = "داده کافی برای مقایسه نیست: ";
@@ -141,6 +144,8 @@ namespace HR.Services.Assessments
         public string GapLabel { get; init; } = ReportsAnalyticsUiLabels.Unassigned;
         public string AssessedCountLabel { get; init; } = "۰";
         public string BelowTargetCountLabel { get; init; } = "۰";
+        public string SnapshotBasisLabel { get; init; } = string.Empty;
+        public bool HasSnapshotBasisLabel { get; init; }
         public string SeverityForeground { get; init; } = "#6EE7B7";
         public string SeverityBackground { get; init; } = "#064E3B";
         public string SeverityBorder { get; init; } = "#34D399";
@@ -219,6 +224,9 @@ namespace HR.Services.Assessments
         public int? HighPotentialCount { get; init; }
         public int ActiveProjectCount { get; init; }
         public string CompetencyAccessNotice { get; init; } = string.Empty;
+        public string GapSnapshotNotice { get; init; } = string.Empty;
+        public string GapSnapshotNoProfileNotice { get; init; } = string.Empty;
+        public string GapSnapshotLateJoinerNotice { get; init; } = string.Empty;
         public string ManagerScoreCompareNotice { get; init; } = string.Empty;
         public IReadOnlyList<ReportsDepartmentScoreDifferenceWarning> ManagerScoreWarnings { get; init; }
             = Array.Empty<ReportsDepartmentScoreDifferenceWarning>();

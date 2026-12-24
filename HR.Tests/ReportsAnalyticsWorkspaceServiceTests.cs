@@ -338,7 +338,7 @@ public class ReportsAnalyticsWorkspaceServiceTests : IAsyncLifetime
             Title = "دوره بهاره",
             StartDate = new DateTime(2026, 1, 1),
             EndDate = new DateTime(2026, 3, 31),
-            Status = EvaluationCycleStatuses.Active,
+            Status = EvaluationCycleStatuses.Planned,
             IsActive = true
         });
         var cycleB = await cycles.CreateCycleAsync(new EvaluationCycleRecord
@@ -347,7 +347,7 @@ public class ReportsAnalyticsWorkspaceServiceTests : IAsyncLifetime
             Title = "دوره تابستانه",
             StartDate = new DateTime(2026, 4, 1),
             EndDate = new DateTime(2026, 6, 30),
-            Status = EvaluationCycleStatuses.Active,
+            Status = EvaluationCycleStatuses.Planned,
             IsActive = true
         });
 

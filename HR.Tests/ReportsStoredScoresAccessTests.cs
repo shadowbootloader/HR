@@ -252,7 +252,7 @@ public class ReportsStoredScoresAccessTests : IAsyncLifetime
             Title = "دوره نمره ذخیره‌شده",
             StartDate = new DateTime(2026, 1, 1),
             EndDate = new DateTime(2026, 3, 31),
-            Status = EvaluationCycleStatuses.Active,
+            Status = EvaluationCycleStatuses.Planned,
             IsActive = true
         });
 
