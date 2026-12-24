@@ -1,9 +1,12 @@
+using System.Security.Cryptography;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using System.Data.Common;
 
 namespace HR.Tests;
 
@@ -663,10 +666,349 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
             () => _service.ListEvidenceByCriterionAsync(other));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => _service.CheckEvidenceCoverageAsync(otherAttempt));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(
-            () => _service.ListEvidenceByCriterionAsync(own));
+        var directoryOwn = await _service.ListEvidenceByCriterionAsync(own);
+        Assert.Contains(directoryOwn.SelectMany(group => group.Evidence), item => item.EvidenceId == ownRow.Id);
+        Assert.DoesNotContain(directoryOwn.SelectMany(group => group.Evidence), item => item.EvidenceId == otherRow.Id);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => _service.CheckEvidenceCoverageAsync(ownAttempt));
+    }
+
+    [Fact]
+    public async Task SelfReview_WorkingLogger_SavesAndWritesExactlyOneEntryWithNote()
+    {
+        var evidence = await SeedSelfReviewEvidenceAsync();
+        var root = Path.Combine(Path.GetTempPath(), "hr-elog-ok-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var owner = RSA.Create(3072);
+        var store = new EncryptedLogStore(root);
+        store.SaveSettings(new EncryptedLogSettings
+        {
+            Enabled = true,
+            PublicKeyPem = owner.ExportRSAPublicKeyPem(),
+            MaxFileBytes = 8L * 1024 * 1024,
+            RetentionDays = 30
+        });
+        using var logger = new EncryptedAuditLoggerService(store);
+        EncryptedAudit.Current = logger;
+        SignInHrLinked(evidence.EmployeeId);
+
+        try
+        {
+            var reviewed = await _service.VerifyEvidenceAsync(
+                evidence.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت خودبازبینی");
+            Assert.Equal(EvidenceVerificationStatuses.Verified, reviewed.VerificationStatus);
+            Assert.True(_service.NoteWasUsed);
+            await logger.FlushAsync();
+            var entries = DecryptAll(logger, owner)
+                .Where(item => item.Operation == "SelfReview")
+                .ToList();
+            var entry = Assert.Single(entries);
+            Assert.Equal("success", entry.Outcome);
+            Assert.Equal(evidence.Id.ToString(), entry.EntityId);
+            Assert.Equal("یادداشت خودبازبینی", entry.Context!["note"]);
+
+            await using var db = _store.Open();
+            var stored = await db.AssessmentEvidences.SingleAsync(item => item.Id == evidence.Id);
+            Assert.Equal(EvidenceVerificationStatuses.Verified, stored.VerificationStatus);
+            Assert.False(string.IsNullOrWhiteSpace(stored.VerifiedBy));
+            Assert.NotNull(stored.VerifiedAt);
+        }
+        finally
+        {
+            EncryptedAudit.ResetForTests();
+            logger.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch (Exception) { }
+        }
+    }
+
+    [Fact]
+    public async Task SelfReview_NullLogger_ThrowsAndLeavesRowUnchanged()
+    {
+        var evidence = await SeedSelfReviewEvidenceAsync();
+        EncryptedAudit.Current = null;
+        SignInHrLinked(evidence.EmployeeId);
+        await AssertSelfReviewRefusedAndUnchangedAsync(evidence);
+    }
+
+    [Fact]
+    public async Task SelfReview_LoggingDisabled_ThrowsAndLeavesRowUnchanged()
+    {
+        await AssertSelfReviewRefusedWithLoggerAsync(enabled: false, withKey: true);
+    }
+
+    [Fact]
+    public async Task SelfReview_MissingPublicKey_ThrowsAndLeavesRowUnchanged()
+    {
+        await AssertSelfReviewRefusedWithLoggerAsync(enabled: true, withKey: false);
+    }
+
+    [Fact]
+    public async Task SelfReview_FullQueue_ThrowsAndLeavesRowUnchanged()
+    {
+        var evidence = await SeedSelfReviewEvidenceAsync();
+        var root = Path.Combine(Path.GetTempPath(), "hr-elog-full-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var owner = RSA.Create(3072);
+        var store = new EncryptedLogStore(root);
+        store.SaveSettings(new EncryptedLogSettings
+        {
+            Enabled = true,
+            PublicKeyPem = owner.ExportRSAPublicKeyPem(),
+            QueueCapacity = 16,
+            MaxFileBytes = 8L * 1024 * 1024,
+            RetentionDays = 30
+        });
+        using var logger = new EncryptedAuditLoggerService(store);
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        logger.AppendLogLine = (path, contents) =>
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("audit worker was not released");
+            File.AppendAllText(path, contents);
+        };
+
+        EncryptedAudit.Current = logger;
+        SignInHrLinked(evidence.EmployeeId);
+        try
+        {
+            logger.Write(SampleWrite("stall"));
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)), "worker should block on the append gate");
+            for (var i = 0; i < 16; i++)
+                logger.Write(SampleWrite("fill-" + i));
+            Assert.True(logger.GetStatus().QueuedCount >= 16);
+
+            await AssertSelfReviewRefusedAndUnchangedAsync(evidence);
+            Assert.True(logger.GetStatus().DroppedCount > 0);
+        }
+        finally
+        {
+            release.Set();
+            EncryptedAudit.ResetForTests();
+            logger.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch (Exception) { }
+        }
+    }
+
+    [Fact]
+    public async Task SelfReview_WorkerWriteFailure_ThrowsAndLeavesRowUnchanged()
+    {
+        var evidence = await SeedSelfReviewEvidenceAsync();
+        var root = Path.Combine(Path.GetTempPath(), "hr-elog-fail-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var owner = RSA.Create(3072);
+        var store = new EncryptedLogStore(root);
+        store.SaveSettings(new EncryptedLogSettings
+        {
+            Enabled = true,
+            PublicKeyPem = owner.ExportRSAPublicKeyPem(),
+            MaxFileBytes = 8L * 1024 * 1024,
+            RetentionDays = 30
+        });
+        using var logger = new EncryptedAuditLoggerService(store);
+        Directory.CreateDirectory(store.LogDirectory);
+        var utcDay = DateTime.UtcNow.Date;
+        Directory.CreateDirectory(Path.Combine(store.LogDirectory, $"audit-{utcDay:yyyyMMdd}.elog.jsonl"));
+        Directory.CreateDirectory(Path.Combine(store.LogDirectory, $"audit-{utcDay.AddDays(1):yyyyMMdd}.elog.jsonl"));
+        EncryptedAudit.Current = logger;
+        SignInHrLinked(evidence.EmployeeId);
+
+        try
+        {
+            await AssertSelfReviewRefusedAndUnchangedAsync(evidence);
+        }
+        finally
+        {
+            EncryptedAudit.ResetForTests();
+            logger.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch (Exception) { }
+        }
+    }
+
+    [Fact]
+    public async Task SelfReview_CommitFailureAfterConfirm_ThrowsLeavesRowUnchangedAndWritesFollowUp()
+    {
+        var evidence = await SeedSelfReviewEvidenceAsync();
+        var interceptor = new FailNextCommitInterceptor();
+        var service = new AssessmentEvidenceService(_store.Factory(interceptor));
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+        SignInHrLinked(evidence.EmployeeId);
+        interceptor.FailNextCommit = true;
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.VerifyEvidenceAsync(
+                evidence.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت خودبازبینی"));
+        Assert.Equal("simulated commit failure", thrown.Message);
+        Assert.False(service.NoteWasUsed);
+
+        var followUp = Assert.Single(audit.Entries, item => item.Operation == "SelfReview" && item.Outcome == "failure");
+        Assert.Equal(evidence.Id.ToString(), followUp.EntityId);
+        Assert.Equal("unknown", followUp.Context!["saved"]);
+        Assert.Contains(audit.Entries, item => item.Operation == "SelfReview" && item.Outcome == "success");
+
+        await using var db = _store.Open();
+        var stored = await db.AssessmentEvidences.SingleAsync(item => item.Id == evidence.Id);
+        Assert.Equal(EvidenceVerificationStatuses.Pending, stored.VerificationStatus);
+        Assert.Null(stored.VerifiedBy);
+        Assert.Null(stored.VerifiedAt);
+        EncryptedAudit.ResetForTests();
+    }
+
+    [Fact]
+    public async Task OrdinaryVerifyAndReject_SucceedWithoutLogger()
+    {
+        var employee = await SeedEmployeeAsync();
+        var pending = await _service.RecordEvidenceAsync(employee, EvidenceTypes.Approval, "تأیید عادی");
+        var other = await _service.RecordEvidenceAsync(employee, EvidenceTypes.MeetingMinutes, "رد عادی");
+        EncryptedAudit.Current = null;
+        SignInReviewer();
+
+        var verified = await _service.VerifyEvidenceAsync(pending.Id, EvidenceVerificationStatuses.Verified);
+        Assert.Equal(EvidenceVerificationStatuses.Verified, verified.VerificationStatus);
+        var rejected = await _service.VerifyEvidenceAsync(
+            other.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "ناقص است");
+        Assert.Equal(EvidenceVerificationStatuses.Rejected, rejected.VerificationStatus);
+
+        await using var db = _store.Open();
+        Assert.Equal(EvidenceVerificationStatuses.Verified, (await db.AssessmentEvidences.SingleAsync(item => item.Id == pending.Id)).VerificationStatus);
+        Assert.Equal(EvidenceVerificationStatuses.Rejected, (await db.AssessmentEvidences.SingleAsync(item => item.Id == other.Id)).VerificationStatus);
+    }
+
+    [Fact]
+    public async Task ListEvidenceByCriterion_WithoutAssessmentsRead_LinkedAccount_ReturnsOwnRows()
+    {
+        var own = await SeedEmployeeAsync();
+        var other = await SeedEmployeeAsync();
+        var competency = await SeedCompetencyAsync("own-crit");
+        var ownRow = await _service.RecordEvidenceAsync(
+            own, EvidenceTypes.Document, "خود", competencyId: competency);
+        var otherRow = await _service.RecordEvidenceAsync(
+            other, EvidenceTypes.WorkSample, "دیگر", competencyId: competency);
+
+        SignInDirectoryWithoutAssessmentsRead(own);
+        var explicitOwn = await _service.ListEvidenceByCriterionAsync(own);
+        Assert.Contains(explicitOwn.SelectMany(group => group.Evidence), item => item.EvidenceId == ownRow.Id);
+        Assert.DoesNotContain(explicitOwn.SelectMany(group => group.Evidence), item => item.EvidenceId == otherRow.Id);
+
+        var implicitOwn = await _service.ListEvidenceByCriterionAsync();
+        Assert.Contains(implicitOwn.SelectMany(group => group.Evidence), item => item.EvidenceId == ownRow.Id);
+        Assert.DoesNotContain(implicitOwn.SelectMany(group => group.Evidence), item => item.EvidenceId == otherRow.Id);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.ListEvidenceByCriterionAsync(other));
+
+        SignInDirectoryWithoutAssessmentsRead(employeeId: null);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _service.ListEvidenceByCriterionAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _service.ListEvidenceByCriterionAsync(own));
+    }
+
+    [Fact]
+    public async Task ListEvidenceByCriterion_SomeoneElsesAttemptId_ReturnsNoneOfTheirEvidence()
+    {
+        var own = await SeedEmployeeAsync();
+        var other = await SeedEmployeeAsync();
+        var otherAttempt = await SeedAttemptAsync(other);
+        var otherRow = await _service.RecordEvidenceAsync(
+            other, EvidenceTypes.WorkSample, "تلاش دیگر", otherAttempt);
+
+        SignInDirectoryWithoutAssessmentsRead(own);
+        var groups = await _service.ListEvidenceByCriterionAsync(attemptId: otherAttempt);
+        Assert.DoesNotContain(groups.SelectMany(group => group.Evidence), item => item.EvidenceId == otherRow.Id);
+        Assert.Empty(groups.SelectMany(group => group.Evidence));
+    }
+
+    [Fact]
+    public async Task ListEvidenceByCriterion_WithAssessmentsRead_StillReturnsRequestedRows()
+    {
+        var employeeA = await SeedEmployeeAsync();
+        var employeeB = await SeedEmployeeAsync();
+        var first = await _service.RecordEvidenceAsync(employeeA, EvidenceTypes.Document, "الف");
+        var second = await _service.RecordEvidenceAsync(employeeB, EvidenceTypes.WorkSample, "ب");
+
+        SignInViewer();
+        var all = await _service.ListEvidenceByCriterionAsync();
+        var ids = all.SelectMany(group => group.Evidence).Select(item => item.EvidenceId).ToArray();
+        Assert.Contains(first.Id, ids);
+        Assert.Contains(second.Id, ids);
+        Assert.Equal(first.Id, Assert.Single((await _service.ListEvidenceByCriterionAsync(employeeA)).SelectMany(group => group.Evidence)).EvidenceId);
+    }
+
+    [Fact]
+    public async Task ListEvidenceByCriterion_PermissionLostAfterLoad_IsRefused()
+    {
+        var own = await SeedEmployeeAsync();
+        var other = await SeedEmployeeAsync();
+        await _service.RecordEvidenceAsync(own, EvidenceTypes.Document, "خود");
+        var otherRow = await _service.RecordEvidenceAsync(other, EvidenceTypes.WorkSample, "دیگر");
+        var userId = await SeedViewerAccountAsync("criterion-refresh", own);
+        await using (var schemaDb = _store.Open())
+            await PermissionSchema.EnsureAsync(schemaDb);
+
+        AuthSession.EnableStoreRefresh();
+        PermissionRuntime.Clear();
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = userId,
+            Username = "criterion-refresh",
+            DisplayName = "بیننده تازه‌سازی",
+            EmployeeId = own,
+            Roles = new[] { AppRoles.Viewer }
+        });
+
+        var factory = new SecondCreateHookFactory(_store.Factory(), async () =>
+        {
+            await using var db = _store.Open();
+            db.UserPermissionOverrides.Add(new UserPermissionOverride
+            {
+                Id = Guid.NewGuid(),
+                AppUserId = userId,
+                PermissionKey = PermissionKeys.AssessmentsRead,
+                Effect = PermissionOverrideEffects.Deny,
+                UpdatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        });
+        var service = new AssessmentEvidenceService(factory);
+
+        var refused = await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => service.ListEvidenceByCriterionAsync());
+        Assert.Equal(PermissionService.DeniedMessage, refused.Message);
+        Assert.False(PermissionRuntime.Has(PermissionKeys.AssessmentsRead));
+        Assert.DoesNotContain(
+            (await _service.ListEvidenceAsync(own)).Select(item => item.Id),
+            id => id == otherRow.Id);
+    }
+
+    [Fact]
+    public async Task ListEvidenceByCriterion_PeerAttempt_HidesAssessorAndReviewerDetails()
+    {
+        var own = await SeedEmployeeAsync();
+        var assessor = await SeedEmployeeAsync();
+        var attemptId = await SeedPeerAttemptAsync(own, assessor);
+        var competency = await SeedCompetencyAsync("peer");
+        SignInHr();
+        var recorded = await _service.RecordEvidenceAsync(
+            own, EvidenceTypes.Document, "مدرک همتا", attemptId, competencyId: competency);
+        SignInReviewer();
+        await _service.VerifyEvidenceAsync(recorded.Id, EvidenceVerificationStatuses.Verified);
+
+        SignInDirectoryWithoutAssessmentsRead(own);
+        var groups = await _service.ListEvidenceByCriterionAsync(own, attemptId);
+        var item = Assert.Single(groups.SelectMany(group => group.Evidence), row => row.EvidenceId == recorded.Id);
+        Assert.Equal("مدرک همتا", item.Title);
+        var names = typeof(CriterionEvidenceItem).GetProperties().Select(property => property.Name).ToArray();
+        Assert.DoesNotContain("RecordedBy", names);
+        Assert.DoesNotContain("VerifiedBy", names);
+        Assert.DoesNotContain("Assessor", names);
+        Assert.DoesNotContain("EvaluatorEmployeeId", names);
+        Assert.DoesNotContain("Note", names);
+        Assert.DoesNotContain("Reviewer", names);
+
+        var listed = Assert.Single(await _service.ListEvidenceAsync(employeeId: own, attemptId: attemptId));
+        Assert.Equal("مدارک منابع انسانی", listed.RecordedBy);
+        Assert.Equal("بازبین مدارک", listed.VerifiedBy);
     }
 
     [Fact]
@@ -776,6 +1118,144 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => workspace.SyncEmployeeDocumentsAsync(own));
     }
+
+    private async Task<AssessmentEvidence> SeedSelfReviewEvidenceAsync()
+    {
+        var employee = await SeedEmployeeAsync();
+        await SeedHrAccountAsync("evidence-hr", "مدارک منابع انسانی");
+        SignInHrLinked(employee);
+        return await _service.RecordEvidenceAsync(employee, EvidenceTypes.Document, "خودبازبینی");
+    }
+
+    private async Task AssertSelfReviewRefusedWithLoggerAsync(bool enabled, bool withKey)
+    {
+        var evidence = await SeedSelfReviewEvidenceAsync();
+        var root = Path.Combine(Path.GetTempPath(), "hr-elog-off-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var owner = RSA.Create(3072);
+        var store = new EncryptedLogStore(root);
+        store.SaveSettings(new EncryptedLogSettings
+        {
+            Enabled = enabled,
+            PublicKeyPem = withKey ? owner.ExportRSAPublicKeyPem() : null,
+            MaxFileBytes = 8L * 1024 * 1024,
+            RetentionDays = 30
+        });
+        using var logger = new EncryptedAuditLoggerService(store);
+        EncryptedAudit.Current = logger;
+        SignInHrLinked(evidence.EmployeeId);
+
+        try
+        {
+            await AssertSelfReviewRefusedAndUnchangedAsync(evidence);
+        }
+        finally
+        {
+            EncryptedAudit.ResetForTests();
+            logger.Dispose();
+            try { Directory.Delete(root, recursive: true); } catch (Exception) { }
+        }
+    }
+
+    private async Task AssertSelfReviewRefusedAndUnchangedAsync(AssessmentEvidence evidence)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _service.VerifyEvidenceAsync(
+                evidence.Id, EvidenceVerificationStatuses.Verified, rejectReason: "یادداشت خودبازبینی"));
+        Assert.Equal(AssessmentEvidenceService.SelfReviewAuditUnconfirmedMessage, refused.Message);
+        Assert.False(_service.NoteWasUsed);
+
+        await using var db = _store.Open();
+        var stored = await db.AssessmentEvidences.SingleAsync(item => item.Id == evidence.Id);
+        Assert.Equal(EvidenceVerificationStatuses.Pending, stored.VerificationStatus);
+        Assert.Null(stored.VerifiedBy);
+        Assert.Null(stored.VerifiedAt);
+    }
+
+    private async Task<Guid> SeedViewerAccountAsync(string username, Guid employeeId)
+    {
+        await using var db = _store.Open();
+        if (!await db.Roles.AnyAsync())
+        {
+            db.Roles.AddRange(
+                new Role { RoleId = 1, Name = AppRoles.Admin },
+                new Role { RoleId = 2, Name = AppRoles.Hr },
+                new Role { RoleId = 3, Name = AppRoles.Viewer },
+                new Role { RoleId = 4, Name = AppRoles.DepartmentManager },
+                new Role { RoleId = 5, Name = AppRoles.Employee });
+            await db.SaveChangesAsync();
+        }
+
+        var roleId = await db.Roles.Where(item => item.Name == AppRoles.Viewer).Select(item => item.RoleId).SingleAsync();
+        var userId = Guid.NewGuid();
+        db.AppUsers.Add(new AppUser
+        {
+            AppUserId = userId,
+            Username = username,
+            DisplayName = "بیننده تازه‌سازی",
+            EmployeeId = employeeId,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow,
+            PasswordHash = new byte[32],
+            PasswordSalt = new byte[16]
+        });
+        db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = roleId });
+        await db.SaveChangesAsync();
+        return userId;
+    }
+
+    private async Task<Guid> SeedPeerAttemptAsync(Guid employeeId, Guid assessorId)
+    {
+        await using var db = _store.Open();
+        var assessmentId = Guid.NewGuid();
+        db.Assessments.Add(new Assessment
+        {
+            AssessmentId = assessmentId,
+            Code = "PEER-" + (++_seq),
+            Title = "آزمون همتا",
+            Category = "عمومی",
+            CreatedAt = DateTime.UtcNow
+        });
+        var attemptId = Guid.NewGuid();
+        db.AssessmentAttempts.Add(new AssessmentAttempt
+        {
+            AttemptId = attemptId,
+            AssessmentId = assessmentId,
+            EmployeeId = employeeId,
+            EvaluatorEmployeeId = assessorId,
+            EvaluationType = EvaluationTypes.Peer,
+            Status = "Completed",
+            StartedAt = DateTime.UtcNow.AddMinutes(-10),
+            SubmittedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        return attemptId;
+    }
+
+    private static List<EncryptedAuditPayload> DecryptAll(EncryptedAuditLoggerService logger, RSA privateKey)
+    {
+        var list = new List<EncryptedAuditPayload>();
+        if (!Directory.Exists(logger.Store.LogDirectory))
+            return list;
+        foreach (var file in Directory.GetFiles(logger.Store.LogDirectory, "*.elog.jsonl"))
+        {
+            foreach (var line in File.ReadLines(file))
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+                list.Add(EncryptedLogCrypto.Decrypt(EncryptedLogCrypto.DeserializeEnvelope(line), privateKey));
+            }
+        }
+
+        return list;
+    }
+
+    private static EncryptedAuditWrite SampleWrite(string operation) => new()
+    {
+        Category = "HR.Tests",
+        Operation = operation,
+        Message = operation
+    };
 
     private async Task SeedExpiredVerifiedEvidenceAsync(Guid employeeId, Guid attemptId)
     {
@@ -932,6 +1412,60 @@ public class AssessmentEvidenceServiceTests : IAsyncLifetime
 
         public void Dispose()
         {
+        }
+    }
+
+    private sealed class FailNextCommitInterceptor : DbTransactionInterceptor
+    {
+        public bool FailNextCommit { get; set; }
+
+        public override InterceptionResult TransactionCommitting(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result)
+        {
+            ThrowIfArmed();
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            ThrowIfArmed();
+            return ValueTask.FromResult(result);
+        }
+
+        private void ThrowIfArmed()
+        {
+            if (!FailNextCommit)
+                return;
+
+            FailNextCommit = false;
+            throw new InvalidOperationException("simulated commit failure");
+        }
+    }
+
+    private sealed class SecondCreateHookFactory : IDbContextFactory<PersonnelDbContext>
+    {
+        private readonly IDbContextFactory<PersonnelDbContext> _inner;
+        private readonly Func<Task> _onSecond;
+        private int _creates;
+
+        public SecondCreateHookFactory(IDbContextFactory<PersonnelDbContext> inner, Func<Task> onSecond)
+        {
+            _inner = inner;
+            _onSecond = onSecond;
+        }
+
+        public PersonnelDbContext CreateDbContext()
+        {
+            _creates++;
+            if (_creates == 2)
+                _onSecond().GetAwaiter().GetResult();
+            return _inner.CreateDbContext();
         }
     }
 }
