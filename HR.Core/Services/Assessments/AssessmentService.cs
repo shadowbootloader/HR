@@ -237,6 +237,7 @@ namespace HR.Services.Assessments
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
             await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
+            Guid? committedAttemptId = null;
             try
             {
                 if (!await Db.Assessments.AnyAsync(item =>
@@ -258,14 +259,24 @@ namespace HR.Services.Assessments
                     savedAttemptId = await SaveAttemptAsync(attempt);
 
                 if (transaction != null) await transaction.CommitAsync();
-                if (savedAttemptId is Guid committedId)
-                    await WriteCommittedRecordingAuditAsync(committedId);
+                committedAttemptId = savedAttemptId;
             }
             catch
             {
                 if (transaction != null) await transaction.RollbackAsync();
                 DiscardTrackedAssessmentState(includeCatalog: false, includeAssignments: false);
                 throw;
+            }
+
+            if (committedAttemptId is Guid savedId)
+            {
+                AssessmentAssessorRules.WriteCommittedRecordingAudit(new AssessmentAttempt
+                {
+                    AttemptId = savedId,
+                    EmployeeId = employeeId,
+                    EvaluationType = EvaluationTypes.Self,
+                    EvaluatorEmployeeId = AuthSession.Current?.EmployeeId == employeeId ? employeeId : null
+                });
             }
         }
 
@@ -762,14 +773,6 @@ namespace HR.Services.Assessments
                 AssessmentAssessorRules.WriteCommittedRecordingAudit(attempt);
 
             return attempt.AttemptId;
-        }
-
-        private async Task WriteCommittedRecordingAuditAsync(Guid attemptId)
-        {
-            var attempt = await Db.AssessmentAttempts.AsNoTracking()
-                .FirstOrDefaultAsync(item => item.AttemptId == attemptId);
-            if (attempt != null)
-                AssessmentAssessorRules.WriteCommittedRecordingAudit(attempt);
         }
 
         private void DiscardAttempt(AssessmentAttempt attempt)

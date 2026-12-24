@@ -798,6 +798,106 @@ public class AssessmentAssessorRulesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RecordSelfAssessment_ForAnotherPerson_WritesOneEntry_AndUnchangedScoresWriteNone()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await _store.BootstrapCatalogAsync();
+        SignIn(AppRoles.DepartmentManager, await SeedEmployeeAsync());
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        await using (var db = _store.Open())
+            await new AssessmentService(db).RecordSelfAssessmentAsync(employeeId, SelfScores(80));
+
+        Assert.Single(audit.Entries, item => item.Operation == "SelfEnteredForAnother" && item.Outcome == "success");
+
+        await using (var db = _store.Open())
+            await new AssessmentService(db).RecordSelfAssessmentAsync(employeeId, SelfScores(80));
+
+        Assert.Single(audit.Entries, item => item.Operation == "SelfEnteredForAnother");
+        await using var fresh = _store.Open();
+        Assert.Equal(1, await fresh.AssessmentAttempts.CountAsync(item => item.EmployeeId == employeeId));
+    }
+
+    [Fact]
+    public async Task RecordSelfAssessment_ByHrForAnotherPerson_WritesOneEntry()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await _store.BootstrapCatalogAsync();
+        SignIn(AppRoles.Hr);
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        await using (var db = _store.Open())
+            await new AssessmentService(db).RecordSelfAssessmentAsync(employeeId, SelfScores(75));
+
+        var entry = Assert.Single(audit.Entries, item => item.Operation == "SelfEnteredForAnother");
+        Assert.Equal(employeeId.ToString(), entry.Context!["employeeId"]);
+        Assert.Equal(EvaluationTypes.Self, entry.Context["evaluationType"]);
+    }
+
+    [Fact]
+    public async Task ThrowingAuditLogger_DoesNotFailSelfAssessmentOrAttemptSave()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await _store.BootstrapCatalogAsync();
+        await SeedScaleAssessmentAsync("audit-throw");
+        SignIn(AppRoles.Hr);
+        EncryptedAudit.Current = new ThrowingAuditLogger();
+
+        await using (var db = _store.Open())
+        {
+            await new AssessmentService(db).RecordSelfAssessmentAsync(employeeId, SelfScores(70));
+            var attemptId = await new AssessmentService(db).SaveAttemptAsync(ScaleAttempt(
+                employeeId, "audit-throw", 6, EvaluationTypes.Self, null));
+            Assert.NotEqual(Guid.Empty, attemptId);
+        }
+
+        await using var fresh = _store.Open();
+        Assert.Equal(2, await fresh.AssessmentAttempts.CountAsync(item => item.EmployeeId == employeeId));
+    }
+
+    [Fact]
+    public async Task PeerAppeal_HidesAssessor_AndKeepsAuditWarning()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var peerId = await SeedEmployeeAsync();
+        await SeedAccountAsync("peer-sole", AppRoles.Hr, peerId, isActive: true);
+        var code = await SeedBareAssessmentAsync();
+        var attemptId = await SeedStoredAttemptAsync(employeeId, code, EvaluationTypes.Peer, peerId, null);
+        SignIn(AppRoles.Hr);
+        var appeal = await _governance.SubmitAppealAsync(new SubmitAppealRequest
+        {
+            EmployeeId = employeeId,
+            AttemptId = attemptId,
+            Reason = "اعتراض همتا"
+        });
+
+        EncryptedAudit.Current = null;
+        SignIn(AppRoles.Hr, peerId);
+        var assigned = await _governance.AssignReviewerAsync(appeal.Id, peerId, note: "یادداشت ارجاع");
+        Assert.Equal(GovernanceAndIdpService.AppealSelfReviewAssignAuditWarning, assigned.AuditWarning);
+        Assert.Equal(peerId, assigned.OriginalScorerEmployeeId);
+        Assert.False(assigned.AssessorIdentityConfidential);
+
+        SignIn(AppRoles.Employee, employeeId);
+        var visible = Assert.Single(await _governance.ListAppealsAsync());
+        Assert.Null(visible.OriginalScorerEmployeeId);
+        Assert.True(visible.AssessorIdentityConfidential);
+        Assert.Equal(AssessmentAssessorRules.ConfidentialAssessorLabel, visible.AssessorIdentityLabel);
+
+        SignIn(AppRoles.Hr, peerId);
+        var resolved = await _governance.ResolveAppealAsync(new ResolveAppealRequest
+        {
+            AppealId = appeal.Id,
+            Status = AppealStatuses.Upheld,
+            ReviewNotes = "یادداشت تصمیم"
+        });
+        Assert.Equal(GovernanceAndIdpService.AppealSelfReviewDecideAuditWarning, resolved.AuditWarning);
+        Assert.Equal(peerId, resolved.OriginalScorerEmployeeId);
+    }
+
+    [Fact]
     public async Task Case5_UnlinkedHr_SavesWithoutAssessor()
     {
         var employeeId = await SeedEmployeeAsync();
@@ -1430,6 +1530,15 @@ public class AssessmentAssessorRulesTests : IAsyncLifetime
         public List<EncryptedAuditWrite> Entries { get; } = new();
         public EncryptedLoggingStatus GetStatus() => new();
         public void Write(EncryptedAuditWrite entry) => Entries.Add(entry);
+        public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public void ReloadSettings() { }
+        public void Dispose() { }
+    }
+
+    private sealed class ThrowingAuditLogger : IEncryptedAuditLogger
+    {
+        public EncryptedLoggingStatus GetStatus() => new();
+        public void Write(EncryptedAuditWrite entry) => throw new InvalidOperationException("audit-failed");
         public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void ReloadSettings() { }
         public void Dispose() { }

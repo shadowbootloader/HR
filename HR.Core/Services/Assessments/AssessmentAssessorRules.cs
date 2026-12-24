@@ -251,6 +251,17 @@ namespace HR.Services.Assessments
 
         public static void WriteCommittedRecordingAudit(AssessmentAttempt attempt)
         {
+            try
+            {
+                WriteCommittedRecordingAuditCore(attempt);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static void WriteCommittedRecordingAuditCore(AssessmentAttempt attempt)
+        {
             ArgumentNullException.ThrowIfNull(attempt);
             var type = EvaluationTypes.Normalize(attempt.EvaluationType);
             var actorEmployeeId = NormalizeId(AuthSession.Current?.EmployeeId);
