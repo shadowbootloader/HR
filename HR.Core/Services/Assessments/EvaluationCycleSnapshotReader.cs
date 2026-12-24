@@ -8,6 +8,7 @@ namespace HR.Services.Assessments
     /// تصویر چرخه را از جداول تصویر و نسخه می‌خواند.
     /// ذخیره نمی‌کند، تراکنش باز نمی‌کند و مجوز را بررسی نمی‌کند.
     /// فراخوان باید مجوز را بررسی کند.
+    /// شناسه‌های <c>readableEmployeeIds</c> باید از قبل با دسترسی خواندن فراخوان فیلتر شده باشند.
     /// وجود تصویر فقط با ردیف <see cref="EvaluationCycleSnapshot"/> برای EvaluationCycleId تعیین می‌شود؛
     /// <see cref="EvaluationCycle.SnapshotId"/> فقط اشاره‌گر است و استفاده نمی‌شود.
     /// الزامات شایستگی از جداول نسخه خوانده می‌شود، نه از شناسنامه زنده.
@@ -16,16 +17,20 @@ namespace HR.Services.Assessments
     /// </summary>
     internal static class EvaluationCycleSnapshotReader
     {
-        public static async Task<EvaluationCycleSnapshotReadResult> LoadAsync(
+        /// <summary>
+        /// تصویر چرخه را برای کارمندانی می‌خواند که فراخوان از قبل با دسترسی خواندن فیلتر کرده است.
+        /// این متد مجوز را بررسی نمی‌کند.
+        /// </summary>
+        public static async Task<EvaluationCycleSnapshotReadResult> LoadForReadableEmployeesAsync(
             PersonnelDbContext db,
             Guid cycleId,
-            IReadOnlyCollection<Guid> employeeIds,
+            IReadOnlyCollection<Guid> readableEmployeeIds,
             CancellationToken ct = default)
         {
             ArgumentNullException.ThrowIfNull(db);
-            ArgumentNullException.ThrowIfNull(employeeIds);
+            ArgumentNullException.ThrowIfNull(readableEmployeeIds);
 
-            var ids = DistinctIds(employeeIds);
+            var ids = DistinctIds(readableEmployeeIds);
             var snapshotId = await db.EvaluationCycleSnapshots.AsNoTracking()
                 .Where(item => item.EvaluationCycleId == cycleId)
                 .Select(item => (Guid?)item.Id)

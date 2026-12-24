@@ -45,7 +45,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
         var created = await _cycles.CreateCycleAsync(Sample("READ-NONE", "بدون تصویر"));
 
         await using var db = _store.Open();
-        var result = await EvaluationCycleSnapshotReader.LoadAsync(db, created.Id, new[] { employee.EmployeeId });
+        var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, created.Id, new[] { employee.EmployeeId });
         Assert.False(result.HasSnapshot);
         Assert.Null(result.SnapshotId);
         var answer = Assert.Single(result.Employees).Value;
@@ -80,7 +80,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
 
         await using (var db = _store.Open())
         {
-            var result = await EvaluationCycleSnapshotReader.LoadAsync(db, created.Id, new[] { employee.EmployeeId });
+            var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, created.Id, new[] { employee.EmployeeId });
             Assert.True(result.HasSnapshot);
             Assert.NotNull(result.SnapshotId);
             var answer = result.Employees[employee.EmployeeId];
@@ -108,7 +108,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
         var later = await SeedEmployeeAsync("بعدا");
 
         await using var db = _store.Open();
-        var result = await EvaluationCycleSnapshotReader.LoadAsync(
+        var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(
             db,
             created.Id,
             new[] { none.EmployeeId, later.EmployeeId });
@@ -135,7 +135,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
         await _workspace.ActivateAsync(created.Id);
 
         await using var db = _store.Open();
-        var result = await EvaluationCycleSnapshotReader.LoadAsync(db, created.Id, new[] { employee.EmployeeId });
+        var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, created.Id, new[] { employee.EmployeeId });
         var answer = result.Employees[employee.EmployeeId];
         Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithJobProfile, answer.Kind);
         Assert.Equal(assignmentId, answer.EmployeeJobAssignmentId);
@@ -177,7 +177,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
         await _profiles.SetActiveAsync(profile.Id, false);
 
         await using var db = _store.Open();
-        var result = await EvaluationCycleSnapshotReader.LoadAsync(db, created.Id, new[] { employee.EmployeeId });
+        var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, created.Id, new[] { employee.EmployeeId });
         var answer = result.Employees[employee.EmployeeId];
         Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithJobProfile, answer.Kind);
         Assert.Equal("عنوان اصلی", answer.ProfileTitle);
@@ -210,7 +210,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
 
         await using (var db = _store.Open())
         {
-            var result = await EvaluationCycleSnapshotReader.LoadAsync(db, created.Id, new[] { employee.EmployeeId });
+            var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, created.Id, new[] { employee.EmployeeId });
             var answer = result.Employees[employee.EmployeeId];
             Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithJobProfile, answer.Kind);
             Assert.Equal(firstAssignment, answer.EmployeeJobAssignmentId);
@@ -242,8 +242,8 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
 
         await using (var db = _store.Open())
         {
-            var firstRead = await EvaluationCycleSnapshotReader.LoadAsync(db, first.Id, new[] { employee.EmployeeId });
-            var secondRead = await EvaluationCycleSnapshotReader.LoadAsync(db, second.Id, new[] { employee.EmployeeId });
+            var firstRead = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, first.Id, new[] { employee.EmployeeId });
+            var secondRead = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, second.Id, new[] { employee.EmployeeId });
             Assert.Equal("JP-C1", firstRead.Employees[employee.EmployeeId].ProfileCode);
             Assert.Equal("چرخه یک", firstRead.Employees[employee.EmployeeId].ProfileTitle);
             Assert.Equal("JP-C2", secondRead.Employees[employee.EmployeeId].ProfileCode);
@@ -274,7 +274,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
         {
             Assert.Null((await db.EvaluationCycles.SingleAsync(item => item.Id == created.Id)).SnapshotId);
             Assert.Equal(1, await db.EvaluationCycleSnapshots.CountAsync(item => item.EvaluationCycleId == created.Id));
-            var result = await EvaluationCycleSnapshotReader.LoadAsync(db, created.Id, new[] { employee.EmployeeId });
+            var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, created.Id, new[] { employee.EmployeeId });
             Assert.True(result.HasSnapshot);
             Assert.Equal(snapshotId, result.SnapshotId);
             Assert.Equal(
@@ -294,7 +294,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
         var withoutSnapshot = await _cycles.CreateCycleAsync(Sample("READ-EMP", "خالی"));
 
         await using var db = _store.Open();
-        var duplicates = await EvaluationCycleSnapshotReader.LoadAsync(
+        var duplicates = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(
             db,
             withSnapshot.Id,
             new[] { employee.EmployeeId, employee.EmployeeId, employee.EmployeeId });
@@ -304,7 +304,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
             EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithJobProfile,
             duplicates.Employees[employee.EmployeeId].Kind);
 
-        var emptyWithSnapshot = await EvaluationCycleSnapshotReader.LoadAsync(
+        var emptyWithSnapshot = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(
             db,
             withSnapshot.Id,
             Array.Empty<Guid>());
@@ -312,7 +312,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
         Assert.NotNull(emptyWithSnapshot.SnapshotId);
         Assert.Empty(emptyWithSnapshot.Employees);
 
-        var emptyWithoutSnapshot = await EvaluationCycleSnapshotReader.LoadAsync(
+        var emptyWithoutSnapshot = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(
             db,
             withoutSnapshot.Id,
             Array.Empty<Guid>());
@@ -339,7 +339,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task LoadAsync_TracksNothingAndWritesNothing()
+    public async Task LoadForReadableEmployeesAsync_TracksNothingAndWritesNothing()
     {
         var employee = await SeedEmployeeAsync("ردیابی");
         var profile = await _profiles.CreateJobProfileAsync(Profile("JP-TRK", "ردیابی"));
@@ -351,7 +351,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
         var saves = new CountingSaveChangesInterceptor();
         await using var db = _store.Open(recorder, saves);
         recorder.CommandTexts.Clear();
-        var result = await EvaluationCycleSnapshotReader.LoadAsync(db, created.Id, new[] { employee.EmployeeId });
+        var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, created.Id, new[] { employee.EmployeeId });
         Assert.True(result.HasSnapshot);
         Assert.Empty(db.ChangeTracker.Entries());
         Assert.Equal(0, saves.Calls);
@@ -368,7 +368,7 @@ public class EvaluationCycleSnapshotReaderTests : IAsyncLifetime
         var recorder = new RecordingInterceptor();
         await using var db = _store.Open(recorder);
         recorder.CommandTexts.Clear();
-        var result = await EvaluationCycleSnapshotReader.LoadAsync(db, cycleId, employeeIds);
+        var result = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, cycleId, employeeIds);
         Assert.True(result.HasSnapshot);
         Assert.Equal(employeeIds.Count, result.Employees.Count);
         return recorder.CommandTexts.Count;
