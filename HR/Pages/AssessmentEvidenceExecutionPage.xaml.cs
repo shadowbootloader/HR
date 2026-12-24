@@ -44,6 +44,7 @@ namespace HR.Pages
 
         private readonly AssessmentEvidenceExecutionWorkspaceService _workspace;
         private AssessmentEvidenceExecutionSnapshot? _snapshot;
+        private List<EvidenceRowItem> _evidenceRows = new();
         private string _selectedExecStatus = EvidenceExecutionUiLabels.AllFilter;
         private bool _suppressFilters;
         private readonly SearchDebounce _searchDebounce = new();
@@ -191,8 +192,9 @@ namespace HR.Pages
                 AssignmentsList.ItemsSource = snapshot.Assignments;
                 ExecEmptyText.Visibility = snapshot.Assignments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-                EvidenceList.ItemsSource = snapshot.EvidenceItems;
-                EvidenceEmptyText.Visibility = snapshot.EvidenceItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                _evidenceRows = snapshot.EvidenceItems.ToList();
+                EvidenceList.ItemsSource = _evidenceRows;
+                EvidenceEmptyText.Visibility = _evidenceRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 CriterionEvidenceList.ItemsSource = snapshot.CriterionEvidenceGroups;
 
                 BarriersList.ItemsSource = snapshot.BarrierFactors;
@@ -432,6 +434,92 @@ namespace HR.Pages
             {
                 EvidenceFormErrorText.Text = ex.Message;
             }
+        }
+
+        private async void ToggleEvidenceHistory_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not int evidenceId)
+                return;
+
+            var row = _evidenceRows.FirstOrDefault(item => item.Id == evidenceId);
+            if (row == null)
+                return;
+
+            if (row.HistoryOpen)
+            {
+                row.HistoryOpen = false;
+                row.HistoryLoadVersion++;
+                row.HistoryMessage = string.Empty;
+                row.HistoryEvents = Array.Empty<AssessmentEvidenceHistoryEvent>();
+                RefreshEvidenceList();
+                return;
+            }
+
+            row.HistoryOpen = true;
+            var loadVersion = ++row.HistoryLoadVersion;
+            var pageVersion = _reloadVersion;
+            RefreshEvidenceList();
+
+            try
+            {
+                var history = await _workspace.GetEvidenceHistoryAsync(evidenceId);
+                var current = _evidenceRows.FirstOrDefault(item => item.Id == evidenceId);
+                if (current == null
+                    || !AssessmentEvidenceHistoryLoad.ShouldApply(
+                        evidenceId,
+                        current.Id,
+                        loadVersion,
+                        current.HistoryLoadVersion,
+                        pageVersion,
+                        _reloadVersion,
+                        current.HistoryOpen))
+                {
+                    return;
+                }
+
+                current.HistoryEvents = history.Events;
+                current.HistoryMessage = CombineHistoryMessages(history);
+                RefreshEvidenceList();
+            }
+            catch (Exception ex)
+            {
+                var current = _evidenceRows.FirstOrDefault(item => item.Id == evidenceId);
+                if (current == null
+                    || !AssessmentEvidenceHistoryLoad.ShouldApply(
+                        evidenceId,
+                        current.Id,
+                        loadVersion,
+                        current.HistoryLoadVersion,
+                        pageVersion,
+                        _reloadVersion,
+                        current.HistoryOpen))
+                {
+                    return;
+                }
+
+                StatusText.Text = ex.Message;
+                current.HistoryOpen = false;
+                current.HistoryMessage = string.Empty;
+                current.HistoryEvents = Array.Empty<AssessmentEvidenceHistoryEvent>();
+                RefreshEvidenceList();
+            }
+        }
+
+        private static string CombineHistoryMessages(AssessmentEvidenceHistory history)
+        {
+            if (!string.IsNullOrWhiteSpace(history.EmptyMessage)
+                && !string.IsNullOrWhiteSpace(history.IncompleteHistoryMessage))
+            {
+                return history.EmptyMessage + " " + history.IncompleteHistoryMessage;
+            }
+
+            return history.EmptyMessage ?? history.IncompleteHistoryMessage ?? string.Empty;
+        }
+
+        private void RefreshEvidenceList()
+        {
+            EvidenceList.ItemsSource = null;
+            EvidenceList.ItemsSource = _evidenceRows;
         }
 
         private async void VerifyEvidence_Click(object sender, RoutedEventArgs e)

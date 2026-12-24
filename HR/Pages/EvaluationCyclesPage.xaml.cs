@@ -13,6 +13,8 @@ namespace HR.Pages
     public partial class EvaluationCyclesPage : Page
     {
         private readonly EvaluationCyclesWorkspaceService _workspace;
+        private readonly EvaluationCycleEventReader _events;
+        private readonly EvaluationCycleEventViewState _eventView = new();
         private EvaluationCyclesListSnapshot? _snapshot;
         private Guid? _editingId;
         private string _editingStatus = EvaluationCycleStatuses.Planned;
@@ -26,15 +28,21 @@ namespace HR.Pages
         {
             ArgumentNullException.ThrowIfNull(dbContextFactory);
             _workspace = new EvaluationCyclesWorkspaceService(dbContextFactory);
+            _events = new EvaluationCycleEventReader(dbContextFactory);
             InitializeComponent();
             ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.EvaluationCyclesWrite));
             ResetForm();
+            BindEventPanels();
 
-            Loaded += async (_, _) => await ReloadAsync();
+            Loaded += async (_, _) => await RunLoadAsync(EvaluationCyclePageLoadTrigger.PageOpen);
         }
 
-        public async Task ReloadAsync()
+        public Task ReloadAsync()
+            => RunLoadAsync(EvaluationCyclePageLoadTrigger.FilterChange);
+
+        private async Task RunLoadAsync(EvaluationCyclePageLoadTrigger trigger)
         {
+            _eventView.Accumulate(_eventView.Plan(trigger));
             if (_busy)
             {
                 _reloadQueued = true;
@@ -42,33 +50,80 @@ namespace HR.Pages
             }
 
             _busy = true;
-            LoadingText.Visibility = Visibility.Visible;
             try
             {
-                StatusText.Text = string.Empty;
-                _snapshot = await _workspace.LoadListAsync(ReadFilter());
-                ApplyManageVisibility(_snapshot.CanManage);
-                BindLookups(_snapshot);
-                BindMetrics(_snapshot.Metrics);
-                CycleItems.ItemsSource = _snapshot.Cycles;
-                CountText.Text = EvaluationCycleUiLabels.ToPersianDigits(_snapshot.Cycles.Count) + " چرخه";
-                BindEmptyState(_snapshot);
-            }
-            catch (Exception ex)
-            {
-                StatusText.Text = ex.Message;
+                do
+                {
+                    _reloadQueued = false;
+                    if (!_eventView.ConsumePendingList())
+                        continue;
+
+                    LoadingText.Visibility = Visibility.Visible;
+                    try
+                    {
+                        StatusText.Text = string.Empty;
+                        _snapshot = await _workspace.LoadListAsync(ReadFilter());
+                        ApplyManageVisibility(_snapshot.CanManage);
+                        BindLookups(_snapshot);
+                        BindMetrics(_snapshot.Metrics);
+                        CycleItems.ItemsSource = _snapshot.Cycles;
+                        CountText.Text = EvaluationCycleUiLabels.ToPersianDigits(_snapshot.Cycles.Count) + " چرخه";
+                        BindEmptyState(_snapshot);
+                        _eventView.NoteListLoadSucceeded();
+                        SyncSelectedCycleFromList();
+                        BindEventPanels();
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        _snapshot = null;
+                        CycleItems.ItemsSource = null;
+                        _eventView.NoteAccessLost(ex.Message);
+                        StatusText.Text = ex.Message;
+                        BindEventPanels();
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        StatusText.Text = ex.Message;
+                    }
+                    finally
+                    {
+                        LoadingText.Visibility = Visibility.Collapsed;
+                    }
+                }
+                while (_reloadQueued);
+
+                if (_snapshot == null)
+                    return;
+
+                var followUp = _eventView.ConsumePendingFollowUp();
+                if (followUp.LoadNotices)
+                    await RefreshNoticesAsync();
+                if (followUp.LoadHistory && _eventView.SelectedCycleId is Guid cycleId)
+                    await RefreshHistoryAsync(cycleId);
             }
             finally
             {
-                LoadingText.Visibility = Visibility.Collapsed;
                 _busy = false;
             }
 
-            if (_reloadQueued)
+            if (_reloadQueued || _eventView.HasPendingWork)
+                await RunLoadAsync(EvaluationCyclePageLoadTrigger.FilterChange);
+        }
+
+        private void SyncSelectedCycleFromList()
+        {
+            if (_eventView.SelectedCycleId is not Guid selected || _snapshot == null)
+                return;
+
+            var row = _snapshot.Cycles.FirstOrDefault(item => item.Id == selected);
+            if (row == null)
             {
-                _reloadQueued = false;
-                await ReloadAsync();
+                _eventView.ClearSelection();
+                return;
             }
+
+            _eventView.SyncSelectedTitle(row.Title);
         }
 
         private void ApplyManageVisibility(bool canManage)
@@ -138,7 +193,7 @@ namespace HR.Pages
         {
             if (_suppressFilter || !IsLoaded)
                 return;
-            _searchDebounce.Schedule(ReloadAsync);
+            _searchDebounce.Schedule(() => RunLoadAsync(EvaluationCyclePageLoadTrigger.FilterChange));
         }
 
         private async void StatusFilter_Click(object sender, RoutedEventArgs e)
@@ -151,7 +206,7 @@ namespace HR.Pages
             StatusActiveButton.Style = (Style)FindResource(status == EvaluationCycleUiLabels.ActiveFilter ? "FilterPillActive" : "FilterPill");
             StatusPlannedButton.Style = (Style)FindResource(status == EvaluationCycleUiLabels.PlannedFilter ? "FilterPillActive" : "FilterPill");
             StatusClosedButton.Style = (Style)FindResource(status == EvaluationCycleUiLabels.ClosedFilter ? "FilterPillActive" : "FilterPill");
-            await ReloadAsync();
+            await RunLoadAsync(EvaluationCyclePageLoadTrigger.FilterChange);
         }
 
         private void NewCycle_Click(object sender, RoutedEventArgs e) => ResetForm();
@@ -194,15 +249,17 @@ namespace HR.Pages
                 {
                     var created = await _workspace.CreateAsync(draft);
                     NotificationService.Success("چرخه ثبت شد", created.Title);
+                    _eventView.SelectCycle(created.Id, created.Title);
                 }
                 else
                 {
                     await _workspace.UpdateAsync(draft);
                     NotificationService.Success("چرخه به‌روز شد", draft.Title);
+                    _eventView.SelectCycle(_editingId.Value, draft.Title);
                 }
 
                 ResetForm();
-                await ReloadAsync();
+                await RunLoadAsync(EvaluationCyclePageLoadTrigger.SavedChange);
             }
             catch (Exception ex)
             {
@@ -227,14 +284,14 @@ namespace HR.Pages
         private void CycleRow_Click(object sender, MouseButtonEventArgs e)
         {
             if (sender is FrameworkElement element && element.Tag is Guid id)
-                BeginEdit(id);
+                SelectCycle(id, beginEdit: _snapshot?.CanManage == true);
         }
 
         private void EditRow_Click(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
             if (sender is FrameworkElement element && element.Tag is Guid id)
-                BeginEdit(id);
+                SelectCycle(id, beginEdit: true);
         }
 
         private async void ActivateRow_Click(object sender, RoutedEventArgs e)
@@ -267,9 +324,10 @@ namespace HR.Pages
             {
                 await _workspace.ActivateAsync(id);
                 NotificationService.Success("فعال شد", title);
+                _eventView.SelectCycle(id, title);
                 if (_editingId == id)
                     ResetForm();
-                await ReloadAsync();
+                await RunLoadAsync(EvaluationCyclePageLoadTrigger.SavedChange);
             }
             catch (Exception ex)
             {
@@ -292,15 +350,32 @@ namespace HR.Pages
             {
                 await _workspace.CloseAsync(id);
                 NotificationService.Success("بسته شد", title);
+                _eventView.SelectCycle(id, title);
                 if (_editingId == id)
                     ResetForm();
-                await ReloadAsync();
+                await RunLoadAsync(EvaluationCyclePageLoadTrigger.SavedChange);
             }
             catch (Exception ex)
             {
                 FormErrorText.Text = ex.Message;
                 StatusText.Text = ex.Message;
             }
+        }
+
+        private void SelectCycle(Guid id, bool beginEdit)
+        {
+            if (id == Guid.Empty)
+                return;
+
+            var row = _snapshot?.Cycles.FirstOrDefault(item => item.Id == id);
+            if (row == null)
+                return;
+
+            _eventView.SelectCycle(id, row.Title);
+            BindEventPanels();
+            _ = RunLoadAsync(EvaluationCyclePageLoadTrigger.Selection);
+            if (beginEdit)
+                BeginEdit(id);
         }
 
         private void BeginEdit(Guid id)
@@ -368,5 +443,103 @@ namespace HR.Pages
                 Status = StatusBox.SelectedValue as string ?? _editingStatus,
                 IsActive = true
             };
+
+        private async Task RefreshHistoryAsync(Guid cycleId)
+        {
+            var generation = _eventView.BeginHistoryLoad(cycleId);
+            var epoch = _eventView.AccessEpoch;
+            BindEventPanels();
+            try
+            {
+                var snapshot = await _events.LoadHistoryAsync(cycleId);
+                if (!_eventView.TryApplyHistory(generation, epoch, cycleId, snapshot))
+                    return;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                if (_eventView.ShouldIgnoreLateHistory(generation, epoch))
+                    return;
+                _eventView.NoteAccessLost(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                if (!_eventView.TryApplyHistoryError(generation, epoch, cycleId, ex.Message))
+                    return;
+            }
+
+            BindEventPanels();
+        }
+
+        private async Task RefreshNoticesAsync()
+        {
+            var generation = _eventView.BeginNoticeLoad();
+            var epoch = _eventView.AccessEpoch;
+            BindEventPanels();
+            try
+            {
+                var snapshot = await _events.LoadRecentChangesAsync();
+                if (!_eventView.TryApplyNotices(generation, epoch, snapshot))
+                    return;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                if (_eventView.ShouldIgnoreLateNotices(generation, epoch))
+                    return;
+                _eventView.NoteAccessLost(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                if (!_eventView.TryApplyNoticeError(generation, epoch, ex.Message))
+                    return;
+            }
+
+            BindEventPanels();
+        }
+
+        private void BindEventPanels()
+        {
+            NoticeLoadingText.Visibility = _eventView.NoticeLoading && !_eventView.KeepNoticesWhileLoading
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            NoticeErrorText.Text = _eventView.NoticeErrorText ?? string.Empty;
+            if (_eventView.Notices == null)
+            {
+                NoticeItems.ItemsSource = null;
+                NoticeEmptyText.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                NoticeItems.ItemsSource = _eventView.Notices.Notices;
+                NoticeEmptyText.Text = _eventView.Notices.EmptyLabel;
+                NoticeEmptyText.Visibility = _eventView.Notices.Notices.Count == 0 && string.IsNullOrWhiteSpace(_eventView.NoticeErrorText)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+
+            var selected = _eventView.SelectedCycleId != null;
+            HistoryCycleTitleText.Text = _eventView.SelectedCycleTitle ?? string.Empty;
+            HistoryCycleTitleText.Visibility = selected && !string.IsNullOrWhiteSpace(_eventView.SelectedCycleTitle)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            HistoryHintText.Visibility = _eventView.ShowHistoryHint ? Visibility.Visible : Visibility.Collapsed;
+            HistoryLoadingText.Visibility = selected && _eventView.HistoryLoading && !_eventView.KeepHistoryWhileLoading
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            HistoryErrorText.Text = _eventView.HistoryErrorText ?? string.Empty;
+            if (!selected || _eventView.History == null)
+            {
+                HistoryItems.ItemsSource = null;
+                HistoryEmptyText.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                HistoryItems.ItemsSource = _eventView.History.Events;
+                HistoryEmptyText.Text = _eventView.History.EmptyLabel;
+                HistoryEmptyText.Visibility = !_eventView.History.HistoryRecorded
+                    && string.IsNullOrWhiteSpace(_eventView.HistoryErrorText)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+        }
     }
 }

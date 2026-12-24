@@ -188,6 +188,20 @@ namespace HR.Services.Auth
             return employees.Where(employee => employee.EmployeeId == selfId.Value);
         }
 
+        public static IQueryable<Employee> RestrictToVisibleEmployees(IQueryable<Employee> employees)
+        {
+            ArgumentNullException.ThrowIfNull(employees);
+            if (CanReadDirectory)
+                return employees;
+
+            var selfId = AuthSession.Current?.EmployeeId;
+            if (selfId == null)
+                return employees.Where(_ => false);
+
+            var id = selfId.Value;
+            return employees.Where(employee => employee.EmployeeId == id);
+        }
+
         private static void Redact(Employee? employee, HashSet<Guid> visited)
         {
             if (employee == null)
