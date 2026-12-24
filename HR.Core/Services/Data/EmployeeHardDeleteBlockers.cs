@@ -77,12 +77,12 @@ namespace HR.Services.Data
                             attempt => attempt.AttemptId == row.AttemptId && attempt.EmployeeId == employeeId)),
                     cancellationToken)),
             new(
-                "پیوند معیار شواهد",
+                "شواهد ثبت‌شده برای معیارهای ارزیابی",
                 ["AssessmentEvidenceCriterionLink.EmployeeId"],
                 (db, employeeId, cancellationToken) => db.AssessmentEvidenceCriterionLinks.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
-                "اعتراض ارزیابی",
+                "اعتراضات ارزیابی",
                 [
                     "AssessmentAppeal.EmployeeId",
                     "AssessmentAppeal.ReviewerEmployeeId",
@@ -95,14 +95,14 @@ namespace HR.Services.Data
                             attempt => attempt.AttemptId == row.AttemptId && attempt.EmployeeId == employeeId),
                     cancellationToken)),
             new(
-                "تعدیل نمره",
+                "کالیبراسیون نمره",
                 ["ScoreAdjustmentAudit.AttemptId"],
                 (db, employeeId, cancellationToken) => db.ScoreAdjustmentAudits.AnyAsync(
                     row => db.AssessmentAttempts.Any(
                         attempt => attempt.AttemptId == row.AttemptId && attempt.EmployeeId == employeeId),
                     cancellationToken)),
             new(
-                "پرچم کیفیت ارزیابی",
+                "هشدارهای کیفیت ارزیابی",
                 ["AssessmentQualityFlag.EmployeeId", "AssessmentQualityFlag.AttemptId"],
                 (db, employeeId, cancellationToken) => db.AssessmentQualityFlags.AnyAsync(
                     row => row.EmployeeId == employeeId
@@ -110,7 +110,7 @@ namespace HR.Services.Data
                             attempt => attempt.AttemptId == row.AttemptId && attempt.EmployeeId == employeeId)),
                     cancellationToken)),
             new(
-                "مانع عملکرد",
+                "مانع عملکردی",
                 ["PerformanceBarrierFactor.EmployeeId", "PerformanceBarrierFactor.AttemptId"],
                 (db, employeeId, cancellationToken) => db.PerformanceBarrierFactors.AnyAsync(
                     row => row.EmployeeId == employeeId
@@ -123,7 +123,7 @@ namespace HR.Services.Data
                 (db, employeeId, cancellationToken) => db.IndividualDevelopmentPlans.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
-                "انتصاب شغلی",
+                "انتصاب شناسنامه شغل",
                 ["EmployeeJobAssignment.EmployeeId"],
                 (db, employeeId, cancellationToken) => db.EmployeeJobAssignments.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
@@ -138,34 +138,34 @@ namespace HR.Services.Data
                 (db, employeeId, cancellationToken) => db.ProjectMembers.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
-                "ارزیابی اهمیت نقش",
+                "بحرانیت",
                 ["EmployeeCriticalityAssessment.EmployeeId"],
                 (db, employeeId, cancellationToken) => db.EmployeeCriticalityAssessments.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
-                "مشاهده شاخص عملکرد",
+                "ثبت شاخص عملکرد",
                 ["KpiObservation.EmployeeId"],
                 (db, employeeId, cancellationToken) => db.KpiObservations.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
-                "نتیجه منبع ارزیابی",
+                "نتیجه منابع ارزیابی",
                 ["EvaluationSourceResult.EmployeeId"],
                 (db, employeeId, cancellationToken) => db.EvaluationSourceResults.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
-                "تجمیع ارزیابی",
+                "نتیجهٔ نهایی ارزیابی",
                 ["EvaluationAggregate.EmployeeId"],
                 (db, employeeId, cancellationToken) => db.EvaluationAggregates.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
-                "جزء تجمیع ارزیابی",
+                "ارزیابی‌های به‌کاررفته در نتیجهٔ نهایی",
                 ["EvaluationAggregateComponent.AttemptId"],
                 (db, employeeId, cancellationToken) => db.EvaluationAggregateComponents.AnyAsync(
                     row => db.AssessmentAttempts.Any(
                         attempt => attempt.AttemptId == row.AttemptId && attempt.EmployeeId == employeeId),
                     cancellationToken)),
             new(
-                "تصویر کارمند چرخه",
+                "سابقهٔ فرد یا زیردستان او در چرخهٔ ارزیابی",
                 [
                     "EvaluationCycleEmployeeSnapshot.EmployeeId",
                     "EvaluationCycleEmployeeSnapshot.DirectManagerEmployeeId"
@@ -179,7 +179,7 @@ namespace HR.Services.Data
                 (db, employeeId, cancellationToken) => db.DecisionCases.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
-                "رأی کمیته تصمیم",
+                "آرای کمیته تصمیم",
                 ["DecisionCaseVote.MemberEmployeeId"],
                 (db, employeeId, cancellationToken) => db.DecisionCaseVotes.AnyAsync(
                     row => row.MemberEmployeeId == employeeId, cancellationToken)),
@@ -199,27 +199,30 @@ namespace HR.Services.Data
                 (db, employeeId, cancellationToken) => db.ShadowPayScenarioEmployees.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
-                "ارزیاب اختصاص ارزیابی",
+                "ارزیابی‌های دیگران که به این فرد سپرده شده",
                 ["AssessmentAssignment.EvaluatorEmployeeId"],
                 (db, employeeId, cancellationToken) => db.AssessmentAssignments.AnyAsync(
-                    row => row.EvaluatorEmployeeId == employeeId, cancellationToken)),
+                    row => row.EvaluatorEmployeeId == employeeId && row.EmployeeId != employeeId,
+                    cancellationToken)),
             new(
-                "ارزیاب تلاش ارزیابی",
+                "ارزیابی‌هایی که این فرد برای دیگران ثبت کرده",
                 ["AssessmentAttempt.EvaluatorEmployeeId"],
                 (db, employeeId, cancellationToken) => db.AssessmentAttempts.AnyAsync(
-                    row => row.EvaluatorEmployeeId == employeeId, cancellationToken)),
+                    row => row.EvaluatorEmployeeId == employeeId && row.EmployeeId != employeeId,
+                    cancellationToken)),
             new(
-                "اختصاص متصل به تلاش تکمیل‌شده",
+                "ارزیابی‌های تخصیص‌یافتهٔ تکمیل‌شده",
                 ["AssessmentAssignment.CompletedAttemptId"],
                 (db, employeeId, cancellationToken) => db.AssessmentAssignments.AnyAsync(
                     row => row.CompletedAttemptId != null && db.AssessmentAttempts.Any(
                         attempt => attempt.AttemptId == row.CompletedAttemptId && attempt.EmployeeId == employeeId),
                     cancellationToken)),
             new(
-                "مدیر ماتریسی",
+                "کارکنانی که این فرد مدیر ماتریسی آن‌هاست",
                 ["EmployeeSupplement.MatrixManagerEmployeeId"],
                 (db, employeeId, cancellationToken) => db.EmployeeSupplements.AnyAsync(
-                    row => row.MatrixManagerEmployeeId == employeeId, cancellationToken))
+                    row => row.MatrixManagerEmployeeId == employeeId && row.EmployeeId != employeeId,
+                    cancellationToken))
         ];
 
         public static IReadOnlyList<string> CoveredForeignKeys
@@ -249,7 +252,7 @@ namespace HR.Services.Data
             var listed = kinds.Count <= 6
                 ? string.Join("، ", kinds)
                 : string.Join("، ", kinds.Take(6)) + " و سوابق دیگر";
-            return "حذف دائمی این کارمند ممکن نیست، چون این سوابق وابسته‌اند: " + listed + ".";
+            return "حذف دائمی این کارمند ممکن نیست، چون این سوابق به او وابسته‌اند: " + listed + ".";
         }
 
         public static bool IsForeignKeyFailure(Exception exception)

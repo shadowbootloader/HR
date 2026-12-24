@@ -55,7 +55,7 @@ public class EmployeeHardDeleteBlockerTests : IAsyncLifetime
         var target = await SeedBareEmployeeAsync("hd-target");
         var other = await SeedBareEmployeeAsync("hd-other");
 
-        await AssertBlocksAsync(target, "اعتراض ارزیابی", async db =>
+        await AssertBlocksAsync(target, "اعتراضات ارزیابی", async db =>
         {
             var attemptId = await AddAttemptAsync(db, other.EmployeeId);
             db.AssessmentAppeals.Add(new AssessmentAppeal
@@ -70,7 +70,7 @@ public class EmployeeHardDeleteBlockerTests : IAsyncLifetime
             await db.SaveChangesAsync();
         });
 
-        await AssertBlocksAsync(target, "ارزیاب تلاش ارزیابی", async db =>
+        await AssertBlocksAsync(target, "ارزیابی‌هایی که این فرد برای دیگران ثبت کرده", async db =>
         {
             db.AssessmentAttempts.Add(await NewAttemptAsync(db, other.EmployeeId, target.EmployeeId));
             await db.SaveChangesAsync();
@@ -91,14 +91,14 @@ public class EmployeeHardDeleteBlockerTests : IAsyncLifetime
             await db.SaveChangesAsync();
         });
 
-        await AssertBlocksAsync(target, "مدیر ماتریسی", async db =>
+        await AssertBlocksAsync(target, "کارکنانی که این فرد مدیر ماتریسی آن‌هاست", async db =>
         {
             var supplement = await db.EmployeeSupplements.SingleAsync(item => item.EmployeeId == other.EmployeeId);
             supplement.MatrixManagerEmployeeId = target.EmployeeId;
             await db.SaveChangesAsync();
         });
 
-        await AssertBlocksAsync(target, "تصویر کارمند چرخه", async db =>
+        await AssertBlocksAsync(target, "سابقهٔ فرد یا زیردستان او در چرخهٔ ارزیابی", async db =>
         {
             var cycleId = Guid.NewGuid();
             var snapshotId = Guid.NewGuid();
@@ -126,6 +126,120 @@ public class EmployeeHardDeleteBlockerTests : IAsyncLifetime
             });
             await db.SaveChangesAsync();
         });
+    }
+
+    [Fact]
+    public async Task HardDelete_OwnSelfAssessment_IsDeleted()
+    {
+        var employee = await SeedBareEmployeeAsync("hd-self-eval");
+        await using (var db = _fx.CreateWriterContext())
+        {
+            db.AssessmentAttempts.Add(await NewAttemptAsync(db, employee.EmployeeId, employee.EmployeeId));
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = _fx.CreateWriterContext())
+            Assert.True(await new EmployeeService(db, storage: _fx.Storage).HardDeleteAsync(employee.EmployeeId));
+
+        await using var fresh = _fx.CreateReadDb();
+        Assert.False(await fresh.Db.Employees.AnyAsync(item => item.EmployeeId == employee.EmployeeId));
+        Assert.False(await fresh.Db.AssessmentAttempts.AnyAsync(item => item.EmployeeId == employee.EmployeeId));
+    }
+
+    [Fact]
+    public async Task HardDelete_OwnMatrixManager_IsDeleted()
+    {
+        var employee = await SeedBareEmployeeAsync("hd-self-matrix");
+        await using (var db = _fx.CreateWriterContext())
+        {
+            var supplement = await db.EmployeeSupplements.SingleAsync(item => item.EmployeeId == employee.EmployeeId);
+            supplement.MatrixManagerEmployeeId = employee.EmployeeId;
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = _fx.CreateWriterContext())
+            Assert.True(await new EmployeeService(db, storage: _fx.Storage).HardDeleteAsync(employee.EmployeeId));
+
+        await using var fresh = _fx.CreateReadDb();
+        Assert.False(await fresh.Db.Employees.AnyAsync(item => item.EmployeeId == employee.EmployeeId));
+    }
+
+    [Fact]
+    public async Task HardDelete_AttemptOfSomeoneElseThatTheyEvaluated_StillBlocks()
+    {
+        var evaluator = await SeedBareEmployeeAsync("hd-eval-other");
+        var subject = await SeedBareEmployeeAsync("hd-eval-subject");
+        await using (var db = _fx.CreateWriterContext())
+        {
+            db.AssessmentAttempts.Add(await NewAttemptAsync(db, subject.EmployeeId, evaluator.EmployeeId));
+            await db.SaveChangesAsync();
+        }
+
+        var error = await HardDeleteExpectingRefusalAsync(evaluator.EmployeeId);
+        Assert.Contains("ارزیابی‌هایی که این فرد برای دیگران ثبت کرده", error.Message);
+        await using var fresh = _fx.CreateReadDb();
+        Assert.True(await fresh.Db.Employees.AnyAsync(item => item.EmployeeId == evaluator.EmployeeId));
+        Assert.True(await fresh.Db.AssessmentAttempts.AnyAsync(item => item.EmployeeId == subject.EmployeeId));
+    }
+
+    [Fact]
+    public async Task HardDelete_OwnUnfinishedSelfAssignment_ShowsGeneralPersianRefusalOnSqlite()
+    {
+        var employee = await SeedBareEmployeeAsync("hd-self-assign");
+        await using (var db = _fx.CreateWriterContext())
+        {
+            var attempt = await NewAttemptAsync(db, employee.EmployeeId, evaluatorId: null);
+            db.AssessmentAssignments.Add(new AssessmentAssignment
+            {
+                AssignmentId = Guid.NewGuid(),
+                EmployeeId = employee.EmployeeId,
+                AssessmentId = attempt.AssessmentId,
+                DueDate = DateTime.Today.AddDays(7),
+                AssignedAt = DateTime.UtcNow,
+                AssignedBy = "seed",
+                EvaluatorEmployeeId = employee.EmployeeId,
+                EvaluationType = EvaluationTypes.Self,
+                Status = AssignmentStatuses.Assigned
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var error = await HardDeleteExpectingRefusalAsync(employee.EmployeeId);
+        Assert.Equal(EmployeeHardDeleteBlockers.RaceRefusalMessage, error.Message);
+        Assert.DoesNotContain("ارزیابی‌های دیگران که به این فرد سپرده شده", error.Message);
+        await using var fresh = _fx.CreateReadDb();
+        Assert.True(await fresh.Db.Employees.AnyAsync(item => item.EmployeeId == employee.EmployeeId));
+        Assert.Equal(1, await fresh.Db.AssessmentAssignments.CountAsync(item => item.EmployeeId == employee.EmployeeId));
+    }
+
+    [Fact]
+    public async Task HardDelete_OwnCompletedAssignment_StillBlocksThroughCompletedAttempt()
+    {
+        var employee = await SeedBareEmployeeAsync("hd-own-complete");
+        await using (var db = _fx.CreateWriterContext())
+        {
+            var attempt = await NewAttemptAsync(db, employee.EmployeeId, employee.EmployeeId);
+            db.AssessmentAttempts.Add(attempt);
+            db.AssessmentAssignments.Add(new AssessmentAssignment
+            {
+                AssignmentId = Guid.NewGuid(),
+                EmployeeId = employee.EmployeeId,
+                AssessmentId = attempt.AssessmentId,
+                DueDate = DateTime.Today.AddDays(7),
+                AssignedAt = DateTime.UtcNow,
+                AssignedBy = "seed",
+                EvaluatorEmployeeId = employee.EmployeeId,
+                EvaluationType = EvaluationTypes.Self,
+                Status = AssignmentStatuses.Submitted,
+                CompletedAttemptId = attempt.AttemptId
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var error = await HardDeleteExpectingRefusalAsync(employee.EmployeeId);
+        Assert.Contains("ارزیابی‌های تخصیص‌یافتهٔ تکمیل‌شده", error.Message);
+        await using var fresh = _fx.CreateReadDb();
+        Assert.True(await fresh.Db.Employees.AnyAsync(item => item.EmployeeId == employee.EmployeeId));
     }
 
     [Fact]
@@ -252,14 +366,14 @@ public class EmployeeHardDeleteBlockerTests : IAsyncLifetime
         var text = EmployeeHardDeleteBlockers.FormatRefusal(
         [
             "شواهد ارزیابی",
-            "اعتراض ارزیابی",
-            "مانع عملکرد",
+            "اعتراضات ارزیابی",
+            "مانع عملکردی",
             "برنامه توسعه فردی",
             "عضویت پروژه",
-            "مدیر ماتریسی",
+            "کارکنانی که این فرد مدیر ماتریسی آن‌هاست",
             "پرونده تصمیم"
         ]);
-        Assert.StartsWith("حذف دائمی این کارمند ممکن نیست", text);
+        Assert.StartsWith("حذف دائمی این کارمند ممکن نیست، چون این سوابق به او وابسته‌اند: ", text);
         Assert.Contains("و سوابق دیگر", text);
         Assert.DoesNotContain("7", text);
         Assert.DoesNotContain("۷", text);
