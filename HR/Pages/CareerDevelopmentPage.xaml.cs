@@ -155,7 +155,10 @@ namespace HR.Pages
 
                 if (_idps != null)
                 {
-                    IdpCycleCombo.ItemsSource = _idps.Cycles;
+                    var selectedCycle = IdpCycleCombo.SelectedItem as CareerLookupOption;
+                    var cycleBind = IdpCycleComboState.PreserveSelection(_idps.Cycles, selectedCycle);
+                    IdpCycleCombo.ItemsSource = cycleBind.Options;
+                    IdpCycleCombo.SelectedItem = cycleBind.Selected;
                     IdpTrackCombo.ItemsSource = _idps.CareerTracks;
                     IdpReadinessCombo.ItemsSource = _idps.ReadinessLevels;
                     IdpStatusCombo.ItemsSource = _idps.Statuses;
@@ -411,6 +414,7 @@ namespace HR.Pages
             IdpCurrentLevelBox.Text = "2";
             IdpTargetLevelBox.Text = "4";
             IdpReviewDatePicker.SelectedDate = DateTime.Today.AddMonths(3);
+            IdpCycleCombo.SelectedItem = null;
             IdpTrackCombo.SelectedValue = CareerTracks.Specialist;
             IdpReadinessCombo.SelectedValue = ReadinessLevels.NotYetAssessed;
             IdpStatusCombo.SelectedValue = IdpStatuses.Draft;
@@ -564,8 +568,9 @@ namespace HR.Pages
                 _suppressEmployeeChange = false;
             }
             IdpEmployeeCombo.IsEnabled = false;
-            IdpCycleCombo.SelectedItem = _idps?.Cycles.FirstOrDefault(item => item.Id == row.EvaluationCycleId)
-                ?? _idps?.Cycles.FirstOrDefault();
+            IdpCycleCombo.SelectedItem = IdpCycleComboState.SelectForPlan(
+                IdpCycleCombo.ItemsSource as IReadOnlyList<CareerLookupOption> ?? _idps?.Cycles,
+                row.EvaluationCycleId);
             IdpRoleBox.Text = row.TargetRoleTitle;
             IdpTrackCombo.SelectedValue = row.TargetCareerTrack;
             IdpReadinessCombo.SelectedValue = row.ReadinessLevel;
