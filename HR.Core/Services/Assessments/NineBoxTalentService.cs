@@ -237,8 +237,19 @@ namespace HR.Services.Assessments
                     .Select(item => new DimensionRow(
                         item.AttemptId,
                         item.CompetencyId!.Value,
-                        item.NormalizedScore))
+                        item.NormalizedScore,
+                        item.DimensionKey))
                     .ToListAsync();
+
+            var storedAnswers = await StoredDimensionAnswerRule.LoadAsync(db, attemptIds);
+            var answerIndex = StoredDimensionAnswerRule.Index(storedAnswers);
+            dimensionScores = dimensionScores
+                .Where(item => !StoredDimensionAnswerRule.LeaveOutDimension(
+                    item.AttemptId,
+                    item.DimensionKey,
+                    answerIndex.AttemptsWithAnswers,
+                    answerIndex.AnsweredDimensions))
+                .ToList();
 
             var criticality = await db.EmployeeCriticalityAssessments.AsNoTracking()
                 .Where(item => employeeIds.Contains(item.EmployeeId))
@@ -442,8 +453,10 @@ namespace HR.Services.Assessments
                 .Select(item => item.AttemptId)
                 .ToHashSet();
 
-            var competencyScores = snapshot.DimensionScores
+            var countedCompetencyRows = snapshot.DimensionScores
                 .Where(item => competencySourceIds.Contains(item.AttemptId))
+                .ToList();
+            var competencyScores = countedCompetencyRows
                 .Select(item => item.NormalizedScore)
                 .ToList();
 
@@ -458,10 +471,11 @@ namespace HR.Services.Assessments
             DateTime? lastAssessed = null;
             if (potentialAttempts.Count > 0)
                 lastAssessed = potentialAttempts.Max(item => item.SubmittedAt);
-            else if (competencyScores.Count > 0)
+            else if (countedCompetencyRows.Count > 0)
             {
+                var countedAttemptIds = countedCompetencyRows.Select(item => item.AttemptId).ToHashSet();
                 lastAssessed = attempts
-                    .Where(item => competencySourceIds.Contains(item.AttemptId))
+                    .Where(item => countedAttemptIds.Contains(item.AttemptId))
                     .Max(item => item.SubmittedAt);
             }
 
@@ -557,7 +571,7 @@ namespace HR.Services.Assessments
             bool NormalizeTo100,
             string AssessmentCode);
 
-        private sealed record DimensionRow(Guid AttemptId, Guid CompetencyId, double NormalizedScore);
+        private sealed record DimensionRow(Guid AttemptId, Guid CompetencyId, double NormalizedScore, string DimensionKey);
 
         private sealed class TalentSnapshot
         {
