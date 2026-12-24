@@ -33,6 +33,7 @@ namespace HR.Services.Assessments
         public const string UnusedNoteMessage = "یادداشت ذخیره نشد؛ فقط برای رد یا بازبینی توسط ثبت‌کننده استفاده می‌شود.";
         public const string MissingSelfReviewNoteMessage = "برای بازبینی مدرک خود، ذکر یادداشت الزامی است.";
         public const string SelfReviewHintMessage = "بازبین دیگری وجود ندارد؛ برای تأیید یا رد، یادداشت الزامی است.";
+        public const string SelfReviewAuditUnconfirmedMessage = "بازبینی ذخیره نشد؛ ثبت آن در گزارش رمزنگاری‌شده تأیید نشد.";
         public const string UnlinkedCriterionTitle = "بدون معیار";
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
@@ -123,36 +124,21 @@ namespace HR.Services.Assessments
 
             EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
             var selfReview = await EnsureReviewAllowedAsync(db, evidence, rejectReason);
-            NoteWasUsed = selfReview || status == EvidenceVerificationStatuses.Rejected;
+            NoteWasUsed = !selfReview && status == EvidenceVerificationStatuses.Rejected;
 
             var oldStatus = evidence.VerificationStatus;
             evidence.VerificationStatus = status;
             evidence.VerifiedBy = AuthSession.ActorName;
             evidence.VerifiedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
             if (selfReview)
             {
-                EncryptedAudit.Write(new EncryptedAuditWrite
-                {
-                    Level = "Information",
-                    Category = "Assessments.Evidence",
-                    Operation = "SelfReview",
-                    EntityType = "AssessmentEvidence",
-                    EntityId = evidence.Id.ToString(),
-                    Outcome = "success",
-                    ActorUser = AuthSession.Current?.Username,
-                    ActorRole = AuthSession.Current?.RoleLabel,
-                    Context = new Dictionary<string, string>
-                    {
-                        ["oldStatus"] = oldStatus,
-                        ["newStatus"] = status,
-                        ["note"] = rejectReason!.Trim(),
-                        ["selfReview"] = "true",
-                        ["noOtherReviewer"] = "true"
-                    }
-                });
+                await SaveSelfReviewAsync(db, evidence, oldStatus, status, rejectReason!);
+                NoteWasUsed = true;
+                return evidence;
             }
-            else if (status == EvidenceVerificationStatuses.Rejected)
+
+            await db.SaveChangesAsync();
+            if (status == EvidenceVerificationStatuses.Rejected)
             {
                 EncryptedAudit.Write(new EncryptedAuditWrite
                 {
@@ -261,7 +247,7 @@ namespace HR.Services.Assessments
 
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            RequireEvidenceRead();
+            RequireEvidenceByCriterionAccess(evidence);
 
             var competencyIds = evidence
                 .Where(item => item.CompetencyId.HasValue)
@@ -525,6 +511,107 @@ namespace HR.Services.Assessments
                 return;
 
             throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+        }
+
+        private static void RequireEvidenceByCriterionAccess(IReadOnlyList<AssessmentEvidence> evidence)
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            if (PermissionRuntime.Has(PermissionKeys.AssessmentsRead) && !EmployeeReadAccess.IsSelfScoped)
+                return;
+
+            var selfEmployeeId = AuthSession.Current?.EmployeeId;
+            if (EmployeeReadAccess.IsSelfScoped)
+            {
+                if (!selfEmployeeId.HasValue)
+                {
+                    if (evidence.Count == 0)
+                        return;
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                }
+
+                if (evidence.Any(item => item.EmployeeId != selfEmployeeId.Value))
+                    throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
+                return;
+            }
+
+            if (selfEmployeeId is Guid linked && linked != Guid.Empty)
+            {
+                if (evidence.Any(item => item.EmployeeId != linked))
+                    throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+                return;
+            }
+
+            throw new UnauthorizedAccessException(PermissionService.DeniedMessage);
+        }
+
+        private static async Task SaveSelfReviewAsync(
+            PersonnelDbContext db,
+            AssessmentEvidence evidence,
+            string oldStatus,
+            string status,
+            string note)
+        {
+            await using var tx = await db.Database.BeginTransactionAsync();
+            await db.SaveChangesAsync();
+            var confirmed = await EncryptedAudit.WriteAndConfirmAsync(new EncryptedAuditWrite
+            {
+                Level = "Information",
+                Category = "Assessments.Evidence",
+                Operation = "SelfReview",
+                EntityType = "AssessmentEvidence",
+                EntityId = evidence.Id.ToString(),
+                Outcome = "success",
+                ActorUser = AuthSession.Current?.Username,
+                ActorRole = AuthSession.Current?.RoleLabel,
+                Context = new Dictionary<string, string>
+                {
+                    ["oldStatus"] = oldStatus,
+                    ["newStatus"] = status,
+                    ["note"] = note.Trim(),
+                    ["selfReview"] = "true",
+                    ["noOtherReviewer"] = "true"
+                }
+            });
+            if (!confirmed)
+            {
+                await tx.RollbackAsync();
+                WriteSelfReviewNotSavedAudit(evidence.Id, savedKnownFalse: true);
+                throw new InvalidOperationException(SelfReviewAuditUnconfirmedMessage);
+            }
+
+            try
+            {
+                await tx.CommitAsync();
+            }
+            catch (Exception)
+            {
+                WriteSelfReviewNotSavedAudit(evidence.Id, savedKnownFalse: false);
+                throw;
+            }
+        }
+
+        private static void WriteSelfReviewNotSavedAudit(int evidenceId, bool savedKnownFalse)
+        {
+            EncryptedAudit.Write(new EncryptedAuditWrite
+            {
+                Level = "Error",
+                Category = "Assessments.Evidence",
+                Operation = "SelfReview",
+                EntityType = "AssessmentEvidence",
+                EntityId = evidenceId.ToString(),
+                Outcome = "failure",
+                ActorUser = AuthSession.Current?.Username,
+                ActorRole = AuthSession.Current?.RoleLabel,
+                Message = savedKnownFalse
+                    ? "بازبینی خود ذخیره نشد."
+                    : "نتیجه ذخیره بازبینی خود پس از تأیید گزارش مشخص نیست.",
+                Context = new Dictionary<string, string>
+                {
+                    ["selfReview"] = "true",
+                    ["saved"] = savedKnownFalse ? "false" : "unknown",
+                    ["auditConfirmed"] = savedKnownFalse ? "false" : "true"
+                }
+            });
         }
 
         internal static void RequireEvidenceRecord(Guid employeeId)
