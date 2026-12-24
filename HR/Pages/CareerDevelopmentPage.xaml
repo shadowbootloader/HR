@@ -529,7 +529,8 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.Template>
                                 <ControlTemplate TargetType="ItemsControl">
-                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto"
+                                                  VirtualizingPanel.ScrollUnit="Pixel">
                                         <ScrollViewer.Resources>
                                             <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
                                         </ScrollViewer.Resources>
