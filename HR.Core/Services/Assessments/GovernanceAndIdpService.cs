@@ -806,31 +806,53 @@ namespace HR.Services.Assessments
             string? reviewerName,
             double? attemptTotalScore,
             AssessmentAttempt? attempt = null,
-            string? auditWarning = null) => new()
+            string? auditWarning = null)
         {
-            Id = entity.Id,
-            EmployeeId = entity.EmployeeId,
-            EmployeeName = employeeName,
-            AttemptId = entity.AttemptId,
-            AttemptTotalScore = attemptTotalScore,
-            Reason = entity.Reason,
-            EvidenceSummary = entity.EvidenceSummary,
-            Status = entity.Status,
-            SubmittedAt = entity.SubmittedAt,
-            ReviewerEmployeeId = entity.ReviewerEmployeeId,
-            ReviewerEmployeeName = reviewerName,
-            ReviewNotes = entity.ReviewNotes,
-            ResolvedAt = entity.ResolvedAt,
-            ResolutionDecision = entity.ResolutionDecision,
-            OriginalScorerRecorded = attempt == null || !IsOriginalScorerUnknown(attempt),
-            ScorerStatusLabel = attempt != null && IsOriginalScorerUnknown(attempt)
-                ? UnknownOriginalScorerLabel
-                : string.Empty,
-            OriginalScorerEmployeeId = attempt == null
-                ? null
-                : ResolveOriginalScorerEmployeeId(attempt, out _),
-            AuditWarning = auditWarning
-        };
+            var dto = new AssessmentAppealDto
+            {
+                Id = entity.Id,
+                EmployeeId = entity.EmployeeId,
+                EmployeeName = employeeName,
+                AttemptId = entity.AttemptId,
+                AttemptTotalScore = attemptTotalScore,
+                Reason = entity.Reason,
+                EvidenceSummary = entity.EvidenceSummary,
+                Status = entity.Status,
+                SubmittedAt = entity.SubmittedAt,
+                ReviewerEmployeeId = entity.ReviewerEmployeeId,
+                ReviewerEmployeeName = reviewerName,
+                ReviewNotes = entity.ReviewNotes,
+                ResolvedAt = entity.ResolvedAt,
+                ResolutionDecision = entity.ResolutionDecision,
+                OriginalScorerRecorded = attempt == null || !IsOriginalScorerUnknown(attempt),
+                ScorerStatusLabel = attempt != null && IsOriginalScorerUnknown(attempt)
+                    ? UnknownOriginalScorerLabel
+                    : string.Empty,
+                OriginalScorerEmployeeId = attempt == null
+                    ? null
+                    : ResolveOriginalScorerEmployeeId(attempt, out _),
+                AssessorIdentityConfidential = false,
+                AssessorIdentityLabel = string.Empty,
+                AuditWarning = auditWarning
+            };
+            return HidePeerAssessorIfNeeded(dto, attempt);
+        }
+
+        private static AssessmentAppealDto HidePeerAssessorIfNeeded(AssessmentAppealDto dto, AssessmentAttempt? attempt)
+        {
+            if (attempt == null
+                || !AssessmentAssessorRules.ShouldHidePeerAssessor(
+                    attempt.EvaluationType, attempt.EmployeeId, dto.OriginalScorerEmployeeId))
+            {
+                return dto;
+            }
+
+            dto.OriginalScorerEmployeeId = null;
+            dto.AssessorIdentityConfidential = true;
+            dto.AssessorIdentityLabel = AssessmentAssessorRules.ConfidentialAssessorLabel;
+            dto.ScorerStatusLabel = AssessmentAssessorRules.ConfidentialAssessorLabel;
+            return dto;
+        }
 
         private static ScoreAdjustmentAuditDto MapAudit(ScoreAdjustmentAudit entity) => new()
         {
@@ -926,6 +948,9 @@ namespace HR.Services.Assessments
         /// آزمون تخصصی بدون ارزیاب توسط سامانه نمره می‌گیرد و نمره‌دهنده انسانی ندارد.
         /// تعدیل یا کالیبراسیون بعدی فقط نام عامل را در ممیزی نگه می‌دارد و شناسه کارمند ندارد.
         /// </summary>
+        internal static Guid? ResolveOriginalScorerEmployeeIdForReview(AssessmentAttempt attempt)
+            => ResolveOriginalScorerEmployeeId(attempt, out _);
+
         private static Guid? ResolveOriginalScorerEmployeeId(AssessmentAttempt attempt, out bool missing)
         {
             if (attempt.EvaluatorEmployeeId is Guid evaluator && evaluator != Guid.Empty)

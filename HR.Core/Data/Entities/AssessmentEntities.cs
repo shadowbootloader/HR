@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace HR.Data.Entities
 {
@@ -245,6 +246,14 @@ namespace HR.Data.Entities
         public EvaluationCycle? EvaluationCycle { get; set; }
         public ICollection<AssessmentAnswer> Answers { get; set; } = new List<AssessmentAnswer>();
         public ICollection<AttemptDimensionScore> DimensionScores { get; set; } = new List<AttemptDimensionScore>();
+
+        /// <summary>فقط برای پاسخ سرویس. در پایگاه ذخیره نمی‌شود.</summary>
+        [NotMapped]
+        public bool AssessorIdentityConfidential { get; set; }
+
+        /// <summary>فقط برای پاسخ سرویس. در پایگاه ذخیره نمی‌شود.</summary>
+        [NotMapped]
+        public string AssessorIdentityLabel { get; set; } = string.Empty;
     }
 
     public class AssessmentAnswer

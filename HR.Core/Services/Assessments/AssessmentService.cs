@@ -345,6 +345,7 @@ namespace HR.Services.Assessments
 
             var ownsTransaction = Db.Database.CurrentTransaction == null;
             await using var transaction = ownsTransaction ? await Db.Database.BeginTransactionAsync() : null;
+            Guid? committedAttemptId = null;
             try
             {
                 if (!await Db.Assessments.AnyAsync(item =>
@@ -361,16 +362,29 @@ namespace HR.Services.Assessments
                     .OrderByDescending(item => item.SubmittedAt)
                     .FirstOrDefaultAsync();
 
+                Guid? savedAttemptId = null;
                 if (latest == null || !SameScores(latest, attempt))
-                    await SaveAttemptAsync(attempt);
+                    savedAttemptId = await SaveAttemptAsync(attempt);
 
                 if (transaction != null) await transaction.CommitAsync();
+                committedAttemptId = savedAttemptId;
             }
             catch
             {
                 if (transaction != null) await transaction.RollbackAsync();
                 DiscardTrackedAssessmentState(includeCatalog: false, includeAssignments: false);
                 throw;
+            }
+
+            if (committedAttemptId is Guid savedId)
+            {
+                AssessmentAssessorRules.WriteCommittedRecordingAudit(new AssessmentAttempt
+                {
+                    AttemptId = savedId,
+                    EmployeeId = employeeId,
+                    EvaluationType = EvaluationTypes.Self,
+                    EvaluatorEmployeeId = AuthSession.Current?.EmployeeId == employeeId ? employeeId : null
+                });
             }
         }
 
@@ -749,7 +763,43 @@ namespace HR.Services.Assessments
             return cloned!;
         }
 
-        public async Task EnsureRecordingAllowedAsync(
+        public Task<RecordingAssessorDecision> PrepareRecordingAssessorAsync(Guid employeeId, string? evaluationType)
+            => EncryptedAudit.WatchAsync(
+                "Assessments.Attempt",
+                "PrepareRecordingAssessor",
+                "AssessmentAttempt",
+                () => PrepareRecordingAssessorCoreAsync(employeeId, evaluationType),
+                employeeId.ToString());
+
+        private async Task<RecordingAssessorDecision> PrepareRecordingAssessorCoreAsync(Guid employeeId, string? evaluationType)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            if (employeeId == Guid.Empty)
+                throw new InvalidOperationException("کارمند آزمون مشخص نیست.");
+
+            await using var operation = Enter();
+            if (!await Db.Employees.AnyAsync(employee => employee.EmployeeId == employeeId && !employee.IsDeleted))
+                throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
+
+            AssessmentAccess.RequireRecordAttempt(employeeId, evaluationType);
+            return await AssessmentAssessorRules.PrepareRecordingAssessorAsync(Db, employeeId, evaluationType);
+        }
+
+        public Task EnsureRecordingAllowedAsync(
+            Guid employeeId,
+            string assessmentCode,
+            Guid? evaluationCycleId,
+            string? evaluationType,
+            Guid? evaluatorEmployeeId)
+            => EncryptedAudit.WatchAsync(
+                "Assessments.Attempt",
+                "EnsureRecordingAllowed",
+                "AssessmentAttempt",
+                () => EnsureRecordingAllowedCoreAsync(
+                    employeeId, assessmentCode, evaluationCycleId, evaluationType, evaluatorEmployeeId),
+                employeeId.ToString());
+
+        private async Task EnsureRecordingAllowedCoreAsync(
             Guid employeeId,
             string assessmentCode,
             Guid? evaluationCycleId,
@@ -773,6 +823,7 @@ namespace HR.Services.Assessments
             AssessmentAccess.RequireRecordAttempt(employeeId, context.EvaluationType);
             await AssessmentAttemptPersistence.ValidateContextAsync(
                 Db, context, employeeId, requireActiveProjectMembership: false, forRecording: true);
+            context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(Db, employeeId, context);
 
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, assessmentCode);
             await AssessmentAttemptPersistence.EnsureAttemptAllowedAsync(
@@ -801,6 +852,7 @@ namespace HR.Services.Assessments
             AssessmentAccess.RequireRecordAttempt(save.EmployeeId, context.EvaluationType);
             await AssessmentAttemptPersistence.ValidateContextAsync(
                 Db, context, save.EmployeeId, requireActiveProjectMembership: false, forRecording: true);
+            context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(Db, save.EmployeeId, context);
 
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, save.AssessmentCode);
             var submittedAt = save.SubmittedAt == default ? DateTime.UtcNow : save.SubmittedAt;
@@ -824,6 +876,9 @@ namespace HR.Services.Assessments
                 DiscardTrackedAssessmentState(includeCatalog: false, includeAssignments: true);
                 throw;
             }
+
+            if (ownsTransaction)
+                AssessmentAssessorRules.WriteCommittedRecordingAudit(attempt);
 
             return attempt.AttemptId;
         }
