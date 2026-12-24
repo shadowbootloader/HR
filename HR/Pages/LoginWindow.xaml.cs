@@ -1,6 +1,7 @@
 using System.Windows;
 using HR.Data;
 using HR.Services.Auth;
+using HR.Services.Data;
 using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,6 +12,7 @@ namespace HR.Pages
         private readonly AuthService _auth;
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private bool _bootstrap;
+        private bool _closed;
 
         public LoginWindow(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
@@ -18,8 +20,16 @@ namespace HR.Pages
             _dbContextFactory = dbContextFactory;
             _auth = new AuthService(dbContextFactory);
             InitializeComponent();
-            Loaded += async (_, _) => await PrepareAsync();
-            Closed += (_, _) => _auth.Dispose();
+            Loaded += async (_, _) =>
+            {
+                await PrepareAsync();
+                _ = WatchSchemaAsync();
+            };
+            Closed += (_, _) =>
+            {
+                _closed = true;
+                _auth.Dispose();
+            };
         }
 
         private async System.Threading.Tasks.Task PrepareAsync()
@@ -30,6 +40,9 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
+                if (await TryCloseIfOutdatedAsync())
+                    return;
+
                 ErrorText.Text = "اتصال به پایگاه برقرار نشد. اسکریپت ارتقای HR/DB/DbUpgrade.sql را اجرا کنید."
                     + Environment.NewLine + ex.GetBaseException().Message;
                 SubmitButton.IsEnabled = false;
@@ -54,6 +67,9 @@ namespace HR.Pages
             SubmitButton.IsEnabled = false;
             try
             {
+                if (await TryCloseIfOutdatedAsync())
+                    return;
+
                 if (_bootstrap)
                 {
                     if (!string.Equals(PasswordBox.Password, ConfirmBox.Password, StringComparison.Ordinal))
@@ -112,8 +128,58 @@ namespace HR.Pages
             }
             finally
             {
-                SubmitButton.IsEnabled = true;
+                if (!_closed)
+                    SubmitButton.IsEnabled = true;
             }
+        }
+
+        private async System.Threading.Tasks.Task WatchSchemaAsync()
+        {
+            try
+            {
+                await TryCloseIfOutdatedAsync();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private async System.Threading.Tasks.Task<bool> TryCloseIfOutdatedAsync()
+        {
+            if (_closed)
+                return false;
+
+            bool outdated;
+            try
+            {
+                outdated = await DatabaseSchemaLogin.IsOutdatedAsync();
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            if (!outdated || _closed)
+                return outdated && _closed;
+
+            if (!DatabaseSchemaLogin.ShouldShowOutdatedMessage(!_closed))
+                return true;
+
+            if (_closed)
+                return true;
+
+            MessageBox.Show(
+                DatabaseSchemaLogin.OutdatedDatabaseMessage,
+                "پایگاه داده",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            if (!_closed)
+            {
+                DialogResult = false;
+                Close();
+            }
+
+            return true;
         }
     }
 }
