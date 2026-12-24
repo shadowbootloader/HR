@@ -289,6 +289,51 @@ namespace HR.Services.Assessments
             return await governance.AddOrUpdateActionItemAsync(input);
         }
 
+        public async Task<IReadOnlyList<EmployeeCompetencyGapRow>> LoadEmployeeCompetencyGapsAsync(Guid employeeId)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            if (employeeId == Guid.Empty)
+                throw new InvalidOperationException(MissingEmployeeMessage);
+
+            var recommendations = new RecommendationsWorkspaceService(_factory);
+            return await recommendations.LoadEmployeeCompetencyGapsAsync(employeeId);
+        }
+
+        public static string BuildGapActionDescription(EmployeeCompetencyGapRow gap)
+        {
+            ArgumentNullException.ThrowIfNull(gap);
+            return "شکاف شایستگی «" + gap.CompetencyTitle + "»: نمره فعلی "
+                + RecommendationUiLabels.FormatScore(gap.ActualScore)
+                + "، نمره لازم " + RecommendationUiLabels.FormatScore(gap.RequiredScore)
+                + "، میزان شکاف " + RecommendationUiLabels.FormatScore(gap.Gap) + ".";
+        }
+
+        public static IdpActionItemInput PrefillActionFromGap(int planId, Guid employeeId, EmployeeCompetencyGapRow gap, string? actionType = null)
+        {
+            ArgumentNullException.ThrowIfNull(gap);
+            return new IdpActionItemInput
+            {
+                PlanId = planId,
+                EmployeeId = employeeId,
+                CompetencyId = gap.CompetencyId,
+                CurrentLevel = 0,
+                TargetLevel = 0,
+                ActionType = string.IsNullOrWhiteSpace(actionType) ? IdpActionTypes.Training : actionType,
+                Description = BuildGapActionDescription(gap),
+                FromCompetencyGap = true
+            };
+        }
+
+        public async Task<IdpActionFromGapResult> SaveActionItemFromGapAsync(IdpActionItemInput input)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
+            if (input == null)
+                throw new ArgumentNullException(nameof(input));
+            input.FromCompetencyGap = true;
+            var governance = new GovernanceAndIdpService(_factory);
+            return await governance.AddOrUpdateActionItemFromGapAsync(input);
+        }
+
         public async Task<IdpActionItemDto> CompleteActionItemAsync(int actionItemId, string? effectivenessNote = null)
         {
             AccessGuard.RequirePermission(PermissionKeys.CareerDevelopmentWrite);
