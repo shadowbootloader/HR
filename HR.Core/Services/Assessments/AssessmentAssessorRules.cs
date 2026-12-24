@@ -205,11 +205,16 @@ namespace HR.Services.Assessments
             Guid? attemptId,
             string? evaluationType,
             string? recordedBy,
-            string? verifiedBy)
+            string? verifiedBy,
+            IEnumerable<string?>? extraNames = null)
         {
             ArgumentNullException.ThrowIfNull(db);
-            if (!NeedsAccountsForEvidenceName(assessedEmployeeId, attemptId, evaluationType, recordedBy, verifiedBy))
+            if (!NeedsAccountsForEvidenceName(
+                assessedEmployeeId, attemptId, evaluationType, recordedBy, verifiedBy, extraNames))
+            {
                 return Array.Empty<PeerEvidenceNameAccount>();
+            }
+
             return await LoadAccountsForEvidenceNamesAsync(db);
         }
 
@@ -255,7 +260,8 @@ namespace HR.Services.Assessments
             Guid? attemptId,
             string? evaluationType,
             string? recordedBy,
-            string? verifiedBy)
+            string? verifiedBy,
+            IEnumerable<string?>? extraNames = null)
         {
             if (attemptId == null)
                 return false;
@@ -268,7 +274,17 @@ namespace HR.Services.Assessments
                 return false;
             if (!TreatsEvaluationTypeAsPeer(evaluationType))
                 return false;
-            return !string.IsNullOrWhiteSpace(recordedBy) || !string.IsNullOrWhiteSpace(verifiedBy);
+            if (!string.IsNullOrWhiteSpace(recordedBy) || !string.IsNullOrWhiteSpace(verifiedBy))
+                return true;
+            if (extraNames == null)
+                return false;
+            foreach (var name in extraNames)
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    return true;
+            }
+
+            return false;
         }
 
         internal static async Task<Dictionary<Guid, string>> LoadAttemptEvaluationTypesAsync(

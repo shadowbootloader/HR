@@ -200,6 +200,14 @@ namespace HR.Services.Assessments
         public string SelfReviewHint { get; init; } = string.Empty;
         public bool HasReviewBlockedReason => !string.IsNullOrWhiteSpace(ReviewBlockedReason);
         public bool HasSelfReviewHint => !string.IsNullOrWhiteSpace(SelfReviewHint);
+        public bool HistoryOpen { get; set; }
+        public int HistoryLoadVersion { get; set; }
+        public string HistoryToggleLabel => HistoryOpen ? "بستن تاریخچه" : "تاریخچه بررسی";
+        public string HistoryMessage { get; set; } = string.Empty;
+        public bool HasHistoryMessage => !string.IsNullOrWhiteSpace(HistoryMessage);
+        public IReadOnlyList<AssessmentEvidenceHistoryEvent> HistoryEvents { get; set; }
+            = Array.Empty<AssessmentEvidenceHistoryEvent>();
+        public bool HasHistoryEvents => HistoryEvents.Count > 0;
     }
 
     public sealed class CriterionEvidenceLine
@@ -386,6 +394,9 @@ namespace HR.Services.Assessments
 
         public static string FormatDate(DateTime? value)
             => value == null ? "—" : ToPersianDigits(value.Value.ToString("yyyy/MM/dd"));
+
+        public static string FormatDateTime(DateTime? value)
+            => value == null ? "—" : ToPersianDigits(value.Value.ToString("yyyy/MM/dd HH:mm"));
 
         public static string FormatSize(long bytes)
         {
