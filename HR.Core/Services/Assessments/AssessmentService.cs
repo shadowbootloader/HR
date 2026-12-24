@@ -529,7 +529,10 @@ namespace HR.Services.Assessments
         public async Task<IReadOnlyList<AttemptSummary>> PendingAsync(Guid employeeId, DateTime? today = null)
         {
             AccessGuard.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             var day = (today ?? DateTime.Today).Date;
             var rows = await Db.AssessmentAssignments.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId && !item.Employee.IsDeleted)
@@ -1222,7 +1225,10 @@ namespace HR.Services.Assessments
         public async Task<IReadOnlyList<AttemptSummary>> HistoryAsync(Guid employeeId, bool includeSelfAssessment = false)
         {
             AccessGuard.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
             var query = Db.AssessmentAttempts
                 .AsNoTracking()
                 .WhereCompletedResult()
@@ -1256,12 +1262,22 @@ namespace HR.Services.Assessments
         {
             AccessGuard.RequireAuthenticated();
             await using var operation = Enter();
-            var rows = await Db.AssessmentAttempts.AsNoTracking()
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var query = Db.AssessmentAttempts.AsNoTracking()
                 .WhereCompletedResult()
                 .Where(item => !item.Employee.IsDeleted
                     && item.SubmittedAt != null
                     && item.TotalScore != null
-                    && item.Assessment.Code != SelfAssessmentCatalog.Code)
+                    && item.Assessment.Code != SelfAssessmentCatalog.Code);
+            if (!EmployeeReadAccess.CanReadDirectory)
+            {
+                var selfId = AuthSession.Current?.EmployeeId;
+                if (selfId == null)
+                    return new Dictionary<Guid, double>();
+                query = query.Where(item => item.EmployeeId == selfId.Value);
+            }
+
+            var rows = await query
                 .Select(item => new { item.EmployeeId, item.TotalScore })
                 .ToListAsync();
             return rows
@@ -1273,10 +1289,20 @@ namespace HR.Services.Assessments
         {
             AccessGuard.RequireAuthenticated();
             await using var operation = Enter();
-            var rows = await Db.AssessmentAttempts
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            var query = Db.AssessmentAttempts
                 .AsNoTracking()
                 .WhereCompletedResult()
-                .Where(item => !item.Employee.IsDeleted && item.Assessment.Code != SelfAssessmentCatalog.Code)
+                .Where(item => !item.Employee.IsDeleted && item.Assessment.Code != SelfAssessmentCatalog.Code);
+            if (!EmployeeReadAccess.CanReadDirectory)
+            {
+                var selfId = AuthSession.Current?.EmployeeId;
+                if (selfId == null)
+                    return Array.Empty<AttemptSummary>();
+                query = query.Where(item => item.EmployeeId == selfId.Value);
+            }
+
+            var rows = await query
                 .OrderByDescending(item => item.SubmittedAt)
                 .Take(take)
                 .Select(item => new AttemptHistoryRow

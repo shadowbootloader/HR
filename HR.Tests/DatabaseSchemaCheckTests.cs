@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using HR.Data;
+using HR.Data.Entities;
 using HR.Services.Data;
 using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 
 namespace HR.Tests;
@@ -181,70 +183,94 @@ public class DatabaseSchemaCheckTests : IDisposable
     [Fact]
     public async Task Submission_WaitsForRunningCheck_AndWritesNothingWhenOutdated()
     {
+        var ui = AttachLogin();
         var expected = SampleSchema();
         var reader = FakeSchemaReader.FromExpected(expected);
         reader.RemoveTable("dbo", "AssessmentAttempt");
         reader.ProbeErrors["dbo.AssessmentAttempt"] = 208;
-        reader.Delay = TimeSpan.FromMilliseconds(150);
+        reader.HoldCatalog = NewHold();
         DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
 
         var writes = 0;
-        var submitted = LoginSchemaSubmission.SubmitAsync(() => writes++);
-        await Task.Delay(20);
+        DatabaseSchemaLogin.BeginSubmit();
+        var submitted = DatabaseSchemaLogin.HandleSubmitGateAsync();
         Assert.Equal(0, writes);
-        var allowed = await submitted;
-        Assert.False(allowed);
+        reader.HoldCatalog.TrySetResult();
+        var gate = await submitted;
+        DatabaseSchemaLogin.EndSubmit();
+        if (!gate.BlockSignIn)
+            writes++;
+        Assert.True(gate.BlockSignIn);
         Assert.Equal(0, writes);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
     }
 
     [Fact]
     public async Task SubmissionWait_IsBounded_AndThenContinues()
     {
+        AttachLogin();
         var expected = SampleSchema();
-        var reader = new FakeSchemaReader { Delay = TimeSpan.FromSeconds(5) };
+        var reader = new FakeSchemaReader { HoldCatalog = NewHold() };
         DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
         var started = Stopwatch.StartNew();
         var writes = 0;
-        var allowed = await LoginSchemaSubmission.SubmitAsync(() => writes++, TimeSpan.FromMilliseconds(80));
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync(TimeSpan.FromMilliseconds(80));
         started.Stop();
-        Assert.True(allowed);
+        if (!gate.BlockSignIn)
+            writes++;
+        Assert.False(gate.BlockSignIn);
         Assert.Equal(1, writes);
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(2), "wait was not bounded: " + started.Elapsed);
+        reader.HoldCatalog.TrySetResult();
     }
 
     [Fact]
     public async Task PrepareFailure_ConnectionMessage_IsKept_WhenCheckIsNotOutdated()
     {
+        AttachLogin();
         var expected = SampleSchema();
         var reader = new FakeSchemaReader { CatalogError = new InvalidOperationException("down") };
         DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
-        var decision = await LoginSchemaSubmission.ResolvePrepareFailureAsync();
-        Assert.Equal(LoginSchemaSubmission.ConnectionFailureMessage, decision.Message);
-        Assert.False(decision.DisableSubmit == false && decision.Outdated);
+        var decision = await DatabaseSchemaLogin.HandlePrepareFailureAsync();
+        Assert.Equal(DatabaseSchemaLogin.ConnectionFailureMessage, decision.Message);
         Assert.True(decision.DisableSubmit);
-        Assert.False(decision.Outdated);
+        Assert.False(decision.BlockSignIn);
     }
 
     [Fact]
     public async Task PrepareFailure_OutdatedWins_OverConnectionMessage()
     {
+        var ui = AttachLogin();
         var expected = SampleSchema();
         var reader = FakeSchemaReader.FromExpected(expected);
         reader.RemoveColumn("dbo", "EmployeeSupplement", "MatrixManagerEmployeeId");
         reader.ProbeErrors["dbo.EmployeeSupplement.MatrixManagerEmployeeId"] = 207;
         DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
-        var decision = await LoginSchemaSubmission.ResolvePrepareFailureAsync();
-        Assert.True(decision.Outdated);
+        var decision = await DatabaseSchemaLogin.HandlePrepareFailureAsync();
+        Assert.True(decision.BlockSignIn);
         Assert.Equal(DatabaseSchemaLogin.OutdatedDatabaseMessage, decision.Message);
         Assert.DoesNotContain("اتصال به پایگاه برقرار نشد", decision.Message, StringComparison.Ordinal);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
     }
 
     [Fact]
-    public void ClosedWindow_DoesNotClaimASecondMessage()
+    public async Task ClosedWindow_DoesNotClaimASecondMessage()
     {
-        Assert.False(DatabaseSchemaLogin.ShouldShowOutdatedMessage(windowOpen: false));
-        Assert.True(DatabaseSchemaLogin.ShouldShowOutdatedMessage(windowOpen: true));
-        Assert.False(DatabaseSchemaLogin.ShouldShowOutdatedMessage(windowOpen: true));
+        var ui = AttachLogin();
+        var expected = SampleSchema();
+        var reader = FakeSchemaReader.FromExpected(expected);
+        reader.RemoveTable("dbo", "AssessmentAttempt");
+        reader.ProbeErrors["dbo.AssessmentAttempt"] = 208;
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+
+        var first = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        var second = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(first.BlockSignIn);
+        Assert.True(second.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(2, ui.CloseCount);
     }
 
     [Fact]
@@ -326,14 +352,547 @@ public class DatabaseSchemaCheckTests : IDisposable
         var login = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "Pages", "LoginWindow.xaml.cs"));
         Assert.Contains("DatabaseSchemaCheckHost.Start(_dbContextFactory, _logger);", app, StringComparison.Ordinal);
         Assert.Contains("await AssessmentCatalogBootstrap.RunAsync(factory);", app, StringComparison.Ordinal);
-        Assert.Contains("DatabaseSchemaLogin.IsOutdatedAsync()", login, StringComparison.Ordinal);
-        Assert.Contains("اتصال به پایگاه برقرار نشد. اسکریپت ارتقای HR/DB/DbUpgrade.sql را اجرا کنید.", login, StringComparison.Ordinal);
+        Assert.Contains("DatabaseSchemaLogin.StartWatching", app, StringComparison.Ordinal);
+        Assert.Contains("DatabaseSchemaLogin.HandleSubmitGateAsync()", login, StringComparison.Ordinal);
+        Assert.Contains("DatabaseSchemaLogin.HandlePrepareFailureAsync()", login, StringComparison.Ordinal);
+        Assert.Contains("decision.Message", login, StringComparison.Ordinal);
+        Assert.Contains("HR/DB/DbUpgrade.sql", DatabaseSchemaLogin.ConnectionFailureMessage, StringComparison.Ordinal);
         var submit = login.IndexOf("SubmitButton_Click", StringComparison.Ordinal);
-        var wait = login.IndexOf("TryCloseIfOutdatedAsync", submit, StringComparison.Ordinal);
+        var wait = login.IndexOf("HandleSubmitGateAsync", submit, StringComparison.Ordinal);
         var create = login.IndexOf("CreateInitialAdminAsync", StringComparison.Ordinal);
         var loginCall = login.IndexOf("LoginAsync", StringComparison.Ordinal);
         Assert.True(wait > submit && wait < create && wait < loginCall);
     }
+
+    [Fact]
+    public async Task LateResult_AtLoginWindow_ShowsMessageAndCloses()
+    {
+        var ui = AttachLogin();
+        var reader = StartBlockedOutdated();
+        DatabaseSchemaLogin.StartWatching(ui);
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync(TimeSpan.Zero);
+        Assert.False(gate.BlockSignIn);
+        reader.HoldCatalog!.TrySetResult();
+        await ui.WaitForCloseAsync();
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
+        Assert.Equal(DatabaseSchemaLogin.OutdatedDatabaseMessage, ui.LastMessage);
+    }
+
+    [Fact]
+    public async Task LateResult_AfterSignIn_ShowsMessage_AndDoesNotClose()
+    {
+        var ui = AttachLogin();
+        var reader = StartBlockedOutdated();
+        DatabaseSchemaLogin.StartWatching(ui);
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync(TimeSpan.Zero);
+        Assert.False(gate.BlockSignIn);
+        DatabaseSchemaLogin.NotifySignedIn();
+        reader.HoldCatalog!.TrySetResult();
+        await DatabaseSchemaCheckHost.WaitForCompletionAsync();
+        Assert.Equal(0, ui.ShowCount);
+        DatabaseSchemaLogin.NotifyMainWindowShown();
+        await ui.WaitForShowAsync();
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(0, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task LateResult_DuringSave_WaitsUntilSaveEnds_IncludingFailure()
+    {
+        var ui = AttachSignedIn();
+        var reader = StartBlockedOutdated();
+        DatabaseSchemaLogin.StartWatching(ui);
+        var save = DatabaseSaveActivity.Enter();
+        reader.HoldCatalog!.TrySetResult();
+        await DatabaseSchemaCheckHost.WaitForCompletionAsync();
+        Assert.Equal(0, ui.ShowCount);
+        save.Dispose();
+        await ui.WaitForShowAsync();
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(0, ui.CloseCount);
+
+        DatabaseSchemaCheckHost.ResetForTests();
+        EncryptedAudit.Current = _audit;
+        ui = AttachSignedIn();
+        reader = StartBlockedOutdated();
+        DatabaseSchemaLogin.StartWatching(ui);
+        save = DatabaseSaveActivity.Enter();
+        reader.HoldCatalog!.TrySetResult();
+        await DatabaseSchemaCheckHost.WaitForCompletionAsync();
+        Assert.Equal(0, ui.ShowCount);
+        try
+        {
+            throw new InvalidOperationException("save failed");
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        finally
+        {
+            save.Dispose();
+        }
+
+        await ui.WaitForShowAsync();
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(0, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task LateResult_DuringSuccessfulSubmit_WaitsThenShowsWithoutClosing()
+    {
+        var ui = AttachLogin();
+        var reader = StartBlockedOutdated();
+        DatabaseSchemaLogin.StartWatching(ui);
+        DatabaseSchemaLogin.BeginSubmit();
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync(TimeSpan.Zero);
+        Assert.False(gate.BlockSignIn);
+        reader.HoldCatalog!.TrySetResult();
+        await DatabaseSchemaCheckHost.WaitForCompletionAsync();
+        Assert.Equal(0, ui.ShowCount);
+        DatabaseSchemaLogin.NotifySignedIn();
+        DatabaseSchemaLogin.NotifyMainWindowShown();
+        DatabaseSchemaLogin.EndSubmit();
+        await ui.WaitForShowAsync();
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(0, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task LateResult_DuringFailedSubmit_WaitsThenShowsAndCloses()
+    {
+        var ui = AttachLogin();
+        var reader = StartBlockedOutdated();
+        DatabaseSchemaLogin.StartWatching(ui);
+        DatabaseSchemaLogin.BeginSubmit();
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync(TimeSpan.Zero);
+        Assert.False(gate.BlockSignIn);
+        reader.HoldCatalog!.TrySetResult();
+        await DatabaseSchemaCheckHost.WaitForCompletionAsync();
+        Assert.Equal(0, ui.ShowCount);
+        DatabaseSchemaLogin.EndSubmit();
+        await ui.WaitForCloseAsync();
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task TwoCallersRacing_ShowOnlyOneMessage()
+    {
+        var ui = AttachLogin();
+        ui.HoldShow = NewHold();
+        var reader = StartBlockedOutdated();
+        DatabaseSchemaLogin.StartWatching(ui);
+        var submit = DatabaseSchemaLogin.HandleSubmitGateAsync();
+        reader.HoldCatalog!.TrySetResult();
+        await ui.WaitForShowAsync();
+        ui.HoldShow.TrySetResult();
+        var gate = await submit;
+        await ui.WaitForCloseAsync();
+        Assert.True(gate.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task LaterLoginWindow_AfterLogout_ShowsMessageAndCloses()
+    {
+        var ui = AttachLogin();
+        var reader = StartBlockedOutdated();
+        DatabaseSchemaLogin.StartWatching(ui);
+        DatabaseSchemaLogin.NotifySignedIn();
+        DatabaseSchemaLogin.NotifyMainWindowShown();
+        reader.HoldCatalog!.TrySetResult();
+        await ui.WaitForShowAsync();
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(0, ui.CloseCount);
+
+        DatabaseSchemaLogin.NotifyLoginShown();
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(gate.BlockSignIn);
+        Assert.Equal(2, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task LateUpToDate_ShowsNothing()
+    {
+        var ui = AttachLogin();
+        var expected = SampleSchema();
+        var reader = FakeSchemaReader.FromExpected(expected);
+        reader.HoldCatalog = NewHold();
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+        DatabaseSchemaLogin.StartWatching(ui);
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync(TimeSpan.Zero);
+        Assert.False(gate.BlockSignIn);
+        reader.HoldCatalog.TrySetResult();
+        await DatabaseSchemaCheckHost.WaitForCompletionAsync();
+        Assert.NotNull(DatabaseSchemaLogin.WatchTask);
+        await DatabaseSchemaLogin.WatchTask!;
+        Assert.Equal(0, ui.ShowCount);
+        Assert.Equal(0, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task LateCouldNotCheck_ShowsNothing()
+    {
+        var ui = AttachLogin();
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader
+        {
+            CatalogError = new InvalidOperationException("down"),
+            HoldCatalog = NewHold()
+        };
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+        DatabaseSchemaLogin.StartWatching(ui);
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync(TimeSpan.Zero);
+        Assert.False(gate.BlockSignIn);
+        reader.HoldCatalog.TrySetResult();
+        await DatabaseSchemaCheckHost.WaitForCompletionAsync();
+        Assert.NotNull(DatabaseSchemaLogin.WatchTask);
+        await DatabaseSchemaLogin.WatchTask!;
+        Assert.Equal(0, ui.ShowCount);
+        Assert.Equal(0, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task EmptyDatabase_IsEmpty_WhenCatalogHasNoUserObjectsAndCoreTablesReturn208()
+    {
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader { ProbeDefault = 208, CanObserveCatalog = true };
+        var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
+        Assert.Equal(DatabaseSchemaCheckStatus.Empty, result.Status);
+        Assert.Contains("HR/DB/DbScript.sql", DatabaseSchemaLogin.EmptyDatabaseMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("DbUpgrade.sql", DatabaseSchemaLogin.EmptyDatabaseMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RestrictedCatalogue_IsNotReportedEmpty()
+    {
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader { ProbeDefault = 229, CanObserveCatalog = false };
+        var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
+        Assert.NotEqual(DatabaseSchemaCheckStatus.Empty, result.Status);
+        Assert.Equal(DatabaseSchemaCheckStatus.CouldNotCheck, result.Status);
+    }
+
+    [Fact]
+    public async Task RestrictedCatalogue_WithHidden208_FallsBackToBehind_WhenCatalogCannotBeObserved()
+    {
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader { ProbeDefault = 208, CanObserveCatalog = false };
+        var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
+        Assert.Equal(DatabaseSchemaCheckStatus.Outdated, result.Status);
+        Assert.NotEqual(DatabaseSchemaCheckStatus.Empty, result.Status);
+    }
+
+    [Fact]
+    public async Task ForeignTablesOnly_StayBehind()
+    {
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader { ProbeDefault = 208 };
+        reader.Add("dbo", "OtherApp", "Id");
+        var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
+        Assert.Equal(DatabaseSchemaCheckStatus.Outdated, result.Status);
+    }
+
+    [Fact]
+    public async Task PartlyMissingHrTables_StayBehind()
+    {
+        var expected = SampleSchema();
+        var reader = FakeSchemaReader.FromExpected(expected);
+        reader.RemoveTable("dbo", "AssessmentAttempt");
+        reader.ProbeErrors["dbo.AssessmentAttempt"] = 208;
+        var result = await new DatabaseSchemaChecker(expected, reader).CheckAsync();
+        Assert.Equal(DatabaseSchemaCheckStatus.Outdated, result.Status);
+    }
+
+    [Fact]
+    public async Task EmptyCheckTimeout_FallsBackToBehind()
+    {
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader
+        {
+            ProbeDefault = 208,
+            HoldEmptyConfirm = NewHold()
+        };
+        var result = await new DatabaseSchemaChecker(expected, reader)
+            .CheckAsync(timeout: TimeSpan.FromMilliseconds(250));
+        Assert.Equal(DatabaseSchemaCheckStatus.Outdated, result.Status);
+        Assert.NotEqual(DatabaseSchemaCheckStatus.CouldNotCheck, result.Status);
+        Assert.NotEqual(DatabaseSchemaCheckStatus.Empty, result.Status);
+    }
+
+    [Fact]
+    public async Task EmptyDatabase_BlocksSignIn_LikeBehind()
+    {
+        var ui = AttachLogin();
+        var expected = SampleSchema();
+        var reader = new FakeSchemaReader { ProbeDefault = 208 };
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+        var gate = await DatabaseSchemaLogin.HandleSubmitGateAsync();
+        Assert.True(gate.BlockSignIn);
+        Assert.Equal(DatabaseSchemaLogin.EmptyDatabaseMessage, gate.Message);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.Equal(1, ui.CloseCount);
+    }
+
+    [Fact]
+    public async Task SetupFailure_IsLoggedOnce_WhenWaiterIsPresent()
+    {
+        DatabaseSchemaCheckHost.Start(new ThrowingDbContextFactory());
+        var result = await DatabaseSchemaCheckHost.WaitAsync();
+        Assert.Equal(DatabaseSchemaCheckStatus.CouldNotCheck, result.Status);
+        Assert.Equal(1, SetupFailureLogs());
+        Assert.DoesNotContain(_audit.Entries, entry =>
+            (entry.Message ?? "").Contains("Password", StringComparison.OrdinalIgnoreCase)
+            || (entry.Message ?? "").Contains("Database=Personnel", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task SetupFailure_IsLoggedOnce_WhenNobodyIsWaiting()
+    {
+        DatabaseSchemaCheckHost.Start(new ThrowingDbContextFactory());
+        var running = DatabaseSchemaCheckHost.RunningTask;
+        Assert.NotNull(running);
+        var result = await running!;
+        Assert.Equal(DatabaseSchemaCheckStatus.CouldNotCheck, result.Status);
+        Assert.Equal(1, SetupFailureLogs());
+        var waited = await DatabaseSchemaCheckHost.WaitAsync();
+        Assert.Equal(DatabaseSchemaCheckStatus.CouldNotCheck, waited.Status);
+        Assert.Equal(1, SetupFailureLogs());
+    }
+
+    [Fact]
+    public async Task Sqlite_TransactionDisposedWithoutCommit_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_FailedMultiRowSave_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        db.AppUsers.Add(NewUser("same-user"));
+        db.AppUsers.Add(NewUser("same-user"));
+        await Assert.ThrowsAnyAsync<Exception>(() => db.SaveChangesAsync());
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_FailedSaveInsideExplicitTransaction_ThenDispose_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            db.AppUsers.Add(NewUser("dup-user"));
+            db.AppUsers.Add(NewUser("dup-user"));
+            await Assert.ThrowsAnyAsync<Exception>(() => db.SaveChangesAsync());
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_Commit_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            db.AppUsers.Add(NewUser("commit-user"));
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_ExplicitRollback_ClearsBusy()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            db.AppUsers.Add(NewUser("rollback-user"));
+            await db.SaveChangesAsync();
+            await transaction.RollbackAsync();
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_OverlappingTransactions_StayBusyUntilBothEnd()
+    {
+        await using var firstStore = await SqlitePersonnelStore.CreateAsync();
+        await using var secondStore = await SqlitePersonnelStore.CreateAsync();
+        await using var first = firstStore.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using var second = secondStore.Open(DatabaseSaveActivityInterceptor.Instance);
+        await using var firstTx = await first.Database.BeginTransactionAsync();
+        await using var secondTx = await second.Database.BeginTransactionAsync();
+        Assert.True(DatabaseSaveActivity.IsBusy);
+
+        await firstTx.DisposeAsync();
+        Assert.True(DatabaseSaveActivity.IsBusy);
+
+        await secondTx.CommitAsync();
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_WaitUntilIdle_CompletesAfterDisposeWithoutCommit()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        var transaction = await db.Database.BeginTransactionAsync();
+        Assert.True(DatabaseSaveActivity.IsBusy);
+
+        var wait = DatabaseSaveActivity.WaitUntilIdleAsync();
+        await transaction.DisposeAsync();
+        await wait.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    [Fact]
+    public async Task Sqlite_WaitStartedDuringSaveInsideTransaction_CompletesAfterDispose()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        Task wait;
+        await using (var t = await db.Database.BeginTransactionAsync())
+        {
+            using (DatabaseSaveActivity.Enter())
+                wait = DatabaseSaveActivity.WaitUntilIdleAsync();
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+        await wait.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public async Task Sqlite_WaitStartedDuringFailedSaveInsideTransaction_CompletesAfterDispose()
+    {
+        await using var store = await SqlitePersonnelStore.CreateAsync();
+        await using var db = store.Open(DatabaseSaveActivityInterceptor.Instance);
+        Task wait;
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            db.AppUsers.Add(NewUser("wait-dup"));
+            db.AppUsers.Add(NewUser("wait-dup"));
+            wait = DatabaseSaveActivity.WaitUntilIdleAsync();
+            await Assert.ThrowsAnyAsync<Exception>(() => db.SaveChangesAsync());
+        }
+
+        Assert.False(DatabaseSaveActivity.IsBusy);
+        await wait.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public async Task SubmitStartingAfterWatcherReadyCheck_DoesNotDeadlock_AndShowsOnce()
+    {
+        var ui = AttachLogin();
+        var reader = StartBlockedOutdated();
+        var submitStarted = new TaskCompletionSource<Task<DatabaseSchemaLoginDecision>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        DatabaseSchemaLogin.AfterWatcherReadyForTests = () =>
+        {
+            DatabaseSchemaLogin.BeginSubmit();
+            submitStarted.TrySetResult(DatabaseSchemaLogin.HandleSubmitGateAsync());
+            return Task.CompletedTask;
+        };
+        DatabaseSchemaLogin.StartWatching(ui);
+        reader.HoldCatalog!.TrySetResult();
+
+        var submit = await submitStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var gate = await submit.WaitAsync(TimeSpan.FromSeconds(5));
+        DatabaseSchemaLogin.EndSubmit();
+        Assert.NotNull(DatabaseSchemaLogin.WatchTask);
+        await DatabaseSchemaLogin.WatchTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(gate.BlockSignIn);
+        Assert.Equal(1, ui.ShowCount);
+        Assert.True(ui.CloseCount >= 1);
+    }
+
+    [Fact]
+    public async Task SaveInterceptor_ReleasesCount_OnSuccessFailureAndCancel()
+    {
+        var interceptor = DatabaseSaveActivityInterceptor.Instance;
+        interceptor.SavingChanges(null!, default);
+        Assert.True(DatabaseSaveActivity.IsBusy);
+        interceptor.SavedChanges(null!, 1);
+        Assert.False(DatabaseSaveActivity.IsBusy);
+
+        interceptor.SavingChanges(null!, default);
+        interceptor.SaveChangesFailed(null!);
+        Assert.False(DatabaseSaveActivity.IsBusy);
+
+        interceptor.SavingChanges(null!, default);
+        interceptor.SaveChangesCanceled(null!);
+        Assert.False(DatabaseSaveActivity.IsBusy);
+
+        await interceptor.SavingChangesAsync(null!, default);
+        Assert.True(DatabaseSaveActivity.IsBusy);
+        await interceptor.SaveChangesFailedAsync(null!, CancellationToken.None);
+        Assert.False(DatabaseSaveActivity.IsBusy);
+    }
+
+    private static AppUser NewUser(string username)
+        => new()
+        {
+            AppUserId = Guid.NewGuid(),
+            Username = username,
+            DisplayName = username,
+            CreatedAt = DateTime.UtcNow,
+            IsActive = true
+        };
+
+    private FakeUi AttachLogin()
+    {
+        var ui = new FakeUi();
+        DatabaseSchemaLogin.AttachUi(ui);
+        DatabaseSchemaLogin.NotifyLoginShown();
+        return ui;
+    }
+
+    private FakeUi AttachSignedIn()
+    {
+        var ui = AttachLogin();
+        DatabaseSchemaLogin.NotifySignedIn();
+        DatabaseSchemaLogin.NotifyMainWindowShown();
+        return ui;
+    }
+
+    private static FakeSchemaReader StartBlockedOutdated()
+    {
+        var expected = SampleSchema();
+        var reader = FakeSchemaReader.FromExpected(expected);
+        reader.RemoveTable("dbo", "AssessmentAttempt");
+        reader.ProbeErrors["dbo.AssessmentAttempt"] = 208;
+        reader.HoldCatalog = NewHold();
+        DatabaseSchemaCheckHost.Start(new DatabaseSchemaChecker(expected, reader));
+        return reader;
+    }
+
+    private static TaskCompletionSource NewHold()
+        => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private int SetupFailureLogs()
+        => _audit.Entries.Count(entry =>
+            entry.Category == "HR.Database"
+            && entry.Operation == "SchemaCheck"
+            && entry.Outcome == "CouldNotCheck"
+            && (entry.Message ?? "").Contains("setup failed", StringComparison.Ordinal));
 
     private static IReadOnlyList<MappedSchemaTable> SampleSchema()
         =>
@@ -456,6 +1015,11 @@ public class DatabaseSchemaCheckTests : IDisposable
         public Dictionary<string, int> ProbeErrors { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Exception? CatalogError { get; set; }
         public TimeSpan Delay { get; set; }
+        public TaskCompletionSource? HoldCatalog { get; set; }
+        public TaskCompletionSource? HoldEmptyConfirm { get; set; }
+        public int? ProbeDefault { get; set; }
+        public bool CanObserveCatalog { get; set; } = true;
+        public bool? HasUserObjects { get; set; }
         public int CatalogReads { get; private set; }
         public int ProbeCount { get; private set; }
 
@@ -495,6 +1059,8 @@ public class DatabaseSchemaCheckTests : IDisposable
         public async Task<IReadOnlyList<DatabaseCatalogColumn>> ReadCatalogAsync(CancellationToken cancellationToken)
         {
             CatalogReads++;
+            if (HoldCatalog != null)
+                await HoldCatalog.Task.WaitAsync(cancellationToken);
             if (Delay > TimeSpan.Zero)
                 await Task.Delay(Delay, cancellationToken);
             if (CatalogError != null)
@@ -518,8 +1084,20 @@ public class DatabaseSchemaCheckTests : IDisposable
                     return Task.FromResult<int?>(columnError);
             }
 
+            if (ProbeDefault != null)
+                return Task.FromResult(ProbeDefault);
             return Task.FromResult<int?>(null);
         }
+
+        public async Task<bool> HasUserTablesOrViewsAsync(CancellationToken cancellationToken)
+        {
+            if (HoldEmptyConfirm != null)
+                await HoldEmptyConfirm.Task.WaitAsync(cancellationToken);
+            return HasUserObjects ?? _rows.Count > 0;
+        }
+
+        public Task<bool> CanObserveCatalogAsync(CancellationToken cancellationToken)
+            => Task.FromResult(CanObserveCatalog);
     }
 
     private sealed class RecordingAuditLogger : IEncryptedAuditLogger
@@ -538,25 +1116,44 @@ public class DatabaseSchemaCheckTests : IDisposable
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) { }
     }
-}
 
-internal static class LoginSchemaSubmission
-{
-    public const string ConnectionFailureMessage =
-        "اتصال به پایگاه برقرار نشد. اسکریپت ارتقای HR/DB/DbUpgrade.sql را اجرا کنید.";
-
-    public static async Task<bool> SubmitAsync(Action write, TimeSpan? timeout = null)
+    private sealed class FakeUi : IDatabaseSchemaLoginUi
     {
-        if (await DatabaseSchemaLogin.IsOutdatedAsync(timeout))
-            return false;
-        write();
-        return true;
+        private readonly TaskCompletionSource _shown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int ShowCount { get; private set; }
+        public int CloseCount { get; private set; }
+        public string? LastMessage { get; private set; }
+        public TaskCompletionSource? HoldShow { get; set; }
+
+        public async Task ShowMessageAsync(string message)
+        {
+            ShowCount++;
+            LastMessage = message;
+            _shown.TrySetResult();
+            if (HoldShow != null)
+                await HoldShow.Task;
+        }
+
+        public Task CloseLoginAsync()
+        {
+            CloseCount++;
+            _closed.TrySetResult();
+            return Task.CompletedTask;
+        }
+
+        public Task WaitForShowAsync() => _shown.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        public Task WaitForCloseAsync() => _closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
-    public static async Task<(bool Outdated, bool DisableSubmit, string Message)> ResolvePrepareFailureAsync()
+    private sealed class ThrowingDbContextFactory : IDbContextFactory<PersonnelDbContext>
     {
-        if (await DatabaseSchemaLogin.IsOutdatedAsync())
-            return (true, true, DatabaseSchemaLogin.OutdatedDatabaseMessage);
-        return (false, true, ConnectionFailureMessage);
+        public PersonnelDbContext CreateDbContext()
+            => throw new InvalidOperationException("factory failed");
+
+        public Task<PersonnelDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("factory failed");
     }
 }
+
