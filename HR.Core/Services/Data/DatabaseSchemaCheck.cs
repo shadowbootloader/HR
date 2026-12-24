@@ -407,7 +407,6 @@ namespace HR.Services.Data
         private static Task<DatabaseSchemaCheckResult>? _running;
         private static int _startCount;
         private static int _messageClaimed;
-        private static bool _disabled;
 
         public static int StartCount => _startCount;
 
@@ -418,16 +417,6 @@ namespace HR.Services.Data
                 _running = null;
                 _startCount = 0;
                 _messageClaimed = 0;
-                _disabled = false;
-            }
-        }
-
-        public static void DisableForTests()
-        {
-            lock (Gate)
-            {
-                _disabled = true;
-                _running = Task.FromResult(DatabaseSchemaCheckResult.UpToDate());
             }
         }
 
@@ -436,7 +425,7 @@ namespace HR.Services.Data
             ArgumentNullException.ThrowIfNull(factory);
             lock (Gate)
             {
-                if (_disabled || _running != null)
+                if (_running != null)
                     return;
                 _startCount++;
                 _running = Task.Run(() => RunAsync(factory, logger));
@@ -448,7 +437,7 @@ namespace HR.Services.Data
             ArgumentNullException.ThrowIfNull(checker);
             lock (Gate)
             {
-                if (_disabled || _running != null)
+                if (_running != null)
                     return;
                 _startCount++;
                 _running = Task.Run(() => checker.CheckAsync());

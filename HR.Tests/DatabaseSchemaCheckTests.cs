@@ -283,6 +283,8 @@ public class DatabaseSchemaCheckTests : IDisposable
 
         AssertCovered(mapped, fresh, "DbScript.sql");
         AssertCovered(mapped, upgraded, "DbUpgrade.sql");
+        Assert.Contains("CONSTRAINT [DF_AssessmentEvidence_ContentVersion]", script, StringComparison.Ordinal);
+        Assert.Contains("CONSTRAINT [CK_AssessmentEvidence_ContentVersion]", script, StringComparison.Ordinal);
     }
 
     [Fact]
