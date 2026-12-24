@@ -409,7 +409,14 @@ namespace HR.Pages
                 SyncGapFormFromUi();
                 var generation = _gapForm.BeginGapLoad(employee.EmployeeId, _editingIdpId);
                 var gaps = await _workspace.LoadEmployeeCompetencyGapsAsync(employee.EmployeeId);
-                if (!_gapForm.TryApplyGapLoad(generation, employee.EmployeeId, _editingIdpId, gaps))
+                if (!_gapForm.TryFinishGapLoad(
+                        generation,
+                        employee.EmployeeId,
+                        _editingIdpId,
+                        gaps,
+                        IdpActionBox.Text,
+                        IdpCurrentLevelBox.Text,
+                        IdpTargetLevelBox.Text))
                     return;
 
                 ApplyGapFormToUi();
@@ -532,6 +539,9 @@ namespace HR.Pages
                 return;
             }
 
+            var planSavedThisClick = false;
+            var actionSaveAttempted = false;
+            var actionSaved = false;
             try
             {
                 IdpFormErrorText.Text = string.Empty;
@@ -568,8 +578,11 @@ namespace HR.Pages
                     NotificationService.Success("برنامه به‌روز شد", saved.TargetRoleTitle);
                 }
 
+                planSavedThisClick = true;
+
                 if (!string.IsNullOrWhiteSpace(IdpActionBox.Text))
                 {
+                    actionSaveAttempted = true;
                     if (_gapForm.ShouldSaveFromGap)
                     {
                         var gapInput = new IdpActionItemInput
@@ -612,6 +625,8 @@ namespace HR.Pages
                             IdpFormErrorText.Text = IdpGapFormState.PlanSavedActionNotSavedMessage;
                             return;
                         }
+
+                        actionSaved = true;
                     }
                     else
                     {
@@ -623,6 +638,7 @@ namespace HR.Pages
                             ActionType = IdpActionTypeCombo.SelectedValue as string ?? IdpActionTypes.Training,
                             Description = IdpActionBox.Text
                         });
+                        actionSaved = true;
                     }
                 }
 
@@ -631,9 +647,11 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                IdpFormErrorText.Text = _editingIdpId != null
-                    ? IdpGapFormState.PlanSavedActionNotSavedMessage + " " + ex.Message
-                    : ex.Message;
+                IdpFormErrorText.Text = IdpGapFormState.SaveFailureMessage(
+                    planSavedThisClick,
+                    actionSaveAttempted,
+                    actionSaved,
+                    ex.Message);
             }
         }
 

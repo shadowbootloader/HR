@@ -162,6 +162,39 @@ namespace HR.Services.Assessments
         public bool ShouldSaveFromGap
             => SelectedCompetencyId.HasValue && !string.IsNullOrWhiteSpace(ActionText);
 
+        public static string SaveFailureMessage(
+            bool planSavedThisClick,
+            bool actionSaveAttempted,
+            bool actionSaved,
+            string error)
+        {
+            if (planSavedThisClick && actionSaveAttempted && !actionSaved)
+                return PlanSavedActionNotSavedMessage + " " + error;
+            return error;
+        }
+
+        public bool TryFinishGapLoad(
+            int generation,
+            Guid employeeId,
+            int? planId,
+            IReadOnlyList<EmployeeCompetencyGapRow> gaps,
+            string? actionText,
+            string? currentLevelText,
+            string? targetLevelText)
+        {
+            if (generation != LoadGeneration)
+                return false;
+            if (FormEmployeeId != employeeId)
+                return false;
+            if (EditingPlanId != planId)
+                return false;
+
+            ActionText = actionText ?? string.Empty;
+            CurrentLevelText = currentLevelText ?? DefaultCurrentLevel;
+            TargetLevelText = targetLevelText ?? DefaultTargetLevel;
+            return TryApplyGapLoad(generation, employeeId, planId, gaps);
+        }
+
         private void ClearGapSession(bool clearPrefillText)
         {
             Gaps = Array.Empty<EmployeeCompetencyGapRow>();

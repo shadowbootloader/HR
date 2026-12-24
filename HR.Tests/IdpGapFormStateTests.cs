@@ -180,6 +180,82 @@ public class IdpGapFormStateTests
         Assert.Equal(gapsEmployee, state.EmployeeIdForGapSave());
     }
 
+    [Fact]
+    public void SaveFailureMessage_OnlyWhenPlanSavedAndActionThenFailed()
+    {
+        Assert.Equal(
+            "نقش هدف الزامی است.",
+            IdpGapFormState.SaveFailureMessage(
+                planSavedThisClick: false,
+                actionSaveAttempted: true,
+                actionSaved: false,
+                "نقش هدف الزامی است."));
+        Assert.Equal(
+            IdpGapFormState.PlanSavedActionNotSavedMessage + " سطح نامعتبر",
+            IdpGapFormState.SaveFailureMessage(
+                planSavedThisClick: true,
+                actionSaveAttempted: true,
+                actionSaved: false,
+                "سطح نامعتبر"));
+        Assert.Equal(
+            "بارگذاری فهرست ناموفق بود.",
+            IdpGapFormState.SaveFailureMessage(
+                planSavedThisClick: true,
+                actionSaveAttempted: true,
+                actionSaved: true,
+                "بارگذاری فهرست ناموفق بود."));
+        Assert.Equal(
+            "بارگذاری فهرست ناموفق بود.",
+            IdpGapFormState.SaveFailureMessage(
+                planSavedThisClick: true,
+                actionSaveAttempted: false,
+                actionSaved: false,
+                "بارگذاری فهرست ناموفق بود."));
+    }
+
+    [Fact]
+    public void FinishGapLoad_KeepsTextTypedDuringLoad_AndIgnoresStaleLoad()
+    {
+        var state = new IdpGapFormState();
+        var employee = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var gap = Gap("leadership", "رهبری", 50, 80, 30);
+
+        state.SetFormEmployee(employee);
+        state.ActionText = "متن قبل از بارگذاری";
+        state.CurrentLevelText = "2";
+        state.TargetLevelText = "4";
+        var generation = state.BeginGapLoad(employee, planId: null);
+
+        Assert.True(state.TryFinishGapLoad(
+            generation,
+            employee,
+            null,
+            new[] { gap },
+            "متن نوشته‌شده هنگام بارگذاری",
+            "3",
+            "5"));
+        Assert.Equal("متن نوشته‌شده هنگام بارگذاری", state.ActionText);
+        Assert.Equal("3", state.CurrentLevelText);
+        Assert.Equal("5", state.TargetLevelText);
+        Assert.Equal(employee, state.GapsEmployeeId);
+
+        var stale = state.BeginGapLoad(employee, planId: null);
+        state.EmployeeChanged(other);
+        state.ActionText = "متن کارمند جدید";
+        Assert.False(state.TryFinishGapLoad(
+            stale,
+            employee,
+            null,
+            new[] { gap },
+            "نباید اعمال شود",
+            "1",
+            "1"));
+        Assert.Equal("متن کارمند جدید", state.ActionText);
+        Assert.Null(state.GapsEmployeeId);
+        Assert.Empty(state.Gaps);
+    }
+
     private static EmployeeCompetencyGapRow Gap(
         string code,
         string title,
