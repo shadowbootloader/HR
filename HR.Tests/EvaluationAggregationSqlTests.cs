@@ -1,0 +1,477 @@
+using HR.Data;
+using HR.Data.Entities;
+using HR.Services.Assessments;
+using HR.Services.Auth;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+
+namespace HR.Tests;
+
+/// <summary>
+/// SQL Server aggregation concurrency and constraint checks.
+/// Skipped when HR_TEST_SQL is unset. These tests are not run in the offline suite.
+/// </summary>
+[Collection("EvaluationAggregationSql")]
+public class EvaluationAggregationSqlTests
+{
+    private readonly IsolatedLeaveSqlDatabase _sql;
+
+    public EvaluationAggregationSqlTests(IsolatedLeaveSqlDatabase sql) => _sql = sql;
+
+    [SkippableFact]
+    public async Task ConcurrentPolicyPublish_SameCode_TwoVersionsOrOneClearRefusal()
+    {
+        await ReadyAsync();
+        var factory = Factory();
+        SignInHr();
+        var policies = new AggregationPolicyService(factory);
+        var draft = Sample("AGG-RACE-SQL", "رقابت");
+        var first = Wrap(policies.PublishVersionAsync(draft));
+        var second = Wrap(new AggregationPolicyService(factory).PublishVersionAsync(Sample("AGG-RACE-SQL", "رقابت")));
+        var outcomes = await Task.WhenAll(first, second);
+        Assert.DoesNotContain(outcomes, item => item.Error != null && item.Error is not InvalidOperationException);
+        var successes = outcomes.Count(item => item.Record != null);
+        Assert.InRange(successes, 1, 2);
+        await using var db = factory.CreateDbContext();
+        var versions = await db.AggregationPolicyVersions.CountAsync();
+        Assert.Equal(successes, versions);
+        Assert.Equal(versions, await db.AggregationPolicyVersions.Select(item => item.VersionNumber).Distinct().CountAsync());
+    }
+
+    [SkippableFact]
+    public async Task PolicyCode_DifferentCase_IsOnePolicy()
+    {
+        await ReadyAsync();
+        var factory = Factory();
+        SignInHr();
+        var policies = new AggregationPolicyService(factory);
+        var first = await policies.PublishVersionAsync(Sample("AGG-CASE", "حروف"));
+        var second = await policies.PublishVersionAsync(Sample("agg-case", "حروف"));
+        Assert.Equal(first.PolicyId, second.PolicyId);
+        Assert.Equal(2, second.VersionNumber);
+        Assert.Equal("AGG-CASE", second.Code);
+        Assert.Equal(1, await CountAsync(factory, db => db.AggregationPolicies.CountAsync()));
+    }
+
+    [SkippableFact]
+    public async Task ConcurrentPublish_TwoDrafts_OnePublishedRow()
+    {
+        await ReadyAsync();
+        var factory = Factory();
+        SignInHr();
+        var seeded = await SeedPublishableAsync(factory);
+        var aggregation = new EvaluationAggregationService(factory);
+        var first = await aggregation.ComputeAsync(seeded.CycleId, seeded.EmployeeId);
+        var second = await aggregation.ComputeAsync(seeded.CycleId, seeded.EmployeeId);
+        var left = WrapPublish(aggregation.PublishAsync(first.AggregateId));
+        var right = WrapPublish(new EvaluationAggregationService(factory).PublishAsync(second.AggregateId));
+        var outcomes = await Task.WhenAll(left, right);
+        Assert.Equal(1, outcomes.Count(item => item.Result != null));
+        Assert.Equal(1, outcomes.Count(item => item.Error is InvalidOperationException));
+        await using var db = factory.CreateDbContext();
+        Assert.Equal(1, await db.EvaluationAggregates.CountAsync(item =>
+            item.EmployeeId == seeded.EmployeeId && item.Status == EvaluationAggregateStatuses.Published));
+    }
+
+    [SkippableFact]
+    public async Task ConcurrentPublish_SameDraft_OneSuccessOneRefusal()
+    {
+        await ReadyAsync();
+        var factory = Factory();
+        SignInHr();
+        var seeded = await SeedPublishableAsync(factory);
+        var draft = await new EvaluationAggregationService(factory).ComputeAsync(seeded.CycleId, seeded.EmployeeId);
+        var left = WrapPublish(new EvaluationAggregationService(factory).PublishAsync(draft.AggregateId));
+        var right = WrapPublish(new EvaluationAggregationService(factory).PublishAsync(draft.AggregateId));
+        var outcomes = await Task.WhenAll(left, right);
+        Assert.Equal(1, outcomes.Count(item => item.Result != null));
+        var failure = Assert.Single(outcomes, item => item.Error != null);
+        Assert.IsType<InvalidOperationException>(failure.Error);
+        Assert.Equal(EvaluationAggregationService.NotDraftMessage, failure.Error!.Message);
+    }
+
+    [SkippableFact]
+    public async Task AttachRacingPublish_NeverLeavesPublishedPolicyDifferentFromCycle()
+    {
+        await ReadyAsync();
+        var factory = Factory();
+        SignInHr();
+        var seeded = await SeedPublishableAsync(factory);
+        var draft = await new EvaluationAggregationService(factory).ComputeAsync(seeded.CycleId, seeded.EmployeeId);
+        var other = await new AggregationPolicyService(factory).PublishVersionAsync(Sample("AGG-OTHER-SQL", "دیگر"));
+        var publish = WrapPublish(new EvaluationAggregationService(factory).PublishAsync(draft.AggregateId));
+        var attach = WrapAttach(new EvaluationCycleAggregationPolicyService(factory).SetAsync(seeded.CycleId, other.VersionId));
+        await Task.WhenAll(publish, attach);
+        await using var db = factory.CreateDbContext();
+        var cycle = await db.EvaluationCycles.SingleAsync(item => item.Id == seeded.CycleId);
+        var published = await db.EvaluationAggregates
+            .Where(item => item.EvaluationCycleId == seeded.CycleId && item.Status == EvaluationAggregateStatuses.Published)
+            .ToListAsync();
+        Assert.All(published, item => Assert.Equal(cycle.AggregationPolicyVersionId, item.PolicyVersionId));
+    }
+
+    [SkippableFact]
+    public async Task ComputeAndPublish_AcceptRealConstraints_AndRejectBadRows()
+    {
+        await ReadyAsync();
+        var factory = Factory();
+        SignInHr();
+        var seeded = await SeedPublishableAsync(factory, blankType: true, longName: true);
+        var aggregation = new EvaluationAggregationService(factory);
+        var draft = await aggregation.ComputeAsync(seeded.CycleId, seeded.EmployeeId);
+        await aggregation.PublishAsync(draft.AggregateId);
+
+        await using var db = factory.CreateDbContext();
+        db.EvaluationAggregates.Add(new EvaluationAggregate
+        {
+            Id = Guid.NewGuid(),
+            EmployeeId = seeded.EmployeeId,
+            EvaluationCycleId = seeded.CycleId,
+            PolicyVersionId = seeded.PolicyVersionId,
+            Status = "Nope",
+            ComputedAt = DateTime.UtcNow
+        });
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+
+        db.ChangeTracker.Clear();
+        db.EvaluationAggregateComponents.Add(new EvaluationAggregateComponent
+        {
+            Id = Guid.NewGuid(),
+            AggregateId = draft.AggregateId,
+            AttemptId = Guid.NewGuid(),
+            EvaluationType = EvaluationTypes.Self,
+            Included = true
+        });
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+    }
+
+    [SkippableFact]
+    public async Task SaveAttempt_SatisfiesRecordedByForeignKey()
+    {
+        await ReadyAsync();
+        var factory = Factory();
+        var userId = await SeedHrUserAsync(factory);
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = userId,
+            Username = "hr-sql",
+            DisplayName = "hr-sql",
+            Roles = new[] { AppRoles.Hr }
+        });
+        var employeeId = await SeedEmployeeAsync(factory, "34" + Guid.NewGuid().ToString("N")[..8]);
+        await SeedScaleAssessmentAsync(factory, "sql-rec");
+        await using (var db = factory.CreateDbContext())
+        {
+            var attemptId = await new AssessmentService(db).SaveAttemptAsync(new AttemptSave
+            {
+                EmployeeId = employeeId,
+                AssessmentCode = "sql-rec",
+                SubmittedAt = DateTime.UtcNow,
+                EvaluationType = EvaluationTypes.Self,
+                Answers = { new AnswerSave { QuestionCode = "q1", NumericValue = 6 } }
+            });
+            Assert.Equal(userId, (await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == attemptId)).RecordedByUserId);
+        }
+    }
+
+    [SkippableFact]
+    public async Task DeleteAccount_ThatRecordedAttempt_ReturnsOurMessage()
+    {
+        await ReadyAsync();
+        var factory = Factory();
+        var adminId = await SeedAdminAsync(factory);
+        var recorder = await SeedHrUserAsync(factory, "hr-del-sql");
+        var employeeId = await SeedEmployeeAsync(factory, "34" + Guid.NewGuid().ToString("N")[..8]);
+        var assessmentId = await SeedScaleAssessmentAsync(factory, "sql-del");
+        await using (var db = factory.CreateDbContext())
+        {
+            db.AssessmentAttempts.Add(new AssessmentAttempt
+            {
+                AttemptId = Guid.NewGuid(),
+                AssessmentId = assessmentId,
+                EmployeeId = employeeId,
+                Status = "Completed",
+                StartedAt = DateTime.UtcNow,
+                SubmittedAt = DateTime.UtcNow,
+                TotalScore = 50,
+                EvaluationType = EvaluationTypes.Self,
+                RecordedByUserId = recorder
+            });
+            await db.SaveChangesAsync();
+        }
+
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = adminId,
+            Username = "admin-sql",
+            DisplayName = "admin-sql",
+            Roles = new[] { AppRoles.Admin }
+        });
+        await using (var db = factory.CreateDbContext())
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => new AuthService(db).DeleteUserAsync(recorder));
+            Assert.Equal(AuthService.RecordedAssessmentsDeletionMessage, error.Message);
+        }
+    }
+
+    private async Task ReadyAsync()
+    {
+        Skip.If(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HR_TEST_SQL")),
+            "HR_TEST_SQL is unset; SQL aggregation tests are skipped.");
+        Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server is not available.");
+        IsolatedLeaveSqlDatabase.EnsureSafeDatabaseName(_sql.DatabaseName);
+        IsolatedLeaveSqlDatabase.EnsureSafeConnectionString(_sql.ConnectionString);
+        Assert.DoesNotContain("Personnel", _sql.ConnectionString, StringComparison.OrdinalIgnoreCase);
+        await Task.CompletedTask;
+    }
+
+    private SqlAggregationFactory Factory() => new(_sql.ConnectionString);
+
+    private static AggregationPolicyDraft Sample(string code, string title)
+    {
+        var draft = AggregationPolicyDraft.CreateStartingDraft(code, title);
+        draft.ConfirmLowPeerCount = true;
+        return draft;
+    }
+
+    private static void SignInHr()
+        => AuthSession.SignIn(new CurrentUser
+        {
+            Username = "hr-sql",
+            DisplayName = "hr-sql",
+            Roles = new[] { AppRoles.Hr }
+        });
+
+    private async Task<Seeded> SeedPublishableAsync(SqlAggregationFactory factory, bool blankType = false, bool longName = false)
+    {
+        var stamp = Guid.NewGuid().ToString("N")[..8];
+        var employeeId = await SeedEmployeeAsync(factory, "34" + stamp, longName);
+        var managerId = await SeedEmployeeAsync(factory, "35" + stamp);
+        var peers = new[]
+        {
+            await SeedEmployeeAsync(factory, "36" + stamp),
+            await SeedEmployeeAsync(factory, "37" + stamp),
+            await SeedEmployeeAsync(factory, "38" + stamp)
+        };
+        var selfId = await SeedAssessmentAsync(factory, "sql-self-" + Guid.NewGuid().ToString("N")[..8]);
+        var managerAssessment = await SeedAssessmentAsync(factory, "sql-mgr-" + Guid.NewGuid().ToString("N")[..8]);
+        var peerAssessment = await SeedAssessmentAsync(factory, "sql-peer-" + Guid.NewGuid().ToString("N")[..8]);
+        Guid cycleId;
+        await using (var db = factory.CreateDbContext())
+        {
+            var cycle = new EvaluationCycle
+            {
+                Id = Guid.NewGuid(),
+                Code = "SQL-" + Guid.NewGuid().ToString("N")[..8],
+                Title = "چرخه",
+                StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2026, 12, 31),
+                Status = EvaluationCycleStatuses.Active,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            };
+            db.EvaluationCycles.Add(cycle);
+            await db.SaveChangesAsync();
+            cycleId = cycle.Id;
+        }
+
+        var policy = await new AggregationPolicyService(factory).PublishVersionAsync(Sample("AGG-SQL-" + Guid.NewGuid().ToString("N")[..6], "سیاست"));
+        await new EvaluationCycleAggregationPolicyService(factory).SetAsync(cycleId, policy.VersionId);
+        await AddAttemptAsync(factory, selfId, employeeId, cycleId, EvaluationTypes.Self, 80, employeeId);
+        await AddAttemptAsync(factory, managerAssessment, employeeId, cycleId, EvaluationTypes.Manager, 90, managerId);
+        await AddAttemptAsync(factory, peerAssessment, employeeId, cycleId, EvaluationTypes.Peer, 70, peers[0]);
+        await AddAttemptAsync(factory, peerAssessment, employeeId, cycleId, EvaluationTypes.Peer, 60, peers[1]);
+        await AddAttemptAsync(factory, peerAssessment, employeeId, cycleId, EvaluationTypes.Peer, 65, peers[2]);
+        if (blankType)
+        {
+            try
+            {
+                await AddAttemptAsync(factory, selfId, employeeId, cycleId, "", 50, employeeId);
+            }
+            catch (DbUpdateException)
+            {
+                // SQL Server rejects a blank evaluation type on the attempt row.
+            }
+        }
+        return new Seeded(cycleId, employeeId, policy.VersionId);
+    }
+
+    private static async Task AddAttemptAsync(
+        SqlAggregationFactory factory,
+        Guid assessmentId,
+        Guid employeeId,
+        Guid cycleId,
+        string type,
+        double score,
+        Guid? evaluator)
+    {
+        await using var db = factory.CreateDbContext();
+        db.AssessmentAttempts.Add(new AssessmentAttempt
+        {
+            AttemptId = Guid.NewGuid(),
+            AssessmentId = assessmentId,
+            EmployeeId = employeeId,
+            Status = "Completed",
+            StartedAt = new DateTime(2026, 6, 1),
+            SubmittedAt = new DateTime(2026, 6, 15),
+            TotalScore = score,
+            EvaluationType = type,
+            EvaluationCycleId = cycleId,
+            EvaluatorEmployeeId = evaluator
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<Guid> SeedEmployeeAsync(SqlAggregationFactory factory, string nationalCode, bool longName = false)
+    {
+        await using var db = factory.CreateDbContext();
+        if (!await db.Genders.AnyAsync())
+        {
+            db.Genders.Add(new Gender { GenderId = 1, Title = "مرد" });
+            db.Genders.Add(new Gender { GenderId = 2, Title = "زن" });
+            db.MaritalStatuses.Add(new MaritalStatus { MaritalStatusId = 1, Title = "مجرد" });
+            await db.SaveChangesAsync();
+        }
+
+        var employee = SqlitePersonnelStore.NewEmployee(nationalCode, nationalCode + "@example.com");
+        if (longName)
+        {
+            employee.FirstName = new string('آ', 50);
+            employee.LastName = new string('ب', 50);
+        }
+
+        db.Employees.Add(employee);
+        await db.SaveChangesAsync();
+        return employee.EmployeeId;
+    }
+
+    private static async Task<Guid> SeedAssessmentAsync(SqlAggregationFactory factory, string code)
+    {
+        await using var db = factory.CreateDbContext();
+        var assessment = new Assessment
+        {
+            AssessmentId = Guid.NewGuid(),
+            Code = code,
+            Title = code,
+            Category = "عملکرد",
+            ScoringMode = "weightedSum",
+            NormalizeTo100 = true,
+            EvaluationAxis = EvaluationAxes.Performance,
+            IsActive = true,
+            Version = 1,
+            Status = AssessmentStatuses.Published
+        };
+        db.Assessments.Add(assessment);
+        await db.SaveChangesAsync();
+        return assessment.AssessmentId;
+    }
+
+    private static async Task<Guid> SeedScaleAssessmentAsync(SqlAggregationFactory factory, string code)
+    {
+        await using var db = factory.CreateDbContext();
+        var assessment = AssessmentService.ToEntity(new AssessmentRecord
+        {
+            Code = code,
+            Title = "مقیاس",
+            Category = "مهارتی",
+            ScoringMode = "weightedSum",
+            NormalizeTo100 = true,
+            Levels = { new LevelRecord { MinScore = 0, MaxScore = 100, Label = "ثبت" } },
+            Questions =
+            {
+                new QuestionRecord
+                {
+                    Code = "q1",
+                    SortOrder = 1,
+                    QuestionType = "Scale",
+                    Text = "مقدار",
+                    IsRequired = true,
+                    CountsTowardTotal = true,
+                    Weight = 1,
+                    MinValue = 0,
+                    MaxValue = 10
+                }
+            }
+        }, "seed");
+        db.Assessments.Add(assessment);
+        await db.SaveChangesAsync();
+        return assessment.AssessmentId;
+    }
+
+    private static async Task<Guid> SeedHrUserAsync(SqlAggregationFactory factory, string username = "hr-sql")
+        => await SeedUserAsync(factory, username, AppRoles.Hr);
+
+    private static async Task<Guid> SeedAdminAsync(SqlAggregationFactory factory)
+        => await SeedUserAsync(factory, "admin-sql", AppRoles.Admin);
+
+    private static async Task<Guid> SeedUserAsync(SqlAggregationFactory factory, string username, string role)
+    {
+        await using var db = factory.CreateDbContext();
+        if (!await db.Roles.AnyAsync())
+        {
+            db.Roles.AddRange(
+                new Role { RoleId = 1, Name = AppRoles.Admin },
+                new Role { RoleId = 2, Name = AppRoles.Hr },
+                new Role { RoleId = 3, Name = AppRoles.Viewer },
+                new Role { RoleId = 4, Name = AppRoles.DepartmentManager },
+                new Role { RoleId = 5, Name = AppRoles.Employee });
+            await db.SaveChangesAsync();
+        }
+
+        var roleId = await db.Roles.Where(item => item.Name == role).Select(item => item.RoleId).SingleAsync();
+        var userId = Guid.NewGuid();
+        db.AppUsers.Add(new AppUser
+        {
+            AppUserId = userId,
+            Username = username,
+            DisplayName = username,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = roleId });
+        await db.SaveChangesAsync();
+        return userId;
+    }
+
+    private static async Task<int> CountAsync(SqlAggregationFactory factory, Func<PersonnelDbContext, Task<int>> count)
+    {
+        await using var db = factory.CreateDbContext();
+        return await count(db);
+    }
+
+    private static async Task<(AggregationPolicyVersionRecord? Record, Exception? Error)> Wrap(
+        Task<AggregationPolicyVersionRecord> task)
+    {
+        try { return (await task, null); }
+        catch (Exception ex) { return (null, ex); }
+    }
+
+    private static async Task<(EvaluationAggregatePublishResult? Result, Exception? Error)> WrapPublish(
+        Task<EvaluationAggregatePublishResult> task)
+    {
+        try { return (await task, null); }
+        catch (Exception ex) { return (null, ex); }
+    }
+
+    private static async Task<(bool Ok, Exception? Error)> WrapAttach(Task task)
+    {
+        try { await task; return (true, null); }
+        catch (Exception ex) { return (false, ex); }
+    }
+
+    private sealed record Seeded(Guid CycleId, Guid EmployeeId, Guid PolicyVersionId);
+
+    private sealed class SqlAggregationFactory : IDbContextFactory<PersonnelDbContext>
+    {
+        private readonly string _connectionString;
+        public SqlAggregationFactory(string connectionString) => _connectionString = connectionString;
+        public PersonnelDbContext CreateDbContext()
+            => new(new DbContextOptionsBuilder<PersonnelDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.UseHierarchyId())
+                .Options);
+    }
+}
+
+[CollectionDefinition("EvaluationAggregationSql")]
+public sealed class EvaluationAggregationSqlCollection : ICollectionFixture<IsolatedLeaveSqlDatabase>;
