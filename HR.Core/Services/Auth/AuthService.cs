@@ -27,6 +27,8 @@ namespace HR.Services.Auth
         public const string LastActiveAdminDeletionMessage = "آخرین مدیر فعال را نمی‌توان حذف کرد.";
         public const string LastActiveAdminLockFailedMessage = "قفل تغییر مدیران سامانه گرفته نشد. دوباره تلاش کنید.";
         public const string AdminMutationSqlFailedMessage = "تغییر مدیران سامانه انجام نشد. دوباره تلاش کنید.";
+        public const string RecordedAssessmentsDeletionMessage =
+            "این حساب ارزیابی ثبت کرده است و حذف نمی‌شود. به‌جای حذف، حساب را غیرفعال کنید.";
 
         /// <summary>
         /// Serializes admin-reducing mutations inside this process. SQL Server also takes a
@@ -204,6 +206,9 @@ namespace HR.Services.Auth
                     var user = await RequireFreshUserWithRolesAsync(db, userId, cancellationToken);
                     if (IsAdmin(user) && user.IsActive && await CountOtherActiveAdminsAsync(db, userId, cancellationToken) == 0)
                         throw new InvalidOperationException(LastActiveAdminDeletionMessage);
+
+                    if (await db.AssessmentAttempts.AnyAsync(item => item.RecordedByUserId == userId, cancellationToken))
+                        throw new InvalidOperationException(RecordedAssessmentsDeletionMessage);
 
                     db.UserRoles.RemoveRange(user.Roles);
                     db.AppUsers.Remove(user);
