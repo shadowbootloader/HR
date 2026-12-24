@@ -702,13 +702,252 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
                 EvaluatorEmployeeId = peerId,
                 Disposition = AssessmentResponseDispositions.Declined
             }));
-        Assert.True(
-            duplicate.Message == AssessmentNonResponseAccess.HiddenRecordMessage
-            || duplicate.Message == AssessmentAssessorRules.MustNameSelfAssessorMessage
-            || duplicate.Message == AssessmentAssessorRules.PeerAssessorInvalidMessage
-            || duplicate.Message == AssessmentAssessorRules.IneligibleAssessorMessage);
-        Assert.DoesNotContain("قبلاً", duplicate.Message);
+        Assert.Equal(AssessmentAssessorRules.MustNameSelfAssessorMessage, duplicate.Message);
         Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task NamedPeerManager_RepeatWithoutIdAndWithSameId_SucceedsWithoutStoredFields()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var peerId = await SeedEmployeeAsync();
+        await PlaceInSameDepartmentAsync(employeeId, peerId);
+        await SeedScaleAssessmentAsync("disp-peer-repeat");
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        SignIn(AppRoles.DepartmentManager, peerId);
+
+        var first = await service.RecordNonResponseAsync(new NonResponseSave
+        {
+            EmployeeId = employeeId,
+            AssessmentCode = "disp-peer-repeat",
+            EvaluationType = EvaluationTypes.Peer,
+            EvaluatorEmployeeId = peerId,
+            Disposition = AssessmentResponseDispositions.Declined
+        });
+        Assert.NotEqual(Guid.Empty, first.AttemptId);
+        Assert.Empty(await service.ListNonResponsesAsync(employeeId));
+
+        var stored = await db.AssessmentAttempts.SingleAsync();
+        var repeat = await service.RecordNonResponseAsync(new NonResponseSave
+        {
+            EmployeeId = employeeId,
+            AssessmentCode = "disp-peer-repeat",
+            EvaluationType = EvaluationTypes.Peer,
+            EvaluatorEmployeeId = peerId,
+            Disposition = AssessmentResponseDispositions.Declined
+        });
+        AssertCallerOnly(repeat, employeeId, "disp-peer-repeat", EvaluationTypes.Peer, peerId, AssessmentResponseDispositions.Declined, Guid.Empty);
+        Assert.NotEqual(stored.AttemptId, repeat.AttemptId);
+        Assert.NotEqual(stored.StartedAt, repeat.RecordedAt);
+
+        var sameId = Guid.NewGuid();
+        SignIn(AppRoles.Hr);
+        await service.RecordNonResponseAsync(new NonResponseSave
+        {
+            AttemptId = sameId,
+            EmployeeId = employeeId,
+            AssessmentCode = "disp-peer-repeat",
+            EvaluationType = EvaluationTypes.Peer,
+            EvaluatorEmployeeId = peerId,
+            Disposition = AssessmentResponseDispositions.NoResponse
+        });
+        SignIn(AppRoles.DepartmentManager, peerId);
+        var idRepeat = await service.RecordNonResponseAsync(new NonResponseSave
+        {
+            AttemptId = sameId,
+            EmployeeId = employeeId,
+            AssessmentCode = "disp-peer-repeat",
+            EvaluationType = EvaluationTypes.Peer,
+            EvaluatorEmployeeId = peerId,
+            Disposition = AssessmentResponseDispositions.NoResponse
+        });
+        AssertCallerOnly(idRepeat, employeeId, "disp-peer-repeat", EvaluationTypes.Peer, peerId, AssessmentResponseDispositions.NoResponse, sameId);
+        Assert.Equal(2, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task HrPeerRow_ThenManagerSameDisposition_ReturnsCallerOnlySuccess()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var peerId = await SeedEmployeeAsync();
+        await PlaceInSameDepartmentAsync(employeeId, peerId);
+        await SeedScaleAssessmentAsync("disp-hr-peer");
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        SignIn(AppRoles.Hr);
+        var stored = await service.RecordNonResponseAsync(new NonResponseSave
+        {
+            EmployeeId = employeeId,
+            AssessmentCode = "disp-hr-peer",
+            EvaluationType = EvaluationTypes.Peer,
+            EvaluatorEmployeeId = peerId,
+            Disposition = AssessmentResponseDispositions.Declined
+        });
+
+        SignIn(AppRoles.DepartmentManager, peerId);
+        var repeat = await service.RecordNonResponseAsync(new NonResponseSave
+        {
+            EmployeeId = employeeId,
+            AssessmentCode = "disp-hr-peer",
+            EvaluationType = EvaluationTypes.Peer,
+            EvaluatorEmployeeId = peerId,
+            Disposition = AssessmentResponseDispositions.Declined
+        });
+        AssertCallerOnly(repeat, employeeId, "disp-hr-peer", EvaluationTypes.Peer, peerId, AssessmentResponseDispositions.Declined, Guid.Empty);
+        Assert.NotEqual(stored.AttemptId, repeat.AttemptId);
+        Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task HiddenSameId_DifferentDisposition_UsesNeutralMessage()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var peerId = await SeedEmployeeAsync();
+        await PlaceInSameDepartmentAsync(employeeId, peerId);
+        await SeedScaleAssessmentAsync("disp-id-diff");
+        var attemptId = Guid.NewGuid();
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        SignIn(AppRoles.Hr);
+        await service.RecordNonResponseAsync(new NonResponseSave
+        {
+            AttemptId = attemptId,
+            EmployeeId = employeeId,
+            AssessmentCode = "disp-id-diff",
+            EvaluationType = EvaluationTypes.Peer,
+            EvaluatorEmployeeId = peerId,
+            Disposition = AssessmentResponseDispositions.Declined
+        });
+
+        SignIn(AppRoles.DepartmentManager, peerId);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RecordNonResponseAsync(new NonResponseSave
+            {
+                AttemptId = attemptId,
+                EmployeeId = employeeId,
+                AssessmentCode = "disp-id-diff",
+                EvaluationType = EvaluationTypes.Peer,
+                EvaluatorEmployeeId = peerId,
+                Disposition = AssessmentResponseDispositions.Missing
+            }));
+        Assert.Equal(AssessmentNonResponseAccess.HiddenIdMessage, error.Message);
+        Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task HiddenRow_DoesNotTurnRefusalsIntoSuccess()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var peerId = await SeedEmployeeAsync();
+        var stranger = await SeedEmployeeAsync();
+        await PlaceInSameDepartmentAsync(employeeId, peerId);
+        await SeedScaleAssessmentAsync("disp-refuse-hidden");
+        var cycle = await _cycles.CreateCycleAsync(Cycle("HID-1"));
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        SignIn(AppRoles.Hr);
+        await service.RecordNonResponseAsync(new NonResponseSave
+        {
+            EmployeeId = employeeId,
+            AssessmentCode = "disp-refuse-hidden",
+            EvaluationType = EvaluationTypes.Peer,
+            EvaluatorEmployeeId = peerId,
+            EvaluationCycleId = cycle.Id,
+            Disposition = AssessmentResponseDispositions.Declined
+        });
+
+        SignIn(AppRoles.DepartmentManager, peerId);
+        var wrongAssessor = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RecordNonResponseAsync(new NonResponseSave
+            {
+                EmployeeId = employeeId,
+                AssessmentCode = "disp-refuse-hidden",
+                EvaluationType = EvaluationTypes.Peer,
+                EvaluatorEmployeeId = stranger,
+                EvaluationCycleId = cycle.Id,
+                Disposition = AssessmentResponseDispositions.Declined
+            }));
+        Assert.Equal(AssessmentAssessorRules.MustNameSelfAssessorMessage, wrongAssessor.Message);
+
+        SignIn(AppRoles.Hr);
+        await _cycles.CloseCycleAsync(cycle.Id);
+        SignIn(AppRoles.DepartmentManager, peerId);
+        var closed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RecordNonResponseAsync(new NonResponseSave
+            {
+                EmployeeId = employeeId,
+                AssessmentCode = "disp-refuse-hidden",
+                EvaluationType = EvaluationTypes.Peer,
+                EvaluatorEmployeeId = peerId,
+                EvaluationCycleId = cycle.Id,
+                Disposition = AssessmentResponseDispositions.Declined
+            }));
+        Assert.Equal(AssessmentAttemptPersistence.ClosedCycleMessage, closed.Message);
+        Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task AssessedHr_OwnSelfRepeat_SucceedsWithoutStoredFields()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("disp-own-self");
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        SignIn(AppRoles.Hr, employeeId);
+        var first = await service.RecordNonResponseAsync(NonResponse(employeeId, "disp-own-self", AssessmentResponseDispositions.Missing));
+        Assert.Empty(await service.ListNonResponsesAsync(employeeId));
+        var stored = await db.AssessmentAttempts.SingleAsync(item => item.AttemptId == first.AttemptId);
+
+        var repeat = await service.RecordNonResponseAsync(NonResponse(employeeId, "disp-own-self", AssessmentResponseDispositions.Missing));
+        AssertCallerOnly(repeat, employeeId, "disp-own-self", EvaluationTypes.Self, null, AssessmentResponseDispositions.Missing, Guid.Empty);
+        Assert.NotEqual(stored.AttemptId, repeat.AttemptId);
+        Assert.NotEqual(stored.StartedAt, repeat.RecordedAt);
+        Assert.Equal(1, await db.AssessmentAttempts.CountAsync());
+    }
+
+    [Fact]
+    public async Task NonResponseAudit_UsesNonResponseTexts_AndNormalSaveKeepsResultTexts()
+    {
+        var employeeId = await SeedEmployeeAsync();
+        var otherId = await SeedEmployeeAsync();
+        await SeedScaleAssessmentAsync("disp-audit-text");
+        var logger = new CapturingAuditLogger();
+        EncryptedAudit.Current = logger;
+
+        SignIn(AppRoles.Hr, otherId);
+        await using var db = _store.Open();
+        var service = new AssessmentService(db);
+        await service.RecordNonResponseAsync(NonResponse(employeeId, "disp-audit-text", AssessmentResponseDispositions.Missing));
+        var nonResponseAudit = Assert.Single(logger.Entries, item => item.Operation == "SelfEnteredForAnother");
+        Assert.Equal(AssessmentAssessorRules.NonResponseSelfEnteredForAnotherAuditMessage, nonResponseAudit.Message);
+        Assert.DoesNotContain("نتیجه", nonResponseAudit.Message);
+
+        logger.Entries.Clear();
+        await service.SaveAttemptAsync(ScaleAttempt(employeeId, "disp-audit-text", 6));
+        var saveAudit = Assert.Single(logger.Entries, item => item.Operation == "SelfEnteredForAnother");
+        Assert.Equal(AssessmentAssessorRules.SelfEnteredForAnotherAuditMessage, saveAudit.Message);
+    }
+
+    [Fact]
+    public void NonResponseUi_CoversAssessorConfirmSaveListAndTypeLabels()
+    {
+        Assert.Equal(AssessmentAssessorPicker.ChoiceRequiredMessage, AssessmentAssessorPicker.StartRefusal(true, false));
+        Assert.Null(AssessmentAssessorPicker.StartRefusal(true, true));
+        Assert.Equal(AssessmentAssessorPicker.NoAssessorNotice, AssessmentAssessorPicker.NoticeForChoice(true, true, null));
+        Assert.Equal(
+            AssessmentAssessorPicker.ChosenAssessorNoLongerEligibleMessage,
+            AssessmentAssessorPicker.MessageForChosenAssessorRefusal(true, AssessmentAssessorRules.PeerAssessorInvalidMessage));
+        Assert.Null(AssessmentNonResponseUi.ChosenEvaluator(true, false, null, Guid.NewGuid()));
+        Assert.Equal("ثبت شد.", AssessmentNonResponseUi.SuccessMessage);
+        Assert.Contains("ارزیابی بدون ارزیاب ثبت می‌شود.", AssessmentNonResponseUi.ConfirmMessage("بدون پاسخ", "مقیاس", AssessmentAssessorPicker.NoAssessorNotice));
+        Assert.Equal("ارزیابی همتا", AssessmentNonResponseUi.EvaluationTypeLabel(EvaluationTypes.Peer));
+        Assert.Equal("خودارزیابی", AssessmentNonResponseUi.EvaluationTypeLabel(EvaluationTypes.Self));
+        Assert.Equal("نوع ارزیابی نامشخص", AssessmentNonResponseUi.EvaluationTypeLabel("Mystery"));
+        var line = AssessmentNonResponseUi.FormatListRow("مقیاس", "از پاسخ خودداری شد", new DateTime(2026, 3, 4), EvaluationTypes.Peer);
+        Assert.Equal("مقیاس · ارزیابی همتا · از پاسخ خودداری شد · 2026/03/04", line);
+        Assert.True(AssessmentCenterPersonLoad.ShouldApply(2, 2, Guid.Empty, Guid.Empty));
+        Assert.False(AssessmentNonResponseUi.ShouldRefreshAfterSave(Guid.NewGuid(), Guid.NewGuid()));
     }
 
     [Fact]
@@ -771,11 +1010,24 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         Assert.Contains("Tag=\"Declined\"", xaml);
         Assert.Contains("RecordNonResponseAsync", code);
         Assert.Contains("ListNonResponsesAsync", code);
-        Assert.Contains("yyyy/MM/dd", code);
+        Assert.Contains("AssessmentAssessorPicker.StartRefusal", code);
+        Assert.Contains("NoticeForChoice", code);
+        Assert.Contains("MessageForChosenAssessorRefusal", code);
+        Assert.Contains("LastRecordingAuditWarning", code);
+        Assert.Contains("NonResponseRecordButton.IsEnabled = false", code);
+        Assert.Contains("AttemptId = attemptId", code);
+        Assert.Contains("AssessmentCenterPersonLoad.ShouldApply", code);
+        Assert.Contains("AssessmentNonResponseUi.SuccessMessage", code);
+        Assert.Contains("AssessmentNonResponseUi.FormatListRow", code);
+        Assert.Contains("yyyy/MM/dd", File.ReadAllText(Path.Combine(root, "HR.Core", "Services", "Assessments", "AssessmentNonResponseUi.cs")));
         var bindStart = code.IndexOf("Task BindNonResponsesAsync", StringComparison.Ordinal);
         var bindEnd = code.IndexOf("void NonResponseRecord_Click", StringComparison.Ordinal);
         Assert.True(bindStart >= 0 && bindEnd > bindStart);
         Assert.DoesNotContain("TotalScore", code.Substring(bindStart, bindEnd - bindStart));
+        var reloadStart = code.IndexOf("Task ReloadAssessmentsAsync", StringComparison.Ordinal);
+        var reloadEnd = code.IndexOf("void BindRows", StringComparison.Ordinal);
+        var reload = code.Substring(reloadStart, reloadEnd - reloadStart);
+        Assert.True(reload.LastIndexOf("BindNonResponsesAsync", StringComparison.Ordinal) > reload.IndexOf("BindSelectedPerson", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -831,6 +1083,27 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         {
             try { Directory.Delete(aiRoot, recursive: true); } catch (IOException) { }
         }
+    }
+
+    private static void AssertCallerOnly(
+        NonResponseSummary row,
+        Guid employeeId,
+        string code,
+        string evaluationType,
+        Guid? evaluatorId,
+        string disposition,
+        Guid attemptId)
+    {
+        Assert.Equal(attemptId, row.AttemptId);
+        Assert.Equal(employeeId, row.EmployeeId);
+        Assert.Equal(code, row.AssessmentCode);
+        Assert.Equal(evaluationType, row.EvaluationType);
+        Assert.Equal(evaluatorId, row.EvaluatorEmployeeId);
+        Assert.Equal(disposition, row.Disposition);
+        Assert.Equal(string.Empty, row.Title);
+        Assert.Equal(default, row.RecordedAt);
+        Assert.False(row.AssessorIdentityConfidential);
+        Assert.Equal(string.Empty, row.AssessorIdentityLabel);
     }
 
     private static string ProjectUiLabelsSafe() => string.Empty;

@@ -12,7 +12,6 @@ namespace HR.Services.Assessments
     public static class AssessmentNonResponseAccess
     {
         public const string HiddenIdMessage = "این شناسه قابل استفاده نیست.";
-        public const string HiddenRecordMessage = "این ثبت انجام نشد.";
         public const string ListDeniedMessage = "مشاهده ثبت‌های بدون پاسخ برای شما مجاز نیست.";
 
         public static bool IsAssessedEmployee(Guid employeeId)

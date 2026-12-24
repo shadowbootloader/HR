@@ -29,4 +29,23 @@ namespace HR.Services.Assessments
         public Guid? EvaluationCycleId { get; init; }
         public int? ProjectId { get; init; }
     }
+
+    public sealed class NonResponseReplayLookup
+    {
+        public static NonResponseReplayLookup None { get; } = new() { Kind = NonResponseReplayKind.None };
+        public static NonResponseReplayLookup HiddenExact { get; } = new() { Kind = NonResponseReplayKind.HiddenExact };
+
+        public static NonResponseReplayLookup Visible(NonResponseSummary row)
+            => new() { Kind = NonResponseReplayKind.Visible, Row = row };
+
+        public NonResponseReplayKind Kind { get; init; }
+        public NonResponseSummary? Row { get; init; }
+    }
+
+    public enum NonResponseReplayKind
+    {
+        None = 0,
+        Visible = 1,
+        HiddenExact = 2
+    }
 }

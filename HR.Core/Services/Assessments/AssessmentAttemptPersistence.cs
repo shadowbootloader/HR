@@ -621,7 +621,7 @@ namespace HR.Services.Assessments
                 .AnyAsync(item => item.SubmittedAt != null && item.SubmittedAt > after);
         }
 
-        public static async Task<NonResponseSummary?> ResolveNonResponseReplayAsync(
+        public static async Task<NonResponseReplayLookup> ResolveNonResponseReplayAsync(
             PersonnelDbContext db,
             NonResponseSave save,
             AttemptExecutionContext context,
@@ -633,30 +633,59 @@ namespace HR.Services.Assessments
 
             var attemptId = NormalizeAttemptId(save.AttemptId);
             if (attemptId == null)
-                return null;
+                return NonResponseReplayLookup.None;
 
             var existing = await db.AssessmentAttempts.AsNoTracking()
                 .Include(item => item.Assessment)
                 .FirstOrDefaultAsync(item => item.AttemptId == attemptId.Value);
             if (existing == null)
-                return null;
+                return NonResponseReplayLookup.None;
 
             if (AssessmentAttemptResults.IsCompletedResultRow(existing))
                 throw new InvalidOperationException(NonResponseIdUsedByCompletedMessage);
 
-            if (!await AssessmentNonResponseAccess.CanSeeAsync(db, existing.EmployeeId, existing.EvaluationType))
-                throw new InvalidOperationException(AssessmentNonResponseAccess.HiddenIdMessage);
+            var canSee = await AssessmentNonResponseAccess.CanSeeAsync(
+                db, existing.EmployeeId, existing.EvaluationType);
+            var exact = MatchesIdentity(existing, save.EmployeeId, save.AssessmentCode, context)
+                && MatchesAssessor(existing, save.EmployeeId, context)
+                && string.Equals(existing.ResponseDisposition, disposition, StringComparison.Ordinal);
 
-            if (!MatchesIdentity(existing, save.EmployeeId, save.AssessmentCode, context)
-                || !MatchesAssessor(existing, save.EmployeeId, context))
+            if (!exact)
             {
-                throw new InvalidOperationException(MismatchedAttemptIdMessage);
+                if (!canSee)
+                    throw new InvalidOperationException(AssessmentNonResponseAccess.HiddenIdMessage);
+                if (!MatchesIdentity(existing, save.EmployeeId, save.AssessmentCode, context)
+                    || !MatchesAssessor(existing, save.EmployeeId, context))
+                {
+                    throw new InvalidOperationException(MismatchedAttemptIdMessage);
+                }
+
+                throw new InvalidOperationException(NonResponseAlreadyRecordedDifferentDispositionMessage);
             }
 
-            if (!string.Equals(existing.ResponseDisposition, disposition, StringComparison.Ordinal))
-                throw new InvalidOperationException(NonResponseAlreadyRecordedDifferentDispositionMessage);
+            if (canSee)
+                return NonResponseReplayLookup.Visible(ToNonResponseSummary(existing));
 
-            return ToNonResponseSummary(existing);
+            return NonResponseReplayLookup.HiddenExact;
+        }
+
+        public static NonResponseSummary ToCallerOnlySummary(NonResponseSave save, string disposition)
+        {
+            ArgumentNullException.ThrowIfNull(save);
+            return new NonResponseSummary
+            {
+                AttemptId = NormalizeAttemptId(save.AttemptId) ?? Guid.Empty,
+                EmployeeId = save.EmployeeId,
+                AssessmentCode = save.AssessmentCode ?? string.Empty,
+                Title = string.Empty,
+                Disposition = disposition,
+                DispositionLabel = AssessmentResponseDispositions.Label(disposition),
+                RecordedAt = save.RecordedAt,
+                EvaluationType = EvaluationTypes.Normalize(save.EvaluationType),
+                EvaluatorEmployeeId = save.EvaluatorEmployeeId,
+                EvaluationCycleId = save.EvaluationCycleId,
+                ProjectId = save.ProjectId
+            };
         }
 
         public static NonResponseSummary ToNonResponseSummary(AssessmentAttempt existing)

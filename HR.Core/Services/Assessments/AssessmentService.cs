@@ -1044,8 +1044,8 @@ namespace HR.Services.Assessments
             AssessmentAccess.RequireRecordAttempt(save.EmployeeId, context.EvaluationType);
 
             var replay = await AssessmentAttemptPersistence.ResolveNonResponseReplayAsync(Db, save, context, disposition);
-            if (replay != null)
-                return (replay, true);
+            if (replay.Kind == NonResponseReplayKind.Visible && replay.Row != null)
+                return (replay.Row, true);
 
             AssessmentAttempt attempt;
             var recordedAt = save.RecordedAt == default ? DateTime.UtcNow : save.RecordedAt;
@@ -1059,6 +1059,9 @@ namespace HR.Services.Assessments
                 await AssessmentAttemptPersistence.EnsureNonResponseRecordingAllowedAsync(
                     Db, assessment, save.EmployeeId, context);
 
+                if (replay.Kind == NonResponseReplayKind.HiddenExact)
+                    return (AssessmentAttemptPersistence.ToCallerOnlySummary(save, disposition), true);
+
                 var latest = await AssessmentAttemptPersistence.FindLatestNonResponseAsync(
                     Db, assessment.AssessmentId, save.EmployeeId, context);
                 if (latest != null
@@ -1067,7 +1070,7 @@ namespace HR.Services.Assessments
                         Db, assessment.AssessmentId, save.EmployeeId, context, latest.StartedAt))
                 {
                     if (!await AssessmentNonResponseAccess.CanSeeAsync(Db, latest.EmployeeId, latest.EvaluationType))
-                        throw new InvalidOperationException(AssessmentNonResponseAccess.HiddenRecordMessage);
+                        return (AssessmentAttemptPersistence.ToCallerOnlySummary(save, disposition), true);
                     return (AssessmentAttemptPersistence.ToNonResponseSummary(latest), true);
                 }
 
@@ -1077,8 +1080,8 @@ namespace HR.Services.Assessments
             catch (Exception)
             {
                 var recovered = await AssessmentAttemptPersistence.ResolveNonResponseReplayAsync(Db, save, context, disposition);
-                if (recovered != null)
-                    return (recovered, true);
+                if (recovered.Kind == NonResponseReplayKind.Visible && recovered.Row != null)
+                    return (recovered.Row, true);
                 throw;
             }
 
@@ -1096,8 +1099,10 @@ namespace HR.Services.Assessments
                 DiscardAttempt(attempt);
                 DiscardTrackedAssessmentState(includeCatalog: false, includeAssignments: false);
                 var recovered = await AssessmentAttemptPersistence.ResolveNonResponseReplayAsync(Db, save, context, disposition);
-                if (recovered != null)
-                    return (recovered, true);
+                if (recovered.Kind == NonResponseReplayKind.Visible && recovered.Row != null)
+                    return (recovered.Row, true);
+                if (recovered.Kind == NonResponseReplayKind.HiddenExact)
+                    return (AssessmentAttemptPersistence.ToCallerOnlySummary(save, disposition), true);
                 throw;
             }
 
