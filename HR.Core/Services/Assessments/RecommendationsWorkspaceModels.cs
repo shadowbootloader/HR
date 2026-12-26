@@ -11,6 +11,9 @@ namespace HR.Services.Assessments
         public const string Unassigned = "—";
         public const string AdvisoryDisclaimer =
             "این پیشنهادها صرفاً تحلیلی و مشورتی هستند. هیچ ارتقا، جابه‌جایی، خاتمه همکاری یا تصمیم خودکار منابع انسانی صادر نمی‌شود و هر اقدام باید توسط بازبین انسانی تأیید شود.";
+        public const string MissingCycleJobProfile = "شناسنامه شغلی در این دوره ندارد";
+        public const string OutsideCycleSnapshot = "خارج از اسنپ‌شات دوره، بر اساس شغل فعلی";
+        public const string TalentBreakdownEmpty = "شکست شایستگی برای این مورد ثبت نشده است.";
         public const string RetentionAssessmentCode = "meyer-allen-retention";
         public const double RetentionRiskScoreExclusiveUpperBound = 60;
         public const decimal HighCriticalitySummaryInclusiveLowerBound = 60m;
@@ -224,6 +227,7 @@ namespace HR.Services.Assessments
         public IReadOnlyList<string> IdpFocusAreas { get; init; } = Array.Empty<string>();
         public string IdpFocusPreview { get; init; } = RecommendationUiLabels.Unassigned;
         public IReadOnlyList<CompetencyBreakdownRow> Breakdowns { get; init; } = Array.Empty<CompetencyBreakdownRow>();
+        public string BreakdownEmptyLabel { get; init; } = RecommendationUiLabels.TalentBreakdownEmpty;
         public IReadOnlyList<string> NextSteps { get; init; } = Array.Empty<string>();
         public string GovernanceDisclaimer { get; init; } = RecommendationUiLabels.AdvisoryDisclaimer;
     }

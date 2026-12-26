@@ -3,6 +3,7 @@ using System.Reflection;
 using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -118,6 +119,27 @@ public class JobProfileVersionServiceTests : IAsyncLifetime
 
         await using var db = _store.Open();
         Assert.Equal(1, await db.JobProfileVersions.CountAsync(item => item.JobProfileId == profile.Id));
+    }
+
+    [Fact]
+    public async Task PublishAsync_LogsReuseWhenLatestVersionIsUnchanged()
+    {
+        var profile = await SeedCompleteProfileAsync("JP-REUSE-LOG", "ثبت استفاده دوباره");
+        var logger = new CapturingAuditLogger();
+        EncryptedAudit.Current = logger;
+        try
+        {
+            var first = await _versions.PublishAsync(profile.Id);
+            var second = await _versions.PublishAsync(profile.Id);
+            Assert.True(first.Created);
+            Assert.False(second.Created);
+            Assert.Equal(1, logger.Entries.Count(item => item.Operation == "Publish" && item.Outcome == "success"));
+            Assert.Equal(1, logger.Entries.Count(item => item.Operation == "Reuse" && item.Outcome == "success"));
+        }
+        finally
+        {
+            EncryptedAudit.ResetForTests();
+        }
     }
 
     [Fact]
@@ -1035,5 +1057,15 @@ public class JobProfileVersionServiceTests : IAsyncLifetime
                 return false;
             return context.ChangeTracker.Entries<JobProfileVersion>().Any(entry => entry.State == EntityState.Added);
         }
+    }
+
+    private sealed class CapturingAuditLogger : IEncryptedAuditLogger
+    {
+        public List<EncryptedAuditWrite> Entries { get; } = new();
+        public EncryptedLoggingStatus GetStatus() => new();
+        public void Write(EncryptedAuditWrite entry) => Entries.Add(entry);
+        public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public void ReloadSettings() { }
+        public void Dispose() { }
     }
 }

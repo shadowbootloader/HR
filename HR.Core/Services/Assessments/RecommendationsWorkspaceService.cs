@@ -454,7 +454,26 @@ namespace HR.Services.Assessments
                 .Distinct()
                 .ToList();
             var competencyProfiles = await analytics.GetEmployeeCompetencyProfilesAsync(placementIds);
-            var assignments = await jobProfiles.GetActiveJobProfilesAsync(placementIds);
+            EvaluationCycleSnapshotReadResult? cycleSnapshot = null;
+            if (cycle != null)
+                cycleSnapshot = await LoadCycleSnapshotAsync(cycle.Id, placementIds);
+
+            IReadOnlyDictionary<Guid, EmployeeJobAssignmentRecord> assignments;
+            if (cycleSnapshot is { HasSnapshot: true })
+            {
+                var liveIds = placementIds
+                    .Where(id => cycleSnapshot.Employees.TryGetValue(id, out var answer)
+                        && answer.Kind == EvaluationCycleEmployeeSnapshotReadKind.NotInSnapshot)
+                    .ToList();
+                assignments = liveIds.Count == 0
+                    ? new Dictionary<Guid, EmployeeJobAssignmentRecord>()
+                    : await jobProfiles.GetActiveJobProfilesAsync(liveIds);
+            }
+            else
+            {
+                assignments = await jobProfiles.GetActiveJobProfilesAsync(placementIds);
+            }
+
             var allPlans = await idp.ListIdpsAsync();
             var plansByEmployee = allPlans
                 .GroupBy(item => item.EmployeeId)
@@ -477,7 +496,36 @@ namespace HR.Services.Assessments
                 if (!plansByEmployee.TryGetValue(placement.EmployeeId, out var plans))
                     plans = Array.Empty<IndividualDevelopmentPlanDto>();
                 retentionByEmployee.TryGetValue(placement.EmployeeId, out var retentionScore);
-                var breakdowns = BuildAssignmentGaps(assignment, competencyProfile);
+
+                string? snapshotBasisLabel = null;
+                var keepWithoutTalentSignal = false;
+                IReadOnlyList<CompetencyBreakdownRow> breakdowns;
+                if (cycleSnapshot is { HasSnapshot: true }
+                    && cycleSnapshot.Employees.TryGetValue(placement.EmployeeId, out var employeeSnapshot))
+                {
+                    if (employeeSnapshot.Kind == EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithJobProfile)
+                    {
+                        assignment = AssignmentFromSnapshot(employeeSnapshot);
+                        breakdowns = BuildAssignmentGaps(assignment, competencyProfile);
+                    }
+                    else if (employeeSnapshot.Kind == EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithoutJobProfile)
+                    {
+                        assignment = null;
+                        breakdowns = Array.Empty<CompetencyBreakdownRow>();
+                        snapshotBasisLabel = RecommendationUiLabels.MissingCycleJobProfile;
+                        keepWithoutTalentSignal = true;
+                    }
+                    else
+                    {
+                        breakdowns = BuildAssignmentGaps(assignment, competencyProfile);
+                        snapshotBasisLabel = RecommendationUiLabels.OutsideCycleSnapshot;
+                    }
+                }
+                else
+                {
+                    breakdowns = BuildAssignmentGaps(assignment, competencyProfile);
+                }
+
                 var row = ToTalentRow(
                     placement,
                     employee,
@@ -486,7 +534,9 @@ namespace HR.Services.Assessments
                     assignment,
                     plans,
                     retentionScore,
-                    breakdowns);
+                    breakdowns,
+                    snapshotBasisLabel,
+                    keepWithoutTalentSignal);
 
                 if (row != null)
                     rows.Add(row);
@@ -503,7 +553,9 @@ namespace HR.Services.Assessments
             EmployeeJobAssignmentRecord? assignment,
             IReadOnlyList<IndividualDevelopmentPlanDto> plans,
             double? retentionScore,
-            IReadOnlyList<CompetencyBreakdownRow> breakdowns)
+            IReadOnlyList<CompetencyBreakdownRow> breakdowns,
+            string? snapshotBasisLabel = null,
+            bool keepWithoutTalentSignal = false)
         {
             var criticality = placement.CriticalityView;
             var highCriticality = criticality.HasEvidence &&
@@ -517,9 +569,11 @@ namespace HR.Services.Assessments
             var gaps = breakdowns.Where(item => !item.IsMet).Select(item => item.CompetencyTitle).ToList();
             var hasGaps = gaps.Count > 0;
 
-            if (!keyTalent && !retentionRisk && !succession && !hasGaps && placement.PlacementStatus != PlacementStatus.Placed)
+            if (!keepWithoutTalentSignal
+                && !keyTalent && !retentionRisk && !succession && !hasGaps && placement.PlacementStatus != PlacementStatus.Placed)
                 return null;
-            if (!keyTalent && !retentionRisk && !succession && !hasGaps)
+            if (!keepWithoutTalentSignal
+                && !keyTalent && !retentionRisk && !succession && !hasGaps)
                 return null;
 
             string kind;
@@ -566,7 +620,7 @@ namespace HR.Services.Assessments
                 KindForeground = tone.Foreground,
                 KindBackground = tone.Background,
                 KindBorder = tone.Border,
-                Summary = BuildTalentSummary(kind, placement, retentionRisk, highCriticality, hasGaps, assignment),
+                Summary = BuildTalentSummary(kind, placement, retentionRisk, highCriticality, hasGaps, assignment, snapshotBasisLabel),
                 NineBoxLabel = placement.BoxNumber is int box
                     ? RecommendationUiLabels.ToPersianDigits(box) + " · " + (placement.BoxLabelFa ?? RecommendationUiLabels.Unassigned)
                     : (placement.InsufficientReason ?? "داده ناکافی برای جایگاه نه‌خانه‌ای"),
@@ -582,7 +636,10 @@ namespace HR.Services.Assessments
                 IdpFocusAreas = distinctFocus,
                 IdpFocusPreview = RecommendationUiLabels.Preview(distinctFocus),
                 Breakdowns = breakdowns,
-                NextSteps = BuildTalentNextSteps(kind, placement, gaps, retentionRisk, highCriticality),
+                BreakdownEmptyLabel = string.Equals(snapshotBasisLabel, RecommendationUiLabels.MissingCycleJobProfile, StringComparison.Ordinal)
+                    ? RecommendationUiLabels.MissingCycleJobProfile
+                    : RecommendationUiLabels.TalentBreakdownEmpty,
+                NextSteps = BuildTalentNextSteps(kind, placement, gaps, retentionRisk, highCriticality, snapshotBasisLabel),
                 GovernanceDisclaimer = placement.GovernanceDisclaimerFa
             };
         }
@@ -638,6 +695,40 @@ namespace HR.Services.Assessments
 
             return rows;
         }
+
+        private async Task<EvaluationCycleSnapshotReadResult> LoadCycleSnapshotAsync(
+            Guid cycleId,
+            IReadOnlyCollection<Guid> employeeIds)
+        {
+            await using var db = await _factory.CreateDbContextAsync();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            foreach (var id in employeeIds)
+                EmployeeReadAccess.RequireEmployeeRecord(id);
+            return await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(db, cycleId, employeeIds);
+        }
+
+        private static EmployeeJobAssignmentRecord AssignmentFromSnapshot(EvaluationCycleEmployeeSnapshotRead snapshot)
+            => new()
+            {
+                Id = snapshot.EmployeeJobAssignmentId ?? Guid.Empty,
+                EmployeeId = snapshot.EmployeeId,
+                JobProfileId = snapshot.JobProfileVersionId ?? Guid.Empty,
+                IsPrimary = true,
+                JobProfile = new JobProfileRecord
+                {
+                    Code = snapshot.ProfileCode ?? string.Empty,
+                    Title = snapshot.ProfileTitle ?? string.Empty,
+                    IsActive = true,
+                    CompetencyRequirements = snapshot.Requirements.Select(item => new JobProfileCompetencyRecord
+                    {
+                        CompetencyId = item.CompetencyId,
+                        CompetencyCode = item.Code,
+                        CompetencyTitle = item.Title,
+                        RequiredLevel = item.RequiredLevel,
+                        IsCritical = item.IsCritical
+                    }).ToList()
+                }
+            };
 
         private async Task<Dictionary<Guid, double?>> LoadRetentionScoresAsync(
             IReadOnlyCollection<Guid> employeeIds,
@@ -859,7 +950,8 @@ namespace HR.Services.Assessments
             NineBoxPlacement placement,
             IReadOnlyList<string> gaps,
             bool retentionRisk,
-            bool highCriticality)
+            bool highCriticality,
+            string? snapshotBasisLabel = null)
         {
             var steps = new List<string>
             {
@@ -872,7 +964,9 @@ namespace HR.Services.Assessments
                 steps.Add("ریسک ماندگاری را با گفتگوی نگهداشت و بررسی نقش کلیدی پیگیری کنید؛ نبض ماندگاری ابزار تنبیه یا رتبه‌بندی منفی نیست.");
             if (highCriticality)
                 steps.Add("برای نقش با بحرانیت بالا، گزینه‌های جانشین‌پروری و انتقال دانش را با بازبین انسانی مطرح کنید.");
-            if (gaps.Count > 0)
+            if (string.Equals(snapshotBasisLabel, RecommendationUiLabels.MissingCycleJobProfile, StringComparison.Ordinal))
+                steps.Add(RecommendationUiLabels.MissingCycleJobProfile);
+            else if (gaps.Count > 0)
                 steps.Add("تمرکز پیشنهادی برنامه توسعه: " + RecommendationUiLabels.Preview(gaps, 4) + ".");
             if (kind == RecommendationUiLabels.SuccessionKind)
                 steps.Add("فرصت ارتقا یا جانشینی فقط پیشنهاد گفتگو است و ارتقای خودکار محسوب نمی‌شود.");
@@ -885,7 +979,8 @@ namespace HR.Services.Assessments
             bool retentionRisk,
             bool highCriticality,
             bool hasGaps,
-            EmployeeJobAssignmentRecord? assignment)
+            EmployeeJobAssignmentRecord? assignment,
+            string? snapshotBasisLabel = null)
         {
             var parts = new List<string> { kind };
             if (placement.BoxNumber is int box && !string.IsNullOrWhiteSpace(placement.BoxLabelFa))
@@ -898,6 +993,8 @@ namespace HR.Services.Assessments
                 parts.Add("شکاف شایستگی نقش فعلی");
             if (!string.IsNullOrWhiteSpace(assignment?.JobProfile?.Title))
                 parts.Add(assignment!.JobProfile!.Title);
+            if (!string.IsNullOrWhiteSpace(snapshotBasisLabel))
+                parts.Add(snapshotBasisLabel);
             return string.Join(" · ", parts);
         }
 
