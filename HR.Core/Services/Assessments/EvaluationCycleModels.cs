@@ -11,5 +11,8 @@ namespace HR.Services.Assessments
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; }
         public string? CreatedBy { get; set; }
+        public IReadOnlyList<Guid> OverlappingAssignmentEmployeeIds { get; set; } = Array.Empty<Guid>();
+        public IReadOnlyList<string> OverlappingAssignmentNames { get; set; } = Array.Empty<string>();
+        public int OverlappingAssignmentHiddenCount { get; set; }
     }
 }
