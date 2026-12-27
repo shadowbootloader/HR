@@ -12,6 +12,7 @@ namespace HR.Pages
 {
     public partial class EvaluationCyclesPage : Page
     {
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private readonly EvaluationCyclesWorkspaceService _workspace;
         private readonly EvaluationCycleEventReader _events;
         private readonly EvaluationCycleEventViewState _eventView = new();
@@ -24,13 +25,17 @@ namespace HR.Pages
         private bool _reloadQueued;
         private readonly SearchDebounce _searchDebounce = new();
 
+        public event Action<Page>? NavigationRequested;
+
         public EvaluationCyclesPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
             ArgumentNullException.ThrowIfNull(dbContextFactory);
+            _dbContextFactory = dbContextFactory;
             _workspace = new EvaluationCyclesWorkspaceService(dbContextFactory);
             _events = new EvaluationCycleEventReader(dbContextFactory);
             InitializeComponent();
             ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.EvaluationCyclesWrite));
+            ApplyAggregationVisibility();
             ResetForm();
             BindEventPanels();
 
@@ -134,7 +139,18 @@ namespace HR.Pages
             FormCard.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             FormColumn.Width = canManage ? new GridLength(360) : new GridLength(0);
             FormGapColumn.Width = canManage ? new GridLength(16) : new GridLength(0);
+            ApplyAggregationVisibility();
         }
+
+        private void ApplyAggregationVisibility()
+        {
+            AggregationButton.Visibility = EvaluationAggregationWorkspaceService.CanOpenScreen
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        private void OpenAggregation_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new EvaluationAggregationPage(_dbContextFactory));
 
         private void BindLookups(EvaluationCyclesListSnapshot snapshot)
         {

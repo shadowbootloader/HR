@@ -1,0 +1,326 @@
+<Page x:Class="HR.Pages.EvaluationAggregationPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+      Background="#0B1120"
+      FlowDirection="RightToLeft"
+      FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+      Foreground="White">
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="BorderBrush" Value="#1E293B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+        <Style x:Key="FormLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Background" Value="#3B82F6"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2563EB"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Background" Value="#475569"/>
+                                <Setter Property="Foreground" Value="#94A3B8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#1E293B"/>
+        </Style>
+        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#7F1D1D"/>
+        </Style>
+    </Page.Resources>
+
+    <Grid Margin="20,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="0,0,0,14" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="BackToCyclesButton" Content="بازگشت به چرخه‌ها" Style="{StaticResource GhostButton}"
+                        Margin="0,0,8,0" Click="BackToCycles_Click"/>
+                <Button x:Name="ReloadButton" Content="بازخوانی" Style="{StaticResource PrimaryButton}" Click="Reload_Click"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="42" Height="42" CornerRadius="12" Background="#0C2A33" BorderBrush="#00E5D4" BorderThickness="1" Margin="0,0,12,0">
+                    <materialDesign:PackIcon Kind="ChartBoxOutline" Width="24" Height="24"
+                                             Style="{StaticResource NeonIcon}"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="تجمیع نتایج ارزیابی" FontSize="24" FontWeight="Bold"/>
+                    <TextBlock Text="انتشار سیاست، اتصال به چرخه، محاسبه پیش‌نویس و انتشار نتیجه"
+                               Foreground="#94A3B8" FontSize="13" Margin="0,2,0,0"/>
+                </StackPanel>
+            </StackPanel>
+        </DockPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer.Resources>
+                <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+            </ScrollViewer.Resources>
+            <StackPanel>
+                <TextBlock x:Name="LoadingText" Text="در حال بارگذاری تجمیع نتایج..." Foreground="#94A3B8"
+                           Margin="0,0,0,8" Visibility="Collapsed"/>
+                <TextBlock x:Name="StatusText" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.1*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <DockPanel Grid.Column="0">
+                            <TextBlock DockPanel.Dock="Top" Text="سیاست‌های تجمیع" FontSize="20" FontWeight="Bold" Margin="0,0,0,8"/>
+                            <TextBlock DockPanel.Dock="Top" Text="نسخه‌های منتشرشده تغییرناپذیرند. هر تغییر یک نسخه تازه است."
+                                       Foreground="#94A3B8" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="280">
+                                <ScrollViewer.Resources>
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+                                </ScrollViewer.Resources>
+                                <ItemsControl x:Name="PolicyItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#111827" BorderBrush="#1E293B" BorderThickness="1"
+                                                    CornerRadius="10" Padding="10,8" Margin="0,0,0,8">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding VersionLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding WeightsLabel}" Foreground="#93C5FD" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                                    <TextBlock Margin="0,4,0,0" Foreground="#94A3B8" TextWrapping="Wrap">
+                                                        <Run Text="{Binding MissingSourcePolicyLabel, Mode=OneWay}"/>
+                                                        <Run Text=" · "/>
+                                                        <Run Text="{Binding LateResponsePolicyLabel, Mode=OneWay}"/>
+                                                        <Run Text=" · حداقل همتا: "/>
+                                                        <Run Text="{Binding MinPeerCount, Mode=OneWay}"/>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </DockPanel>
+                        <Border Grid.Column="2" Background="#111827" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="12" Padding="12">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="420">
+                                <ScrollViewer.Resources>
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+                                </ScrollViewer.Resources>
+                                <StackPanel>
+                                    <TextBlock Text="انتشار نسخه تازه" FontSize="16" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
+                                    <Button x:Name="LoadStartingDraftButton" Content="بارگذاری پیش‌نویس ۲۰/۵۰/۳۰"
+                                            Style="{StaticResource GhostButton}" Margin="0,0,0,10" Click="LoadStartingDraft_Click"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="شناسه سیاست"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                    <TextBox x:Name="PolicyCodeBox" Height="38" Margin="0,0,0,8" FlowDirection="LeftToRight"
+                                             Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                    <TextBlock Style="{StaticResource FormLabel}"><Run Text="عنوان سیاست"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                    <TextBox x:Name="PolicyTitleBox" Height="38" Margin="0,0,0,8"
+                                             Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                    <UniformGrid Columns="2">
+                                        <StackPanel Margin="0,0,8,8">
+                                            <TextBlock Text="وزن خودارزیابی" Style="{StaticResource FormLabel}"/>
+                                            <TextBox x:Name="SelfWeightBox" Height="36" FlowDirection="LeftToRight"
+                                                     Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,0,8">
+                                            <TextBlock Text="وزن مدیر" Style="{StaticResource FormLabel}"/>
+                                            <TextBox x:Name="ManagerWeightBox" Height="36" FlowDirection="LeftToRight"
+                                                     Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,8">
+                                            <TextBlock Text="وزن همتا" Style="{StaticResource FormLabel}"/>
+                                            <TextBox x:Name="PeerWeightBox" Height="36" FlowDirection="LeftToRight"
+                                                     Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,0,8">
+                                            <TextBlock Text="وزن ۳۶۰ (اختیاری)" Style="{StaticResource FormLabel}"/>
+                                            <TextBox x:Name="ThreeSixtyWeightBox" Height="36" FlowDirection="LeftToRight"
+                                                     Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,8">
+                                            <TextBlock Text="وزن آزمون تخصصی (اختیاری)" Style="{StaticResource FormLabel}"/>
+                                            <TextBox x:Name="TechnicalWeightBox" Height="36" FlowDirection="LeftToRight"
+                                                     Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,0,8">
+                                            <TextBlock Text="حداقل تعداد همتا" Style="{StaticResource FormLabel}"/>
+                                            <TextBox x:Name="MinPeerCountBox" Height="36" FlowDirection="LeftToRight"
+                                                     Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+                                    <TextBlock Text="سیاست منبع ناقص" Style="{StaticResource FormLabel}"/>
+                                    <ComboBox x:Name="MissingSourcePolicyBox" Height="38" Margin="0,0,0,8"
+                                              DisplayMemberPath="Label" SelectedValuePath="Value"
+                                              Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                                    <TextBlock Text="سیاست پاسخ دیرهنگام" Style="{StaticResource FormLabel}"/>
+                                    <ComboBox x:Name="LateResponsePolicyBox" Height="38" Margin="0,0,0,8"
+                                              DisplayMemberPath="Label" SelectedValuePath="Value"
+                                              Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                                    <TextBlock Text="آستانه اختلاف (اختیاری)" Style="{StaticResource FormLabel}"/>
+                                    <TextBox x:Name="DisagreementThresholdBox" Height="36" Margin="0,0,0,8" FlowDirection="LeftToRight"
+                                             Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                    <CheckBox x:Name="ConfirmLowPeerBox" Content="تأیید هشدار حداقل همتای ۱ یا ۲"
+                                              Foreground="#FDE68A" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="PolicyErrorText" Foreground="#F87171" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <Button x:Name="PublishPolicyButton" Content="انتشار نسخه سیاست" Style="{StaticResource PrimaryButton}"
+                                            Click="PublishPolicy_Click"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="اتصال سیاست به چرخه" FontSize="20" FontWeight="Bold" Margin="0,0,0,8"/>
+                        <TextBlock Text="چرخه برنامه‌ریزی‌شده یا فعال را انتخاب کنید. پس از انتشار اولین نتیجه، سیاست قفل می‌شود."
+                                   Foreground="#94A3B8" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                        <TextBlock Text="چرخه ارزیابی" Style="{StaticResource FormLabel}"/>
+                        <ComboBox x:Name="CycleBox" Height="38" Margin="0,0,0,8"
+                                  DisplayMemberPath="DisplayLabel" SelectedValuePath="Id"
+                                  Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
+                                  SelectionChanged="CycleBox_SelectionChanged"/>
+                        <TextBlock x:Name="CycleStatusText" Foreground="#93C5FD" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="CycleLockText" Foreground="#FBBF24" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                        <TextBlock Text="نسخه سیاست تجمیع" Style="{StaticResource FormLabel}"/>
+                        <ComboBox x:Name="AttachPolicyBox" Height="38" Margin="0,0,0,10"
+                                  DisplayMemberPath="VersionLabel" SelectedValuePath="VersionId"
+                                  Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                        <WrapPanel>
+                            <Button x:Name="AttachPolicyButton" Content="اتصال سیاست" Style="{StaticResource PrimaryButton}"
+                                    Margin="0,0,8,8" Click="AttachPolicy_Click"/>
+                            <Button x:Name="ChangePolicyButton" Content="تغییر سیاست" Style="{StaticResource GhostButton}"
+                                    Margin="0,0,8,8" Click="ChangePolicy_Click"/>
+                            <Button x:Name="RemovePolicyButton" Content="حذف سیاست" Style="{StaticResource DangerButton}"
+                                    Margin="0,0,8,8" Click="RemovePolicy_Click"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="AttachErrorText" Foreground="#F87171" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.2*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <DockPanel Grid.Column="0">
+                            <TextBlock DockPanel.Dock="Top" Text="محاسبه و انتشار نتایج چرخه" FontSize="20" FontWeight="Bold" Margin="0,0,0,8"/>
+                            <TextBlock x:Name="ComputeHintText" DockPanel.Dock="Top" Foreground="#94A3B8" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <Button x:Name="ComputeButton" Content="محاسبه پیش‌نویس" Style="{StaticResource PrimaryButton}"
+                                        Margin="0,0,8,8" Click="Compute_Click"/>
+                                <Button x:Name="PublishAggregateButton" Content="انتشار نتیجه" Style="{StaticResource GhostButton}"
+                                        Margin="0,0,8,8" Click="PublishAggregate_Click"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="ComputeErrorText" DockPanel.Dock="Top" Foreground="#F87171" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="320">
+                                <ScrollViewer.Resources>
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+                                </ScrollViewer.Resources>
+                                <ItemsControl x:Name="EmployeeItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#111827" BorderBrush="#1E293B" BorderThickness="1"
+                                                    CornerRadius="10" Padding="10,8" Margin="0,0,0,8"
+                                                    MouseLeftButtonUp="EmployeeRow_Click" Tag="{Binding EmployeeId}" Cursor="Hand">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Left" Text="{Binding StatusLabel}" Foreground="#67E8F9" FontSize="12"/>
+                                                        <TextBlock Text="{Binding EmployeeName}" FontWeight="SemiBold"/>
+                                                    </DockPanel>
+                                                    <TextBlock Margin="0,4,0,0" Foreground="#93C5FD">
+                                                        <Run Text="پیش‌نویس: "/>
+                                                        <Run Text="{Binding DraftScoreLabel, Mode=OneWay}"/>
+                                                        <Run Text=" · منتشرشده: "/>
+                                                        <Run Text="{Binding PublishedScoreLabel, Mode=OneWay}"/>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding IndicatorsLabel}" Foreground="#FBBF24" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </DockPanel>
+                        <Border Grid.Column="2" Background="#111827" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="12" Padding="12">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="420">
+                                <ScrollViewer.Resources>
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+                                </ScrollViewer.Resources>
+                                <StackPanel>
+                                    <TextBlock Text="جزئیات نتیجه منابع انسانی" FontSize="16" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="BreakdownEmployeeText" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="BreakdownStatusText" Foreground="#93C5FD" Margin="0,4,0,8" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="BreakdownTotalText" FontSize="22" FontWeight="Bold" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="BreakdownWarningText" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <TextBlock Text="منابع و وزن مؤثر" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <ItemsControl x:Name="BreakdownSourceItems">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Margin="0,0,0,4" TextWrapping="Wrap" Foreground="#CBD5E1">
+                                                    <Run Text="{Binding EvaluationTypeLabel, Mode=OneWay}"/>
+                                                    <Run Text=" · نمره "/>
+                                                    <Run Text="{Binding ScoreLabel, Mode=OneWay}"/>
+                                                    <Run Text=" · وزن "/>
+                                                    <Run Text="{Binding EffectiveWeightLabel, Mode=OneWay}"/>
+                                                    <Run Text=" "/>
+                                                    <Run Text="{Binding MissingLabel, Mode=OneWay}"/>
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="تلاش‌های کنارگذاشته‌شده" FontWeight="SemiBold" Margin="0,10,0,6"/>
+                                    <ItemsControl x:Name="BreakdownExcludedItems">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Margin="0,0,0,4" TextWrapping="Wrap" Foreground="#FCA5A5">
+                                                    <Run Text="{Binding EvaluationTypeLabel, Mode=OneWay}"/>
+                                                    <Run Text=" · "/>
+                                                    <Run Text="{Binding ReasonLabel, Mode=OneWay}"/>
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock x:Name="BreakdownEmptyText" Foreground="#94A3B8" TextWrapping="Wrap"
+                                               Text="یک کارمند را از جدول آمادگی انتخاب کنید."/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <TextBlock Grid.Row="2" x:Name="FooterHintText" Foreground="#64748B" Margin="0,10,0,0"
+                   Text="محاسبه و انتشار هرگز خودکار نیست. پیش از انتشار، هشدار اعتراض باز را بررسی کنید."/>
+    </Grid>
+</Page>
