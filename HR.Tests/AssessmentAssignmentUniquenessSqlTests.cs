@@ -14,6 +14,7 @@ namespace HR.Tests;
 public class AssessmentAssignmentUniquenessSqlTests
 {
     private readonly SqlServerFixture _sql;
+    private static int _nationalSeq;
 
     public AssessmentAssignmentUniquenessSqlTests(SqlServerFixture sql) => _sql = sql;
 
@@ -21,85 +22,106 @@ public class AssessmentAssignmentUniquenessSqlTests
     public async Task DuplicateNullContext_IsRejected_AndDistinctNullCombinationsSucceed()
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
-        await using var db = Open();
-        var (employeeId, assessmentId) = await SeedEmployeeAndAssessmentAsync(db);
+        await using var db = Open(_sql.PersonnelConnection);
+        Guid? employeeId = null;
+        Guid? assessmentId = null;
+        try
+        {
+            (employeeId, assessmentId) = await SeedEmployeeAndAssessmentAsync(db);
 
-        db.AssessmentAssignments.Add(Row(employeeId, assessmentId, EvaluationTypes.Self, null, null, null));
-        await db.SaveChangesAsync();
+            db.AssessmentAssignments.Add(Row(employeeId.Value, assessmentId.Value, EvaluationTypes.Self, null, null, null));
+            await db.SaveChangesAsync();
 
-        db.AssessmentAssignments.Add(Row(employeeId, assessmentId, EvaluationTypes.Self, null, null, null));
-        var duplicate = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
-        Assert.Contains("UX_AssessmentAssignment_Context", duplicate.InnerException?.Message ?? duplicate.Message, StringComparison.OrdinalIgnoreCase);
-        db.ChangeTracker.Clear();
+            db.AssessmentAssignments.Add(Row(employeeId.Value, assessmentId.Value, EvaluationTypes.Self, null, null, null));
+            var duplicate = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            Assert.Contains("UX_AssessmentAssignment_Context", duplicate.InnerException?.Message ?? duplicate.Message, StringComparison.OrdinalIgnoreCase);
+            db.ChangeTracker.Clear();
 
-        db.AssessmentAssignments.Add(Row(employeeId, assessmentId, EvaluationTypes.Manager, null, null, null));
-        db.AssessmentAssignments.Add(Row(employeeId, assessmentId, EvaluationTypes.Peer, null, null, null));
-        await db.SaveChangesAsync();
+            db.AssessmentAssignments.Add(Row(employeeId.Value, assessmentId.Value, EvaluationTypes.Manager, null, null, null));
+            db.AssessmentAssignments.Add(Row(employeeId.Value, assessmentId.Value, EvaluationTypes.Peer, null, null, null));
+            await db.SaveChangesAsync();
 
-        Assert.Equal(3, await db.AssessmentAssignments.CountAsync(item => item.EmployeeId == employeeId));
-        await CleanupAsync(db, employeeId, assessmentId);
+            Assert.Equal(3, await db.AssessmentAssignments.CountAsync(item => item.EmployeeId == employeeId));
+        }
+        finally
+        {
+            if (employeeId is Guid employee && assessmentId is Guid assessment)
+                await CleanupAsync(db, employee, assessment);
+        }
     }
 
     [SkippableFact]
     public async Task DbUpgrade_Twice_ReplacesLegacyUniqueConstraint_AndPreservesRows()
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
-        await using var db = Open();
-        var (employeeId, assessmentId) = await SeedEmployeeAndAssessmentAsync(db);
-        var assignmentId = Guid.NewGuid();
-        db.AssessmentAssignments.Add(new AssessmentAssignment
+
+        var fixture = new SqlServerFixture();
+        await fixture.InitializeAsync();
+        Skip.IfNot(fixture.IsAvailable, fixture.SkipReason ?? "SQL fixture is not available.");
+        SqlFixtureSafety.AssertTestConnectionString(fixture.TestConnection, SqlFixtureSafety.LegacyDatabasePrefix);
+        Assert.DoesNotContain("Personnel", fixture.TestConnection, StringComparison.OrdinalIgnoreCase);
+
+        try
         {
-            AssignmentId = assignmentId,
-            EmployeeId = employeeId,
-            AssessmentId = assessmentId,
-            DueDate = DateTime.Today.AddDays(2),
-            AssignedAt = DateTime.UtcNow,
-            EvaluationType = EvaluationTypes.Self,
-            Status = AssignmentStatuses.Assigned
-        });
-        await db.SaveChangesAsync();
+            await using var db = Open(fixture.TestConnection);
+            var (employeeId, assessmentId) = await SeedEmployeeAndAssessmentAsync(db);
+            var assignmentId = Guid.NewGuid();
+            db.AssessmentAssignments.Add(new AssessmentAssignment
+            {
+                AssignmentId = assignmentId,
+                EmployeeId = employeeId,
+                AssessmentId = assessmentId,
+                DueDate = DateTime.Today.AddDays(2),
+                AssignedAt = DateTime.UtcNow,
+                EvaluationType = EvaluationTypes.Self,
+                Status = AssignmentStatuses.Assigned
+            });
+            await db.SaveChangesAsync();
 
-        await ExecuteSqlAsync("""
-            IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_AssessmentAssignment_Context' AND object_id = OBJECT_ID(N'dbo.AssessmentAssignment'))
-                DROP INDEX [UX_AssessmentAssignment_Context] ON [dbo].[AssessmentAssignment];
-            IF NOT EXISTS (SELECT 1 FROM sys.key_constraints WHERE name = N'UQ_AssessmentAssignment_Employee' AND parent_object_id = OBJECT_ID(N'dbo.AssessmentAssignment'))
-                ALTER TABLE [dbo].[AssessmentAssignment] ADD CONSTRAINT [UQ_AssessmentAssignment_Employee] UNIQUE NONCLUSTERED ([EmployeeId] ASC, [AssessmentId] ASC);
-            """);
+            await ExecuteSqlAsync(fixture.TestConnection, """
+                IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_AssessmentAssignment_Context' AND object_id = OBJECT_ID(N'dbo.AssessmentAssignment'))
+                    DROP INDEX [UX_AssessmentAssignment_Context] ON [dbo].[AssessmentAssignment];
+                IF NOT EXISTS (SELECT 1 FROM sys.key_constraints WHERE name = N'UQ_AssessmentAssignment_Employee' AND parent_object_id = OBJECT_ID(N'dbo.AssessmentAssignment'))
+                    ALTER TABLE [dbo].[AssessmentAssignment] ADD CONSTRAINT [UQ_AssessmentAssignment_Employee] UNIQUE NONCLUSTERED ([EmployeeId] ASC, [AssessmentId] ASC);
+                """);
 
-        await ExecuteUpgradeAsync();
-        await ExecuteUpgradeAsync();
+            await ExecuteUpgradeAsync(fixture.TestConnection);
+            await ExecuteUpgradeAsync(fixture.TestConnection);
 
-        await using var check = new SqlConnection(_sql.PersonnelConnection);
-        await check.OpenAsync();
-        Assert.Equal(0, await ScalarIntAsync(check, """
-            SELECT COUNT(*) FROM sys.key_constraints
-            WHERE name = N'UQ_AssessmentAssignment_Employee'
-              AND parent_object_id = OBJECT_ID(N'dbo.AssessmentAssignment')
-            """));
-        Assert.Equal(1, await ScalarIntAsync(check, """
-            SELECT COUNT(*) FROM sys.indexes
-            WHERE name = N'UX_AssessmentAssignment_Context'
-              AND object_id = OBJECT_ID(N'dbo.AssessmentAssignment')
-              AND is_unique = 1
-              AND filter_definition IS NULL
-            """));
-        Assert.Equal(
-            "EmployeeId,AssessmentId,EvaluationCycleId,EvaluationType,EvaluatorEmployeeId,ProjectId",
-            await IndexColumnsAsync(check, "UX_AssessmentAssignment_Context"));
-        Assert.Equal(1, await ScalarIntAsync(check, $"""
-            SELECT COUNT(*) FROM dbo.AssessmentAssignment WHERE AssignmentId = '{assignmentId}'
-            """));
+            await using var check = new SqlConnection(fixture.TestConnection);
+            await check.OpenAsync();
+            Assert.Equal(0, await ScalarIntAsync(check, """
+                SELECT COUNT(*) FROM sys.key_constraints
+                WHERE name = N'UQ_AssessmentAssignment_Employee'
+                  AND parent_object_id = OBJECT_ID(N'dbo.AssessmentAssignment')
+                """));
+            Assert.Equal(1, await ScalarIntAsync(check, """
+                SELECT COUNT(*) FROM sys.indexes
+                WHERE name = N'UX_AssessmentAssignment_Context'
+                  AND object_id = OBJECT_ID(N'dbo.AssessmentAssignment')
+                  AND is_unique = 1
+                  AND filter_definition IS NULL
+                """));
+            Assert.Equal(
+                "EmployeeId,AssessmentId,EvaluationCycleId,EvaluationType,EvaluatorEmployeeId,ProjectId",
+                await IndexColumnsAsync(check, "UX_AssessmentAssignment_Context"));
+            Assert.Equal(1, await ScalarIntAsync(check, $"""
+                SELECT COUNT(*) FROM dbo.AssessmentAssignment WHERE AssignmentId = '{assignmentId}'
+                """));
 
-        var script = SqlFixtureSafety.ReadDbScript(Path.Combine(FindRepoRoot(), "HR", "DB", "DbScript.sql"));
-        Assert.Contains("UX_AssessmentAssignment_Context", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("UQ_AssessmentAssignment_Employee", script, StringComparison.Ordinal);
-
-        await CleanupAsync(db, employeeId, assessmentId);
+            var script = SqlFixtureSafety.ReadDbScript(Path.Combine(FindRepoRoot(), "HR", "DB", "DbScript.sql"));
+            Assert.Contains("UX_AssessmentAssignment_Context", script, StringComparison.Ordinal);
+            Assert.DoesNotContain("UQ_AssessmentAssignment_Employee", script, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
     }
 
-    private PersonnelDbContext Open()
+    private static PersonnelDbContext Open(string connection)
         => new(new DbContextOptionsBuilder<PersonnelDbContext>()
-            .UseSqlServer(_sql.PersonnelConnection, sql => sql.UseHierarchyId())
+            .UseSqlServer(connection, sql => sql.UseHierarchyId())
             .Options);
 
     private static AssessmentAssignment Row(
@@ -123,7 +145,7 @@ public class AssessmentAssignmentUniquenessSqlTests
             Status = AssignmentStatuses.Assigned
         };
 
-    private async Task<(Guid EmployeeId, Guid AssessmentId)> SeedEmployeeAndAssessmentAsync(PersonnelDbContext db)
+    private static async Task<(Guid EmployeeId, Guid AssessmentId)> SeedEmployeeAndAssessmentAsync(PersonnelDbContext db)
     {
         if (!await db.Genders.AnyAsync())
         {
@@ -134,13 +156,14 @@ public class AssessmentAssignmentUniquenessSqlTests
         }
 
         var employeeId = Guid.NewGuid();
+        var nationalCode = (5500000000L + Interlocked.Increment(ref _nationalSeq)).ToString("D10");
         db.Employees.Add(new Employee
         {
             EmployeeId = employeeId,
             FirstName = "یکتا",
             LastName = "اسکیوال",
             FatherName = "رضا",
-            NationalCode = "55" + employeeId.ToString("N")[..8],
+            NationalCode = nationalCode,
             BirthCertificateNumber = "1",
             BirthDate = new DateTime(1990, 1, 1),
             IssueDate = new DateTime(1990, 1, 2),
@@ -163,7 +186,7 @@ public class AssessmentAssignmentUniquenessSqlTests
         return (employeeId, assessmentId);
     }
 
-    private async Task CleanupAsync(PersonnelDbContext db, Guid employeeId, Guid assessmentId)
+    private static async Task CleanupAsync(PersonnelDbContext db, Guid employeeId, Guid assessmentId)
     {
         db.ChangeTracker.Clear();
         await db.AssessmentAssignments.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
@@ -172,19 +195,19 @@ public class AssessmentAssignmentUniquenessSqlTests
         await db.Assessments.Where(item => item.AssessmentId == assessmentId).ExecuteDeleteAsync();
     }
 
-    private async Task ExecuteSqlAsync(string sql)
+    private static async Task ExecuteSqlAsync(string connectionString, string sql)
     {
-        await using var connection = new SqlConnection(_sql.PersonnelConnection);
+        await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         await command.ExecuteNonQueryAsync();
     }
 
-    private async Task ExecuteUpgradeAsync()
+    private static async Task ExecuteUpgradeAsync(string connectionString)
     {
         var script = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "DB", "DbUpgrade.sql"));
-        await using var connection = new SqlConnection(_sql.PersonnelConnection);
+        await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
         {
