@@ -24,7 +24,15 @@ namespace HR.Services.Assessments
                 return null;
             try
             {
-                return JsonSerializer.Deserialize<EvaluationAggregationBreakdownDocument>(json, JsonOptions);
+                var document = JsonSerializer.Deserialize<EvaluationAggregationBreakdownDocument>(json, JsonOptions);
+                if (document == null)
+                    return null;
+                document.Sources ??= new List<EvaluationAggregationBreakdownSource>();
+                document.Components ??= new List<EvaluationAggregationBreakdownComponent>();
+                document.WarningCodes ??= new List<string>();
+                document.OpenAppealAttemptIds ??= new List<Guid>();
+                document.EffectiveWeights ??= new Dictionary<string, decimal>(StringComparer.Ordinal);
+                return document;
             }
             catch (JsonException)
             {
@@ -195,6 +203,16 @@ namespace HR.Services.Assessments
         public decimal? TotalScore { get; set; }
         public string? PublishedBy { get; set; }
         public DateTime? PublishedAt { get; set; }
+        public string? ExcludedReason { get; set; }
+        public string? CorrectionKind { get; set; }
+        public int? CorrectionAppealId { get; set; }
+        public Guid? PreviousAggregateId { get; set; }
+        public decimal? PreviousScore { get; set; }
+        public decimal? AdjustedScore { get; set; }
+        public string? CorrectionReason { get; set; }
+        public string? CorrectionApprovedBy { get; set; }
+        public string? CorrectionBy { get; set; }
+        public DateTime? CorrectionAtUtc { get; set; }
     }
 
     internal sealed class EvaluationAggregationBreakdownPolicy

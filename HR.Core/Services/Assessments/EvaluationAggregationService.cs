@@ -436,7 +436,7 @@ namespace HR.Services.Assessments
             IReadOnlyList<EvaluationAggregateSourceValue>? sources = null;
             if (!hideDetails && document != null)
             {
-                sources = document.Sources
+                sources = (document.Sources ?? new List<EvaluationAggregationBreakdownSource>())
                     .Select(item => new EvaluationAggregateSourceValue
                     {
                         EvaluationType = item.EvaluationType,
@@ -495,7 +495,7 @@ namespace HR.Services.Assessments
                 MissingReasonCodes = item.MissingReasonCodes,
                 MissingReasonLabels = EvaluationAggregationLabels.LabelsFor(item.MissingReasonCodes)
             }).ToList()
-            ?? document?.Sources.Select(item => new EvaluationAggregateHrSource
+            ?? (document?.Sources ?? new List<EvaluationAggregationBreakdownSource>()).Select(item => new EvaluationAggregateHrSource
             {
                 EvaluationType = item.EvaluationType,
                 Score = item.Score,
@@ -503,7 +503,7 @@ namespace HR.Services.Assessments
                 ExpectedResponseCount = item.ExpectedResponseCount,
                 CoveragePercent = item.CoveragePercent,
                 Missing = item.Missing,
-                MissingReasonCodes = item.MissingReasonCodes,
+                MissingReasonCodes = item.MissingReasonCodes ?? new List<string>(),
                 MissingReasonLabels = EvaluationAggregationLabels.LabelsFor(item.MissingReasonCodes)
             }).ToList()
             ?? new List<EvaluationAggregateHrSource>();
@@ -518,7 +518,7 @@ namespace HR.Services.Assessments
                 ReasonCode = item.ExcludeReasonCode,
                 ReasonLabel = item.ExcludeReasonCode == null ? null : EvaluationAggregationLabels.LabelFor(item.ExcludeReasonCode)
             }).ToList()
-            ?? document?.Components.Select(item => new EvaluationAggregateHrComponent
+            ?? (document?.Components ?? new List<EvaluationAggregationBreakdownComponent>()).Select(item => new EvaluationAggregateHrComponent
             {
                 AttemptId = item.AttemptId,
                 EvaluationType = item.EvaluationType,
@@ -530,7 +530,7 @@ namespace HR.Services.Assessments
             }).ToList()
             ?? new List<EvaluationAggregateHrComponent>();
 
-            var warnings = calculation?.WarningCodes.ToList() ?? document?.WarningCodes.ToList() ?? new List<string>();
+            var warnings = calculation?.WarningCodes.ToList() ?? document?.WarningCodes?.ToList() ?? new List<string>();
             if (document?.HasDisagreement == true && !warnings.Contains(EvaluationAggregationLabels.DisagreementCode))
                 warnings.Add(EvaluationAggregationLabels.DisagreementCode);
 
