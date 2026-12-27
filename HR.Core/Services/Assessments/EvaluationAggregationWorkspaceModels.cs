@@ -145,6 +145,7 @@ namespace HR.Services.Assessments
         public bool CanCompute { get; init; }
         public string ComputeBlockedReason { get; init; } = string.Empty;
         public string? ReadinessNotice { get; init; }
+        public CycleQualitySummary QualitySummary { get; init; } = new();
         public IReadOnlyList<EvaluationAggregationEmployeeRow> Employees { get; init; }
             = Array.Empty<EvaluationAggregationEmployeeRow>();
     }
@@ -168,6 +169,10 @@ namespace HR.Services.Assessments
         public bool CanPublish { get; init; }
         public IReadOnlyList<string> WarningLabels { get; init; } = Array.Empty<string>();
         public string IndicatorsLabel { get; init; } = EvaluationAggregationUiLabels.Unassigned;
+        public bool HasCoverageWarning { get; init; }
+        public bool HasDisagreementWarning { get; init; }
+        public string QualityBadgeLabel { get; init; } = EvaluationAggregationUiLabels.Unassigned;
+        public string QualityCoverageLabel { get; init; } = EvaluationAggregationUiLabels.Unassigned;
     }
 
     public sealed class EvaluationAggregationHrBreakdown
@@ -192,6 +197,12 @@ namespace HR.Services.Assessments
             = Array.Empty<EvaluationAggregationHrExcludedAttempt>();
         public EvaluationAggregationHrBreakdown? CurrentDraft { get; init; }
         public string EmptyNotice { get; init; } = "برای این کارمند هنوز نتیجه تجمیع محاسبه نشده است.";
+        public EmployeeQualityAssessment? Quality { get; init; }
+        public IReadOnlyList<SourceQualityAssessment> QualitySources { get; init; }
+            = Array.Empty<SourceQualityAssessment>();
+        public IReadOnlyList<SourceDisagreementPair> QualityDisagreementPairs { get; init; }
+            = Array.Empty<SourceDisagreementPair>();
+        public string QualityDetailLabel { get; init; } = string.Empty;
     }
 
     public sealed class EvaluationAggregationHrSourceRow

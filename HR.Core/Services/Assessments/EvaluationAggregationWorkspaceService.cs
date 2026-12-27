@@ -22,6 +22,7 @@ namespace HR.Services.Assessments
         private readonly AggregationPolicyService _policies;
         private readonly EvaluationCycleAggregationPolicyService _attach;
         private readonly EvaluationAggregationService _aggregation;
+        private readonly AssessmentQualityService _quality;
 
         public EvaluationAggregationWorkspaceService(IDbContextFactory<PersonnelDbContext> factory)
         {
@@ -29,6 +30,7 @@ namespace HR.Services.Assessments
             _policies = new AggregationPolicyService(_factory);
             _attach = new EvaluationCycleAggregationPolicyService(_factory);
             _aggregation = new EvaluationAggregationService(_factory);
+            _quality = new AssessmentQualityService(_factory);
         }
 
         public static bool CanOpenScreen
@@ -117,6 +119,8 @@ namespace HR.Services.Assessments
                 readinessNotice = EvaluationAggregationService.ReadinessRoleDeniedMessage;
             }
 
+            var quality = await _quality.EvaluateCycleAsync(cycle.Id, ct);
+            var qualityByEmployee = quality.Employees.ToDictionary(item => item.EmployeeId);
             var readinessByEmployee = (readiness?.Employees ?? Array.Empty<EvaluationAggregationReadinessRow>())
                 .ToDictionary(item => item.EmployeeId);
             var rows = new List<EvaluationAggregationEmployeeRow>();
@@ -125,6 +129,7 @@ namespace HR.Services.Assessments
                 var draft = Latest(aggregates, employee.EmployeeId, EvaluationAggregateStatuses.Draft);
                 var published = Latest(aggregates, employee.EmployeeId, EvaluationAggregateStatuses.Published);
                 readinessByEmployee.TryGetValue(employee.EmployeeId, out var ready);
+                qualityByEmployee.TryGetValue(employee.EmployeeId, out var employeeQuality);
                 var missing = ready != null && (ready.ReasonCodes.Count > 0 || !ready.TotalPossible);
                 var openAppeal = HasOpenAppeal(draft?.BreakdownJson) || HasOpenAppeal(published?.BreakdownJson);
                 var sourceChanged = false;
@@ -138,6 +143,14 @@ namespace HR.Services.Assessments
                     warnings.Add(EvaluationAggregationLabels.OpenAppealLabel);
                 if (sourceChanged)
                     warnings.Add("ورودی‌ها پس از انتشار نتیجه تغییر کرده‌اند.");
+                if (employeeQuality != null)
+                {
+                    foreach (var label in employeeQuality.WarningLabels)
+                    {
+                        if (!warnings.Contains(label))
+                            warnings.Add(label);
+                    }
+                }
 
                 var canCompute = CanComputeAndPublish
                     && cycle.AggregationPolicyVersionId != null
@@ -160,7 +173,11 @@ namespace HR.Services.Assessments
                     CanCompute = canCompute,
                     CanPublish = canCompute && draft != null,
                     WarningLabels = warnings,
-                    IndicatorsLabel = IndicatorLabel(sourceChanged, openAppeal, missing)
+                    IndicatorsLabel = IndicatorLabel(sourceChanged, openAppeal, missing),
+                    HasCoverageWarning = employeeQuality?.HasCoverageWarning == true,
+                    HasDisagreementWarning = employeeQuality?.HasDisagreementWarning == true,
+                    QualityBadgeLabel = employeeQuality?.BadgeLabel ?? EvaluationAggregationUiLabels.Unassigned,
+                    QualityCoverageLabel = employeeQuality?.OverallCoverageLabel ?? EvaluationAggregationUiLabels.Unassigned
                 });
             }
 
@@ -183,6 +200,7 @@ namespace HR.Services.Assessments
                 CanCompute = compute.Allowed,
                 ComputeBlockedReason = compute.Reason,
                 ReadinessNotice = readinessNotice,
+                QualitySummary = quality,
                 Employees = rows
             };
         }
@@ -225,15 +243,16 @@ namespace HR.Services.Assessments
                 .ThenByDescending(item => item.Id)
                 .FirstOrDefaultAsync(ct);
 
+            var quality = await _quality.EvaluateEmployeeAsync(cycleId, employeeId, ct);
             var selected = draft ?? published;
             if (selected == null)
             {
-                return new EvaluationAggregationHrBreakdown
+                return AttachQuality(new EvaluationAggregationHrBreakdown
                 {
                     CycleId = cycleId,
                     EmployeeId = employeeId,
                     EmployeeName = employeeName
-                };
+                }, quality);
             }
 
             var sourceChanged = false;
@@ -247,7 +266,7 @@ namespace HR.Services.Assessments
             var breakdown = ToBreakdown(cycleId, employeeId, employeeName, selected, sourceChanged);
             if (draft != null && published != null)
             {
-                return new EvaluationAggregationHrBreakdown
+                return AttachQuality(new EvaluationAggregationHrBreakdown
                 {
                     CycleId = breakdown.CycleId,
                     EmployeeId = breakdown.EmployeeId,
@@ -268,11 +287,39 @@ namespace HR.Services.Assessments
                     EffectiveWeights = ToBreakdown(cycleId, employeeId, employeeName, published, sourceChanged).EffectiveWeights,
                     ExcludedAttempts = ToBreakdown(cycleId, employeeId, employeeName, published, sourceChanged).ExcludedAttempts,
                     CurrentDraft = ToBreakdown(cycleId, employeeId, employeeName, draft, sourceChanged: false)
-                };
+                }, quality);
             }
 
-            return breakdown;
+            return AttachQuality(breakdown, quality);
         }
+
+        private static EvaluationAggregationHrBreakdown AttachQuality(
+            EvaluationAggregationHrBreakdown breakdown,
+            EmployeeQualityAssessment? quality)
+            => new()
+            {
+                CycleId = breakdown.CycleId,
+                EmployeeId = breakdown.EmployeeId,
+                EmployeeName = breakdown.EmployeeName,
+                AggregateId = breakdown.AggregateId,
+                Status = breakdown.Status,
+                StatusLabel = breakdown.StatusLabel,
+                TotalScore = breakdown.TotalScore,
+                TotalScoreLabel = breakdown.TotalScoreLabel,
+                SourceChangedSincePublish = breakdown.SourceChangedSincePublish,
+                HasOpenAppeal = breakdown.HasOpenAppeal,
+                OpenAppealNotice = breakdown.OpenAppealNotice,
+                WarningLabels = breakdown.WarningLabels,
+                Sources = breakdown.Sources,
+                EffectiveWeights = breakdown.EffectiveWeights,
+                ExcludedAttempts = breakdown.ExcludedAttempts,
+                CurrentDraft = breakdown.CurrentDraft,
+                EmptyNotice = breakdown.EmptyNotice,
+                Quality = quality,
+                QualitySources = quality?.Sources ?? Array.Empty<SourceQualityAssessment>(),
+                QualityDisagreementPairs = quality?.DisagreementPairs ?? Array.Empty<SourceDisagreementPair>(),
+                QualityDetailLabel = quality?.DetailLabel ?? string.Empty
+            };
 
         public async Task<AggregationPolicyVersionRecord> PublishPolicyVersionAsync(
             AggregationPolicyDraft draft,

@@ -121,7 +121,23 @@ namespace HR.Pages
             QueueItems.ItemsSource = snapshot.Items;
             QueueCountText.Text = AssessmentQualityQueueLabels.Count(snapshot.Items.Count) + " پرچم";
             QueueEmptyText.Visibility = snapshot.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            BindCycleQuality(snapshot.CycleQuality);
             ApplyWriteButtonState();
+        }
+
+        private void BindCycleQuality(CycleQualitySummary? quality)
+        {
+            if (quality == null)
+            {
+                CycleQualityBannerBorder.Visibility = Visibility.Collapsed;
+                CycleQualityBannerText.Text = string.Empty;
+                return;
+            }
+
+            CycleQualityBannerBorder.Visibility = Visibility.Visible;
+            CycleQualityBannerText.Text = string.IsNullOrWhiteSpace(quality.SummaryLabel)
+                ? AssessmentQualityLabels.EmptyCycleSummary
+                : quality.SummaryLabel;
         }
 
         private void BindCycleFilters(AssessmentQualityQueueSnapshot snapshot)

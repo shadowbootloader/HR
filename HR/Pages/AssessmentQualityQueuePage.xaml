@@ -161,6 +161,11 @@
                                     Style="{StaticResource GhostButton}" Margin="0,0,8,8" Click="ScanAllCycles_Click"/>
                         </WrapPanel>
                         <TextBlock x:Name="ScanResultText" Foreground="#93C5FD" TextWrapping="Wrap"/>
+                        <Border x:Name="CycleQualityBannerBorder" Background="#1C1917" BorderBrush="#F59E0B"
+                                BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,10,0,0"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="CycleQualityBannerText" Foreground="#FDE68A" TextWrapping="Wrap"/>
+                        </Border>
                     </StackPanel>
                 </Border>
 

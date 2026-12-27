@@ -34,10 +34,12 @@ namespace HR.Services.Assessments
         public const int MaxStatusLength = 20;
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
+        private readonly AssessmentQualityService _quality;
 
         public AssessmentQualityQueueService(IDbContextFactory<PersonnelDbContext> factory)
         {
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+            _quality = new AssessmentQualityService(_factory);
         }
 
         public static bool CanOpenScreen
@@ -117,6 +119,10 @@ namespace HR.Services.Assessments
                 ? scoped
                 : scoped.Where(item => string.Equals(item.Status, statusFilter, StringComparison.Ordinal)).ToList();
 
+            CycleQualitySummary? cycleQuality = null;
+            if (filter.EvaluationCycleId is Guid selectedCycleId && selectedCycleId != Guid.Empty)
+                cycleQuality = await _quality.EvaluateCycleAsync(selectedCycleId, ct);
+
             return new AssessmentQualityQueueSnapshot
             {
                 Items = items
@@ -127,7 +133,8 @@ namespace HR.Services.Assessments
                 Cycles = await LoadCycleOptionsAsync(db, ct),
                 Employees = await LoadEmployeeOptionsAsync(db, ct),
                 Statuses = StatusOptions(),
-                FlagTypes = FlagTypeOptions()
+                FlagTypes = FlagTypeOptions(),
+                CycleQuality = cycleQuality
             };
         }
 

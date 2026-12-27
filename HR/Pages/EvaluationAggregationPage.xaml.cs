@@ -131,6 +131,9 @@ namespace HR.Pages
                 AttachPolicyBox.SelectedValue = versionId;
 
             EmployeeItems.ItemsSource = readiness.Employees;
+            QualityBannerText.Text = string.IsNullOrWhiteSpace(readiness.QualitySummary.SummaryLabel)
+                ? AssessmentQualityLabels.EmptyCycleSummary
+                : readiness.QualitySummary.SummaryLabel;
             ComputeHintText.Text = string.IsNullOrWhiteSpace(readiness.ComputeBlockedReason)
                 ? (readiness.ReadinessNotice ?? "کارمند را انتخاب کنید، پیش‌نویس را محاسبه کنید و سپس نتیجه را منتشر کنید.")
                 : readiness.ComputeBlockedReason;
@@ -176,6 +179,9 @@ namespace HR.Pages
             BreakdownWarningText.Text = string.Join(" ", warnings);
             BreakdownSourceItems.ItemsSource = breakdown.Sources;
             BreakdownExcludedItems.ItemsSource = breakdown.ExcludedAttempts;
+            QualityDetailText.Text = breakdown.QualityDetailLabel;
+            QualitySourceItems.ItemsSource = breakdown.QualitySources;
+            QualityDisagreementItems.ItemsSource = breakdown.QualityDisagreementPairs;
             if (breakdown.CurrentDraft != null)
             {
                 BreakdownStatusText.Text += " · پیش‌نویس جاری: " + breakdown.CurrentDraft.TotalScoreLabel;
@@ -188,6 +194,7 @@ namespace HR.Pages
             EmployeeItems.ItemsSource = null;
             CycleStatusText.Text = string.Empty;
             CycleLockText.Text = string.Empty;
+            QualityBannerText.Text = AssessmentQualityLabels.EmptyCycleSummary;
             ComputeHintText.Text = "یک چرخه را انتخاب کنید.";
             ClearBreakdown();
             ApplyWriteButtonState();
@@ -201,6 +208,9 @@ namespace HR.Pages
             BreakdownWarningText.Text = string.Empty;
             BreakdownSourceItems.ItemsSource = null;
             BreakdownExcludedItems.ItemsSource = null;
+            QualityDetailText.Text = string.Empty;
+            QualitySourceItems.ItemsSource = null;
+            QualityDisagreementItems.ItemsSource = null;
             BreakdownEmptyText.Visibility = Visibility.Visible;
         }
 
