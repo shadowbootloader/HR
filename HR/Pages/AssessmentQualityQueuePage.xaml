@@ -1,0 +1,295 @@
+<Page x:Class="HR.Pages.AssessmentQualityQueuePage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+      Background="#0B1120"
+      FlowDirection="RightToLeft"
+      FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+      Foreground="White">
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="BorderBrush" Value="#1E293B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+        <Style x:Key="FormLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Background" Value="#3B82F6"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2563EB"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Background" Value="#475569"/>
+                                <Setter Property="Foreground" Value="#94A3B8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#1E293B"/>
+        </Style>
+        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#7F1D1D"/>
+        </Style>
+    </Page.Resources>
+
+    <Grid Margin="20,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="0,0,0,14" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="BackToCyclesButton" Content="بازگشت به چرخه‌ها" Style="{StaticResource GhostButton}"
+                        Margin="0,0,8,0" Click="BackToCycles_Click"/>
+                <Button x:Name="ReloadButton" Content="بازخوانی" Style="{StaticResource PrimaryButton}" Click="Reload_Click"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="42" Height="42" CornerRadius="12" Background="#0C2A33" BorderBrush="#00E5D4" BorderThickness="1" Margin="0,0,12,0">
+                    <materialDesign:PackIcon Kind="AlertCircleOutline" Width="24" Height="24"
+                                             Style="{StaticResource NeonIcon}"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="صف بررسی کیفیت ارزیابی‌ها" FontSize="24" FontWeight="Bold"/>
+                    <TextBlock Text="پرچم‌ها فقط مشورتی‌اند و هیچ تلاش یا نمره‌ای را تغییر نمی‌دهند"
+                               Foreground="#94A3B8" FontSize="13" Margin="0,2,0,0"/>
+                </StackPanel>
+            </StackPanel>
+        </DockPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer.Resources>
+                <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+            </ScrollViewer.Resources>
+            <StackPanel>
+                <TextBlock x:Name="LoadingText" Text="در حال بارگذاری صف بررسی کیفیت..." Foreground="#94A3B8"
+                           Margin="0,0,0,8" Visibility="Collapsed"/>
+                <TextBlock x:Name="StatusText" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                <UniformGrid Columns="5" Margin="0,0,0,14">
+                    <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="14">
+                        <StackPanel>
+                            <TextBlock Text="کل پرچم‌ها" Foreground="#94A3B8"/>
+                            <TextBlock x:Name="KpiTotal" Text="۰" FontSize="28" FontWeight="Bold" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="14">
+                        <StackPanel>
+                            <TextBlock Text="باز" Foreground="#94A3B8"/>
+                            <TextBlock x:Name="KpiOpen" Text="۰" FontSize="28" FontWeight="Bold" Margin="0,6,0,0" Foreground="#67E8F9"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="14">
+                        <StackPanel>
+                            <TextBlock Text="در حال بررسی" Foreground="#94A3B8"/>
+                            <TextBlock x:Name="KpiInReview" Text="۰" FontSize="28" FontWeight="Bold" Margin="0,6,0,0" Foreground="#FDE68A"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="14">
+                        <StackPanel>
+                            <TextBlock Text="تأییدشده" Foreground="#94A3B8"/>
+                            <TextBlock x:Name="KpiConfirmed" Text="۰" FontSize="28" FontWeight="Bold" Margin="0,6,0,0" Foreground="#86EFAC"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Padding="14">
+                        <StackPanel>
+                            <TextBlock Text="ردشده" Foreground="#94A3B8"/>
+                            <TextBlock x:Name="KpiDismissed" Text="۰" FontSize="28" FontWeight="Bold" Margin="0,6,0,0" Foreground="#FCA5A5"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="پالایه صف" FontSize="20" FontWeight="Bold" Margin="0,0,0,8"/>
+                        <UniformGrid Columns="3">
+                            <StackPanel Margin="0,0,8,8">
+                                <TextBlock Text="چرخه ارزیابی" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="CycleFilterBox" Height="38"
+                                          DisplayMemberPath="DisplayLabel" SelectedValuePath="Id"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
+                                          SelectionChanged="Filter_Changed"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,8">
+                                <TextBlock Text="وضعیت" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="StatusFilterBox" Height="38"
+                                          DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
+                                          SelectionChanged="Filter_Changed"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,8">
+                                <TextBlock Text="نوع پرچم" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="FlagTypeFilterBox" Height="38"
+                                          DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
+                                          SelectionChanged="Filter_Changed"/>
+                            </StackPanel>
+                        </UniformGrid>
+                        <TextBlock Text="جستجو" Style="{StaticResource FormLabel}"/>
+                        <TextBox x:Name="SearchBox" Height="38" Margin="0,0,0,10"
+                                 Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"
+                                 TextChanged="Search_Changed"/>
+                        <WrapPanel>
+                            <Button x:Name="ScanSelectedCycleButton" Content="پویش مشورتی چرخه انتخاب‌شده"
+                                    Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Click="ScanSelectedCycle_Click"/>
+                            <Button x:Name="ScanAllCyclesButton" Content="پویش مشورتی همه چرخه‌ها"
+                                    Style="{StaticResource GhostButton}" Margin="0,0,8,8" Click="ScanAllCycles_Click"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="ScanResultText" Foreground="#93C5FD" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.2*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <DockPanel Grid.Column="0">
+                            <TextBlock DockPanel.Dock="Top" Text="صف پرچم‌ها" FontSize="20" FontWeight="Bold" Margin="0,0,0,8"/>
+                            <TextBlock x:Name="QueueCountText" DockPanel.Dock="Top" Foreground="#94A3B8" Margin="0,0,0,8"/>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="420">
+                                <ScrollViewer.Resources>
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+                                </ScrollViewer.Resources>
+                                <ItemsControl x:Name="QueueItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#111827" BorderBrush="#1E293B" BorderThickness="1"
+                                                    CornerRadius="10" Padding="10,8" Margin="0,0,0,8"
+                                                    MouseLeftButtonUp="QueueRow_Click" Tag="{Binding Id}" Cursor="Hand">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Left" Text="{Binding StatusLabel}" Foreground="#67E8F9" FontSize="12"/>
+                                                        <TextBlock Text="{Binding EmployeeName}" FontWeight="SemiBold"/>
+                                                    </DockPanel>
+                                                    <TextBlock Margin="0,4,0,0" Foreground="#93C5FD" TextWrapping="Wrap">
+                                                        <Run Text="{Binding EmployeeCode, Mode=OneWay}"/>
+                                                        <Run Text=" · "/>
+                                                        <Run Text="{Binding CycleTitle, Mode=OneWay}"/>
+                                                        <Run Text=" · "/>
+                                                        <Run Text="{Binding FlagTypeLabel, Mode=OneWay}"/>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding AttemptSummary}" Foreground="#CBD5E1" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding Detail}" Foreground="#FBBF24" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <TextBlock x:Name="QueueEmptyText" Foreground="#94A3B8" TextWrapping="Wrap"
+                                       Text="پرچمی با این پالایه پیدا نشد." Visibility="Collapsed"/>
+                        </DockPanel>
+                        <Border Grid.Column="2" Background="#111827" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="12" Padding="12">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="520">
+                                <ScrollViewer.Resources>
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource NeonScrollBar}"/>
+                                </ScrollViewer.Resources>
+                                <StackPanel>
+                                    <TextBlock Text="جزئیات و رسیدگی" FontSize="16" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="DetailEmptyText" Foreground="#94A3B8" TextWrapping="Wrap"
+                                               Text="یک پرچم را از صف انتخاب کنید."/>
+                                    <StackPanel x:Name="DetailPanel" Visibility="Collapsed">
+                                        <TextBlock x:Name="DetailEmployeeText" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="DetailMetaText" Foreground="#93C5FD" Margin="0,4,0,8" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="DetailAttemptText" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                        <TextBlock x:Name="DetailFlagText" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                        <TextBlock x:Name="DetailResolutionText" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                        <TextBlock Text="دلیل رسیدگی" Style="{StaticResource FormLabel}"/>
+                                        <TextBox x:Name="ResolutionReasonBox" Height="72" Margin="0,0,0,10" TextWrapping="Wrap"
+                                                 AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                                                 Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                        <WrapPanel>
+                                            <Button x:Name="StartReviewButton" Content="شروع بررسی" Style="{StaticResource GhostButton}"
+                                                    Margin="0,0,8,8" Click="StartReview_Click"/>
+                                            <Button x:Name="ConfirmButton" Content="تأیید پرچم" Style="{StaticResource PrimaryButton}"
+                                                    Margin="0,0,8,8" Click="Confirm_Click"/>
+                                            <Button x:Name="DismissButton" Content="رد پرچم" Style="{StaticResource DangerButton}"
+                                                    Margin="0,0,8,8" Click="Dismiss_Click"/>
+                                            <Button x:Name="ReopenButton" Content="بازگشایی" Style="{StaticResource GhostButton}"
+                                                    Margin="0,0,8,8" Click="Reopen_Click"/>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="ReviewErrorText" Foreground="#F87171" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="ثبت پرچم دستی" FontSize="20" FontWeight="Bold" Margin="0,0,0,8"/>
+                        <TextBlock Text="کارمند را انتخاب کنید. چرخه و تلاش اختیاری‌اند. این کار هیچ نمره‌ای را تغییر نمی‌دهد."
+                                   Foreground="#94A3B8" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                        <UniformGrid Columns="2">
+                            <StackPanel Margin="0,0,8,8">
+                                <TextBlock Style="{StaticResource FormLabel}"><Run Text="کارمند"/><Run Text=" *" Foreground="#EF4444" FontWeight="Bold"/></TextBlock>
+                                <ComboBox x:Name="ManualEmployeeBox" Height="38"
+                                          DisplayMemberPath="DisplayLabel" SelectedValuePath="EmployeeId"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
+                                          SelectionChanged="ManualEmployee_Changed"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,8">
+                                <TextBlock Text="چرخه ارزیابی (اختیاری)" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="ManualCycleBox" Height="38"
+                                          DisplayMemberPath="DisplayLabel" SelectedValuePath="Id"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"
+                                          SelectionChanged="ManualCycle_Changed"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,8">
+                                <TextBlock Text="تلاش ارزیابی (اختیاری)" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="ManualAttemptBox" Height="38"
+                                          DisplayMemberPath="DisplayLabel" SelectedValuePath="AttemptId"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,8">
+                                <TextBlock Text="نوع پرچم" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="ManualFlagTypeBox" Height="38"
+                                          DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                            </StackPanel>
+                        </UniformGrid>
+                        <TextBlock Text="توضیح" Style="{StaticResource FormLabel}"/>
+                        <TextBox x:Name="ManualDetailBox" Height="72" Margin="0,0,0,10" TextWrapping="Wrap"
+                                 AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                                 Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                        <Button x:Name="CreateManualFlagButton" Content="ثبت پرچم دستی" Style="{StaticResource PrimaryButton}"
+                                Click="CreateManualFlag_Click"/>
+                        <TextBlock x:Name="ManualErrorText" Foreground="#F87171" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <TextBlock Grid.Row="2" x:Name="FooterHintText" Foreground="#64748B" Margin="0,10,0,0"
+                   Text="پویش و رسیدگی فقط پرچم مشورتی می‌سازد یا وضعیت آن را عوض می‌کند. تلاش و نمره دست‌نخورده می‌مانند."/>
+    </Grid>
+</Page>
