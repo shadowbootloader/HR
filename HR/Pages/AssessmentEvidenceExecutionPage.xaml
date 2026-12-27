@@ -709,7 +709,7 @@
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
                                 <TextBlock Text="فهرست پیوند مستندات و فایل‌های همگام‌سازی‌شده" FontSize="16" FontWeight="Bold" Foreground="#22D3EE"/>
-                                <TextBlock Text="شامل اسناد پرونده (DocumentLinkService) و پیوندهای معتبر شواهد ارزیابی"
+                                <TextBlock Text="شامل اسناد پرونده و پیوندهای معتبر شواهد ارزیابی"
                                            Foreground="#94A3B8" FontSize="12" Margin="0,2,0,0"/>
                             </StackPanel>
                             <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -776,7 +776,7 @@
                                 <TextBox x:Name="DocDescBox" Height="64" Margin="0,0,0,10" TextWrapping="Wrap" AcceptsReturn="True"
                                          Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
 
-                                <CheckBox x:Name="DocSyncFileCheck" Content="همگام‌سازی فایل پرونده با DocumentLinkService"
+                                <CheckBox x:Name="DocSyncFileCheck" Content="همگام‌سازی فایل پرونده"
                                           Foreground="#CBD5E1" Margin="0,0,0,12"/>
 
                                 <TextBlock x:Name="DocLinkFormErrorText" Foreground="#F87171" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,10"/>
