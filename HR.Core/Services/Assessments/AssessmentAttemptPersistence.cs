@@ -199,6 +199,21 @@ namespace HR.Services.Assessments
 
             if (context.ProjectId is int projectId)
                 await RequireActiveProjectMembershipAsync(db, projectId, employeeId, requireActiveProjectMembership);
+
+            if (!forRecording && context.EvaluatorEmployeeId is Guid namedAssessor)
+            {
+                var evaluationType = EvaluationTypes.Normalize(context.EvaluationType);
+                if (evaluationType is EvaluationTypes.Manager or EvaluationTypes.Peer
+                    && namedAssessor != employeeId
+                    && !await AssessmentAssessorRules.IsEligibleAssessorAsync(
+                        db, employeeId, evaluationType, namedAssessor, context.ProjectId))
+                {
+                    throw new InvalidOperationException(
+                        evaluationType == EvaluationTypes.Manager
+                            ? AssessmentAssessorRules.ManagerAssessorInvalidMessage
+                            : AssessmentAssessorRules.PeerAssessorInvalidMessage);
+                }
+            }
         }
 
         public static async Task RequireUsableCycleAsync(PersonnelDbContext db, Guid cycleId)

@@ -822,17 +822,19 @@ namespace HR.Services.Assessments
 
         public Task<IReadOnlyList<RecordingAssessorOption>> ListRecordingAssessorOptionsAsync(
             Guid employeeId,
-            string? evaluationType)
+            string? evaluationType,
+            int? projectId = null)
             => EncryptedAudit.WatchAsync(
                 "Assessments.Attempt",
                 "ListRecordingAssessorOptions",
                 "AssessmentAttempt",
-                () => ListRecordingAssessorOptionsCoreAsync(employeeId, evaluationType),
+                () => ListRecordingAssessorOptionsCoreAsync(employeeId, evaluationType, projectId),
                 employeeId.ToString());
 
         private async Task<IReadOnlyList<RecordingAssessorOption>> ListRecordingAssessorOptionsCoreAsync(
             Guid employeeId,
-            string? evaluationType)
+            string? evaluationType,
+            int? projectId = null)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (employeeId == Guid.Empty)
@@ -840,18 +842,24 @@ namespace HR.Services.Assessments
 
             await using var operation = Enter();
             AssessmentAccess.RequireRecordAttempt(employeeId, evaluationType);
-            return await AssessmentAssessorRules.ListRecordingAssessorOptionsAsync(Db, employeeId, evaluationType);
+            return await AssessmentAssessorRules.ListRecordingAssessorOptionsAsync(Db, employeeId, evaluationType, projectId);
         }
 
-        public Task<RecordingAssessorDecision> PrepareRecordingAssessorAsync(Guid employeeId, string? evaluationType)
+        public Task<RecordingAssessorDecision> PrepareRecordingAssessorAsync(
+            Guid employeeId,
+            string? evaluationType,
+            int? projectId = null)
             => EncryptedAudit.WatchAsync(
                 "Assessments.Attempt",
                 "PrepareRecordingAssessor",
                 "AssessmentAttempt",
-                () => PrepareRecordingAssessorCoreAsync(employeeId, evaluationType),
+                () => PrepareRecordingAssessorCoreAsync(employeeId, evaluationType, projectId),
                 employeeId.ToString());
 
-        private async Task<RecordingAssessorDecision> PrepareRecordingAssessorCoreAsync(Guid employeeId, string? evaluationType)
+        private async Task<RecordingAssessorDecision> PrepareRecordingAssessorCoreAsync(
+            Guid employeeId,
+            string? evaluationType,
+            int? projectId = null)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (employeeId == Guid.Empty)
@@ -862,7 +870,7 @@ namespace HR.Services.Assessments
                 throw new InvalidOperationException("کارمند انتخاب‌شده وجود ندارد.");
 
             AssessmentAccess.RequireRecordAttempt(employeeId, evaluationType);
-            return await AssessmentAssessorRules.PrepareRecordingAssessorAsync(Db, employeeId, evaluationType);
+            return await AssessmentAssessorRules.PrepareRecordingAssessorAsync(Db, employeeId, evaluationType, projectId);
         }
 
         public Task EnsureRecordingAllowedAsync(
@@ -870,13 +878,14 @@ namespace HR.Services.Assessments
             string assessmentCode,
             Guid? evaluationCycleId,
             string? evaluationType,
-            Guid? evaluatorEmployeeId)
+            Guid? evaluatorEmployeeId,
+            int? projectId = null)
             => EncryptedAudit.WatchAsync(
                 "Assessments.Attempt",
                 "EnsureRecordingAllowed",
                 "AssessmentAttempt",
                 () => EnsureRecordingAllowedCoreAsync(
-                    employeeId, assessmentCode, evaluationCycleId, evaluationType, evaluatorEmployeeId),
+                    employeeId, assessmentCode, evaluationCycleId, evaluationType, evaluatorEmployeeId, projectId),
                 employeeId.ToString());
 
         private async Task EnsureRecordingAllowedCoreAsync(
@@ -884,7 +893,8 @@ namespace HR.Services.Assessments
             string assessmentCode,
             Guid? evaluationCycleId,
             string? evaluationType,
-            Guid? evaluatorEmployeeId)
+            Guid? evaluatorEmployeeId,
+            int? projectId = null)
         {
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
             if (employeeId == Guid.Empty)
@@ -896,13 +906,14 @@ namespace HR.Services.Assessments
 
             var context = new AttemptExecutionContext
             {
+                ProjectId = projectId,
                 EvaluatorEmployeeId = evaluatorEmployeeId,
                 EvaluationType = EvaluationTypes.Normalize(evaluationType),
                 EvaluationCycleId = evaluationCycleId
             };
             AssessmentAccess.RequireRecordAttempt(employeeId, context.EvaluationType);
             await AssessmentAttemptPersistence.ValidateContextAsync(
-                Db, context, employeeId, requireActiveProjectMembership: false, forRecording: true);
+                Db, context, employeeId, requireActiveProjectMembership: context.ProjectId != null, forRecording: true);
             context = await AssessmentAssessorRules.ApplyRecordingRulesAsync(Db, employeeId, context);
 
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(Db, assessmentCode);
@@ -1345,7 +1356,7 @@ namespace HR.Services.Assessments
             if (storedAssessor is Guid stored && stored != Guid.Empty)
             {
                 var eligibility = await AssessmentAssessorRules.EvaluateAssignmentAssessorAsync(
-                    Db, employeeId, existing.EvaluationType, stored);
+                    Db, employeeId, existing.EvaluationType, stored, existing.ProjectId);
                 if (eligibility.Outcome != AssignmentAssessorOutcome.Kept
                     || eligibility.EvaluatorEmployeeId != stored)
                 {

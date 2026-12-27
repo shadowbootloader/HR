@@ -325,7 +325,7 @@ namespace HR.Services.Assessments
             await AssessmentAttemptPersistence.ValidateContextAsync(
                 db, context, request.EmployeeId, requireActiveProjectMembership: request.ProjectId != null);
             var storedAssessor = await AssessmentAssessorRules.ApplyAssignmentAssessorRulesAsync(
-                db, request.EmployeeId, evaluationType, request.EvaluatorEmployeeId);
+                db, request.EmployeeId, evaluationType, request.EvaluatorEmployeeId, request.ProjectId);
 
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(db, request.AssessmentCode.Trim());
             var existing = await db.AssessmentAssignments.FirstOrDefaultAsync(item =>
