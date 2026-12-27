@@ -22,13 +22,18 @@ public class PhotoSelfAssessmentUpdateTests
         Directory.CreateDirectory(storage);
         Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, storage);
 
+        Guid? recorder = Guid.NewGuid();
+        Guid? employeeId = Guid.NewGuid();
+        short? departmentId = null;
+        var stagedFolders = new List<string>();
+
         try
         {
-            var recorder = await SeedHrAccountAsync();
+            await SeedHrAccountAsync(recorder.Value);
             AuthSession.SignIn(new CurrentUser
             {
-                UserId = recorder,
-                Username = "photo-" + recorder.ToString("N")[..8],
+                UserId = recorder.Value,
+                Username = "photo-" + recorder.Value.ToString("N")[..8],
                 DisplayName = "عکس",
                 Roles = new[] { AppRoles.Hr }
             });
@@ -45,7 +50,8 @@ public class PhotoSelfAssessmentUpdateTests
                 Title = "عکس " + Guid.NewGuid().ToString("N")[..6],
                 IsActive = true
             });
-            var id = Guid.NewGuid();
+            departmentId = department.DepartmentId;
+            var id = employeeId.Value;
             await new EmployeeService(db).CreateAsync(new Employee
             {
                 EmployeeId = id,
@@ -130,7 +136,7 @@ public class PhotoSelfAssessmentUpdateTests
             incoming.PersonFiles.Add(new PersonFile
             {
                 FileTypeId = photoType,
-                FileAddress = Stage("photo.png")
+                FileAddress = Stage("photo.png", stagedFolders)
             });
 
             await using var updateDb = new PersonnelDbContext(
@@ -161,12 +167,22 @@ public class PhotoSelfAssessmentUpdateTests
         }
         finally
         {
-            AuthSession.SignOut();
-            Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, null);
+            try
+            {
+                await CleanupSeededRowsAsync(recorder, employeeId, departmentId);
+            }
+            finally
+            {
+                AuthSession.SignOut();
+                Environment.SetEnvironmentVariable(FileStorageService.EnvironmentVariable, null);
+                DeleteDirectory(storage);
+                foreach (var folder in stagedFolders)
+                    DeleteDirectory(folder);
+            }
         }
     }
 
-    private async Task<Guid> SeedHrAccountAsync()
+    private async Task SeedHrAccountAsync(Guid userId)
     {
         await using var db = new PersonnelDbContext(
             new DbContextOptionsBuilder<PersonnelDbContext>()
@@ -181,7 +197,6 @@ public class PhotoSelfAssessmentUpdateTests
             await db.SaveChangesAsync();
         }
 
-        var userId = Guid.NewGuid();
         var username = "photo-" + userId.ToString("N")[..8];
         db.AppUsers.Add(new AppUser
         {
@@ -193,15 +208,141 @@ public class PhotoSelfAssessmentUpdateTests
         });
         db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = hrRole.RoleId });
         await db.SaveChangesAsync();
-        return userId;
     }
 
-    private static string Stage(string name)
+    private async Task CleanupSeededRowsAsync(Guid? recorder, Guid? employeeId, short? departmentId)
+    {
+        await using var db = new PersonnelDbContext(
+            new DbContextOptionsBuilder<PersonnelDbContext>()
+                .UseSqlServer(_sql.PersonnelConnection, sql => sql.UseHierarchyId())
+                .Options);
+
+        try
+        {
+            var attemptIds = await db.AssessmentAttempts
+                .Where(item =>
+                    (employeeId != null && item.EmployeeId == employeeId)
+                    || (recorder != null && item.RecordedByUserId == recorder))
+                .Select(item => item.AttemptId)
+                .ToListAsync();
+
+            if (attemptIds.Count > 0)
+                await DeleteAttemptDependentsAsync(db, attemptIds);
+
+            if (employeeId != null)
+                await DeleteEmployeeDependentsAsync(db, employeeId.Value);
+
+            if (attemptIds.Count > 0)
+                await db.AssessmentAttempts.Where(item => attemptIds.Contains(item.AttemptId)).ExecuteDeleteAsync();
+
+            if (employeeId != null)
+                await db.Employees.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+
+            if (departmentId != null)
+            {
+                await db.Documents.Where(item => item.DepartmentId == departmentId).ExecuteDeleteAsync();
+                await db.Departments.Where(item => item.DepartmentId == departmentId).ExecuteDeleteAsync();
+            }
+        }
+        finally
+        {
+            if (recorder != null)
+                await DeleteRecorderAsync(db, recorder.Value);
+        }
+    }
+
+    private static async Task DeleteAttemptDependentsAsync(PersonnelDbContext db, List<Guid> attemptIds)
+    {
+        await db.ScoreAdjustmentAudits.Where(item => attemptIds.Contains(item.AttemptId)).ExecuteDeleteAsync();
+        await db.AssessmentAppeals.Where(item => attemptIds.Contains(item.AttemptId)).ExecuteDeleteAsync();
+        await db.AssessmentEvidences.Where(item => item.AttemptId != null && attemptIds.Contains(item.AttemptId.Value)).ExecuteDeleteAsync();
+        await db.PerformanceBarrierFactors.Where(item => item.AttemptId != null && attemptIds.Contains(item.AttemptId.Value)).ExecuteDeleteAsync();
+        await db.EvaluationAggregateComponents.Where(item => attemptIds.Contains(item.AttemptId)).ExecuteDeleteAsync();
+        await db.AssessmentQualityFlags.Where(item => item.AttemptId != null && attemptIds.Contains(item.AttemptId.Value)).ExecuteDeleteAsync();
+        await db.AttemptDimensionScores.Where(item => attemptIds.Contains(item.AttemptId)).ExecuteDeleteAsync();
+        await db.AssessmentAnswers.Where(item => attemptIds.Contains(item.AttemptId)).ExecuteDeleteAsync();
+        await db.AssessmentAssignments
+            .Where(item => item.CompletedAttemptId != null && attemptIds.Contains(item.CompletedAttemptId.Value))
+            .ExecuteDeleteAsync();
+    }
+
+    private static async Task DeleteEmployeeDependentsAsync(PersonnelDbContext db, Guid employeeId)
+    {
+        var evidenceIds = await db.AssessmentEvidences
+            .Where(item => item.EmployeeId == employeeId)
+            .Select(item => item.Id)
+            .ToListAsync();
+        if (evidenceIds.Count > 0)
+        {
+            await db.AssessmentEvidenceVerificationEvents.Where(item => evidenceIds.Contains(item.EvidenceId)).ExecuteDeleteAsync();
+            await db.AssessmentEvidenceCriterionLinks.Where(item => evidenceIds.Contains(item.EvidenceId)).ExecuteDeleteAsync();
+        }
+
+        await db.AssessmentEvidenceCriterionLinks.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.AssessmentEvidences.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.PerformanceBarrierFactors.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.AssessmentAppeals.Where(item => item.EmployeeId == employeeId || item.ReviewerEmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.AssessmentQualityFlags.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.AssessmentAssignments
+            .Where(item => item.EmployeeId == employeeId || item.EvaluatorEmployeeId == employeeId)
+            .ExecuteDeleteAsync();
+        await db.AssessmentAttempts
+            .Where(item => item.EvaluatorEmployeeId == employeeId && item.EmployeeId != employeeId)
+            .ExecuteDeleteAsync();
+
+        var ownerIds = new[] { employeeId.ToString("N"), employeeId.ToString() };
+        var groupIds = await db.DocumentOperationGroups
+            .Where(item => item.OwnerKind == "Employee" && ownerIds.Contains(item.OwnerId))
+            .Select(item => item.GroupId)
+            .ToListAsync();
+        if (groupIds.Count > 0)
+        {
+            await db.DocumentOperationAudits.Where(item => groupIds.Contains(item.GroupId)).ExecuteDeleteAsync();
+            await db.DocumentOperationAlerts.Where(item => groupIds.Contains(item.GroupId)).ExecuteDeleteAsync();
+            await db.DocumentOperationItems.Where(item => groupIds.Contains(item.GroupId)).ExecuteDeleteAsync();
+            await db.DocumentOperationGroups.Where(item => groupIds.Contains(item.GroupId)).ExecuteDeleteAsync();
+        }
+
+        await db.Documents.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.InterviewRecords.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.LeaveRecords.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.PersonFiles.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.EmployeeSelfAssessments.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.EmployeeSupplements.Where(item => item.EmployeeId == employeeId).ExecuteDeleteAsync();
+        await db.AppUsers.Where(item => item.EmployeeId == employeeId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.EmployeeId, (Guid?)null));
+    }
+
+    private static async Task DeleteRecorderAsync(PersonnelDbContext db, Guid recorder)
+    {
+        var leftoverAttemptIds = await db.AssessmentAttempts
+            .Where(item => item.RecordedByUserId == recorder)
+            .Select(item => item.AttemptId)
+            .ToListAsync();
+        if (leftoverAttemptIds.Count > 0)
+        {
+            await DeleteAttemptDependentsAsync(db, leftoverAttemptIds);
+            await db.AssessmentAttempts.Where(item => leftoverAttemptIds.Contains(item.AttemptId)).ExecuteDeleteAsync();
+        }
+
+        await db.UserPermissionOverrides.Where(item => item.AppUserId == recorder).ExecuteDeleteAsync();
+        await db.UserRoles.Where(item => item.AppUserId == recorder).ExecuteDeleteAsync();
+        await db.AppUsers.Where(item => item.AppUserId == recorder).ExecuteDeleteAsync();
+    }
+
+    private static string Stage(string name, List<string> stagedFolders)
     {
         var folder = Path.Combine(Path.GetTempPath(), "hr-src-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
+        stagedFolders.Add(folder);
         var source = Path.Combine(folder, name);
         File.WriteAllBytes(source, new byte[] { 1, 2, 3, 4 });
         return new FileStorageService(Environment.GetEnvironmentVariable(FileStorageService.EnvironmentVariable)!).Stage(source, FileKind.Image).RelativePath;
+    }
+
+    private static void DeleteDirectory(string path)
+    {
+        if (Directory.Exists(path))
+            Directory.Delete(path, recursive: true);
     }
 }

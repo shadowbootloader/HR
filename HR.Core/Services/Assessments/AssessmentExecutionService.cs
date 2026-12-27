@@ -329,33 +329,65 @@ namespace HR.Services.Assessments
 
             var assessment = await AssessmentAttemptPersistence.LoadAssignableAsync(db, request.AssessmentCode.Trim());
             var existing = await db.AssessmentAssignments.FirstOrDefaultAsync(item =>
-                item.EmployeeId == request.EmployeeId && item.AssessmentId == assessment.AssessmentId);
+                item.EmployeeId == request.EmployeeId
+                && item.AssessmentId == assessment.AssessmentId
+                && item.EvaluationCycleId == request.EvaluationCycleId
+                && item.EvaluationType == evaluationType
+                && item.EvaluatorEmployeeId == storedAssessor
+                && item.ProjectId == request.ProjectId);
 
-            if (existing == null)
+            if (existing != null)
             {
-                var created = new AssessmentAssignment
-                {
-                    AssignmentId = Guid.NewGuid(),
-                    EmployeeId = request.EmployeeId,
-                    AssessmentId = assessment.AssessmentId,
-                    DueDate = request.DueDate.Date,
-                    AssignedAt = DateTime.UtcNow,
-                    AssignedBy = AuthSession.ActorName,
-                    ProjectId = request.ProjectId,
-                    EvaluatorEmployeeId = storedAssessor,
-                    EvaluationType = evaluationType,
-                    EvaluationCycleId = request.EvaluationCycleId,
-                    Status = AssignmentStatuses.Assigned,
-                    ExpiresAt = request.ExpiresAt,
-                    CompletedAttemptId = null
-                };
-                db.AssessmentAssignments.Add(created);
-                return created;
+                if (AssignmentStatuses.IsOpen(existing.Status))
+                    throw new InvalidOperationException(DuplicateAssignmentMessage);
+
+                ApplyAssignmentWrite(existing, request, storedAssessor, evaluationType);
+                return existing;
             }
 
-            if (AssignmentStatuses.IsOpen(existing.Status))
-                throw new InvalidOperationException(DuplicateAssignmentMessage);
+            if (storedAssessor != null)
+            {
+                var openEmptyAssessor = await db.AssessmentAssignments.FirstOrDefaultAsync(item =>
+                    item.EmployeeId == request.EmployeeId
+                    && item.AssessmentId == assessment.AssessmentId
+                    && item.EvaluationCycleId == request.EvaluationCycleId
+                    && item.EvaluationType == evaluationType
+                    && item.ProjectId == request.ProjectId
+                    && item.EvaluatorEmployeeId == null
+                    && (item.Status == AssignmentStatuses.Assigned || item.Status == AssignmentStatuses.InProgress));
+                if (openEmptyAssessor != null)
+                {
+                    ApplyAssignmentWrite(openEmptyAssessor, request, storedAssessor, evaluationType);
+                    return openEmptyAssessor;
+                }
+            }
 
+            var created = new AssessmentAssignment
+            {
+                AssignmentId = Guid.NewGuid(),
+                EmployeeId = request.EmployeeId,
+                AssessmentId = assessment.AssessmentId,
+                DueDate = request.DueDate.Date,
+                AssignedAt = DateTime.UtcNow,
+                AssignedBy = AuthSession.ActorName,
+                ProjectId = request.ProjectId,
+                EvaluatorEmployeeId = storedAssessor,
+                EvaluationType = evaluationType,
+                EvaluationCycleId = request.EvaluationCycleId,
+                Status = AssignmentStatuses.Assigned,
+                ExpiresAt = request.ExpiresAt,
+                CompletedAttemptId = null
+            };
+            db.AssessmentAssignments.Add(created);
+            return created;
+        }
+
+        private static void ApplyAssignmentWrite(
+            AssessmentAssignment existing,
+            ContextualAssignmentRequest request,
+            Guid? storedAssessor,
+            string evaluationType)
+        {
             existing.DueDate = request.DueDate.Date;
             existing.AssignedAt = DateTime.UtcNow;
             existing.AssignedBy = AuthSession.ActorName;
@@ -366,7 +398,6 @@ namespace HR.Services.Assessments
             existing.Status = AssignmentStatuses.Assigned;
             existing.ExpiresAt = request.ExpiresAt;
             existing.CompletedAttemptId = null;
-            return existing;
         }
 
         private static void WriteAssignmentRefusalAudit(Guid employeeId, Exception exception)

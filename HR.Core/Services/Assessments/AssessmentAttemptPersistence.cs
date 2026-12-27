@@ -108,26 +108,35 @@ namespace HR.Services.Assessments
 
         public static async Task CompleteMatchingAssignmentAsync(
             PersonnelDbContext db,
-            AssessmentAttempt attempt,
-            bool completeLegacySelfAssignmentForAnyType = false)
+            AssessmentAttempt attempt)
         {
             var assignments = await db.AssessmentAssignments
                 .Where(item => item.EmployeeId == attempt.EmployeeId && item.AssessmentId == attempt.AssessmentId)
                 .ToListAsync();
 
-            var match = assignments.FirstOrDefault(item =>
-                AssignmentStatuses.IsOpen(item.Status)
-                && SameContext(item, attempt));
-            if (match == null
-                && (completeLegacySelfAssignmentForAnyType
-                    || EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self))
+            var open = assignments.Where(item => AssignmentStatuses.IsOpen(item.Status)).ToList();
+            var match = open.FirstOrDefault(item =>
+                AssessmentAssignmentMatching.SameScope(item, attempt)
+                && AssessmentAssignmentMatching.ExactAssessor(item, attempt));
+            if (match == null)
             {
-                match = assignments.FirstOrDefault(item =>
-                    AssignmentStatuses.IsOpen(item.Status)
-                    && EvaluationTypes.Normalize(item.EvaluationType) == EvaluationTypes.Self
-                    && item.EvaluationCycleId == null
-                    && IsSelfAssessorSlot(item.EvaluatorEmployeeId, item.EmployeeId)
-                    && item.ProjectId == null);
+                match = open.FirstOrDefault(item =>
+                    AssessmentAssignmentMatching.SameScope(item, attempt)
+                    && AssessmentAssignmentMatching.SelfAssessorEquivalent(item, attempt));
+            }
+
+            if (match == null)
+            {
+                match = open.FirstOrDefault(item =>
+                    AssessmentAssignmentMatching.SameScope(item, attempt)
+                    && AssessmentAssignmentMatching.EmptyAssessorSlot(item));
+            }
+
+            // A Manager/Peer/ThreeSixty/TechnicalExam result must never close a Self assignment.
+            if (match == null
+                && EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self)
+            {
+                match = open.FirstOrDefault(AssessmentAssignmentMatching.IsLegacySelf);
             }
 
             if (match == null)
@@ -756,29 +765,6 @@ namespace HR.Services.Assessments
             return count + 1;
         }
 
-        private static bool SameContext(AssessmentAssignment assignment, AssessmentAttempt attempt)
-            => assignment.ProjectId == attempt.ProjectId
-                && assignment.EvaluationCycleId == attempt.EvaluationCycleId
-                && EvaluationTypes.Normalize(assignment.EvaluationType) == EvaluationTypes.Normalize(attempt.EvaluationType)
-                && SameAssessor(assignment, attempt);
-
-        private static bool SameAssessor(AssessmentAssignment assignment, AssessmentAttempt attempt)
-        {
-            if (EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self
-                && EvaluationTypes.Normalize(assignment.EvaluationType) == EvaluationTypes.Self)
-            {
-                return SelfAssessorsMatch(
-                    assignment.EvaluatorEmployeeId,
-                    attempt.EvaluatorEmployeeId,
-                    attempt.EmployeeId);
-            }
-
-            if (assignment.EvaluatorEmployeeId == null)
-                return true;
-
-            return assignment.EvaluatorEmployeeId == attempt.EvaluatorEmployeeId;
-        }
-
         /// <summary>
         /// خودارزیابی بدون ارزیاب و خودارزیابی با شناسه خود کارمند یک نفر حساب می‌شوند.
         /// </summary>
@@ -791,7 +777,7 @@ namespace HR.Services.Assessments
             return left == right;
         }
 
-        private static bool IsSelfAssessorSlot(Guid? evaluatorEmployeeId, Guid employeeId)
+        internal static bool IsSelfAssessorSlot(Guid? evaluatorEmployeeId, Guid employeeId)
             => evaluatorEmployeeId == null
                 || evaluatorEmployeeId == Guid.Empty
                 || evaluatorEmployeeId == employeeId;
