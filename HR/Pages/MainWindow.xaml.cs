@@ -123,6 +123,7 @@ namespace HR.Pages
                 PermissionRuntime.Has(PermissionKeys.AssessmentsRead),
             EvaluationCyclesPage => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesRead),
             EvaluationAggregationPage => EvaluationAggregationWorkspaceService.CanOpenScreen,
+            AssessmentQualityQueuePage => AssessmentQualityQueueService.CanOpenScreen,
             CareerDevelopmentPage => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead),
             ReportsAnalyticsPage => PermissionRuntime.Has(PermissionKeys.ReportsRead),
             CompensationPoliciesPage => PermissionRuntime.Has(PermissionKeys.CompensationRead) || EmployeeReadAccess.IsSelfScoped,
@@ -150,6 +151,7 @@ namespace HR.Pages
                 CompetenciesPage => "مدیریت شایستگی‌ها",
                 EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
                 EvaluationAggregationPage => "تجمیع نتایج ارزیابی",
+                AssessmentQualityQueuePage => "صف بررسی کیفیت ارزیابی‌ها",
                 RecommendationsPage => "پیشنهادها و تطبیق استعداد",
                 CareerDevelopmentPage => "توسعه شغلی",
                 ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
@@ -176,7 +178,7 @@ namespace HR.Pages
                 DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or ApprovedChartEditorPage or JobProfilesPage => DepartmentsBtn,
                 ProjectsPage or ProjectDetailPage => ProjectsBtn,
                 EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage => AssessmentsBtn,
-                EvaluationCyclesPage or EvaluationAggregationPage => EvaluationCyclesBtn,
+                EvaluationCyclesPage or EvaluationAggregationPage or AssessmentQualityQueuePage => EvaluationCyclesBtn,
                 CareerDevelopmentPage => CareerBtn,
                 ReportsAnalyticsPage => ReportsBtn,
                 CompensationPoliciesPage => CompensationBtn,
@@ -258,6 +260,10 @@ namespace HR.Pages
                 case EvaluationAggregationPage aggregation:
                     aggregation.NavigationRequested -= OnChildNavigation;
                     aggregation.NavigationRequested += OnChildNavigation;
+                    break;
+                case AssessmentQualityQueuePage qualityQueue:
+                    qualityQueue.NavigationRequested -= OnChildNavigation;
+                    qualityQueue.NavigationRequested += OnChildNavigation;
                     break;
                 case EncryptedLoggingSettingsPage logging:
                     logging.NavigationRequested -= OnChildNavigation;
