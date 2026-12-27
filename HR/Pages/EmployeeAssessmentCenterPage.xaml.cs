@@ -69,6 +69,7 @@ namespace HR.Pages
                 NonResponsePanel.Visibility = Visibility.Collapsed;
             }
             AssignDue.SelectedDate = DateTime.Today.AddDays(30);
+            ApplyScoreExplanationVisibility();
             Loaded += async (_, _) => await LoadPeopleAsync();
         }
 
@@ -109,6 +110,7 @@ namespace HR.Pages
                     : "همه";
                 _selected = keep == null ? null : _roster.FirstOrDefault(person => person.Id == keep);
                 ApplyManageVisibility();
+                ApplyScoreExplanationVisibility();
                 ApplyRecordingDefaultsIfPersonChanged();
             }
             catch (Exception ex)
@@ -151,6 +153,17 @@ namespace HR.Pages
             AssignPanel.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             RecordingPanel.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             ApplyNonResponseVisibility();
+            ApplyScoreExplanationVisibility();
+        }
+
+        private void ApplyScoreExplanationVisibility()
+        {
+            if (BtnScoreExplanation == null)
+                return;
+
+            BtnScoreExplanation.Visibility = EvaluationScoreExplanationService.CanOpenScreen
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private void ApplyNonResponseVisibility()
@@ -1247,6 +1260,23 @@ namespace HR.Pages
         private void BtnEvidenceExecution_Click(object sender, RoutedEventArgs e)
         {
             NavigationRequested?.Invoke(new AssessmentEvidenceExecutionPage(_dbContextFactory));
+        }
+
+        private void BtnScoreExplanation_Click(object sender, RoutedEventArgs e)
+        {
+            if (!EvaluationScoreExplanationService.CanOpenScreen)
+                return;
+
+            Guid? targetEmployeeId = AppRoles.CanManagePeople(AuthSession.Current?.Roles)
+                ? _selected?.Id
+                : AuthSession.Current?.EmployeeId;
+            if (targetEmployeeId is not Guid employeeId || employeeId == Guid.Empty)
+            {
+                MessageBox.Show("برای دیدن توضیح نمره ابتدا یک کارمند را انتخاب کنید.", "توضیح نمره نهایی");
+                return;
+            }
+
+            NavigationRequested?.Invoke(new EvaluationScoreExplanationPage(_dbContextFactory, employeeId));
         }
 
         private void BtnNewTest_Click(object sender, RoutedEventArgs e)

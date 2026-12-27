@@ -285,6 +285,9 @@
                                 </ScrollViewer.Resources>
                                 <StackPanel>
                                     <TextBlock Text="جزئیات نتیجه منابع انسانی" FontSize="16" FontWeight="Bold" Foreground="#00E5D4" Margin="0,0,0,8"/>
+                                    <Button x:Name="ViewScoreExplanationButton" Content="مشاهده توضیح نمره"
+                                            Style="{StaticResource GhostButton}" Margin="0,0,0,8"
+                                            Click="ViewScoreExplanation_Click" Visibility="Collapsed"/>
                                     <TextBlock x:Name="BreakdownEmployeeText" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="BreakdownStatusText" Foreground="#93C5FD" Margin="0,4,0,8" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="BreakdownTotalText" FontSize="22" FontWeight="Bold" Margin="0,0,0,8"/>
@@ -332,6 +335,15 @@
                                                     <Run Text=" · "/>
                                                     <Run Text="{Binding ReasonLabel, Mode=OneWay}"/>
                                                 </TextBlock>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="توضیح فشرده نمره" FontWeight="SemiBold" Margin="0,10,0,6"/>
+                                    <ItemsControl x:Name="ExplanationLineItems">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Margin="0,0,0,4" TextWrapping="Wrap" Foreground="#E2E8F0"
+                                                           Text="{Binding}"/>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>

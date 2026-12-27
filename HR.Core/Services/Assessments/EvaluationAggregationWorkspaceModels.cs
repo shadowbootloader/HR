@@ -203,6 +203,7 @@ namespace HR.Services.Assessments
         public IReadOnlyList<SourceDisagreementPair> QualityDisagreementPairs { get; init; }
             = Array.Empty<SourceDisagreementPair>();
         public string QualityDetailLabel { get; init; } = string.Empty;
+        public IReadOnlyList<string> ExplanationLines { get; init; } = Array.Empty<string>();
     }
 
     public sealed class EvaluationAggregationHrSourceRow
