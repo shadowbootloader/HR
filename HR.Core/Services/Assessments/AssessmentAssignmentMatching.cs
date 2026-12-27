@@ -31,6 +31,14 @@ namespace HR.Services.Assessments
         public static bool ExactAssessor(AssessmentAssignment assignment, AssessmentAttempt attempt)
             => assignment.EvaluatorEmployeeId == attempt.EvaluatorEmployeeId;
 
+        public static bool SelfAssessorEquivalent(AssessmentAssignment assignment, AssessmentAttempt attempt)
+            => EvaluationTypes.Normalize(assignment.EvaluationType) == EvaluationTypes.Self
+                && EvaluationTypes.Normalize(attempt.EvaluationType) == EvaluationTypes.Self
+                && AssessmentAttemptPersistence.SelfAssessorsMatch(
+                    assignment.EvaluatorEmployeeId,
+                    attempt.EvaluatorEmployeeId,
+                    attempt.EmployeeId);
+
         public static bool EmptyAssessorSlot(AssessmentAssignment assignment)
             => assignment.EvaluatorEmployeeId == null;
 

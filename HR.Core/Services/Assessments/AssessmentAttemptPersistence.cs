@@ -108,8 +108,7 @@ namespace HR.Services.Assessments
 
         public static async Task CompleteMatchingAssignmentAsync(
             PersonnelDbContext db,
-            AssessmentAttempt attempt,
-            bool completeLegacySelfAssignmentForAnyType = false)
+            AssessmentAttempt attempt)
         {
             var assignments = await db.AssessmentAssignments
                 .Where(item => item.EmployeeId == attempt.EmployeeId && item.AssessmentId == attempt.AssessmentId)
@@ -119,6 +118,13 @@ namespace HR.Services.Assessments
             var match = open.FirstOrDefault(item =>
                 AssessmentAssignmentMatching.SameScope(item, attempt)
                 && AssessmentAssignmentMatching.ExactAssessor(item, attempt));
+            if (match == null)
+            {
+                match = open.FirstOrDefault(item =>
+                    AssessmentAssignmentMatching.SameScope(item, attempt)
+                    && AssessmentAssignmentMatching.SelfAssessorEquivalent(item, attempt));
+            }
+
             if (match == null)
             {
                 match = open.FirstOrDefault(item =>

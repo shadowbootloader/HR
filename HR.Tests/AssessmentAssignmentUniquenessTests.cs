@@ -150,6 +150,68 @@ public class AssessmentAssignmentUniquenessTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SelfAssignment_TreatsNullAndOwnEmployeeIdAsTheSameAssessor()
+    {
+        var employeeId = await SeedEmployeeAsync("کارمند");
+        await SeedScaleAssessmentAsync("uniq-self-slot");
+        var named = await AssignAsync(employeeId, "uniq-self-slot", EvaluationTypes.Self, employeeId);
+        Assert.Equal(employeeId, named.EvaluatorEmployeeId);
+
+        await using (var db = _store.Open())
+        {
+            var attempt = new AssessmentAttempt
+            {
+                AttemptId = Guid.NewGuid(),
+                EmployeeId = employeeId,
+                AssessmentId = named.AssessmentId,
+                EvaluationType = EvaluationTypes.Self,
+                EvaluatorEmployeeId = null,
+                Status = "Completed",
+                StartedAt = DateTime.UtcNow,
+                SubmittedAt = DateTime.UtcNow
+            };
+            db.AssessmentAttempts.Add(attempt);
+            await AssessmentAttemptPersistence.CompleteMatchingAssignmentAsync(db, attempt);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var fresh = _store.Open())
+        {
+            var stored = await fresh.AssessmentAssignments.SingleAsync(item => item.AssignmentId == named.AssignmentId);
+            Assert.Equal(AssignmentStatuses.Submitted, stored.Status);
+        }
+
+        await using (var db = _store.Open())
+        {
+            var stored = await db.AssessmentAssignments.SingleAsync(item => item.AssignmentId == named.AssignmentId);
+            stored.EvaluatorEmployeeId = null;
+            stored.Status = AssignmentStatuses.Assigned;
+            stored.CompletedAttemptId = null;
+            await db.SaveChangesAsync();
+
+            var attempt = new AssessmentAttempt
+            {
+                AttemptId = Guid.NewGuid(),
+                EmployeeId = employeeId,
+                AssessmentId = named.AssessmentId,
+                EvaluationType = EvaluationTypes.Self,
+                EvaluatorEmployeeId = employeeId,
+                Status = "Completed",
+                StartedAt = DateTime.UtcNow,
+                SubmittedAt = DateTime.UtcNow
+            };
+            db.AssessmentAttempts.Add(attempt);
+            await AssessmentAttemptPersistence.CompleteMatchingAssignmentAsync(db, attempt);
+            await db.SaveChangesAsync();
+        }
+
+        await using var closed = _store.Open();
+        Assert.Equal(
+            AssignmentStatuses.Submitted,
+            (await closed.AssessmentAssignments.SingleAsync(item => item.AssignmentId == named.AssignmentId)).Status);
+    }
+
+    [Fact]
     public async Task ManagerAttempt_ClosesOnlyTheManagerAssignment_AndNamedAssessorPrefersExactRow()
     {
         var employeeId = await SeedEmployeeAsync("کارمند");

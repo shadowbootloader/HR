@@ -978,8 +978,7 @@ namespace HR.Services.Assessments
             try
             {
                 Db.AssessmentAttempts.Add(attempt);
-                await AssessmentAttemptPersistence.CompleteMatchingAssignmentAsync(
-                    Db, attempt, completeLegacySelfAssignmentForAnyType: false);
+                await AssessmentAttemptPersistence.CompleteMatchingAssignmentAsync(Db, attempt);
                 await Db.SaveChangesAsync();
                 if (transaction != null) await transaction.CommitAsync();
             }
