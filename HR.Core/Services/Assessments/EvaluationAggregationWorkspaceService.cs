@@ -23,6 +23,7 @@ namespace HR.Services.Assessments
         private readonly EvaluationCycleAggregationPolicyService _attach;
         private readonly EvaluationAggregationService _aggregation;
         private readonly AssessmentQualityService _quality;
+        private readonly EvaluationScoreExplanationService _explanation;
 
         public EvaluationAggregationWorkspaceService(IDbContextFactory<PersonnelDbContext> factory)
         {
@@ -31,6 +32,7 @@ namespace HR.Services.Assessments
             _attach = new EvaluationCycleAggregationPolicyService(_factory);
             _aggregation = new EvaluationAggregationService(_factory);
             _quality = new AssessmentQualityService(_factory);
+            _explanation = new EvaluationScoreExplanationService(_factory);
         }
 
         public static bool CanOpenScreen
@@ -247,12 +249,12 @@ namespace HR.Services.Assessments
             var selected = draft ?? published;
             if (selected == null)
             {
-                return AttachQuality(new EvaluationAggregationHrBreakdown
+                return await AttachQualityAsync(new EvaluationAggregationHrBreakdown
                 {
                     CycleId = cycleId,
                     EmployeeId = employeeId,
                     EmployeeName = employeeName
-                }, quality);
+                }, quality, cycleId, employeeId, ct);
             }
 
             var sourceChanged = false;
@@ -266,7 +268,7 @@ namespace HR.Services.Assessments
             var breakdown = ToBreakdown(cycleId, employeeId, employeeName, selected, sourceChanged);
             if (draft != null && published != null)
             {
-                return AttachQuality(new EvaluationAggregationHrBreakdown
+                return await AttachQualityAsync(new EvaluationAggregationHrBreakdown
                 {
                     CycleId = breakdown.CycleId,
                     EmployeeId = breakdown.EmployeeId,
@@ -287,16 +289,31 @@ namespace HR.Services.Assessments
                     EffectiveWeights = ToBreakdown(cycleId, employeeId, employeeName, published, sourceChanged).EffectiveWeights,
                     ExcludedAttempts = ToBreakdown(cycleId, employeeId, employeeName, published, sourceChanged).ExcludedAttempts,
                     CurrentDraft = ToBreakdown(cycleId, employeeId, employeeName, draft, sourceChanged: false)
-                }, quality);
+                }, quality, cycleId, employeeId, ct);
             }
 
-            return AttachQuality(breakdown, quality);
+            return await AttachQualityAsync(breakdown, quality, cycleId, employeeId, ct);
         }
 
-        private static EvaluationAggregationHrBreakdown AttachQuality(
+        private async Task<EvaluationAggregationHrBreakdown> AttachQualityAsync(
             EvaluationAggregationHrBreakdown breakdown,
-            EmployeeQualityAssessment? quality)
-            => new()
+            EmployeeQualityAssessment? quality,
+            Guid cycleId,
+            Guid employeeId,
+            CancellationToken ct)
+        {
+            IReadOnlyList<string> lines = Array.Empty<string>();
+            if (breakdown.AggregateId is Guid aggregateId)
+            {
+                var explanation = await _explanation.ExplainEmployeeCycleAsync(
+                    cycleId,
+                    employeeId,
+                    aggregateId,
+                    ct);
+                lines = explanation?.ExplanationLines ?? Array.Empty<string>();
+            }
+
+            return new EvaluationAggregationHrBreakdown
             {
                 CycleId = breakdown.CycleId,
                 EmployeeId = breakdown.EmployeeId,
@@ -318,8 +335,10 @@ namespace HR.Services.Assessments
                 Quality = quality,
                 QualitySources = quality?.Sources ?? Array.Empty<SourceQualityAssessment>(),
                 QualityDisagreementPairs = quality?.DisagreementPairs ?? Array.Empty<SourceDisagreementPair>(),
-                QualityDetailLabel = quality?.DetailLabel ?? string.Empty
+                QualityDetailLabel = quality?.DetailLabel ?? string.Empty,
+                ExplanationLines = lines
             };
+        }
 
         public async Task<AggregationPolicyVersionRecord> PublishPolicyVersionAsync(
             AggregationPolicyDraft draft,

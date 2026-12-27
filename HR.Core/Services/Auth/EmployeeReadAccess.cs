@@ -27,6 +27,20 @@ namespace HR.Services.Auth
         public static bool CanReadDirectory
             => PermissionRuntime.Has(PermissionKeys.EmployeesRead);
 
+        /// <summary>
+        /// HR/Admin may read any employee explanation. Everyone else may read only their own employee id.
+        /// Directory roles such as Viewer do not gain cross-employee score explanation from this check.
+        /// </summary>
+        public static bool CanReadEmployee(Guid employeeId)
+        {
+            var current = AuthSession.Current;
+            if (current == null || employeeId == Guid.Empty)
+                return false;
+            if (AppRoles.CanManagePeople(current.Roles))
+                return true;
+            return current.EmployeeId == employeeId;
+        }
+
         public static bool IsSelfScoped
         {
             get

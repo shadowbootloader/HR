@@ -121,6 +121,7 @@ namespace HR.Pages
             ProjectsPage or ProjectDetailPage => PermissionRuntime.Has(PermissionKeys.ProjectsRead),
             EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or AssessmentEditorPage or AssessmentTestShellPage =>
                 PermissionRuntime.Has(PermissionKeys.AssessmentsRead),
+            EvaluationScoreExplanationPage => EvaluationScoreExplanationService.CanOpenScreen,
             EvaluationCyclesPage => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesRead),
             EvaluationAggregationPage => EvaluationAggregationWorkspaceService.CanOpenScreen,
             AssessmentQualityQueuePage => AssessmentQualityQueueService.CanOpenScreen,
@@ -153,6 +154,7 @@ namespace HR.Pages
                 EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
                 EvaluationAggregationPage => "تجمیع نتایج ارزیابی",
                 AssessmentQualityQueuePage => "صف بررسی کیفیت ارزیابی‌ها",
+                EvaluationScoreExplanationPage => "توضیح نمره ارزیابی",
                 RecommendationsPage => "پیشنهادها و تطبیق استعداد",
                 CareerDevelopmentPage => "توسعه شغلی",
                 ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
@@ -179,7 +181,7 @@ namespace HR.Pages
                 EmployeeListPage or AddEmployeePage or EmployeOverview => EmployeesBtn,
                 DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or ApprovedChartEditorPage or JobProfilesPage => DepartmentsBtn,
                 ProjectsPage or ProjectDetailPage => ProjectsBtn,
-                EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage => AssessmentsBtn,
+                EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or EvaluationScoreExplanationPage => AssessmentsBtn,
                 EvaluationCyclesPage or EvaluationAggregationPage or AssessmentQualityQueuePage => EvaluationCyclesBtn,
                 CareerDevelopmentPage => CareerBtn,
                 ReportsAnalyticsPage => ReportsBtn,
@@ -266,6 +268,10 @@ namespace HR.Pages
                 case AssessmentQualityQueuePage qualityQueue:
                     qualityQueue.NavigationRequested -= OnChildNavigation;
                     qualityQueue.NavigationRequested += OnChildNavigation;
+                    break;
+                case EvaluationScoreExplanationPage scoreExplanation:
+                    scoreExplanation.NavigationRequested -= OnChildNavigation;
+                    scoreExplanation.NavigationRequested += OnChildNavigation;
                     break;
                 case CompensationPoliciesPage compensation:
                     compensation.NavigationRequested -= OnChildNavigation;

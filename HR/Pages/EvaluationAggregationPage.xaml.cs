@@ -18,6 +18,7 @@ namespace HR.Pages
         private EvaluationAggregationWorkspaceSnapshot? _workspaceSnapshot;
         private EvaluationAggregationReadinessSnapshot? _readiness;
         private Guid? _selectedEmployeeId;
+        private Guid? _displayedAggregateId;
         private bool _busy;
         private bool _writeBusy;
         private bool _reloadQueued;
@@ -182,6 +183,11 @@ namespace HR.Pages
             QualityDetailText.Text = breakdown.QualityDetailLabel;
             QualitySourceItems.ItemsSource = breakdown.QualitySources;
             QualityDisagreementItems.ItemsSource = breakdown.QualityDisagreementPairs;
+            ExplanationLineItems.ItemsSource = breakdown.ExplanationLines;
+            _displayedAggregateId = breakdown.AggregateId;
+            ViewScoreExplanationButton.Visibility = breakdown.AggregateId == null
+                ? Visibility.Collapsed
+                : Visibility.Visible;
             if (breakdown.CurrentDraft != null)
             {
                 BreakdownStatusText.Text += " · پیش‌نویس جاری: " + breakdown.CurrentDraft.TotalScoreLabel;
@@ -211,7 +217,22 @@ namespace HR.Pages
             QualityDetailText.Text = string.Empty;
             QualitySourceItems.ItemsSource = null;
             QualityDisagreementItems.ItemsSource = null;
+            ExplanationLineItems.ItemsSource = null;
+            _displayedAggregateId = null;
+            ViewScoreExplanationButton.Visibility = Visibility.Collapsed;
             BreakdownEmptyText.Visibility = Visibility.Visible;
+        }
+
+        private void ViewScoreExplanation_Click(object sender, RoutedEventArgs e)
+        {
+            if (CycleBox.SelectedValue is not Guid cycleId || _selectedEmployeeId is not Guid employeeId)
+                return;
+
+            NavigationRequested?.Invoke(new EvaluationScoreExplanationPage(
+                _dbContextFactory,
+                employeeId,
+                cycleId,
+                _displayedAggregateId));
         }
 
         private void ApplyPolicyFormEnabled(bool enabled)
