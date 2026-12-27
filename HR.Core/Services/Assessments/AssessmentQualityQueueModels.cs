@@ -166,6 +166,7 @@ namespace HR.Services.Assessments
             = Array.Empty<AssessmentQualityOption>();
         public IReadOnlyList<AssessmentQualityOption> FlagTypes { get; init; }
             = Array.Empty<AssessmentQualityOption>();
+        public CycleQualitySummary? CycleQuality { get; init; }
     }
 
     public sealed class AssessmentQualityStatusCounts
