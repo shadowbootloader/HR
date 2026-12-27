@@ -954,7 +954,18 @@ namespace HR.Data
                 entity.Property(e => e.EvaluationType).HasMaxLength(20).IsRequired().HasDefaultValue(EvaluationTypes.Self);
                 entity.Property(e => e.Status).HasMaxLength(20).IsRequired().HasDefaultValue(AssignmentStatuses.Assigned);
                 entity.Property(e => e.ExpiresAt).HasColumnType("datetime2");
-                entity.HasIndex(e => new { e.EmployeeId, e.AssessmentId }).IsUnique();
+                entity.HasIndex(e => new
+                {
+                    e.EmployeeId,
+                    e.AssessmentId,
+                    e.EvaluationCycleId,
+                    e.EvaluationType,
+                    e.EvaluatorEmployeeId,
+                    e.ProjectId
+                })
+                .IsUnique()
+                .HasDatabaseName("UX_AssessmentAssignment_Context")
+                .HasFilter(null);
                 entity.HasIndex(e => e.ProjectId).HasDatabaseName("IX_AssessmentAssignment_ProjectId");
                 entity.HasIndex(e => e.EvaluationCycleId).HasDatabaseName("IX_AssessmentAssignment_EvaluationCycleId");
                 entity.HasIndex(e => e.EvaluatorEmployeeId).HasDatabaseName("IX_AssessmentAssignment_EvaluatorEmployeeId");

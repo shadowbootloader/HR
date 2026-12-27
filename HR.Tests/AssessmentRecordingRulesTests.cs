@@ -56,7 +56,7 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SaveAttemptAsync_ManagerAttempt_CompletesTheLegacySelfAssignment()
+    public async Task SaveAttemptAsync_ManagerAttempt_DoesNotCompleteALegacySelfAssignment()
     {
         var employeeId = await SeedEmployeeAsync();
         await SeedScaleAssessmentAsync("record-mgr-assign");
@@ -65,13 +65,13 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
         await using var db = _store.Open();
         var service = new AssessmentService(db);
         await service.AssignAsync(employeeId, "record-mgr-assign", DateTime.Today.AddDays(3));
-        var attemptId = await service.SaveAttemptAsync(ScaleAttempt(
+        await service.SaveAttemptAsync(ScaleAttempt(
             employeeId, "record-mgr-assign", 6, EvaluationTypes.Manager, cycle.Id, evaluatorId: null));
 
         await using var fresh = _store.Open();
         var assignment = await fresh.AssessmentAssignments.SingleAsync();
-        Assert.Equal(AssignmentStatuses.Submitted, assignment.Status);
-        Assert.Equal(attemptId, assignment.CompletedAttemptId);
+        Assert.Equal(AssignmentStatuses.Assigned, assignment.Status);
+        Assert.Null(assignment.CompletedAttemptId);
     }
 
     [Fact]
