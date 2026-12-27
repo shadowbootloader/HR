@@ -12,14 +12,18 @@ namespace HR.Pages
 {
     public partial class CompensationPoliciesPage : Page
     {
+        private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
         private readonly CompensationPolicyWorkspaceService _workspace;
         private CompensationPoliciesSnapshot? _snapshot;
         private Guid? _editingId;
         private bool _busy;
 
+        public event Action<Page>? NavigationRequested;
+
         public CompensationPoliciesPage(IDbContextFactory<PersonnelDbContext> dbContextFactory)
         {
             ArgumentNullException.ThrowIfNull(dbContextFactory);
+            _dbContextFactory = dbContextFactory;
             _workspace = new CompensationPolicyWorkspaceService(dbContextFactory);
             InitializeComponent();
             RuleTypeBox.ItemsSource = CompensationRuleTypes.All.Select(CompensationUiLabels.RuleType).ToList();
@@ -27,6 +31,7 @@ namespace HR.Pages
             RuleTypeBox.SelectedIndex = 0;
             ModeBox.SelectedIndex = 0;
             ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.CompensationWrite));
+            ApplyShadowPayVisibility();
             Loaded += async (_, _) => await ReloadAsync();
         }
 
@@ -39,6 +44,17 @@ namespace HR.Pages
             DeleteRuleBtn.Visibility = visibility;
             ReevaluateBtn.Visibility = visibility;
         }
+
+        private void ApplyShadowPayVisibility()
+        {
+            ShadowPayBtn.Visibility = PermissionRuntime.Has(PermissionKeys.CompensationRead)
+                && EmployeeReadAccess.CanReadFullEmployeeFile
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        private void ShadowPayBtn_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new ShadowPaySimulationPage(_dbContextFactory));
 
         private async Task ReloadAsync()
         {
