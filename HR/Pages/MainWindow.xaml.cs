@@ -127,6 +127,7 @@ namespace HR.Pages
             CareerDevelopmentPage => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead),
             ReportsAnalyticsPage => PermissionRuntime.Has(PermissionKeys.ReportsRead),
             CompensationPoliciesPage => PermissionRuntime.Has(PermissionKeys.CompensationRead) || EmployeeReadAccess.IsSelfScoped,
+            ShadowPaySimulationPage => PermissionRuntime.Has(PermissionKeys.CompensationRead) && EmployeeReadAccess.CanReadFullEmployeeFile,
             RecommendationsPage => PermissionRuntime.Has(PermissionKeys.RecommendationsRead),
             CompetenciesPage => PermissionRuntime.Has(PermissionKeys.CompetenciesRead),
             AiWorkspacePage => PermissionRuntime.Has(PermissionKeys.AiWorkspaceUse) || PermissionRuntime.Has(PermissionKeys.AiWorkspaceConfigure),
@@ -158,6 +159,7 @@ namespace HR.Pages
                 JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
                 AiWorkspacePage => "هوش مصنوعی منابع انسانی",
                 CompensationPoliciesPage => "سیاست‌ها و قوانین محاسبه حقوق و مزایا",
+                ShadowPaySimulationPage => "شبیه‌سازی حقوق (سایه)",
                 AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 UsersPage => "کاربران",
@@ -181,7 +183,7 @@ namespace HR.Pages
                 EvaluationCyclesPage or EvaluationAggregationPage or AssessmentQualityQueuePage => EvaluationCyclesBtn,
                 CareerDevelopmentPage => CareerBtn,
                 ReportsAnalyticsPage => ReportsBtn,
-                CompensationPoliciesPage => CompensationBtn,
+                CompensationPoliciesPage or ShadowPaySimulationPage => CompensationBtn,
                 RecommendationsPage => RecommendedBtn,
                 CompetenciesPage or AiWorkspacePage or EncryptedLoggingSettingsPage => SettingsBtn,
                 UsersPage => UsersBtn,
@@ -264,6 +266,14 @@ namespace HR.Pages
                 case AssessmentQualityQueuePage qualityQueue:
                     qualityQueue.NavigationRequested -= OnChildNavigation;
                     qualityQueue.NavigationRequested += OnChildNavigation;
+                    break;
+                case CompensationPoliciesPage compensation:
+                    compensation.NavigationRequested -= OnChildNavigation;
+                    compensation.NavigationRequested += OnChildNavigation;
+                    break;
+                case ShadowPaySimulationPage shadowPay:
+                    shadowPay.NavigationRequested -= OnChildNavigation;
+                    shadowPay.NavigationRequested += OnChildNavigation;
                     break;
                 case EncryptedLoggingSettingsPage logging:
                     logging.NavigationRequested -= OnChildNavigation;

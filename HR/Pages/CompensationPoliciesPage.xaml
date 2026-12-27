@@ -62,6 +62,7 @@
         <Border Style="{StaticResource Card}" Margin="0,0,0,12">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <Button x:Name="ShadowPayBtn" Content="شبیه‌سازی حقوق (سایه)" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Click="ShadowPayBtn_Click" Visibility="Collapsed"/>
                     <Button x:Name="ReevaluateBtn" Content="اعمال مجدد قوانین شرکت" Style="{StaticResource CyanButton}" Margin="0,0,8,0" Click="ReevaluateBtn_Click"/>
                     <Button x:Name="NewRuleBtn" Content="قانون جدید" Style="{StaticResource PrimaryButton}" Click="NewRuleBtn_Click"/>
                 </StackPanel>
