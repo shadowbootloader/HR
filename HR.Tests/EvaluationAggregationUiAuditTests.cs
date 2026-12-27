@@ -44,6 +44,23 @@ public class EvaluationAggregationUiAuditTests
         Assert.Contains("ComputeAggregateAsync", code);
         Assert.Contains("PublishAggregateAsync", code);
         Assert.Contains("CreateStartingDraft", code);
+        Assert.Contains("_writeBusy", code);
+        Assert.Contains("RunWriteAsync", code);
+        Assert.Contains("ApplyWriteButtonState", code);
+        Assert.Contains("if (_writeBusy)", code);
+        Assert.Contains("PublishPolicyButton.IsEnabled", code);
+        Assert.Contains("AttachPolicyButton.IsEnabled", code);
+        Assert.Contains("ChangePolicyButton.IsEnabled", code);
+        Assert.Contains("RemovePolicyButton.IsEnabled", code);
+        Assert.Contains("ComputeButton.IsEnabled", code);
+        Assert.Contains("PublishAggregateButton.IsEnabled", code);
+        Assert.Contains("_cycleLoadSeq", code);
+        Assert.Contains("_detailLoadSeq", code);
+        Assert.Contains("++_cycleLoadSeq", code);
+        Assert.Contains("++_detailLoadSeq", code);
+        Assert.Contains("IsCurrentCycleLoad", code);
+        Assert.Contains("IsCurrentDetailLoad", code);
+        Assert.Contains("LoadEmployeeDetailAsync", code);
 
         Assert.Contains("AccessGuard.RequireAuthenticated()", workspace);
         Assert.Contains("EmployeeReadAccess.EnsureLiveSessionAsync", workspace);

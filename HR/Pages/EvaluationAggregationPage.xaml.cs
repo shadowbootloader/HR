@@ -19,7 +19,11 @@ namespace HR.Pages
         private EvaluationAggregationReadinessSnapshot? _readiness;
         private Guid? _selectedEmployeeId;
         private bool _busy;
+        private bool _writeBusy;
+        private bool _reloadQueued;
         private bool _suppressCycleChange;
+        private int _cycleLoadSeq;
+        private int _detailLoadSeq;
 
         public event Action<Page>? NavigationRequested;
 
@@ -35,15 +39,25 @@ namespace HR.Pages
         private async Task ReloadAsync()
         {
             if (_busy)
+            {
+                _reloadQueued = true;
                 return;
+            }
 
             _busy = true;
+            var cycleSeq = BeginCycleLoad();
             LoadingText.Visibility = Visibility.Visible;
             try
             {
                 StatusText.Text = string.Empty;
-                _workspaceSnapshot = await _workspace.LoadWorkspaceAsync();
-                BindWorkspace(_workspaceSnapshot);
+                var snapshot = await _workspace.LoadWorkspaceAsync();
+                if (!IsCurrentCycleLoad(cycleSeq))
+                    return;
+
+                _workspaceSnapshot = snapshot;
+                BindWorkspace(snapshot);
+                if (!IsCurrentCycleLoad(cycleSeq))
+                    return;
                 if (CycleBox.SelectedValue is Guid cycleId)
                     await LoadCycleAsync(cycleId);
                 else
@@ -51,16 +65,26 @@ namespace HR.Pages
             }
             catch (UnauthorizedAccessException ex)
             {
+                if (!IsCurrentCycleLoad(cycleSeq))
+                    return;
                 StatusText.Text = ex.Message;
             }
             catch (Exception ex)
             {
+                if (!IsCurrentCycleLoad(cycleSeq))
+                    return;
                 StatusText.Text = ex.Message;
             }
             finally
             {
                 LoadingText.Visibility = Visibility.Collapsed;
                 _busy = false;
+            }
+
+            if (_reloadQueued)
+            {
+                _reloadQueued = false;
+                await ReloadAsync();
             }
         }
 
@@ -85,56 +109,58 @@ namespace HR.Pages
                 _suppressCycleChange = false;
             }
 
-            var canManage = snapshot.CanManagePolicies;
-            PublishPolicyButton.IsEnabled = canManage;
-            LoadStartingDraftButton.IsEnabled = canManage;
-            ApplyPolicyFormEnabled(canManage);
+            ApplyPolicyFormEnabled(snapshot.CanManagePolicies && !_writeBusy);
+            ApplyWriteButtonState();
         }
 
         private async Task LoadCycleAsync(Guid cycleId)
         {
-            _readiness = await _workspace.LoadCycleReadinessAsync(cycleId);
-            CycleStatusText.Text = _readiness.CycleTitle + " · " + _readiness.CycleStatusLabel
-                + " · " + _readiness.PolicyLabel;
-            CycleLockText.Text = string.IsNullOrWhiteSpace(_readiness.AttachBlockedReason)
-                ? (_readiness.PolicyLocked ? EvaluationAggregationUiLabels.PolicyLocked : string.Empty)
-                : _readiness.AttachBlockedReason;
-            AttachPolicyButton.IsEnabled = _readiness.CanAttachPolicy && _readiness.AggregationPolicyVersionId == null;
-            ChangePolicyButton.IsEnabled = _readiness.CanAttachPolicy && _readiness.AggregationPolicyVersionId != null;
-            RemovePolicyButton.IsEnabled = _readiness.CanAttachPolicy && _readiness.AggregationPolicyVersionId != null;
-            AttachPolicyBox.IsEnabled = _readiness.CanAttachPolicy;
-            if (_readiness.AggregationPolicyVersionId is Guid versionId)
+            var cycleSeq = BeginCycleLoad();
+            var readiness = await _workspace.LoadCycleReadinessAsync(cycleId);
+            if (!IsCurrentCycleLoad(cycleSeq, cycleId))
+                return;
+
+            _readiness = readiness;
+            CycleStatusText.Text = readiness.CycleTitle + " · " + readiness.CycleStatusLabel
+                + " · " + readiness.PolicyLabel;
+            CycleLockText.Text = string.IsNullOrWhiteSpace(readiness.AttachBlockedReason)
+                ? (readiness.PolicyLocked ? EvaluationAggregationUiLabels.PolicyLocked : string.Empty)
+                : readiness.AttachBlockedReason;
+            AttachPolicyBox.IsEnabled = readiness.CanAttachPolicy && !_writeBusy;
+            if (readiness.AggregationPolicyVersionId is Guid versionId)
                 AttachPolicyBox.SelectedValue = versionId;
 
-            EmployeeItems.ItemsSource = _readiness.Employees;
-            ComputeHintText.Text = string.IsNullOrWhiteSpace(_readiness.ComputeBlockedReason)
-                ? (_readiness.ReadinessNotice ?? "کارمند را انتخاب کنید، پیش‌نویس را محاسبه کنید و سپس نتیجه را منتشر کنید.")
-                : _readiness.ComputeBlockedReason;
-            ComputeButton.IsEnabled = false;
-            PublishAggregateButton.IsEnabled = false;
+            EmployeeItems.ItemsSource = readiness.Employees;
+            ComputeHintText.Text = string.IsNullOrWhiteSpace(readiness.ComputeBlockedReason)
+                ? (readiness.ReadinessNotice ?? "کارمند را انتخاب کنید، پیش‌نویس را محاسبه کنید و سپس نتیجه را منتشر کنید.")
+                : readiness.ComputeBlockedReason;
+            ApplyWriteButtonState();
             if (_selectedEmployeeId is Guid employeeId
-                && _readiness.Employees.Any(item => item.EmployeeId == employeeId))
+                && readiness.Employees.Any(item => item.EmployeeId == employeeId))
             {
-                await SelectEmployeeAsync(employeeId);
+                await LoadEmployeeDetailAsync(cycleId, employeeId);
             }
             else
             {
                 _selectedEmployeeId = null;
                 ClearBreakdown();
+                ApplyWriteButtonState();
             }
         }
 
-        private async Task SelectEmployeeAsync(Guid employeeId)
+        private async Task LoadEmployeeDetailAsync(Guid cycleId, Guid employeeId)
         {
             _selectedEmployeeId = employeeId;
-            var row = _readiness?.Employees.FirstOrDefault(item => item.EmployeeId == employeeId);
-            ComputeButton.IsEnabled = row?.CanCompute == true;
-            PublishAggregateButton.IsEnabled = row?.CanPublish == true;
-            if (CycleBox.SelectedValue is not Guid cycleId)
-                return;
+            var cycleSeq = _cycleLoadSeq;
+            var detailSeq = ++_detailLoadSeq;
+            ApplyWriteButtonState();
 
             var breakdown = await _workspace.LoadHrBreakdownAsync(cycleId, employeeId);
+            if (!IsCurrentDetailLoad(cycleSeq, detailSeq, cycleId, employeeId))
+                return;
+
             BindBreakdown(breakdown);
+            ApplyWriteButtonState();
         }
 
         private void BindBreakdown(EvaluationAggregationHrBreakdown breakdown)
@@ -164,6 +190,7 @@ namespace HR.Pages
             CycleLockText.Text = string.Empty;
             ComputeHintText.Text = "یک چرخه را انتخاب کنید.";
             ClearBreakdown();
+            ApplyWriteButtonState();
         }
 
         private void ClearBreakdown()
@@ -192,6 +219,65 @@ namespace HR.Pages
             DisagreementThresholdBox.IsEnabled = enabled;
             ConfirmLowPeerBox.IsEnabled = enabled;
         }
+
+        private void ApplyWriteButtonState()
+        {
+            var writesEnabled = !_writeBusy;
+            var canManage = writesEnabled && _workspaceSnapshot?.CanManagePolicies == true;
+            PublishPolicyButton.IsEnabled = canManage;
+            LoadStartingDraftButton.IsEnabled = canManage;
+
+            var canAttach = canManage && _readiness?.CanAttachPolicy == true;
+            AttachPolicyButton.IsEnabled = canAttach && _readiness?.AggregationPolicyVersionId == null;
+            ChangePolicyButton.IsEnabled = canAttach && _readiness?.AggregationPolicyVersionId != null;
+            RemovePolicyButton.IsEnabled = canAttach && _readiness?.AggregationPolicyVersionId != null;
+            AttachPolicyBox.IsEnabled = canAttach;
+
+            var row = _readiness?.Employees.FirstOrDefault(item => item.EmployeeId == _selectedEmployeeId);
+            var canCompute = writesEnabled && _workspaceSnapshot?.CanComputeAndPublish == true;
+            ComputeButton.IsEnabled = canCompute && row?.CanCompute == true;
+            PublishAggregateButton.IsEnabled = canCompute && row?.CanPublish == true;
+        }
+
+        private async Task RunWriteAsync(Func<Task> action)
+        {
+            if (_writeBusy)
+                return;
+
+            _writeBusy = true;
+            ApplyWriteButtonState();
+            try
+            {
+                await action();
+            }
+            finally
+            {
+                _writeBusy = false;
+                ApplyWriteButtonState();
+            }
+        }
+
+        private int BeginCycleLoad()
+        {
+            ++_detailLoadSeq;
+            return ++_cycleLoadSeq;
+        }
+
+        private bool IsCurrentCycleLoad(int cycleSeq, Guid? cycleId = null)
+        {
+            if (cycleSeq != _cycleLoadSeq)
+                return false;
+            if (cycleId is Guid expected)
+                return CycleBox.SelectedValue is Guid current && current == expected;
+            return true;
+        }
+
+        private bool IsCurrentDetailLoad(int cycleSeq, int detailSeq, Guid cycleId, Guid employeeId)
+            => cycleSeq == _cycleLoadSeq
+                && detailSeq == _detailLoadSeq
+                && CycleBox.SelectedValue is Guid currentCycle
+                && currentCycle == cycleId
+                && _selectedEmployeeId == employeeId;
 
         private async void Reload_Click(object sender, RoutedEventArgs e) => await ReloadAsync();
 
@@ -222,6 +308,14 @@ namespace HR.Pages
         }
 
         private async void PublishPolicy_Click(object sender, RoutedEventArgs e)
+        {
+            if (_writeBusy)
+                return;
+
+            await RunWriteAsync(PublishPolicyCoreAsync);
+        }
+
+        private async Task PublishPolicyCoreAsync()
         {
             try
             {
@@ -264,6 +358,7 @@ namespace HR.Pages
         {
             if (_suppressCycleChange || CycleBox.SelectedValue is not Guid cycleId)
                 return;
+
             try
             {
                 AttachErrorText.Text = string.Empty;
@@ -272,21 +367,33 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
+                if (CycleBox.SelectedValue is Guid current && current != cycleId)
+                    return;
                 AttachErrorText.Text = ex.Message;
             }
         }
 
         private async void AttachPolicy_Click(object sender, RoutedEventArgs e)
-            => await AttachSelectedPolicyAsync();
+        {
+            if (_writeBusy)
+                return;
+            await RunWriteAsync(AttachSelectedPolicyAsync);
+        }
 
         private async void ChangePolicy_Click(object sender, RoutedEventArgs e)
-            => await AttachSelectedPolicyAsync();
+        {
+            if (_writeBusy)
+                return;
+            await RunWriteAsync(AttachSelectedPolicyAsync);
+        }
 
         private async void RemovePolicy_Click(object sender, RoutedEventArgs e)
         {
+            if (_writeBusy)
+                return;
             if (CycleBox.SelectedValue is not Guid cycleId)
                 return;
-            await AttachPolicyAsync(cycleId, null);
+            await RunWriteAsync(() => AttachPolicyAsync(cycleId, null));
         }
 
         private async Task AttachSelectedPolicyAsync()
@@ -319,31 +426,48 @@ namespace HR.Pages
 
         private async void EmployeeRow_Click(object sender, MouseButtonEventArgs e)
         {
-            if (sender is FrameworkElement element && element.Tag is Guid employeeId)
-            {
-                try
-                {
-                    ComputeErrorText.Text = string.Empty;
-                    await SelectEmployeeAsync(employeeId);
-                }
-                catch (Exception ex)
-                {
-                    ComputeErrorText.Text = ex.Message;
-                }
-            }
-        }
-
-        private async void Compute_Click(object sender, RoutedEventArgs e)
-        {
-            if (CycleBox.SelectedValue is not Guid cycleId || _selectedEmployeeId is not Guid employeeId)
+            if (sender is not FrameworkElement element || element.Tag is not Guid employeeId)
+                return;
+            if (CycleBox.SelectedValue is not Guid cycleId)
                 return;
 
             try
             {
                 ComputeErrorText.Text = string.Empty;
+                await LoadEmployeeDetailAsync(cycleId, employeeId);
+            }
+            catch (Exception ex)
+            {
+                if (_selectedEmployeeId != employeeId
+                    || CycleBox.SelectedValue is not Guid current
+                    || current != cycleId)
+                {
+                    return;
+                }
+
+                ComputeErrorText.Text = ex.Message;
+            }
+        }
+
+        private async void Compute_Click(object sender, RoutedEventArgs e)
+        {
+            if (_writeBusy)
+                return;
+            if (CycleBox.SelectedValue is not Guid cycleId || _selectedEmployeeId is not Guid employeeId)
+                return;
+
+            await RunWriteAsync(() => ComputeCoreAsync(cycleId, employeeId));
+        }
+
+        private async Task ComputeCoreAsync(Guid cycleId, Guid employeeId)
+        {
+            try
+            {
+                ComputeErrorText.Text = string.Empty;
                 var draft = await _workspace.ComputeAggregateAsync(cycleId, employeeId);
                 NotificationService.Success("پیش‌نویس محاسبه شد", EvaluationAggregationUiLabels.Score(draft.TotalScore));
-                await LoadCycleAsync(cycleId);
+                if (CycleBox.SelectedValue is Guid current && current == cycleId)
+                    await LoadCycleAsync(cycleId);
             }
             catch (Exception ex)
             {
@@ -353,10 +477,18 @@ namespace HR.Pages
 
         private async void PublishAggregate_Click(object sender, RoutedEventArgs e)
         {
+            if (_writeBusy)
+                return;
+
             var row = _readiness?.Employees.FirstOrDefault(item => item.EmployeeId == _selectedEmployeeId);
             if (row?.DraftAggregateId is not Guid aggregateId)
                 return;
 
+            await RunWriteAsync(() => PublishAggregateCoreAsync(row, aggregateId));
+        }
+
+        private async Task PublishAggregateCoreAsync(EvaluationAggregationEmployeeRow row, Guid aggregateId)
+        {
             if (row.HasOpenAppeal)
             {
                 var appeal = MessageBox.Show(
