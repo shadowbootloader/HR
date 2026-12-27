@@ -21,6 +21,7 @@ namespace HR.Pages
         private bool _suppressFilter;
         private int _loadSeq;
         private int _detailLoadSeq;
+        private int _manualAttemptsLoadSeq;
         private readonly SearchDebounce _searchDebounce = new();
 
         public event Action<Page>? NavigationRequested;
@@ -381,7 +382,7 @@ namespace HR.Pages
 
         private async Task ReloadManualAttemptsAsync()
         {
-            var detailSeq = ++_detailLoadSeq;
+            var attemptsSeq = ++_manualAttemptsLoadSeq;
             try
             {
                 if (ManualEmployeeBox.SelectedValue is not Guid employeeId || employeeId == Guid.Empty)
@@ -392,7 +393,7 @@ namespace HR.Pages
 
                 Guid? cycleId = ManualCycleBox.SelectedValue is Guid id && id != Guid.Empty ? id : null;
                 var attempts = await _workspace.LoadEmployeeAttemptsAsync(employeeId, cycleId);
-                if (detailSeq != _detailLoadSeq)
+                if (attemptsSeq != _manualAttemptsLoadSeq)
                     return;
 
                 var options = new List<AssessmentQualityAttemptOption>
@@ -405,7 +406,7 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                if (detailSeq != _detailLoadSeq)
+                if (attemptsSeq != _manualAttemptsLoadSeq)
                     return;
                 ManualErrorText.Text = ex.Message;
             }

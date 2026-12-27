@@ -311,8 +311,8 @@ namespace HR.Services.Assessments
                     .Where(item => item.AttemptId != null && attemptIds.Contains(item.AttemptId.Value))
                     .ToListAsync(ct);
 
-            var unresolved = existing
-                .Where(item => AssessmentQualityFlagStatuses.IsUnresolved(item.Status) && item.AttemptId != null)
+            var existingKeys = existing
+                .Where(item => item.AttemptId != null)
                 .Select(item => (item.AttemptId!.Value, item.FlagType))
                 .ToHashSet();
 
@@ -323,7 +323,7 @@ namespace HR.Services.Assessments
             {
                 foreach (var signal in DetectSignals(attempt))
                 {
-                    if (unresolved.Contains((attempt.AttemptId, signal.FlagType)))
+                    if (existingKeys.Contains((attempt.AttemptId, signal.FlagType)))
                     {
                         skipped++;
                         continue;
@@ -342,7 +342,7 @@ namespace HR.Services.Assessments
                     };
                     db.AssessmentQualityFlags.Add(flag);
                     created.Add(flag);
-                    unresolved.Add((attempt.AttemptId, signal.FlagType));
+                    existingKeys.Add((attempt.AttemptId, signal.FlagType));
                 }
             }
 

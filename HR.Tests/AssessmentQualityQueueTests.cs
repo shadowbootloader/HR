@@ -203,6 +203,70 @@ public class AssessmentQualityQueueTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AdvisoryScan_DoesNotRecreateDismissedOrConfirmedFlags()
+    {
+        var employeeId = await SeedEmployeeAsync("سارا", "بازبینی");
+        var cycleId = await SeedCycleAsync("CYC-Q-RES", "دوره رسیدگی");
+        var assessmentId = await SeedAssessmentWithQuestionsAsync("آزمون رسیدگی");
+        var dismissedAttemptId = await SeedAttemptAsync(assessmentId, employeeId, cycleId, 100, new[] { 5d, 4d, 3d });
+        var confirmedAttemptId = await SeedAttemptAsync(assessmentId, employeeId, cycleId, 40, new[] { 3d, 3d, 3d });
+
+        var first = await _queue.RunAdvisoryScanAsync(cycleId);
+        Assert.True(first.CreatedFlagCount >= 2);
+
+        Guid dismissedFlagId;
+        Guid confirmedFlagId;
+        await using (var db = _store.Open())
+        {
+            dismissedFlagId = await db.AssessmentQualityFlags
+                .Where(item => item.AttemptId == dismissedAttemptId && item.FlagType == AssessmentQualityFlagTypes.ExtremeScore)
+                .Select(item => item.Id)
+                .SingleAsync();
+            confirmedFlagId = await db.AssessmentQualityFlags
+                .Where(item => item.AttemptId == confirmedAttemptId && item.FlagType == AssessmentQualityFlagTypes.FlatResponse)
+                .Select(item => item.Id)
+                .SingleAsync();
+        }
+
+        await _queue.TransitionAsync(new AssessmentQualityTransitionRequest
+        {
+            FlagId = dismissedFlagId,
+            ToStatus = AssessmentQualityFlagStatuses.Dismissed,
+            ResolutionReason = "نمره مرزی واقعی است"
+        });
+        await _queue.TransitionAsync(new AssessmentQualityTransitionRequest
+        {
+            FlagId = confirmedFlagId,
+            ToStatus = AssessmentQualityFlagStatuses.Confirmed,
+            ResolutionReason = "پاسخ یکنواخت تأیید شد"
+        });
+
+        var rescan = await _queue.RunAdvisoryScanAsync(cycleId);
+        Assert.Equal(0, rescan.CreatedFlagCount);
+        Assert.True(rescan.SkippedDuplicateCount >= 2);
+
+        await using (var db = _store.Open())
+        {
+            var flags = await db.AssessmentQualityFlags.AsNoTracking().ToListAsync();
+            Assert.Equal(first.CreatedFlagCount, flags.Count);
+            Assert.Equal(1, flags.Count(item =>
+                item.AttemptId == dismissedAttemptId && item.FlagType == AssessmentQualityFlagTypes.ExtremeScore));
+            Assert.Equal(1, flags.Count(item =>
+                item.AttemptId == confirmedAttemptId && item.FlagType == AssessmentQualityFlagTypes.FlatResponse));
+            Assert.Equal(AssessmentQualityFlagStatuses.Dismissed, flags.Single(item => item.Id == dismissedFlagId).Status);
+            Assert.Equal(AssessmentQualityFlagStatuses.Confirmed, flags.Single(item => item.Id == confirmedFlagId).Status);
+            Assert.DoesNotContain(flags, item =>
+                item.AttemptId == dismissedAttemptId
+                && item.FlagType == AssessmentQualityFlagTypes.ExtremeScore
+                && item.Status == AssessmentQualityFlagStatuses.Open);
+            Assert.DoesNotContain(flags, item =>
+                item.AttemptId == confirmedAttemptId
+                && item.FlagType == AssessmentQualityFlagTypes.FlatResponse
+                && item.Status == AssessmentQualityFlagStatuses.Open);
+        }
+    }
+
+    [Fact]
     public async Task StatusTransitions_RequireReason_StampResolution_ReopenAndAudit()
     {
         var logger = new CapturingAuditLogger();
