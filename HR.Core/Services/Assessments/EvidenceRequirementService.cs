@@ -23,6 +23,8 @@ namespace HR.Services.Assessments
         public const string MissingCompetencyMessage = AssessmentEvidenceService.MissingCompetencyMessage;
         public const string FinalizedCycleMessage =
             "پس از نهایی‌شدن چرخه، الزام مدرک و پیوند معیار قابل تغییر نیست.";
+        public const string AmbiguousCriterionRequirementMessage =
+            "این معیار چند الزام مدرک دارد و ذخیره از این فرم ردیف مشخصی را به‌روز نمی‌کند. هیچ تغییری اعمال نشد.";
         public const int MaxCriterionCodeLength = 64;
         public const int MaxKpiCodeLength = 64;
         public const int MaxSensitivityLength = 32;
@@ -290,6 +292,10 @@ namespace HR.Services.Assessments
                     kpiCode,
                     row.MaxAgeDays,
                     sensitivity);
+            }
+            else
+            {
+                throw new InvalidOperationException(AmbiguousCriterionRequirementMessage);
             }
 
             await db.SaveChangesAsync(ct);
