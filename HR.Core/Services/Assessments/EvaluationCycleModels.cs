@@ -21,5 +21,6 @@ namespace HR.Services.Assessments
         public bool WouldSnapshot { get; init; }
         public int Count { get; init; }
         public IReadOnlyList<string> Names { get; init; } = Array.Empty<string>();
+        public int HiddenCount { get; init; }
     }
 }

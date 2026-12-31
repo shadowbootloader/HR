@@ -286,14 +286,31 @@ namespace HR.Services.Assessments
                 .OrderBy(item => item.LastName, PersianNameComparer)
                 .ThenBy(item => item.FirstName, PersianNameComparer)
                 .ThenBy(item => item.EmployeeId)
-                .Select(item => (item.FirstName + " " + item.LastName).Trim())
                 .ToList();
+
+            var names = new List<string>();
+            var hidden = 0;
+            foreach (var item in missing)
+            {
+                if (!CanReadEmployeeName(item.EmployeeId))
+                {
+                    hidden++;
+                    continue;
+                }
+
+                var name = (item.FirstName + " " + item.LastName).Trim();
+                if (name.Length == 0)
+                    hidden++;
+                else
+                    names.Add(name);
+            }
 
             return new EvaluationCycleMissingJobProfilePreview
             {
                 WouldSnapshot = true,
                 Count = missing.Count,
-                Names = missing
+                Names = names,
+                HiddenCount = hidden
             };
         }
 
@@ -424,11 +441,18 @@ namespace HR.Services.Assessments
                 return null;
 
             var names = preview.Names ?? Array.Empty<string>();
+            var hidden = preview.HiddenCount;
             var shown = names.Take(MissingJobProfileNameLimit).ToList();
-            var extra = preview.Count - shown.Count;
+            var extra = names.Count - shown.Count;
             var listed = string.Join("، ", shown);
             if (extra > 0)
                 listed += " و " + EvaluationCycleUiLabels.ToPersianDigits(extra) + " نفر دیگر";
+            if (hidden > 0)
+            {
+                var hiddenText = EvaluationCycleUiLabels.ToPersianDigits(hidden)
+                    + " کارمند دیگر به‌خاطر محدودیت دسترسی نام برده نشد.";
+                listed = listed.Length == 0 ? hiddenText : listed + " " + hiddenText;
+            }
 
             return EvaluationCycleUiLabels.ToPersianDigits(preview.Count)
                 + " نفر شناسنامه شغلی ندارند و در اسنپ‌شات این دوره بدون شناسنامه ثبت می‌شوند:"

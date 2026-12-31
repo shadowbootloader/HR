@@ -64,6 +64,7 @@ public class EvaluationCycleMissingJobProfileWarningTests : IAsyncLifetime
         var preview = await _cycles.PreviewMissingJobProfilesForActivationAsync(created.Id);
         Assert.True(preview.WouldSnapshot);
         Assert.Equal(4, preview.Count);
+        Assert.Equal(0, preview.HiddenCount);
         Assert.Equal(
             SortedNames(none, inactive, expired, future),
             preview.Names);
@@ -118,8 +119,42 @@ public class EvaluationCycleMissingJobProfileWarningTests : IAsyncLifetime
         var preview = await _workspace.PreviewMissingJobProfilesForActivationAsync(created.Id);
         Assert.True(preview.WouldSnapshot);
         Assert.Equal(0, preview.Count);
+        Assert.Equal(0, preview.HiddenCount);
         Assert.Empty(preview.Names);
         Assert.Null(EvaluationCycleService.FormatMissingJobProfileWarning(preview));
+    }
+
+    [Fact]
+    public async Task Preview_WriteWithoutEmployeesRead_HidesNamesAndKeepsFullCount()
+    {
+        var first = await SeedEmployeeAsync("خوانا", first: "سارا");
+        var second = await SeedEmployeeAsync("پنهان", first: "نیما");
+        var created = await _cycles.CreateCycleAsync(Sample("WARN-HIDE", "پنهان"));
+
+        PermissionRuntime.Replace(Guid.Empty, new[] { PermissionKeys.EvaluationCyclesWrite }, lastAdminSafety: false);
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "cycle-only",
+            DisplayName = "فعال‌ساز",
+            Roles = new[] { AppRoles.Employee }
+        });
+
+        var preview = await _cycles.PreviewMissingJobProfilesForActivationAsync(created.Id);
+        Assert.True(preview.WouldSnapshot);
+        Assert.Equal(2, preview.Count);
+        Assert.Empty(preview.Names);
+        Assert.DoesNotContain("سارا خوانا", preview.Names);
+        Assert.DoesNotContain("نیما پنهان", preview.Names);
+        Assert.Equal(2, preview.HiddenCount);
+
+        var warning = EvaluationCycleService.FormatMissingJobProfileWarning(preview);
+        Assert.NotNull(warning);
+        Assert.DoesNotContain("سارا خوانا", warning);
+        Assert.DoesNotContain("نیما پنهان", warning);
+        Assert.DoesNotContain(first.FirstName, warning);
+        Assert.DoesNotContain(second.FirstName, warning);
+        Assert.Contains(EvaluationCycleUiLabels.ToPersianDigits(2) + " کارمند دیگر به‌خاطر محدودیت دسترسی نام برده نشد.", warning);
+        Assert.StartsWith(EvaluationCycleUiLabels.ToPersianDigits(2) + " نفر شناسنامه شغلی ندارند و در اسنپ‌شات این دوره بدون شناسنامه ثبت می‌شوند:", warning);
     }
 
     [Fact]
@@ -158,6 +193,7 @@ public class EvaluationCycleMissingJobProfileWarningTests : IAsyncLifetime
         var attemptsPreview = await _cycles.PreviewMissingJobProfilesForActivationAsync(withAttempts.Id);
         Assert.False(attemptsPreview.WouldSnapshot);
         Assert.Equal(0, attemptsPreview.Count);
+        Assert.Equal(0, attemptsPreview.HiddenCount);
         Assert.Empty(attemptsPreview.Names);
         Assert.Null(EvaluationCycleService.FormatMissingJobProfileWarning(attemptsPreview));
 
@@ -166,6 +202,7 @@ public class EvaluationCycleMissingJobProfileWarningTests : IAsyncLifetime
         var activePreview = await _cycles.PreviewMissingJobProfilesForActivationAsync(active.Id);
         Assert.False(activePreview.WouldSnapshot);
         Assert.Equal(0, activePreview.Count);
+        Assert.Equal(0, activePreview.HiddenCount);
         Assert.Null(EvaluationCycleService.FormatMissingJobProfileWarning(activePreview));
     }
 
