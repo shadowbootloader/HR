@@ -24,8 +24,14 @@ namespace HR.Services.Assessments
             = Array.Empty<AggregationPolicySourceWeightDraft>();
 
         /// <summary>
+        /// تأیید صریح انتشار با حداقل همتای ۱ یا ۲. پیش‌فرض نادرست است.
+        /// سیاست بدون منبع همتا به این تأیید نیاز ندارد.
+        /// </summary>
+        public bool ConfirmLowPeerCount { get; set; }
+
+        /// <summary>
         /// پیش‌نویس شروع توصیه‌شده: خود ۲۰، مدیر ۵۰، همتا ۳۰، شکست در منبع ناقص،
-        /// رد پاسخ دیرهنگام، حداقل دو همتا، پوشش صفر، بدون آستانه اختلاف.
+        /// رد پاسخ دیرهنگام، حداقل سه همتا، پوشش صفر، بدون آستانه اختلاف.
         /// هیچ مسیری این پیش‌نویس را خودکار منتشر نمی‌کند.
         /// </summary>
         public static AggregationPolicyDraft CreateStartingDraft(string code, string title)
@@ -34,7 +40,7 @@ namespace HR.Services.Assessments
                 Code = code ?? string.Empty,
                 Title = title ?? string.Empty,
                 EvaluationTypeScope = AggregationPolicyScopes.All,
-                MinPeerCount = 2,
+                MinPeerCount = 3,
                 MinCoveragePercent = 0m,
                 MissingSourcePolicy = AggregationMissingSourcePolicies.Fail,
                 LateResponsePolicy = AggregationLateResponsePolicies.Reject,
@@ -52,6 +58,18 @@ namespace HR.Services.Assessments
     {
         public string EvaluationType { get; set; } = string.Empty;
         public decimal WeightPercent { get; set; }
+    }
+
+    /// <summary>
+    /// انتشار با حداقل همتای ۱ یا ۲ بدون تأیید صریح رد می‌شود.
+    /// صفحه منابع انسانی همین متن را نشان می‌دهد و با تأیید دوباره می‌فرستد.
+    /// </summary>
+    public sealed class LowPeerCountConfirmationRequiredException : InvalidOperationException
+    {
+        public LowPeerCountConfirmationRequiredException(string message)
+            : base(message)
+        {
+        }
     }
 
     public sealed class AggregationPolicyVersionRecord

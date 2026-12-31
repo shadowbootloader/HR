@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using HR.Data;
+using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using Microsoft.EntityFrameworkCore;
@@ -130,8 +131,21 @@ namespace HR.Services.Data
                     .ToListAsync())
                     .Select(department => (department.DepartmentId, department.Title, department.HasManager, department.HasDeputy, department.HasLogo, department.HasParent, department.Title == "ستاد مرکزی", actual.TryGetValue(department.Title, out var count) ? count : 0, department.Capacity))
                     .ToArray();
-            var overdue = await LimitToSelf(_db.AssessmentAssignments.AsNoTracking()
-                .Where(item => !item.Employee.IsDeleted && item.DueDate < day && !item.Assessment.Attempts.Any(attempt => attempt.EmployeeId == item.EmployeeId && attempt.SubmittedAt != null && attempt.ResponseDisposition == null)), item => item.EmployeeId)
+            var overdueAssignments = await LimitToSelf(_db.AssessmentAssignments.AsNoTracking()
+                .Include(item => item.Assessment)
+                .Include(item => item.Employee)
+                .Where(item => !item.Employee.IsDeleted && item.DueDate < day), item => item.EmployeeId)
+                .ToListAsync();
+            var overdueEmployeeIds = overdueAssignments.Select(item => item.EmployeeId).Distinct().ToList();
+            var overdueAttempts = overdueEmployeeIds.Count == 0
+                ? new List<AssessmentAttempt>()
+                : await _db.AssessmentAttempts.AsNoTracking()
+                    .Where(item => overdueEmployeeIds.Contains(item.EmployeeId)
+                        && item.SubmittedAt != null
+                        && item.ResponseDisposition == null)
+                    .ToListAsync();
+            var overdue = overdueAssignments
+                .Where(item => AssessmentAssignmentMatching.IsOutstanding(item, overdueAttempts))
                 .Select(item => new
                 {
                     item.Assessment.Title,
@@ -139,7 +153,7 @@ namespace HR.Services.Data
                     item.EmployeeId,
                     item.DueDate
                 })
-                .ToListAsync();
+                .ToList();
             snapshot.Issues = ProfileIssues.Build(
                 reports.Where(pair => names.ContainsKey(pair.Key)).Select(pair => (pair.Key, names[pair.Key], pair.Value)),
                 departmentIssues,

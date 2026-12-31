@@ -82,7 +82,8 @@ namespace HR.Services.Data
             ResumeFileId = source.ResumeFileId,
             PersonnelCode = source.PersonnelCode,
             DepartmentId = source.DepartmentId,
-            DirectManagerEmployeeId = source.DirectManagerEmployeeId
+            DirectManagerEmployeeId = source.DirectManagerEmployeeId,
+            MatrixManagerEmployeeId = source.MatrixManagerEmployeeId
         };
 
         private static EmployeeSelfAssessment CloneSelfAssessment(EmployeeSelfAssessment source, Guid employeeId) => new()

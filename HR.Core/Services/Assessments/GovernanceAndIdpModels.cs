@@ -110,6 +110,9 @@ namespace HR.Services.Assessments
         public bool AssessorIdentityConfidential { get; set; }
         public string AssessorIdentityLabel { get; set; } = string.Empty;
         public string? AuditWarning { get; set; }
+        public Guid? ResultAggregateId { get; set; }
+        public Guid? PreviousAggregateId { get; set; }
+        public bool IsVersionedAggregateCorrection { get; set; }
     }
 
     public sealed class ScoreAdjustmentAuditDto
@@ -124,6 +127,9 @@ namespace HR.Services.Assessments
         public DateTime ChangedAt { get; set; }
         public string? ApprovedBy { get; set; }
         public bool IsCalibrationAdjustment { get; set; }
+        public Guid? ResultAggregateId { get; set; }
+        public Guid? PreviousAggregateId { get; set; }
+        public bool IsVersionedAggregateCorrection { get; set; }
     }
 
     public sealed class IdpActionItemDto

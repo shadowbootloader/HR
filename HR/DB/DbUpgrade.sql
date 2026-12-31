@@ -174,6 +174,29 @@ BEGIN
     END
 END
 
+
+-- 3c. Pre-flight: AssessmentAssignment 6-column uniqueness if context columns already exist
+IF OBJECT_ID(N'dbo.AssessmentAssignment', N'U') IS NOT NULL
+   AND COL_LENGTH(N'dbo.AssessmentAssignment', N'EmployeeId') IS NOT NULL
+   AND COL_LENGTH(N'dbo.AssessmentAssignment', N'AssessmentId') IS NOT NULL
+   AND COL_LENGTH(N'dbo.AssessmentAssignment', N'EvaluationCycleId') IS NOT NULL
+   AND COL_LENGTH(N'dbo.AssessmentAssignment', N'EvaluationType') IS NOT NULL
+   AND COL_LENGTH(N'dbo.AssessmentAssignment', N'EvaluatorEmployeeId') IS NOT NULL
+   AND COL_LENGTH(N'dbo.AssessmentAssignment', N'ProjectId') IS NOT NULL
+   AND NOT EXISTS (
+        SELECT 1
+        FROM sys.indexes
+        WHERE name = N'UX_AssessmentAssignment_Context'
+          AND object_id = OBJECT_ID(N'dbo.AssessmentAssignment'))
+BEGIN
+    EXEC sp_executesql N'SELECT @cnt = COUNT(*) FROM (SELECT [EmployeeId], [AssessmentId], [EvaluationCycleId], [EvaluationType], [EvaluatorEmployeeId], [ProjectId] FROM [dbo].[AssessmentAssignment] GROUP BY [EmployeeId], [AssessmentId], [EvaluationCycleId], [EvaluationType], [EvaluatorEmployeeId], [ProjectId] HAVING COUNT(*) > 1) d;', N'@cnt int OUTPUT', @cnt = @BadCount OUTPUT;
+    IF @BadCount > 0
+    BEGIN
+        RAISERROR(N'Pre-flight check failed on [%s]: %d duplicate (EmployeeId, AssessmentId, EvaluationCycleId, EvaluationType, EvaluatorEmployeeId, ProjectId) group(s) exist in [dbo].[AssessmentAssignment] (violates UX_AssessmentAssignment_Context).', 16, 1, @TargetDb, @BadCount);
+        RETURN;
+    END
+END
+
 BEGIN TRY
     BEGIN TRANSACTION;
 
@@ -1426,6 +1449,62 @@ IF OBJECT_ID(N''dbo.AssessmentAssignment'', N''U'') IS NOT NULL
 IF OBJECT_ID(N''dbo.AssessmentAssignment'', N''U'') IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentAssignment_CompletedAttemptId'' AND object_id = OBJECT_ID(N''dbo.AssessmentAssignment''))
 	CREATE NONCLUSTERED INDEX [IX_AssessmentAssignment_CompletedAttemptId] ON [dbo].[AssessmentAssignment] ([CompletedAttemptId] ASC);
+';
+
+    -- Drop legacy AssessmentAssignment uniqueness on (EmployeeId, AssessmentId) if present
+    EXEC sp_executesql N'
+IF EXISTS (
+	SELECT 1
+	FROM sys.key_constraints
+	WHERE name = N''UQ_AssessmentAssignment_Employee''
+	  AND parent_object_id = OBJECT_ID(N''dbo.AssessmentAssignment''))
+BEGIN
+	ALTER TABLE [dbo].[AssessmentAssignment] DROP CONSTRAINT [UQ_AssessmentAssignment_Employee];
+END
+IF EXISTS (
+	SELECT 1
+	FROM sys.indexes
+	WHERE name = N''UQ_AssessmentAssignment_Employee''
+	  AND object_id = OBJECT_ID(N''dbo.AssessmentAssignment'')
+	  AND is_unique_constraint = 0)
+BEGIN
+	DROP INDEX [UQ_AssessmentAssignment_Employee] ON [dbo].[AssessmentAssignment];
+END
+';
+
+    -- Unfiltered unique AssessmentAssignment context index
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.AssessmentAssignment'', N''U'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.AssessmentAssignment'', N''EvaluationCycleId'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.AssessmentAssignment'', N''EvaluationType'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.AssessmentAssignment'', N''EvaluatorEmployeeId'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.AssessmentAssignment'', N''ProjectId'') IS NOT NULL
+   AND NOT EXISTS (
+	SELECT 1
+	FROM sys.indexes
+	WHERE name = N''UX_AssessmentAssignment_Context''
+	  AND object_id = OBJECT_ID(N''dbo.AssessmentAssignment'')
+	  AND is_unique = 1
+	  AND filter_definition IS NULL)
+BEGIN
+	IF EXISTS (
+		SELECT 1
+		FROM sys.indexes
+		WHERE name = N''UX_AssessmentAssignment_Context''
+		  AND object_id = OBJECT_ID(N''dbo.AssessmentAssignment''))
+	BEGIN
+		DROP INDEX [UX_AssessmentAssignment_Context] ON [dbo].[AssessmentAssignment];
+	END
+	CREATE UNIQUE NONCLUSTERED INDEX [UX_AssessmentAssignment_Context] ON [dbo].[AssessmentAssignment]
+	(
+		[EmployeeId] ASC,
+		[AssessmentId] ASC,
+		[EvaluationCycleId] ASC,
+		[EvaluationType] ASC,
+		[EvaluatorEmployeeId] ASC,
+		[ProjectId] ASC
+	);
+END
 ';
 
     -- Section 3.95 (from DbScript.sql upgrade tail)

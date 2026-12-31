@@ -237,8 +237,19 @@ namespace HR.Services.Assessments
                     .Select(item => new DimensionRow(
                         item.AttemptId,
                         item.CompetencyId!.Value,
-                        item.NormalizedScore))
+                        item.NormalizedScore,
+                        item.DimensionKey))
                     .ToListAsync();
+
+            var storedAnswers = await StoredDimensionAnswerRule.LoadAsync(db, attemptIds);
+            var answerIndex = StoredDimensionAnswerRule.Index(storedAnswers);
+            dimensionScores = dimensionScores
+                .Where(item => !StoredDimensionAnswerRule.LeaveOutDimension(
+                    item.AttemptId,
+                    item.DimensionKey,
+                    answerIndex.AttemptsWithAnswers,
+                    answerIndex.AnsweredDimensions))
+                .ToList();
 
             var criticality = await db.EmployeeCriticalityAssessments.AsNoTracking()
                 .Where(item => employeeIds.Contains(item.EmployeeId))
@@ -255,12 +266,40 @@ namespace HR.Services.Assessments
                     .Where(item => cycleIds.Contains(item.Id))
                     .ToDictionaryAsync(item => item.Id, item => item.Title);
 
+            var publishedRows = await db.EvaluationAggregates.AsNoTracking()
+                .Where(item => employeeIds.Contains(item.EmployeeId)
+                    && item.Status == EvaluationAggregateStatuses.Published
+                    && item.Score != null)
+                .Select(item => new PublishedAggregateRow(
+                    item.Id,
+                    item.EmployeeId,
+                    item.EvaluationCycleId,
+                    item.PolicyVersionId,
+                    item.Score!.Value,
+                    item.ComputedAt))
+                .ToListAsync();
+            var publishedByEmployeeCycle = publishedRows
+                .GroupBy(item => (item.EmployeeId, item.EvaluationCycleId))
+                .ToDictionary(
+                    group => group.Key,
+                    group => group
+                        .OrderByDescending(item => item.ComputedAt)
+                        .ThenByDescending(item => item.Id)
+                        .First());
+
             var attemptsByEmployee = attempts
                 .GroupBy(item => item.EmployeeId)
                 .ToDictionary(group => group.Key, group => (IReadOnlyList<AttemptRow>)group.ToList());
             var competencyAttemptIds = dimensionScores.Select(item => item.AttemptId).ToHashSet();
 
-            return new TalentSnapshot(attempts, dimensionScores, criticality, cycleTitles, attemptsByEmployee, competencyAttemptIds);
+            return new TalentSnapshot(
+                attempts,
+                dimensionScores,
+                criticality,
+                cycleTitles,
+                attemptsByEmployee,
+                competencyAttemptIds,
+                publishedByEmployeeCycle);
         }
 
         private static EmployeeThreeViewsResult BuildThreeViews(
@@ -384,7 +423,8 @@ namespace HR.Services.Assessments
                 performance.Score,
                 potential.Score,
                 potential.EvidenceCount,
-                snapshot.CompetencyAttemptIds);
+                snapshot.CompetencyAttemptIds,
+                performance.PublishedAggregates);
         }
 
         private static PerformanceView BuildPerformanceView(
@@ -404,9 +444,32 @@ namespace HR.Services.Assessments
                 .Select(group => group.OrderByDescending(item => item.SubmittedAt).ThenByDescending(item => item.AttemptId).First())
                 .ToList();
 
-            double? score = cycles.Count == 0
+            var cycleScores = new List<double>(cycles.Count);
+            var publishedAggregates = new List<TalentPublishedAggregateReference>();
+            foreach (var cycle in cycles)
+            {
+                if (cycle.EvaluationCycleId is Guid cycleId
+                    && snapshot.TryGetPublishedAggregate(employeeId, cycleId, out var published)
+                    && published != null)
+                {
+                    cycleScores.Add(published.Score);
+                    publishedAggregates.Add(new TalentPublishedAggregateReference
+                    {
+                        EvaluationCycleId = published.EvaluationCycleId,
+                        AggregateId = published.Id,
+                        PolicyVersionId = published.PolicyVersionId,
+                        Score = published.Score
+                    });
+                }
+                else
+                {
+                    cycleScores.Add(cycle.TotalScore);
+                }
+            }
+
+            double? score = cycleScores.Count == 0
                 ? null
-                : Math.Round(cycles.Average(item => item.TotalScore), 2, MidpointRounding.AwayFromZero);
+                : Math.Round(cycleScores.Average(), 2, MidpointRounding.AwayFromZero);
 
             return new PerformanceView
             {
@@ -416,7 +479,8 @@ namespace HR.Services.Assessments
                 ValidAttemptCount = attempts.Count,
                 Band = score.HasValue ? Classify(score.Value, options) : null,
                 LastAssessedAt = attempts.Count == 0 ? null : attempts.Max(item => item.SubmittedAt),
-                AttemptIds = attempts.Select(item => item.AttemptId).ToList()
+                AttemptIds = attempts.Select(item => item.AttemptId).ToList(),
+                PublishedAggregates = publishedAggregates
             };
         }
 
@@ -442,8 +506,10 @@ namespace HR.Services.Assessments
                 .Select(item => item.AttemptId)
                 .ToHashSet();
 
-            var competencyScores = snapshot.DimensionScores
+            var countedCompetencyRows = snapshot.DimensionScores
                 .Where(item => competencySourceIds.Contains(item.AttemptId))
+                .ToList();
+            var competencyScores = countedCompetencyRows
                 .Select(item => item.NormalizedScore)
                 .ToList();
 
@@ -458,10 +524,11 @@ namespace HR.Services.Assessments
             DateTime? lastAssessed = null;
             if (potentialAttempts.Count > 0)
                 lastAssessed = potentialAttempts.Max(item => item.SubmittedAt);
-            else if (competencyScores.Count > 0)
+            else if (countedCompetencyRows.Count > 0)
             {
+                var countedAttemptIds = countedCompetencyRows.Select(item => item.AttemptId).ToHashSet();
                 lastAssessed = attempts
-                    .Where(item => competencySourceIds.Contains(item.AttemptId))
+                    .Where(item => countedAttemptIds.Contains(item.AttemptId))
                     .Max(item => item.SubmittedAt);
             }
 
@@ -557,7 +624,15 @@ namespace HR.Services.Assessments
             bool NormalizeTo100,
             string AssessmentCode);
 
-        private sealed record DimensionRow(Guid AttemptId, Guid CompetencyId, double NormalizedScore);
+        private sealed record DimensionRow(Guid AttemptId, Guid CompetencyId, double NormalizedScore, string DimensionKey);
+
+        private sealed record PublishedAggregateRow(
+            Guid Id,
+            Guid EmployeeId,
+            Guid EvaluationCycleId,
+            Guid PolicyVersionId,
+            double Score,
+            DateTime ComputedAt);
 
         private sealed class TalentSnapshot
         {
@@ -567,7 +642,8 @@ namespace HR.Services.Assessments
                 Array.Empty<EmployeeCriticalityAssessment>(),
                 new Dictionary<Guid, string>(),
                 new Dictionary<Guid, IReadOnlyList<AttemptRow>>(),
-                new HashSet<Guid>());
+                new HashSet<Guid>(),
+                new Dictionary<(Guid EmployeeId, Guid EvaluationCycleId), PublishedAggregateRow>());
 
             public TalentSnapshot(
                 IReadOnlyList<AttemptRow> attempts,
@@ -575,7 +651,8 @@ namespace HR.Services.Assessments
                 IReadOnlyList<EmployeeCriticalityAssessment> criticality,
                 IReadOnlyDictionary<Guid, string> cycleTitles,
                 IReadOnlyDictionary<Guid, IReadOnlyList<AttemptRow>> attemptsByEmployee,
-                IReadOnlySet<Guid> competencyAttemptIds)
+                IReadOnlySet<Guid> competencyAttemptIds,
+                IReadOnlyDictionary<(Guid EmployeeId, Guid EvaluationCycleId), PublishedAggregateRow> publishedAggregates)
             {
                 Attempts = attempts;
                 DimensionScores = dimensionScores;
@@ -583,6 +660,7 @@ namespace HR.Services.Assessments
                 CycleTitles = cycleTitles;
                 AttemptsByEmployee = attemptsByEmployee;
                 CompetencyAttemptIds = competencyAttemptIds;
+                PublishedAggregates = publishedAggregates;
             }
 
             public IReadOnlyList<AttemptRow> Attempts { get; }
@@ -591,6 +669,13 @@ namespace HR.Services.Assessments
             public IReadOnlyDictionary<Guid, string> CycleTitles { get; }
             public IReadOnlyDictionary<Guid, IReadOnlyList<AttemptRow>> AttemptsByEmployee { get; }
             public IReadOnlySet<Guid> CompetencyAttemptIds { get; }
+            public IReadOnlyDictionary<(Guid EmployeeId, Guid EvaluationCycleId), PublishedAggregateRow> PublishedAggregates { get; }
+
+            public bool TryGetPublishedAggregate(
+                Guid employeeId,
+                Guid evaluationCycleId,
+                out PublishedAggregateRow? published)
+                => PublishedAggregates.TryGetValue((employeeId, evaluationCycleId), out published);
         }
 
         private static class NineBoxOptionsDefaults

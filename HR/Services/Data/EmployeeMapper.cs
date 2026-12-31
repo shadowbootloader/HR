@@ -109,7 +109,8 @@ namespace HR.Services.Data
                     InsuranceTypeId = await lookups.ByteFromTitleAsync<InsuranceType>(supp?.InsuranceType),
                     CooperationTypeId = await lookups.ByteFromTitleAsync<CooperationType>(supp?.CooperationType),
                     DepartmentId = departmentId,
-                    DirectManagerEmployeeId = departmentId == null ? null : profile.DirectManagerEmployeeId
+                    DirectManagerEmployeeId = departmentId == null ? null : profile.DirectManagerEmployeeId,
+                    MatrixManagerEmployeeId = NormalizeEmployeeId(profile.MatrixManagerEmployeeId)
                 };
             }
 
@@ -156,6 +157,7 @@ namespace HR.Services.Data
                 Position = entity.Supplement?.PositionTitle,
                 DepartmentName = entity.Supplement?.Department?.Title,
                 DirectManagerEmployeeId = entity.Supplement?.DirectManagerEmployeeId,
+                MatrixManagerEmployeeId = entity.Supplement?.MatrixManagerEmployeeId,
                 HireDate = entity.Supplement?.StartDate,
                 Status = entity.IsDeleted ? EmployeeStatus.Terminated : EmployeeStatus.Active
             };
@@ -546,6 +548,9 @@ namespace HR.Services.Data
                 _ => HR.Models.InterestLevel.Medium
             };
         }
+
+        private static Guid? NormalizeEmployeeId(Guid? value)
+            => value is Guid id && id != Guid.Empty ? id : null;
 
         private static bool Filled(string? value)
             => !string.IsNullOrWhiteSpace(value) && value.Trim() != "—";

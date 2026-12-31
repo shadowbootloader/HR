@@ -116,9 +116,11 @@ namespace HR.Services.Assessments
             double? performanceScore,
             double? potentialScore,
             int potentialEvidenceCount,
-            IReadOnlySet<Guid>? competencyLinkedAttemptIds = null)
+            IReadOnlySet<Guid>? competencyLinkedAttemptIds = null,
+            IReadOnlyList<TalentPublishedAggregateReference>? publishedAggregates = null)
         {
             competencyLinkedAttemptIds ??= new HashSet<Guid>();
+            var publishedByCycle = IndexPublishedAggregates(publishedAggregates);
             var employeeAttempts = attempts.Where(item => item.EmployeeId == employeeId).ToList();
 
             var performanceAttempts = employeeAttempts
@@ -146,7 +148,13 @@ namespace HR.Services.Assessments
                 .Concat(contributingGeneral)
                 .GroupBy(item => item.AttemptId)
                 .Select(group => group.First())
-                .Select(item => ToCounted(item, cycleTitles))
+                .Select(item => ToCounted(item, cycleTitles, MatchPublishedAggregate(item, publishedByCycle)))
+                .ToList();
+
+            var usedPublishedAggregates = countedPerformance
+                .Select(item => MatchPublishedAggregate(item, publishedByCycle))
+                .Where(item => item != null)
+                .Select(item => item!)
                 .ToList();
 
             var validAttemptCount = performanceAttempts
@@ -169,7 +177,8 @@ namespace HR.Services.Assessments
 
             var uncountedCycles = performanceAttempts
                 .GroupBy(item => item.EvaluationCycleId ?? item.AttemptId)
-                .Where(group => group.Count() > 1)
+                .Where(group => group.Count() > 1
+                    && MatchPublishedAggregate(group.First(), publishedByCycle) == null)
                 .Select(group => CycleLabel(group.First().EvaluationCycleId, cycleTitles))
                 .Distinct()
                 .ToList();
@@ -206,7 +215,10 @@ namespace HR.Services.Assessments
             if (countedPerformance.Count == 0)
                 detail.Add("تلاش ثبت نشده");
             else
-                detail.AddRange(countedPerformance.Select(item => FormatAttemptLine(item, cycleTitles)));
+                detail.AddRange(countedPerformance.Select(item => FormatAttemptLine(
+                    item,
+                    cycleTitles,
+                    MatchPublishedAggregate(item, publishedByCycle)?.Score)));
             detail.Add("استعداد:");
             if (potentialAttempts.Count == 0 && contributingGeneral.Count == 0)
                 detail.Add("تلاش ثبت نشده");
@@ -239,7 +251,8 @@ namespace HR.Services.Assessments
                 SelfManagerDifferenceWarning = hasDifference ? differenceWarning : null,
                 SummaryLabel = string.Join(" · ", detail),
                 CardSummaryLabel = cardSummary,
-                CountedAttempts = countedRows
+                CountedAttempts = countedRows,
+                PublishedAggregates = usedPublishedAggregates
             };
         }
 
@@ -392,13 +405,19 @@ namespace HR.Services.Assessments
                 .ThenByDescending(item => item.AttemptId)
                 .FirstOrDefault();
 
-        private static string FormatAttemptLine(TalentBasisAttempt item, IReadOnlyDictionary<Guid, string> cycleTitles)
+        private static string FormatAttemptLine(
+            TalentBasisAttempt item,
+            IReadOnlyDictionary<Guid, string> cycleTitles,
+            double? countedScore = null)
             => item.AttemptId.ToString("N")[..8]
                 + " · " + CycleLabel(item.EvaluationCycleId, cycleTitles)
                 + " · " + AssessorTypeLabel(item.EvaluationType, item.EvaluatorEmployeeId)
-                + " · " + FormatScoreOrMissing(item.TotalScore);
+                + " · " + FormatScoreOrMissing(countedScore ?? item.TotalScore);
 
-        private static TalentCountedAttempt ToCounted(TalentBasisAttempt item, IReadOnlyDictionary<Guid, string> cycleTitles)
+        private static TalentCountedAttempt ToCounted(
+            TalentBasisAttempt item,
+            IReadOnlyDictionary<Guid, string> cycleTitles,
+            TalentPublishedAggregateReference? published = null)
             => new()
             {
                 AttemptId = item.AttemptId,
@@ -408,8 +427,34 @@ namespace HR.Services.Assessments
                 AssessorType = IsKnownAssessorType(item.EvaluationType) ? item.EvaluationType!.Trim() : null,
                 AssessorTypeLabel = AssessorTypeLabel(item.EvaluationType, item.EvaluatorEmployeeId),
                 Axis = EvaluationAxes.Normalize(item.Axis),
-                Score = item.TotalScore
+                Score = published?.Score ?? item.TotalScore,
+                AggregateId = published?.AggregateId,
+                PolicyVersionId = published?.PolicyVersionId
             };
+
+        private static IReadOnlyDictionary<Guid, TalentPublishedAggregateReference> IndexPublishedAggregates(
+            IReadOnlyList<TalentPublishedAggregateReference>? publishedAggregates)
+        {
+            if (publishedAggregates == null || publishedAggregates.Count == 0)
+                return new Dictionary<Guid, TalentPublishedAggregateReference>();
+
+            return publishedAggregates
+                .GroupBy(item => item.EvaluationCycleId)
+                .ToDictionary(group => group.Key, group => group.First());
+        }
+
+        private static TalentPublishedAggregateReference? MatchPublishedAggregate(
+            TalentBasisAttempt item,
+            IReadOnlyDictionary<Guid, TalentPublishedAggregateReference> publishedByCycle)
+        {
+            if (EvaluationAxes.Normalize(item.Axis) != EvaluationAxes.Performance)
+                return null;
+            if (!item.EvaluationCycleId.HasValue)
+                return null;
+            return publishedByCycle.TryGetValue(item.EvaluationCycleId.Value, out var published)
+                ? published
+                : null;
+        }
 
         private static TalentResultBasisSnapshot Complete(
             TalentBasisAttempt? latest,
@@ -498,6 +543,8 @@ namespace HR.Services.Assessments
         public string SummaryLabel { get; init; } = string.Empty;
         public string CardSummaryLabel { get; init; } = string.Empty;
         public IReadOnlyList<TalentCountedAttempt> CountedAttempts { get; init; } = Array.Empty<TalentCountedAttempt>();
+        public IReadOnlyList<TalentPublishedAggregateReference> PublishedAggregates { get; init; }
+            = Array.Empty<TalentPublishedAggregateReference>();
     }
 
     public sealed class TalentCountedAttempt
@@ -509,6 +556,16 @@ namespace HR.Services.Assessments
         public string? AssessorType { get; init; }
         public string AssessorTypeLabel { get; init; } = TalentResultBasis.UnknownAssessorTypeLabel;
         public string Axis { get; init; } = string.Empty;
+        public double Score { get; init; }
+        public Guid? AggregateId { get; init; }
+        public Guid? PolicyVersionId { get; init; }
+    }
+
+    public sealed class TalentPublishedAggregateReference
+    {
+        public Guid EvaluationCycleId { get; init; }
+        public Guid AggregateId { get; init; }
+        public Guid PolicyVersionId { get; init; }
         public double Score { get; init; }
     }
 

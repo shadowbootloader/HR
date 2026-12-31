@@ -38,6 +38,10 @@
                 Style="{StaticResource DarkOutlinedComboBox}"
                 Width="220"
                 materialDesign:HintAssist.Hint="مدیر مستقیم (اختیاری)"/>
+            <ComboBox x:Name="MatrixManagerCombo"
+                Style="{StaticResource DarkOutlinedComboBox}"
+                Width="220"
+                materialDesign:HintAssist.Hint="مدیر ماتریسی (اختیاری)"/>
             <controls:RequiredLabel Text="سمت" Margin="10,8,4,0"/>
             <TextBox x:Name="SelectedPostTB"
          Style="{StaticResource DarkOutlinedTextBox}"

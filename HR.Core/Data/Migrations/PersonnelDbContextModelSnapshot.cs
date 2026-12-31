@@ -614,8 +614,9 @@ namespace HR.Data.Migrations
                     b.HasIndex("ProjectId")
                         .HasDatabaseName("IX_AssessmentAssignment_ProjectId");
 
-                    b.HasIndex("EmployeeId", "AssessmentId")
-                        .IsUnique();
+                    b.HasIndex("EmployeeId", "AssessmentId", "EvaluationCycleId", "EvaluationType", "EvaluatorEmployeeId", "ProjectId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AssessmentAssignment_Context");
 
                     b.ToTable("AssessmentAssignment", null, t =>
                         {
