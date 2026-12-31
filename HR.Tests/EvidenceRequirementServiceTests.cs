@@ -257,12 +257,14 @@ public class EvidenceRequirementServiceTests : IAsyncLifetime
             }
         }, CancellationToken.None);
 
-        await _requirements.UpsertForCriterionAsync(ctx.VersionId, new EvidenceRequirementDraft
-        {
-            CriterionCode = "LEAD",
-            MinimumCount = 2,
-            RequiresVerification = true
-        }, CancellationToken.None);
+        var ambiguous = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _requirements.UpsertForCriterionAsync(ctx.VersionId, new EvidenceRequirementDraft
+            {
+                CriterionCode = "LEAD",
+                MinimumCount = 2,
+                RequiresVerification = true
+            }, CancellationToken.None));
+        Assert.Equal(EvidenceRequirementService.AmbiguousCriterionRequirementMessage, ambiguous.Message);
 
         var rows = await _requirements.ListForProfileVersionAsync(ctx.VersionId);
         Assert.Equal(2, rows.Count);
@@ -305,6 +307,48 @@ public class EvidenceRequirementServiceTests : IAsyncLifetime
         Assert.Equal(21, single.MaxAgeDays);
         Assert.False(single.RequiresVerification);
         Assert.Equal("Restricted", single.Sensitivity);
+    }
+
+    [Fact]
+    public async Task UiStyleSave_OnMultiRowCriterion_DoesNotReportSuccess()
+    {
+        var ctx = await SeedCycleContextAsync();
+        await _requirements.ReplaceForProfileVersionAsync(ctx.VersionId, new[]
+        {
+            new EvidenceRequirementDraft
+            {
+                CriterionCode = "LEAD",
+                EvidenceType = EvidenceTypes.WorkSample,
+                MinimumCount = 2,
+                MaxAgeDays = 10,
+                RequiresVerification = true,
+                Sensitivity = "High"
+            },
+            new EvidenceRequirementDraft
+            {
+                CriterionCode = "LEAD",
+                EvidenceType = EvidenceTypes.Approval,
+                MinimumCount = 1,
+                MaxAgeDays = 5,
+                RequiresVerification = false,
+                Sensitivity = "Normal"
+            }
+        }, CancellationToken.None);
+
+        var workspace = new AssessmentEvidenceExecutionWorkspaceService(_store.Factory());
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => workspace.UpsertEvidenceRequirementAsync(ctx.VersionId, new EvidenceRequirementDraft
+            {
+                CriterionCode = "LEAD",
+                MinimumCount = 4,
+                RequiresVerification = true
+            }));
+        Assert.Equal(EvidenceRequirementService.AmbiguousCriterionRequirementMessage, refused.Message);
+
+        var rows = await _requirements.ListForProfileVersionAsync(ctx.VersionId);
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, item => item.EvidenceType == EvidenceTypes.WorkSample && item.MinimumCount == 2 && item.MaxAgeDays == 10);
+        Assert.Contains(rows, item => item.EvidenceType == EvidenceTypes.Approval && item.MinimumCount == 1 && item.MaxAgeDays == 5);
     }
 
     [Fact]
