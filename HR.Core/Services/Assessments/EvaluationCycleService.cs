@@ -167,10 +167,16 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingCycleMessage);
             if (TestHookAfterCycleLoad != null)
                 await TestHookAfterCycleLoad();
-            if (EvaluationCycleStatuses.IsClosed(entity.Status))
+            if (EvaluationCycleStatuses.IsClosed(entity.Status)
+                || EvaluationCycleLifecycle.IsTerminal(EvaluationCycleLifecycle.Resolve(entity)))
                 throw new InvalidOperationException(ClosedCycleMessage);
             if (string.Equals(prepared.Status, EvaluationCycleStatuses.Closed, StringComparison.Ordinal))
                 return await CloseCycleCoreAsync(prepared.Id);
+            if (string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal)
+                && string.Equals(prepared.Status, EvaluationCycleStatuses.Planned, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(EvaluationCycleLifecycleService.IllegalTransitionMessage);
+            }
             if (expectActivation
                 && string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
                 throw new InvalidOperationException(ConcurrentActivationMessage);
@@ -191,7 +197,7 @@ namespace HR.Services.Assessments
                 entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
                 if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
                     EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
-                await db.SaveChangesAsync();
+                await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, entity.Id, () => db.SaveChangesAsync());
                 return ToRecord(entity);
             }
 

@@ -35,6 +35,12 @@ namespace HR.Data.Entities
         public const string Superseded = "Superseded";
     }
 
+    public static class EvaluationAggregateResultDecisions
+    {
+        public const string Scored = "Scored";
+        public const string InsufficientData = "InsufficientData";
+    }
+
     public static class KpiObservationSourceKinds
     {
         public const string Manual = "Manual";
@@ -139,6 +145,10 @@ namespace HR.Data.Entities
         public Guid? JobProfileVersionId { get; set; }
         public double? Score { get; set; }
         public string Status { get; set; } = string.Empty;
+        /// <summary>
+        /// تصمیم صریح نتیجه. <c>InsufficientData</c> فقط با این مقدار پذیرفته می‌شود؛ نمرهٔ خالی به‌تنهایی کافی نیست.
+        /// </summary>
+        public string? ResultDecision { get; set; }
         public string? BreakdownJson { get; set; }
         public DateTime ComputedAt { get; set; }
         public string? ComputedBy { get; set; }
@@ -236,6 +246,34 @@ namespace HR.Data.Entities
         public string Reason { get; set; } = string.Empty;
         public DateTime WaivedAt { get; set; }
         public string? WaivedBy { get; set; }
+    }
+
+    /// <summary>
+    /// تاریخچهٔ فقط‌افزودنی چشم‌پوشی مدرک یا تصمیم شاخص. ردیف قبلی بازنویسی نمی‌شود.
+    /// </summary>
+    public class CycleGateWaiverEvent
+    {
+        public Guid Id { get; set; }
+        public Guid EvaluationCycleId { get; set; }
+        public Guid EmployeeId { get; set; }
+        public string Kind { get; set; } = string.Empty;
+        public string Code { get; set; } = string.Empty;
+        public string Decision { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
+        public DateTime RecordedAt { get; set; }
+        public string? RecordedBy { get; set; }
+    }
+
+    public static class CycleGateWaiverKinds
+    {
+        public const string Evidence = "Evidence";
+        public const string Kpi = "Kpi";
+    }
+
+    public static class CycleGateWaiverDecisions
+    {
+        public const string Waived = "Waived";
+        public const string Missing = "Missing";
     }
 
     public class EvidenceRequirement

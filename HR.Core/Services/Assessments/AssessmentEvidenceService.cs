@@ -211,7 +211,10 @@ namespace HR.Services.Assessments
                 return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType, nameAccounts);
             }
 
-            await db.SaveChangesAsync();
+            await EvaluationCycleAggregationCoordinator.ExecuteForOptionalCycleAsync(
+                db,
+                evidence.EvaluationCycleId,
+                () => db.SaveChangesAsync());
             if (status == EvidenceVerificationStatuses.Rejected)
             {
                 EncryptedAudit.Write(new EncryptedAuditWrite
@@ -849,6 +852,13 @@ namespace HR.Services.Assessments
             string note)
         {
             await using var tx = await db.Database.BeginTransactionAsync();
+            if (evidence.EvaluationCycleId is Guid cycleId && cycleId != Guid.Empty && db.Database.IsSqlServer())
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($@"
+SELECT [Id]
+FROM [EvaluationCycle] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
+WHERE [Id] = {cycleId}");
+            }
             await db.SaveChangesAsync();
             var confirmed = await EncryptedAudit.WriteAndConfirmAsync(new EncryptedAuditWrite
             {

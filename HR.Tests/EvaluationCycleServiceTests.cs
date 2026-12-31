@@ -65,11 +65,11 @@ public class EvaluationCycleServiceTests : IAsyncLifetime
             Title = "دوره بهاره ویرایش",
             StartDate = new DateTime(2026, 3, 2),
             EndDate = new DateTime(2026, 6, 15),
-            Status = EvaluationCycleStatuses.Planned,
+            Status = EvaluationCycleStatuses.Active,
             IsActive = true
         });
         Assert.Equal("دوره بهاره ویرایش", updated.Title);
-        Assert.Equal(EvaluationCycleStatuses.Planned, updated.Status);
+        Assert.Equal(EvaluationCycleStatuses.Active, updated.Status);
 
         var closed = await _cycles.CloseCycleAsync(created.Id);
         Assert.Equal(EvaluationCycleStatuses.Closed, closed.Status);

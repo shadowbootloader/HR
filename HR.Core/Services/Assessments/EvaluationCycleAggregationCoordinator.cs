@@ -19,6 +19,20 @@ namespace HR.Services.Assessments
         /// </summary>
         internal static Func<Guid, Task>? AfterLockProbe { get; set; }
 
+        public static async Task ExecuteForOptionalCycleAsync(
+            PersonnelDbContext db,
+            Guid? cycleId,
+            Func<Task> action)
+        {
+            if (cycleId is Guid id && id != Guid.Empty)
+            {
+                await ExecuteAsync(db, id, action);
+                return;
+            }
+
+            await action();
+        }
+
         public static async Task ExecuteAsync(PersonnelDbContext db, Guid cycleId, Func<Task> action)
         {
             await ExecuteAsync(db, cycleId, async () =>

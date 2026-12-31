@@ -85,8 +85,9 @@ public class EvaluationCycleSnapshotTests : IAsyncLifetime
             takenAt = (await db.EvaluationCycleSnapshots.SingleAsync(item => item.Id == snapshotId)).TakenAt;
         }
 
-        await _cycles.UpdateCycleAsync(Sample("SNAP-KEEP", "ماندگار", created.Id));
-        await _workspace.ActivateAsync(created.Id);
+        var reopen = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _cycles.UpdateCycleAsync(Sample("SNAP-KEEP", "ماندگار", created.Id)));
+        Assert.Equal(EvaluationCycleLifecycleService.IllegalTransitionMessage, reopen.Message);
 
         await using (var db = _store.Open())
         {

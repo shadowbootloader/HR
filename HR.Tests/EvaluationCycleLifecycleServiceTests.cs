@@ -311,6 +311,218 @@ public class EvaluationCycleLifecycleServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Gate_RequiresExplicitInsufficientData_AndFailsOnZeroSourceRows()
+    {
+        var seeded = await SeedActiveEmployeeCycleAsync("EXPL");
+        await SeedPolicyAndAggregateAsync(seeded, score: null, missingSource: false, missingPolicy: AggregationMissingSourcePolicies.Skip);
+        await using (var db = _store.Open())
+        {
+            var aggregate = await db.EvaluationAggregates.SingleAsync(item => item.EvaluationCycleId == seeded.CycleId);
+            aggregate.ResultDecision = null;
+            await db.SaveChangesAsync();
+        }
+
+        var implicitNull = await _lifecycle.EvaluateGateAsync(seeded.CycleId, CancellationToken.None);
+        Assert.Contains(implicitNull.Failures, item => item.Code == FinalizationGateCheckCodes.PublishedAggregate);
+
+        await _lifecycle.MarkInsufficientDataAsync(seeded.CycleId, seeded.EmployeeId, "داده کافی نیست", CancellationToken.None);
+        await using (var db = _store.Open())
+        {
+            db.EvaluationSourceResults.RemoveRange(db.EvaluationSourceResults.Where(item => item.EvaluationCycleId == seeded.CycleId));
+            await db.SaveChangesAsync();
+        }
+
+        var zeroSources = await _lifecycle.EvaluateGateAsync(seeded.CycleId, CancellationToken.None);
+        Assert.DoesNotContain(zeroSources.Failures, item => item.Code == FinalizationGateCheckCodes.PublishedAggregate);
+        Assert.Contains(zeroSources.Failures, item => item.Code == FinalizationGateCheckCodes.RequiredSources);
+    }
+
+    [Fact]
+    public async Task Gate_ReadsStoredData_ForSoftDeletedDelegateAndReadError()
+    {
+        var seeded = await SeedActiveEmployeeCycleAsync("STOR");
+        await SeedPolicyAndAggregateAsync(seeded, score: 81, missingSource: false, missingPolicy: AggregationMissingSourcePolicies.Skip);
+        await RecordAndVerifyKpisAsync(seeded);
+
+        await using (var db = _store.Open())
+        {
+            var employee = await db.Employees.SingleAsync(item => item.EmployeeId == seeded.EmployeeId);
+            employee.IsDeleted = true;
+            await db.SaveChangesAsync();
+        }
+
+        var deleted = await _lifecycle.EvaluateGateAsync(seeded.CycleId, CancellationToken.None);
+        Assert.True(deleted.Passed);
+        Assert.DoesNotContain(deleted.Failures, item => item.Detail.Contains("ثبت نشده", StringComparison.Ordinal));
+
+        await using (var db = _store.Open())
+        {
+            var employee = await db.Employees.SingleAsync(item => item.EmployeeId == seeded.EmployeeId);
+            employee.IsDeleted = false;
+            await db.SaveChangesAsync();
+        }
+
+        PermissionRuntime.Replace(
+            Guid.NewGuid(),
+            new[] { PermissionKeys.EvaluationCyclesFinalize },
+            lastAdminSafety: false);
+        var delegated = await _lifecycle.EvaluateGateAsync(seeded.CycleId, CancellationToken.None);
+        Assert.True(delegated.Passed);
+
+        PermissionRuntime.Clear();
+        SignIn(AppRoles.Hr);
+        EvaluationCycleLifecycleService.TestHookBeforeStoredRead = () => throw new InvalidOperationException("read failed");
+        try
+        {
+            var failed = await _lifecycle.EvaluateGateAsync(seeded.CycleId, CancellationToken.None);
+            Assert.False(failed.Passed);
+            Assert.Contains(failed.Failures, item => item.Detail.Contains("read failed", StringComparison.Ordinal));
+        }
+        finally
+        {
+            EvaluationCycleLifecycleService.TestHookBeforeStoredRead = null;
+        }
+    }
+
+    [Fact]
+    public async Task Waiver_RequiresPermission_RefusesSelf_AndAppendsHistory()
+    {
+        var seeded = await SeedActiveEmployeeCycleAsync("WAV");
+        await SeedPolicyAndAggregateAsync(seeded, score: 70, missingSource: false, missingPolicy: AggregationMissingSourcePolicies.Skip);
+        await _requirements.ReplaceForProfileVersionAsync(seeded.VersionId, new[]
+        {
+            new EvidenceRequirementDraft { CriterionCode = "LEAD", MinimumCount = 1, RequiresVerification = true }
+        }, CancellationToken.None);
+
+        PermissionRuntime.Replace(
+            Guid.NewGuid(),
+            PermissionKeys.All.Where(key =>
+                key != PermissionKeys.EvaluationCyclesWaive && key != PermissionKeys.EvaluationCyclesFinalize),
+            lastAdminSafety: false);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _lifecycle.WaiveEvidenceAsync(seeded.CycleId, seeded.EmployeeId, "LEAD", "بدون مجوز", CancellationToken.None));
+
+        PermissionRuntime.Clear();
+        SignIn(AppRoles.Hr);
+        AuthSession.SignIn(new CurrentUser
+        {
+            Username = "hr",
+            DisplayName = "HR",
+            EmployeeId = seeded.EmployeeId,
+            Roles = new[] { AppRoles.Hr }
+        });
+        var self = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _lifecycle.WaiveEvidenceAsync(seeded.CycleId, seeded.EmployeeId, "LEAD", "خودم", CancellationToken.None));
+        Assert.Equal(EvaluationCycleLifecycleService.SelfWaiverDeniedMessage, self.Message);
+
+        SignIn(AppRoles.Hr);
+        await _lifecycle.WaiveEvidenceAsync(seeded.CycleId, seeded.EmployeeId, "LEAD", "دلیل اول", CancellationToken.None);
+        await _lifecycle.WaiveEvidenceAsync(seeded.CycleId, seeded.EmployeeId, "LEAD", "دلیل دوم", CancellationToken.None);
+        await using var check = _store.Open();
+        Assert.Equal(2, await check.CycleGateWaiverEvents.CountAsync(item => item.EvaluationCycleId == seeded.CycleId));
+        var first = await check.EvidenceRequirementWaivers.SingleAsync(item => item.EvaluationCycleId == seeded.CycleId);
+        Assert.Equal("دلیل اول", first.Reason);
+    }
+
+    [Fact]
+    public async Task CloseFinalizeAndTransition_TakeCycleLock()
+    {
+        var created = await _cycles.CreateCycleAsync(Cycle("L06-LOCK", "قفل"));
+        var seen = new List<Guid>();
+        EvaluationCycleAggregationCoordinator.AfterLockProbe = id =>
+        {
+            seen.Add(id);
+            return Task.CompletedTask;
+        };
+        try
+        {
+            await _lifecycle.TransitionAsync(created.Id, EvaluationCycleLifecycleStatuses.Open, "باز", CancellationToken.None);
+            await _lifecycle.FinalizeAsync(created.Id, CancellationToken.None);
+        }
+        finally
+        {
+            EvaluationCycleAggregationCoordinator.AfterLockProbe = null;
+        }
+
+        Assert.Contains(created.Id, seen);
+    }
+
+    [Fact]
+    public async Task LegacyEdit_CannotReopenActive_AndCancelActiveRequiresFinalize()
+    {
+        var created = await _cycles.CreateCycleAsync(Cycle("L06-LEG2", "میراث"));
+        await _workspace.ActivateAsync(created.Id);
+        var reopen = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _cycles.UpdateCycleAsync(new EvaluationCycleRecord
+            {
+                Id = created.Id,
+                Code = created.Code,
+                Title = created.Title,
+                StartDate = created.StartDate,
+                EndDate = created.EndDate,
+                Status = EvaluationCycleStatuses.Planned,
+                IsActive = true
+            }));
+        Assert.Equal(EvaluationCycleLifecycleService.IllegalTransitionMessage, reopen.Message);
+
+        PermissionRuntime.Replace(
+            Guid.NewGuid(),
+            PermissionKeys.All.Where(key => key != PermissionKeys.EvaluationCyclesFinalize),
+            lastAdminSafety: false);
+        var cancel = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _lifecycle.TransitionAsync(created.Id, EvaluationCycleLifecycleStatuses.Cancelled, "لغو", CancellationToken.None));
+        Assert.Equal(EvaluationCycleLifecycleService.CancelActiveRequiresFinalizeMessage, cancel.Message);
+    }
+
+    [Fact]
+    public void DbUpgrade_BackfillLifecycleStatus_IsIdempotentAndDocumented()
+    {
+        var upgrade = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR", "DB", "DbUpgrade.sql"));
+        Assert.Contains("WP-L06 idempotent LifecycleStatus backfill", upgrade, StringComparison.Ordinal);
+        Assert.Contains("[LifecycleStatus] IS NULL AND [Status] = N''Planned''", upgrade, StringComparison.Ordinal);
+        Assert.Contains("[LifecycleStatus] IS NULL AND [Status] = N''Active''", upgrade, StringComparison.Ordinal);
+        Assert.Contains("[LifecycleStatus] IS NULL AND [Status] = N''Closed''", upgrade, StringComparison.Ordinal);
+        Assert.Contains("Legacy Active cycles with no snapshot", upgrade, StringComparison.Ordinal);
+        Assert.Contains(EvaluationCycleLifecycleService.LegacyActiveNoSnapshotNote, EvaluationCycleLifecycleService.LegacyActiveNoSnapshotNote);
+    }
+
+    [Fact]
+    public async Task Gate_CatchesUnlinkedPendingCommitteeCaseForInScopeEmployee()
+    {
+        var seeded = await SeedActiveEmployeeCycleAsync("UNL");
+        await SeedPolicyAndAggregateAsync(seeded, score: 70, missingSource: false, missingPolicy: AggregationMissingSourcePolicies.Skip);
+        await RecordAndVerifyKpisAsync(seeded);
+        await using (var db = _store.Open())
+        {
+            var committeeId = Guid.NewGuid();
+            db.DecisionCommittees.Add(new DecisionCommittee
+            {
+                Id = committeeId,
+                Code = "CMT-UNL",
+                Title = "کمیته بدون چرخه",
+                Quorum = 3,
+                MinApproveVotes = 2,
+                IsActive = true
+            });
+            db.DecisionCases.Add(new DecisionCase
+            {
+                Id = Guid.NewGuid(),
+                CommitteeId = committeeId,
+                EmployeeId = seeded.EmployeeId,
+                EvaluationCycleId = null,
+                CaseType = DecisionCaseTypes.Other,
+                Status = DecisionCaseStatuses.Pending,
+                OpenedAt = DateTime.UtcNow,
+                OpenedBy = "test"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var gate = await _lifecycle.EvaluateGateAsync(seeded.CycleId, CancellationToken.None);
+        Assert.Contains(gate.Failures, item => item.Code == FinalizationGateCheckCodes.CommitteeCases);
+    }
+
+    [Fact]
     public async Task Finalize_RequiresFinalizePermission()
     {
         var created = await _cycles.CreateCycleAsync(Cycle("L06-PERM", "مجوز"));
@@ -505,6 +717,9 @@ public class EvaluationCycleLifecycleServiceTests : IAsyncLifetime
             JobProfileVersionId = seeded.VersionId,
             Score = score,
             Status = score == null ? EvaluationAggregateStatuses.Draft : EvaluationAggregateStatuses.Published,
+            ResultDecision = score == null
+                ? EvaluationAggregateResultDecisions.InsufficientData
+                : EvaluationAggregateResultDecisions.Scored,
             ComputedAt = DateTime.UtcNow,
             ComputedBy = "test"
         });
@@ -681,6 +896,19 @@ public class EvaluationCycleLifecycleServiceTests : IAsyncLifetime
         });
         await db.SaveChangesAsync();
         return employee;
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "HR.slnx")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("HR.slnx پیدا نشد.");
     }
 
     private static void SignIn(string role)

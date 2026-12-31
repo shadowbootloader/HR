@@ -1470,6 +1470,7 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
                 EvaluationCycleId = cycleId,
                 PolicyVersionId = versionId,
                 Score = null,
+                ResultDecision = EvaluationAggregateResultDecisions.InsufficientData,
                 Status = EvaluationAggregateStatuses.Draft,
                 ComputedAt = DateTime.UtcNow,
                 ComputedBy = "test"

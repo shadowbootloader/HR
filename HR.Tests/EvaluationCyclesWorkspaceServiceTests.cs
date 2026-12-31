@@ -169,8 +169,9 @@ public class EvaluationCyclesWorkspaceServiceTests : IAsyncLifetime
         var alreadyActive = await Assert.ThrowsAsync<InvalidOperationException>(() => _workspace.ActivateAsync(created.Id));
         Assert.Equal(EvaluationCyclesWorkspaceService.AlreadyActiveMessage, alreadyActive.Message);
 
-        var reverted = await _workspace.TransitionAsync(created.Id, EvaluationCycleStatuses.Planned);
-        Assert.Equal(EvaluationCycleStatuses.Planned, reverted.Status);
+        var reverted = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _workspace.TransitionAsync(created.Id, EvaluationCycleStatuses.Planned));
+        Assert.Equal(EvaluationCycleLifecycleService.IllegalTransitionMessage, reverted.Message);
 
         var closed = await _workspace.TransitionAsync(created.Id, EvaluationCycleUiLabels.ClosedFilter);
         Assert.Equal(EvaluationCycleStatuses.Closed, closed.Status);

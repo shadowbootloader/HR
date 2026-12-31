@@ -62,16 +62,15 @@ public class EvaluationCycleEventHistoryTests : IAsyncLifetime
         Assert.Equal(EvaluationCycleStatuses.Planned, afterActivate[0].FromStatus);
         Assert.Equal(EvaluationCycleStatuses.Active, afterActivate[0].ToStatus);
 
-        await _workspace.UpdateAsync(Draft("EVT-1", "دوره رویداد", EvaluationCycleStatuses.Planned, created.Id));
-        var afterRevert = await EventsAsync(created.Id);
-        Assert.Equal(3, afterRevert.Count);
-        Assert.Equal(EvaluationCycleStatuses.Active, afterRevert[0].FromStatus);
-        Assert.Equal(EvaluationCycleStatuses.Planned, afterRevert[0].ToStatus);
+        var reopen = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _workspace.UpdateAsync(Draft("EVT-1", "دوره رویداد", EvaluationCycleStatuses.Planned, created.Id)));
+        Assert.Equal(EvaluationCycleLifecycleService.IllegalTransitionMessage, reopen.Message);
+        Assert.Equal(2, (await EventsAsync(created.Id)).Count);
 
         await _workspace.CloseAsync(created.Id);
         var afterClose = await EventsAsync(created.Id);
-        Assert.Equal(4, afterClose.Count);
-        Assert.Equal(EvaluationCycleStatuses.Planned, afterClose[0].FromStatus);
+        Assert.Equal(3, afterClose.Count);
+        Assert.Equal(EvaluationCycleStatuses.Active, afterClose[0].FromStatus);
         Assert.Equal(EvaluationCycleStatuses.Closed, afterClose[0].ToStatus);
         Assert.All(afterClose, item => Assert.Null(item.Reason));
     }
@@ -718,6 +717,7 @@ public class EvaluationCycleEventHistoryTests : IAsyncLifetime
                 EvaluationCycleId = cycleId,
                 PolicyVersionId = versionId,
                 Score = null,
+                ResultDecision = EvaluationAggregateResultDecisions.InsufficientData,
                 Status = EvaluationAggregateStatuses.Draft,
                 ComputedAt = DateTime.UtcNow,
                 ComputedBy = "test"

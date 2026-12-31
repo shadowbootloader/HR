@@ -28,6 +28,7 @@ public class AssessmentSchemaSqlParityTests
         "EvaluationCycleEmployeeSnapshot",
         "EvidenceRequirement",
         "EvidenceRequirementWaiver",
+        "CycleGateWaiverEvent",
         "AssessmentEvidenceCriterionLink",
         "AssessmentEvidenceVerificationEvent",
         "KpiObservation",
@@ -58,7 +59,8 @@ public class AssessmentSchemaSqlParityTests
         ("AssessmentEvidence", "ContentVersion"),
         ("EmployeeSupplement", "MatrixManagerEmployeeId"),
         ("AssessmentAppeal", "DeadlineAt"),
-        ("JobProfileKpi", "Unit")
+        ("JobProfileKpi", "Unit"),
+        ("EvaluationAggregate", "ResultDecision")
     ];
 
     [Fact]
@@ -122,7 +124,7 @@ public class AssessmentSchemaSqlParityTests
 
         foreach (var table in new[]
                  {
-                     "AssessmentAttempt", "EmployeeSupplement", "JobProfileKpi", "EvaluationCycle",
+                     "AssessmentAttempt", "EmployeeSupplement", "JobProfileKpi",
                      "AssessmentEvidence", "AssessmentAppeal", "DocumentStorageControl"
                  })
         {

@@ -37,6 +37,7 @@ namespace HR.Pages
             ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.EvaluationCyclesWrite));
             ApplyAggregationVisibility();
             ApplyQualityQueueVisibility();
+            ApplyWaiverVisibility();
             ResetForm();
             BindEventPanels();
 
@@ -142,6 +143,27 @@ namespace HR.Pages
             FormGapColumn.Width = canManage ? new GridLength(16) : new GridLength(0);
             ApplyAggregationVisibility();
             ApplyQualityQueueVisibility();
+            ApplyWaiverVisibility();
+        }
+
+        private void ApplyWaiverVisibility()
+        {
+            WaiverButton.Visibility = EvaluationCycleLifecycleService.CanWaive
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        private void OpenWaiver_Click(object sender, RoutedEventArgs e)
+        {
+            if (_eventView.SelectedCycleId is not Guid cycleId)
+            {
+                StatusText.Text = "ابتدا یک چرخه را انتخاب کنید.";
+                return;
+            }
+
+            var page = new EvaluationCycleWaiverPage(_dbContextFactory, cycleId, _eventView.SelectedCycleTitle ?? string.Empty);
+            page.NavigationRequested += target => NavigationRequested?.Invoke(target);
+            NavigationRequested?.Invoke(page);
         }
 
         private void ApplyAggregationVisibility()

@@ -75,8 +75,14 @@ namespace HR.Services.Assessments
                 SubmittedAt = DateTime.UtcNow
             };
 
-            db.AssessmentAppeals.Add(entity);
-            await db.SaveChangesAsync(ct);
+            await EvaluationCycleAggregationCoordinator.ExecuteForOptionalCycleAsync(
+                db,
+                attempt.EvaluationCycleId,
+                async () =>
+                {
+                    db.AssessmentAppeals.Add(entity);
+                    await db.SaveChangesAsync(ct);
+                });
 
             return MapAppeal(entity, FormatEmployeeName(employee), null, attempt.TotalScore, attempt);
         }
@@ -132,7 +138,10 @@ namespace HR.Services.Assessments
             appeal.ReviewerEmployeeId = reviewerEmployeeId;
             appeal.Status = AppealStatuses.UnderReview;
 
-            await db.SaveChangesAsync(ct);
+            await EvaluationCycleAggregationCoordinator.ExecuteForOptionalCycleAsync(
+                db,
+                appeal.Attempt.EvaluationCycleId,
+                () => db.SaveChangesAsync(ct));
             string? auditWarning = null;
             if (selfReview.Allowed)
             {
@@ -276,7 +285,10 @@ namespace HR.Services.Assessments
                 appeal.ResolutionDecision = resolutionDecision;
                 appeal.ResolvedAt = now;
 
-                await db.SaveChangesAsync(ct);
+                await EvaluationCycleAggregationCoordinator.ExecuteForOptionalCycleAsync(
+                    db,
+                    appeal.Attempt.EvaluationCycleId,
+                    () => db.SaveChangesAsync(ct));
             }
 
             string? auditWarning = null;

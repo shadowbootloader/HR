@@ -3059,6 +3059,10 @@ namespace HR.Data.Migrations
                     b.Property<Guid?>("PreviousAggregateId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ResultDecision")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<double?>("Score")
                         .HasColumnType("float");
 
@@ -3302,6 +3306,61 @@ namespace HR.Data.Migrations
                         .HasDatabaseName("UX_EvidenceRequirementWaiver_CycleEmployeeCriterion");
 
                     b.ToTable("EvidenceRequirementWaiver", (string)null);
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.CycleGateWaiverEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("EvaluationCycleId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime>("RecordedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RecordedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId")
+                        .HasDatabaseName("IX_CycleGateWaiverEvent_EmployeeId");
+
+                    b.HasIndex("EvaluationCycleId", "EmployeeId", "Kind", "Code")
+                        .HasDatabaseName("IX_CycleGateWaiverEvent_CycleEmployeeKindCode");
+
+                    b.ToTable("CycleGateWaiverEvent", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CycleGateWaiverEvent_Decision", "[Decision] IN (N'Waived', N'Missing')");
+
+                            t.HasCheckConstraint("CK_CycleGateWaiverEvent_Kind", "[Kind] IN (N'Evidence', N'Kpi')");
+                        });
                 });
 
             modelBuilder.Entity("HR.Data.Entities.EvaluationCycleEvent", b =>
@@ -6850,6 +6909,21 @@ namespace HR.Data.Migrations
                 });
 
             modelBuilder.Entity("HR.Data.Entities.EvidenceRequirementWaiver", b =>
+                {
+                    b.HasOne("HR.Data.Entities.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("HR.Data.Entities.EvaluationCycle", null)
+                        .WithMany()
+                        .HasForeignKey("EvaluationCycleId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HR.Data.Entities.CycleGateWaiverEvent", b =>
                 {
                     b.HasOne("HR.Data.Entities.Employee", null)
                         .WithMany()
