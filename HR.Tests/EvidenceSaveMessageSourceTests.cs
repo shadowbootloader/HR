@@ -13,6 +13,8 @@ public class EvidenceSaveMessageSourceTests
         "AssignSubmit_Click",
         "UpdateAssignmentStatusFromTagAsync",
         "SaveEvidence_Click",
+        "LinkCriterion_Click",
+        "SaveRequirement_Click",
         "ReviewEvidenceFromTagAsync",
         "SaveBarrier_Click",
         "ResolveBarrier_Click",

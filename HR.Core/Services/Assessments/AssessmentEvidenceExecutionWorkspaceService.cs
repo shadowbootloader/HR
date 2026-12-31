@@ -50,6 +50,12 @@ namespace HR.Services.Assessments
 
         public static bool CanManage => PermissionRuntime.Has(PermissionKeys.AssessmentsWrite);
 
+        public static bool CanVerifyEvidence
+            => PermissionRuntime.Has(PermissionKeys.AssessmentsWrite)
+               && PermissionRuntime.Has(PermissionKeys.AssessmentsVerifyEvidence);
+
+        public static bool CanDefineRequirements => PermissionRuntime.Has(PermissionKeys.JobProfilesWrite);
+
         public static bool CanAttachOwnEvidence
             => AuthSession.Current?.EmployeeId is Guid linked && linked != Guid.Empty;
 
@@ -337,10 +343,12 @@ namespace HR.Services.Assessments
             var attemptTypes = await AssessmentAssessorRules.LoadAttemptEvaluationTypesAsync(db, attemptIds);
             var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
                 db, rawEvidence, attemptTypes);
+            var cycleTitles = cycles.ToDictionary(item => item.Id, item => item.Title);
+            var canVerify = CanVerifyEvidence;
             var filteredEvidence = ApplyEvidenceSearch(rawEvidence, evidenceFilter.SearchText, employeeNames)
-                .Select(e => ToEvidenceRow(e, canManage, employeeNames, now, currentActor, currentUsername, reviewers, attemptTypes, nameAccounts))
+                .Select(e => ToEvidenceRow(e, canManage, canVerify, employeeNames, cycleTitles, now, currentActor, currentUsername, reviewers, attemptTypes, nameAccounts))
                 .ToList();
-            var criterionGroups = await BuildCriterionEvidenceGroupsAsync(db, rawEvidence, now);
+            var criterionGroups = await BuildCriterionEvidenceGroupsAsync(db, rawEvidence, cycleTitles, now);
 
             // 3. Barriers & external factors
             List<PerformanceBarrierFactor> rawBarriers;
@@ -562,7 +570,53 @@ namespace HR.Services.Assessments
                 competencyId: draft.CompetencyId,
                 description: draft.Description,
                 referencePathOrUrl: draft.ReferencePathOrUrl,
-                validUntil: draft.ValidUntil);
+                validUntil: draft.ValidUntil,
+                evaluationCycleId: draft.EvaluationCycleId,
+                criterionCode: draft.CriterionCode);
+        }
+
+        public Task<AssessmentEvidenceCriterionLink> LinkEvidenceToCriterionAsync(
+            int evidenceId,
+            string criterionCode,
+            Guid evaluationCycleId)
+            => _evidence.LinkEvidenceToCriterionAsync(evidenceId, criterionCode, evaluationCycleId);
+
+        public Task ReplaceEvidenceRequirementsAsync(
+            Guid jobProfileVersionId,
+            IReadOnlyList<EvidenceRequirementDraft> rows)
+            => new EvidenceRequirementService(_factory).ReplaceForProfileVersionAsync(
+                jobProfileVersionId, rows, CancellationToken.None);
+
+        public Task UpsertEvidenceRequirementAsync(
+            Guid jobProfileVersionId,
+            EvidenceRequirementDraft row)
+            => new EvidenceRequirementService(_factory).UpsertForCriterionAsync(
+                jobProfileVersionId, row, CancellationToken.None);
+
+        public Task<CriterionEvidenceStatus> EvaluateCriterionAsync(
+            Guid employeeId,
+            Guid cycleId,
+            string criterionCode)
+            => new EvidenceRequirementService(_factory).EvaluateCriterionAsync(
+                employeeId, cycleId, criterionCode, CancellationToken.None);
+
+        public async Task<Guid?> GetSnapshotJobProfileVersionIdAsync(Guid cycleId, Guid employeeId)
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
+            await using var db = _factory.CreateDbContext();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            EmployeeReadAccess.RequireEmployeeRecord(employeeId);
+
+            var snapshot = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(
+                db, cycleId, new[] { employeeId });
+            if (snapshot.HasSnapshot
+                && snapshot.Employees.TryGetValue(employeeId, out var employeeSnapshot))
+            {
+                return employeeSnapshot.JobProfileVersionId;
+            }
+
+            return null;
         }
 
         public async Task<AssessmentEvidence> ReviewEvidenceAsync(
@@ -871,7 +925,9 @@ namespace HR.Services.Assessments
         private static EvidenceRowItem ToEvidenceRow(
             AssessmentEvidence item,
             bool canManage,
+            bool canVerify,
             IReadOnlyDictionary<Guid, string> employeeNames,
+            IReadOnlyDictionary<Guid, string> cycleTitles,
             DateTime now,
             string currentActor,
             string? currentUsername,
@@ -885,8 +941,8 @@ namespace HR.Services.Assessments
             var isPending = effective == EvidenceVerificationStatuses.Pending;
             var submittedByCurrentUser = IsCurrentSubmitter(item.RecordedBy, currentActor, currentUsername);
             var anotherReviewer = reviewers.HasAnotherReviewer(item.EmployeeId, item.RecordedBy);
-            var blocked = canManage && isPending && submittedByCurrentUser && anotherReviewer;
-            var selfReview = canManage && isPending && submittedByCurrentUser && !anotherReviewer;
+            var blocked = canVerify && isPending && submittedByCurrentUser && anotherReviewer;
+            var selfReview = canVerify && isPending && submittedByCurrentUser && !anotherReviewer;
             string? evaluationType = null;
             if (item.AttemptId is Guid attemptId
                 && (!attemptTypes.TryGetValue(attemptId, out evaluationType)
@@ -919,8 +975,14 @@ namespace HR.Services.Assessments
                 RecordedAtText = EvidenceExecutionUiLabels.FormatDate(item.RecordedAt),
                 RecordedBy = recordedBy ?? "—",
                 VerifiedBy = verifiedBy ?? "—",
-                CanVerify = canManage && isPending && !blocked,
-                CanReject = canManage && isPending && !blocked,
+                CriterionCode = item.CriterionCode,
+                EvaluationCycleId = item.EvaluationCycleId,
+                CycleTitle = item.EvaluationCycleId is Guid cycleId && cycleTitles.TryGetValue(cycleId, out var cycleTitle)
+                    ? cycleTitle
+                    : EvidenceExecutionUiLabels.NoCycleLabel,
+                CanLinkCriterion = canManage,
+                CanVerify = canVerify && isPending && !blocked,
+                CanReject = canVerify && isPending && !blocked,
                 ReviewBlockedReason = blocked ? AssessmentEvidenceService.SubmitterCannotReviewMessage : string.Empty,
                 SelfReviewHint = selfReview ? AssessmentEvidenceService.SelfReviewHintMessage : string.Empty
             };
@@ -939,6 +1001,7 @@ namespace HR.Services.Assessments
         private static async Task<IReadOnlyList<CriterionEvidenceGroupRow>> BuildCriterionEvidenceGroupsAsync(
             PersonnelDbContext db,
             IReadOnlyList<AssessmentEvidence> evidence,
+            IReadOnlyDictionary<Guid, string> cycleTitles,
             DateTime now)
         {
             var competencyIds = evidence
@@ -963,6 +1026,7 @@ namespace HR.Services.Assessments
                         ? title
                         : AssessmentEvidenceService.UnlinkedCriterionTitle,
                     group.ToList(),
+                    cycleTitles,
                     now))
                 .ToList();
 
@@ -973,9 +1037,11 @@ namespace HR.Services.Assessments
             Guid? competencyId,
             string title,
             IReadOnlyList<AssessmentEvidence>? items,
+            IReadOnlyDictionary<Guid, string> cycleTitles,
             DateTime now)
         {
-            var lines = (items ?? Array.Empty<AssessmentEvidence>())
+            var rows = items ?? Array.Empty<AssessmentEvidence>();
+            var lines = rows
                 .Select(item =>
                 {
                     var effective = EvidenceVerificationStatuses.EffectiveStatus(
@@ -987,15 +1053,24 @@ namespace HR.Services.Assessments
                         Title = item.Title,
                         StatusLabel = EvidenceExecutionUiLabels.VerificationStatus(effective),
                         StatusForeground = fg,
-                        StatusBackground = bg
+                        StatusBackground = bg,
+                        CriterionCode = item.CriterionCode,
+                        CycleTitle = item.EvaluationCycleId is Guid cycleId && cycleTitles.TryGetValue(cycleId, out var cycleTitle)
+                            ? cycleTitle
+                            : EvidenceExecutionUiLabels.NoCycleLabel
                     };
                 })
                 .ToList();
 
+            var first = rows.FirstOrDefault();
             return new CriterionEvidenceGroupRow
             {
                 CompetencyId = competencyId,
                 CriterionTitle = title,
+                CriterionCode = rows.Select(item => item.CriterionCode).FirstOrDefault(code => !string.IsNullOrWhiteSpace(code)),
+                CycleTitle = first?.EvaluationCycleId is Guid groupCycle && cycleTitles.TryGetValue(groupCycle, out var groupCycleTitle)
+                    ? groupCycleTitle
+                    : EvidenceExecutionUiLabels.NoCycleLabel,
                 Evidence = lines
             };
         }

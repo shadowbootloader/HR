@@ -43,6 +43,8 @@ namespace HR.Services.Assessments
         public string? Description { get; set; }
         public string? ReferencePathOrUrl { get; set; }
         public DateTime? ValidUntil { get; set; }
+        public Guid? EvaluationCycleId { get; set; }
+        public string? CriterionCode { get; set; }
     }
 
     public sealed class BarrierFactorFormDraft
@@ -195,6 +197,11 @@ namespace HR.Services.Assessments
         public string RecordedAtText { get; init; } = string.Empty;
         public string RecordedBy { get; init; } = string.Empty;
         public string VerifiedBy { get; init; } = string.Empty;
+        public string? CriterionCode { get; init; }
+        public Guid? EvaluationCycleId { get; init; }
+        public string CycleTitle { get; init; } = "بدون چرخه";
+        public string CriterionLabel => string.IsNullOrWhiteSpace(CriterionCode) ? "بدون کد معیار" : CriterionCode!;
+        public bool CanLinkCriterion { get; init; }
         public bool CanVerify { get; init; }
         public bool CanReject { get; init; }
         public bool ReviewActionsEnabled { get; set; } = true;
@@ -219,12 +226,27 @@ namespace HR.Services.Assessments
         public string StatusLabel { get; init; } = string.Empty;
         public string StatusForeground { get; init; } = "#FBBF24";
         public string StatusBackground { get; init; } = "#2A2010";
+        public string? CriterionCode { get; init; }
+        public string CycleTitle { get; init; } = "بدون چرخه";
+        public string CriterionMeta =>
+            (string.IsNullOrWhiteSpace(CriterionCode) ? "بدون کد معیار" : CriterionCode) + "  |  چرخه: " + CycleTitle;
     }
 
     public sealed class CriterionEvidenceGroupRow
     {
         public Guid? CompetencyId { get; init; }
         public string CriterionTitle { get; init; } = string.Empty;
+        public string? CriterionCode { get; init; }
+        public string? CycleTitle { get; init; }
+        public string CriterionMeta
+        {
+            get
+            {
+                var code = string.IsNullOrWhiteSpace(CriterionCode) ? "بدون کد معیار" : CriterionCode;
+                var cycle = string.IsNullOrWhiteSpace(CycleTitle) ? "بدون چرخه" : CycleTitle;
+                return "کد معیار: " + code + "  |  چرخه: " + cycle;
+            }
+        }
         public IReadOnlyList<CriterionEvidenceLine> Evidence { get; init; } = Array.Empty<CriterionEvidenceLine>();
         public bool HasEvidence => Evidence.Count > 0;
         public string EmptyLabel => HasEvidence ? string.Empty : "مدرکی برای این معیار ثبت نشده است.";
