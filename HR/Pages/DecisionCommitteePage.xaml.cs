@@ -77,6 +77,11 @@ namespace HR.Pages
                 MemberEmployeeBox.ItemsSource = employees;
                 CaseEmployeeBox.ItemsSource = employees;
 
+                var cycles = await _committee.ListWritableCyclesAsync();
+                if (!IsCurrentLoad(loadSeq))
+                    return;
+                CaseCycleBox.ItemsSource = cycles;
+
                 var cases = await _committee.ListCasesAsync();
                 if (!IsCurrentLoad(loadSeq))
                     return;
@@ -197,6 +202,12 @@ namespace HR.Pages
         {
             if (_defaultCommittee == null || CaseEmployeeBox.SelectedValue is not Guid employeeId)
                 return;
+            if (CaseCycleBox.SelectedValue is not Guid cycleId)
+            {
+                StatusText.Text = DecisionCommitteeService.MissingCycleMessage;
+                return;
+            }
+
             try
             {
                 StatusText.Text = string.Empty;
@@ -204,6 +215,7 @@ namespace HR.Pages
                 {
                     CommitteeId = _defaultCommittee.Id,
                     EmployeeId = employeeId,
+                    EvaluationCycleId = cycleId,
                     CaseType = CaseTypeBox.SelectedItem as string ?? DecisionCaseTypes.Other
                 }, CancellationToken.None);
                 await ReloadAsync();

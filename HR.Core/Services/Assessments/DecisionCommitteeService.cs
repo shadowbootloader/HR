@@ -272,6 +272,31 @@ namespace HR.Services.Assessments
             return self;
         }
 
+        public async Task<IReadOnlyList<DecisionCommitteeCycleOption>> ListWritableCyclesAsync(
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequireAuthenticated();
+            await using var db = await _factory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            RequireCommitteeScreen();
+
+            var cycles = await db.EvaluationCycles.AsNoTracking()
+                .OrderByDescending(item => item.StartDate)
+                .ThenBy(item => item.Title)
+                .ToListAsync(ct);
+            return cycles
+                .Where(item =>
+                    !EvaluationCycleStatuses.IsClosed(item.Status)
+                    && !string.Equals(item.LifecycleStatus, EvaluationCycleLifecycleStatuses.Finalized, StringComparison.Ordinal))
+                .Select(item => new DecisionCommitteeCycleOption
+                {
+                    CycleId = item.Id,
+                    Title = item.Title,
+                    Status = item.Status
+                })
+                .ToList();
+        }
+
         private async Task<DecisionCaseRecord> OpenCoreAsync(DecisionCaseDraft draft, CancellationToken ct)
         {
             AccessGuard.RequirePermission(PermissionKeys.CommitteeDecide);
@@ -297,8 +322,6 @@ namespace HR.Services.Assessments
             EnsureDecideHolderIsNotSubject(employee.EmployeeId);
 
             Guid? cycleId = draft.EvaluationCycleId is Guid cycle && cycle != Guid.Empty ? cycle : null;
-            if (cycleId is Guid requiredCycle)
-                await EnsureWritableCycleAsync(db, requiredCycle, ct);
 
             Guid? aggregateId = draft.AggregateId is Guid aggregate && aggregate != Guid.Empty ? aggregate : null;
             if (aggregateId is Guid requiredAggregate)
@@ -313,8 +336,10 @@ namespace HR.Services.Assessments
                 cycleId ??= row.EvaluationCycleId;
             }
 
-            if (cycleId is Guid writableCycle)
-                await EnsureWritableCycleAsync(db, writableCycle, ct);
+            if (cycleId is not Guid requiredCycle || requiredCycle == Guid.Empty)
+                throw new InvalidOperationException(MissingCycleMessage);
+            await EnsureWritableCycleAsync(db, requiredCycle, ct);
+            cycleId = requiredCycle;
 
             var entity = new DecisionCase
             {
@@ -667,11 +692,22 @@ namespace HR.Services.Assessments
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.CommitteeDecide);
 
-            var member = await db.DecisionCommitteeMembers
+            var member = await db.DecisionCommitteeMembers.AsNoTracking()
                 .FirstOrDefaultAsync(item => item.Id == memberId, ct)
                 ?? throw new InvalidOperationException(MissingMemberMessage);
-            member.IsActive = isActive;
-            await db.SaveChangesAsync(ct);
+            var pendingCaseIds = await db.DecisionCases.AsNoTracking()
+                .Where(item => item.CommitteeId == member.CommitteeId && item.Status == DecisionCaseStatuses.Pending)
+                .Select(item => item.Id)
+                .ToListAsync(ct);
+
+            await DecisionCaseCoordinator.ExecuteManyAsync(db, pendingCaseIds, async () =>
+            {
+                var tracked = await db.DecisionCommitteeMembers
+                    .FirstOrDefaultAsync(item => item.Id == memberId, ct)
+                    ?? throw new InvalidOperationException(MissingMemberMessage);
+                tracked.IsActive = isActive;
+                await db.SaveChangesAsync(ct);
+            });
         }
 
         private async Task<DecisionCaseMinutesRecord> RecordMinutesCoreAsync(
@@ -685,27 +721,30 @@ namespace HR.Services.Assessments
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.CommitteeDecide);
 
-            if (!await db.DecisionCases.AsNoTracking().AnyAsync(item => item.Id == caseId, ct))
-                throw new InvalidOperationException(MissingCaseMessage);
+            return await DecisionCaseCoordinator.ExecuteAsync(db, caseId, async () =>
+            {
+                if (!await db.DecisionCases.AsNoTracking().AnyAsync(item => item.Id == caseId, ct))
+                    throw new InvalidOperationException(MissingCaseMessage);
 
-            var entity = new DecisionCaseMinutes
-            {
-                Id = Guid.NewGuid(),
-                CaseId = caseId,
-                Body = text,
-                RecordedAt = DateTime.UtcNow,
-                RecordedBy = AuthSession.ActorName
-            };
-            db.DecisionCaseMinutes.Add(entity);
-            await db.SaveChangesAsync(ct);
-            return new DecisionCaseMinutesRecord
-            {
-                Id = entity.Id,
-                CaseId = entity.CaseId,
-                Body = entity.Body,
-                RecordedAt = entity.RecordedAt,
-                RecordedBy = entity.RecordedBy
-            };
+                var entity = new DecisionCaseMinutes
+                {
+                    Id = Guid.NewGuid(),
+                    CaseId = caseId,
+                    Body = text,
+                    RecordedAt = DateTime.UtcNow,
+                    RecordedBy = AuthSession.ActorName
+                };
+                db.DecisionCaseMinutes.Add(entity);
+                await db.SaveChangesAsync(ct);
+                return new DecisionCaseMinutesRecord
+                {
+                    Id = entity.Id,
+                    CaseId = entity.CaseId,
+                    Body = entity.Body,
+                    RecordedAt = entity.RecordedAt,
+                    RecordedBy = entity.RecordedBy
+                };
+            });
         }
 
         private async Task<DecisionCommittee> ResolveCommitteeAsync(

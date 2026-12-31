@@ -274,6 +274,7 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
             {
                 CommitteeId = world.CommitteeId,
                 EmployeeId = world.SubjectId,
+                EvaluationCycleId = world.CycleId,
                 CaseType = DecisionCaseTypes.Promotion
             }, CancellationToken.None));
         Assert.Equal(PermissionService.DeniedMessage, openDenied.Message);
@@ -386,6 +387,7 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
             {
                 CommitteeId = world.CommitteeId,
                 EmployeeId = world.SubjectId,
+                EvaluationCycleId = world.CycleId,
                 CaseType = DecisionCaseTypes.Promotion
             }, CancellationToken.None));
         Assert.Equal(DecisionCommitteeService.DecideHolderSubjectMessage, openDenied.Message);
@@ -458,6 +460,47 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
 
         await using var db = _store.Open();
         Assert.Equal(1, await db.DecisionCaseConflicts.CountAsync(item => item.CaseId == opened.Id));
+    }
+
+    [Fact]
+    public async Task Open_RequiresCycleId_AndStoresIt()
+    {
+        var world = await SeedCommitteeAsync();
+        SignIn(AppRoles.Hr);
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.OpenAsync(new DecisionCaseDraft
+            {
+                CommitteeId = world.CommitteeId,
+                EmployeeId = world.SubjectId,
+                CaseType = DecisionCaseTypes.Promotion
+            }, CancellationToken.None));
+        Assert.Equal(DecisionCommitteeService.MissingCycleMessage, missing.Message);
+
+        var opened = await OpenCaseAsync(world);
+        Assert.Equal(world.CycleId, opened.EvaluationCycleId);
+        await using var db = _store.Open();
+        Assert.Equal(world.CycleId,
+            (await db.DecisionCases.AsNoTracking().SingleAsync(item => item.Id == opened.Id)).EvaluationCycleId);
+    }
+
+    [Fact]
+    public async Task MinutesAndMemberActive_UseTheCaseLock()
+    {
+        var world = await SeedCommitteeAsync();
+        var opened = await OpenCaseAsync(world);
+        SignIn(AppRoles.Hr);
+        var minutes = await _committee.RecordMinutesAsync(opened.Id, "صورتجلسه قفل");
+        Assert.Equal("صورتجلسه قفل", minutes.Body);
+
+        await _committee.SetMemberActiveAsync(world.MemberRows[2].Id, false);
+        var inactive = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            VoteAsAsync(world.Members[2], opened.Id, DecisionCaseVotes.Approve));
+        Assert.Equal(DecisionCommitteeService.InactiveMemberMessage, inactive.Message);
+
+        var coordinator = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Assessments", "DecisionCommitteeService.cs"));
+        Assert.Contains("RecordMinutesCoreAsync", coordinator);
+        Assert.Contains("DecisionCaseCoordinator.ExecuteAsync(db, caseId", coordinator);
+        Assert.Contains("DecisionCaseCoordinator.ExecuteManyAsync(db, pendingCaseIds", coordinator);
     }
 
     [Fact]
@@ -542,6 +585,7 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
         {
             CommitteeId = world.CommitteeId,
             EmployeeId = world.SubjectId,
+            EvaluationCycleId = world.CycleId,
             CaseType = DecisionCaseTypes.Promotion
         }, CancellationToken.None);
     }
@@ -591,7 +635,8 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
             }));
         }
 
-        return new CommitteeWorld(committee.Id, subject.EmployeeId, reviewer.EmployeeId, members, rows);
+        var cycleId = await SeedCycleAsync("فعال", EvaluationCycleStatuses.Active, EvaluationCycleLifecycleStatuses.Open);
+        return new CommitteeWorld(committee.Id, subject.EmployeeId, reviewer.EmployeeId, members, rows, cycleId);
     }
 
     private async Task SeedLookupsAsync()
@@ -741,7 +786,21 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
         Guid SubjectId,
         Guid ReviewerId,
         Guid[] Members,
-        List<DecisionCommitteeMemberRecord> MemberRows);
+        List<DecisionCommitteeMemberRecord> MemberRows,
+        Guid CycleId);
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "HR.slnx")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("ریشه مخزن پیدا نشد.");
+    }
 
     private sealed class ConfirmingAuditLogger : IEncryptedAuditLogger
     {

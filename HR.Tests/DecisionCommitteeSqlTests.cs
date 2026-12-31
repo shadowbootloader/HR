@@ -85,6 +85,7 @@ public class DecisionCommitteeSqlTests
         {
             CommitteeId = world.CommitteeId,
             EmployeeId = world.SubjectId,
+            EvaluationCycleId = world.CycleId,
             CaseType = DecisionCaseTypes.Promotion
         }, CancellationToken.None);
         await VoteAsAsync(factory, world.Members[0], opened.Id, DecisionCaseVotes.Approve);
@@ -129,7 +130,28 @@ public class DecisionCommitteeSqlTests
             });
         }
 
-        return new SqlWorld(created.Id, subject, members, Guid.Empty);
+        var cycleId = await SeedCycleAsync(factory);
+        return new SqlWorld(created.Id, subject, members, Guid.Empty, cycleId);
+    }
+
+    private static async Task<Guid> SeedCycleAsync(SqlCommitteeFactory factory)
+    {
+        await using var db = factory.CreateDbContext();
+        var cycle = new EvaluationCycle
+        {
+            Id = Guid.NewGuid(),
+            Code = "SQL-CY-" + Guid.NewGuid().ToString("N")[..8],
+            Title = "چرخه SQL",
+            StartDate = new DateTime(2026, 1, 1),
+            EndDate = new DateTime(2026, 3, 31),
+            Status = EvaluationCycleStatuses.Active,
+            LifecycleStatus = EvaluationCycleLifecycleStatuses.Open,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.EvaluationCycles.Add(cycle);
+        await db.SaveChangesAsync();
+        return cycle.Id;
     }
 
     private static async Task VoteAsAsync(SqlCommitteeFactory factory, Guid memberId, Guid caseId, string vote)
@@ -202,15 +224,19 @@ public class DecisionCommitteeSqlTests
     }
 
     private static void SignInHr()
-        => AuthSession.SignIn(new CurrentUser
+    {
+        PermissionRuntime.Clear();
+        AuthSession.SignIn(new CurrentUser
         {
             Username = "hr-committee-sql",
             DisplayName = "hr-committee-sql",
             Roles = new[] { AppRoles.Hr }
         });
+    }
 
     private static void SignInVote(Guid employeeId)
     {
+        PermissionRuntime.Clear();
         AuthSession.SignIn(new CurrentUser
         {
             Username = "vote-committee-sql",
@@ -221,7 +247,7 @@ public class DecisionCommitteeSqlTests
         PermissionRuntime.Replace(Guid.Empty, new[] { PermissionKeys.CommitteeVote }, lastAdminSafety: false);
     }
 
-    private sealed record SqlWorld(Guid CommitteeId, Guid SubjectId, Guid[] Members, Guid CaseId);
+    private sealed record SqlWorld(Guid CommitteeId, Guid SubjectId, Guid[] Members, Guid CaseId, Guid CycleId);
 
     private sealed class SqlCommitteeFactory : IDbContextFactory<PersonnelDbContext>
     {

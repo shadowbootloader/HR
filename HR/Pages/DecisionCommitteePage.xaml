@@ -119,11 +119,17 @@
                 <Border x:Name="OpenCard" Style="{StaticResource Card}" Margin="0,0,0,14">
                     <StackPanel>
                         <TextBlock Text="گشودن پرونده" FontSize="18" FontWeight="Bold" Margin="0,0,0,8"/>
-                        <UniformGrid Columns="2">
+                        <UniformGrid Columns="3">
                             <StackPanel Margin="0,0,12,8">
                                 <TextBlock Text="کارمند" Style="{StaticResource FormLabel}"/>
                                 <ComboBox x:Name="CaseEmployeeBox" Height="38"
                                           DisplayMemberPath="DisplayName" SelectedValuePath="EmployeeId"
+                                          Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,12,8">
+                                <TextBlock Text="چرخه ارزیابی" Style="{StaticResource FormLabel}"/>
+                                <ComboBox x:Name="CaseCycleBox" Height="38"
+                                          DisplayMemberPath="DisplayLabel" SelectedValuePath="CycleId"
                                           Style="{StaticResource DarkOutlinedComboBox}" Foreground="White"/>
                             </StackPanel>
                             <StackPanel Margin="0,0,0,8">

@@ -29,6 +29,9 @@ public class DecisionCommitteeUiAuditTests
         Assert.Contains("CommitteeButton", cyclesXaml);
         Assert.Contains("ReturnAsync", code);
         Assert.Contains("بازگرداندن پرونده", xaml);
+        Assert.Contains("CaseCycleBox", xaml);
+        Assert.Contains("EvaluationCycleId = cycleId", code);
+        Assert.Contains("ListWritableCyclesAsync", code);
         Assert.Contains("UPDLOCK, HOLDLOCK, ROWLOCK", File.ReadAllText(Path.Combine(root, "HR.Core", "Services", "Assessments", "DecisionCaseCoordinator.cs")));
         Assert.DoesNotContain("CompensationPolicyService", service);
         Assert.DoesNotContain("CompensationAutoRecalc", service);

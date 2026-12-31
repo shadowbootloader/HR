@@ -119,4 +119,12 @@ namespace HR.Services.Assessments
         public Guid EmployeeId { get; set; }
         public string DisplayName { get; set; } = string.Empty;
     }
+
+    public sealed class DecisionCommitteeCycleOption
+    {
+        public Guid CycleId { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string Status { get; set; } = string.Empty;
+        public string DisplayLabel => Title + " · " + Status;
+    }
 }

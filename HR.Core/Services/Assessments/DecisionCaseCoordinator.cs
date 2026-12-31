@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace HR.Services.Assessments
 {
     /// <summary>
-    /// Serializes vote, conflict, close, and return per decision case.
+    /// Serializes vote, conflict, close, return, minutes, and membership changes per decision case.
     /// SQL Server locks the case row with UPDLOCK/HOLDLOCK until commit.
     /// Other providers use a process gate plus a transaction.
     /// </summary>
@@ -20,28 +20,54 @@ namespace HR.Services.Assessments
         /// </summary>
         internal static Func<Guid, Task>? AfterLockProbe { get; set; }
 
-        public static async Task ExecuteAsync(PersonnelDbContext db, Guid caseId, Func<Task> action)
+        public static Task ExecuteAsync(PersonnelDbContext db, Guid caseId, Func<Task> action)
+            => ExecuteManyAsync(db, new[] { caseId }, action);
+
+        public static Task<T> ExecuteAsync<T>(PersonnelDbContext db, Guid caseId, Func<Task<T>> action)
+            => ExecuteManyAsync(db, new[] { caseId }, action);
+
+        public static async Task ExecuteManyAsync(
+            PersonnelDbContext db,
+            IReadOnlyList<Guid> caseIds,
+            Func<Task> action)
         {
-            await ExecuteAsync(db, caseId, async () =>
+            await ExecuteManyAsync(db, caseIds, async () =>
             {
                 await action();
                 return true;
             });
         }
 
-        public static async Task<T> ExecuteAsync<T>(PersonnelDbContext db, Guid caseId, Func<Task<T>> action)
+        public static async Task<T> ExecuteManyAsync<T>(
+            PersonnelDbContext db,
+            IReadOnlyList<Guid> caseIds,
+            Func<Task<T>> action)
         {
-            var gate = Gates.GetOrAdd(caseId, static _ => new SemaphoreSlim(1, 1));
-            await gate.WaitAsync();
+            var ids = caseIds
+                .Where(item => item != Guid.Empty)
+                .Distinct()
+                .OrderBy(item => item)
+                .ToList();
+            var gates = new List<SemaphoreSlim>(ids.Count);
+            foreach (var caseId in ids)
+            {
+                var gate = Gates.GetOrAdd(caseId, static _ => new SemaphoreSlim(1, 1));
+                await gate.WaitAsync();
+                gates.Add(gate);
+            }
+
             IDbContextTransaction? transaction = null;
             try
             {
                 if (db.Database.IsRelational())
                     transaction = await db.Database.BeginTransactionAsync();
 
-                await LockCaseRowIfSqlServerAsync(db, caseId);
-                if (AfterLockProbe is { } probe)
-                    await probe(caseId);
+                foreach (var caseId in ids)
+                {
+                    await LockCaseRowIfSqlServerAsync(db, caseId);
+                    if (AfterLockProbe is { } probe)
+                        await probe(caseId);
+                }
 
                 var result = await action();
                 if (transaction != null)
@@ -52,7 +78,8 @@ namespace HR.Services.Assessments
             {
                 if (transaction != null)
                     await transaction.DisposeAsync();
-                gate.Release();
+                for (var i = gates.Count - 1; i >= 0; i--)
+                    gates[i].Release();
             }
         }
 
