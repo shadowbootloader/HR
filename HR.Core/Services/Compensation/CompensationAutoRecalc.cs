@@ -118,6 +118,54 @@ WHERE [Id] = {id}", ct);
         }
 
         /// <summary>
+        /// Holds the destination job-profile row, and the employee's current profile
+        /// row when compensation will re-read it, before the assignment write.
+        /// A concurrent destination-profile edit locks JobProfile first and then
+        /// reads Employee/assignment rows. Taking the profile locks first, in Id
+        /// order, keeps both saves in the same order. The later compensation reads
+        /// stay after the assignment write so they still see the saved assignment
+        /// and the latest committed profile.
+        /// </summary>
+        public static async Task LockJobProfilesForAssignmentSaveAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            Guid destinationJobProfileId,
+            CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            if (employeeId == Guid.Empty || destinationJobProfileId == Guid.Empty || !db.Database.IsSqlServer())
+                return;
+            if (db.Database.CurrentTransaction == null)
+                return;
+
+            var ids = new List<Guid> { destinationJobProfileId };
+            var currentId = await db.OrgPositions.AsNoTracking()
+                .Where(item => item.OccupantEmployeeId == employeeId && item.JobProfileId != null)
+                .Select(item => item.JobProfileId)
+                .FirstOrDefaultAsync(ct);
+            if (currentId == null)
+            {
+                currentId = await db.EmployeeJobAssignments.AsNoTracking()
+                    .Where(item => item.EmployeeId == employeeId && item.IsPrimary && item.EffectiveTo == null)
+                    .OrderByDescending(item => item.EffectiveFrom)
+                    .Select(item => (Guid?)item.JobProfileId)
+                    .FirstOrDefaultAsync(ct);
+            }
+
+            if (currentId is Guid current && current != destinationJobProfileId)
+                ids.Add(current);
+
+            ids.Sort();
+            foreach (var id in ids)
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($@"
+SELECT [Id]
+FROM [JobProfile] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
+WHERE [Id] = {id}", ct);
+            }
+        }
+
+        /// <summary>
         /// Checks catalog metadata before a write transaction starts.
         /// Missing compensation tables must not be discovered by catching SQL errors
         /// inside an open employee transaction.
