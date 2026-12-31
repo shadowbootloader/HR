@@ -768,6 +768,8 @@ namespace HR.Services.Data
                     : null;
                 try
                 {
+                    if (compensationReady)
+                        await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(Db, existing.EmployeeId);
                     await EnsureUniqueCodesAsync(employee);
                     await Documents.SyncEmployeeAsync(Db, existing);
                     await Db.SaveChangesAsync();
@@ -807,6 +809,8 @@ namespace HR.Services.Data
             try
             {
                 await using var tx = await Db.Database.BeginTransactionAsync();
+                if (compensationReady)
+                    await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(Db, existing.EmployeeId);
                 if (plan?.Group != null)
                     Db.DocumentOperationGroups.Add(plan.Group);
                 await Db.SaveChangesAsync();
