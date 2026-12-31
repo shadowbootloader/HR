@@ -25,6 +25,7 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
         AuthSession.ResetForTests();
         PermissionRuntime.Clear();
         EncryptedAudit.ResetForTests();
+        EncryptedAudit.Current = new ConfirmingAuditLogger();
         _store = await SqlitePersonnelStore.CreateAsync();
         await SeedLookupsAsync();
         _committee = new DecisionCommitteeService(_store.Factory());
@@ -84,8 +85,7 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
     {
         var world = await SeedCommitteeAsync();
         var opened = await OpenCaseAsync(world);
-        SignIn(AppRoles.Hr);
-        await _committee.DeclareConflictAsync(opened.Id, world.Members[0], "رابطه خانوادگی", CancellationToken.None);
+        await DeclareOwnConflictAsync(world.Members[0], opened.Id, "رابطه خانوادگی");
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             VoteAsAsync(world.Members[0], opened.Id, DecisionCaseVotes.Approve));
@@ -123,7 +123,7 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
             VoteAsAsync(world.Members[0], opened.Id, DecisionCaseVotes.Reject));
         Assert.Equal(DecisionCommitteeService.DuplicateVoteMessage, contradictory.Message);
 
-        SignIn(AppRoles.DepartmentManager, world.Members[1]);
+        SignInVote(world.Members[1]);
         var otherMember = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             _committee.VoteAsync(opened.Id, new DecisionVoteDraft
             {
@@ -177,10 +177,14 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
         await VoteAsAsync(world.Members[2], opened.Id, DecisionCaseVotes.Abstain);
 
         SignIn(AppRoles.Hr);
-        var closed = await _committee.CloseAsync(opened.Id, CancellationToken.None);
-        Assert.Equal(DecisionCaseStatuses.Returned, closed.Status);
-        Assert.Equal(1, closed.ApproveVoteCount);
-        Assert.Equal(3, closed.EligibleVoteCount);
+        var inconclusive = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.CloseAsync(opened.Id, CancellationToken.None));
+        Assert.Equal(DecisionCommitteeService.InconclusiveCloseMessage, inconclusive.Message);
+
+        var returned = await _committee.ReturnAsync(opened.Id, "آرای ممتنع اکثریت دارد", CancellationToken.None);
+        Assert.Equal(DecisionCaseStatuses.Returned, returned.Status);
+        Assert.Equal(1, returned.ApproveVoteCount);
+        Assert.Equal(3, returned.EligibleVoteCount);
     }
 
     [Fact]
@@ -288,7 +292,7 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
 
         Assert.True(PermissionCatalog.RoleDefaultAllows(new[] { AppRoles.Hr }, PermissionKeys.CommitteeDecide));
         Assert.True(PermissionCatalog.RoleDefaultAllows(new[] { AppRoles.Hr }, PermissionKeys.CommitteeVote));
-        Assert.True(PermissionCatalog.RoleDefaultAllows(new[] { AppRoles.DepartmentManager }, PermissionKeys.CommitteeVote));
+        Assert.False(PermissionCatalog.RoleDefaultAllows(new[] { AppRoles.DepartmentManager }, PermissionKeys.CommitteeVote));
         Assert.False(PermissionCatalog.RoleDefaultAllows(new[] { AppRoles.DepartmentManager }, PermissionKeys.CommitteeDecide));
         Assert.False(PermissionCatalog.RoleDefaultAllows(new[] { AppRoles.Employee }, PermissionKeys.CommitteeVote));
         Assert.False(PermissionCatalog.RoleDefaultAllows(new[] { AppRoles.Viewer }, PermissionKeys.CommitteeDecide));
@@ -312,9 +316,223 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
         var outsider = await SeedEmployeeAsync("بیرون");
 
         SignIn(AppRoles.DepartmentManager, outsider.EmployeeId);
+        PermissionRuntime.Replace(Guid.Empty, new[] { PermissionKeys.CommitteeVote }, lastAdminSafety: false);
         var denied = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             _committee.GetCaseAsync(opened.Id));
         Assert.Equal(DecisionCommitteeService.ReadDeniedMessage, denied.Message);
+    }
+
+    [Fact]
+    public async Task Subject_SeesOutcomeOnlyAfterClose()
+    {
+        var world = await SeedCommitteeAsync();
+        var opened = await OpenCaseAsync(world);
+        await VoteAsAsync(world.Members[0], opened.Id, DecisionCaseVotes.Approve);
+        await VoteAsAsync(world.Members[1], opened.Id, DecisionCaseVotes.Approve);
+        await VoteAsAsync(world.Members[2], opened.Id, DecisionCaseVotes.Abstain);
+
+        SignIn(AppRoles.Employee, world.SubjectId);
+        var pendingDenied = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _committee.GetCaseAsync(opened.Id));
+        Assert.Equal(DecisionCommitteeService.ReadDeniedMessage, pendingDenied.Message);
+
+        SignIn(AppRoles.Hr);
+        await _committee.CloseAsync(opened.Id, CancellationToken.None);
+
+        SignIn(AppRoles.Employee, world.SubjectId);
+        var outcome = await _committee.GetCaseAsync(opened.Id);
+        Assert.True(outcome.OutcomeOnly);
+        Assert.Equal(DecisionCaseStatuses.Approved, outcome.Status);
+        Assert.Empty(outcome.Votes);
+        Assert.Empty(outcome.Conflicts);
+        Assert.Empty(outcome.Minutes);
+        Assert.Equal(0, outcome.EligibleVoteCount);
+        Assert.Equal(0, outcome.ApproveVoteCount);
+    }
+
+    [Fact]
+    public async Task InactiveAndConflictedMembers_CannotReadVotes()
+    {
+        var world = await SeedCommitteeAsync();
+        var opened = await OpenCaseAsync(world);
+        await VoteAsAsync(world.Members[0], opened.Id, DecisionCaseVotes.Approve);
+
+        SignIn(AppRoles.Hr);
+        await _committee.SetMemberActiveAsync(world.MemberRows[1].Id, false);
+        SignInVote(world.Members[1]);
+        var inactive = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _committee.GetCaseAsync(opened.Id));
+        Assert.Equal(DecisionCommitteeService.ReadDeniedMessage, inactive.Message);
+
+        await DeclareOwnConflictAsync(world.Members[2], opened.Id, "تعارض");
+        SignInVote(world.Members[2]);
+        var conflicted = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _committee.GetCaseAsync(opened.Id));
+        Assert.Equal(DecisionCommitteeService.ReadDeniedMessage, conflicted.Message);
+
+        SignInVote(world.Members[0]);
+        var visible = await _committee.GetCaseAsync(opened.Id);
+        Assert.False(visible.OutcomeOnly);
+        Assert.Single(visible.Votes);
+    }
+
+    [Fact]
+    public async Task DecideHolder_CannotOpenOrCloseOwnCase_OrCloseAfterConflict()
+    {
+        var world = await SeedCommitteeAsync();
+        SignIn(AppRoles.Hr, world.SubjectId);
+        var openDenied = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.OpenAsync(new DecisionCaseDraft
+            {
+                CommitteeId = world.CommitteeId,
+                EmployeeId = world.SubjectId,
+                CaseType = DecisionCaseTypes.Promotion
+            }, CancellationToken.None));
+        Assert.Equal(DecisionCommitteeService.DecideHolderSubjectMessage, openDenied.Message);
+
+        SignIn(AppRoles.Hr);
+        var opened = await OpenCaseAsync(world);
+        SignIn(AppRoles.Hr, world.SubjectId);
+        var closeDenied = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.CloseAsync(opened.Id, CancellationToken.None));
+        Assert.Equal(DecisionCommitteeService.DecideHolderSubjectMessage, closeDenied.Message);
+
+        SignIn(AppRoles.Hr);
+        await _committee.AddMemberAsync(new DecisionCommitteeMemberDraft
+        {
+            CommitteeId = world.CommitteeId,
+            EmployeeId = world.ReviewerId,
+            Role = "Chair",
+            IsActive = true
+        });
+        SignIn(AppRoles.Hr, world.ReviewerId);
+        await _committee.DeclareConflictAsync(opened.Id, world.ReviewerId, "تعارض رئیس", CancellationToken.None);
+        var conflictClose = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.CloseAsync(opened.Id, CancellationToken.None));
+        Assert.Equal(DecisionCommitteeService.DecideHolderConflictMessage, conflictClose.Message);
+    }
+
+    [Fact]
+    public async Task CreateCommittee_RejectsQuorumBelowThreeOrMinApproveBelowTwo()
+    {
+        SignIn(AppRoles.Hr);
+        var quorum = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.CreateCommitteeAsync(new DecisionCommitteeDraft
+            {
+                Code = "Q2-" + (++_seq),
+                Title = "حد نصاب کم",
+                Quorum = 2,
+                MinApproveVotes = 2
+            }));
+        Assert.Equal(DecisionCommitteeService.InvalidQuorumMessage, quorum.Message);
+
+        var approve = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.CreateCommitteeAsync(new DecisionCommitteeDraft
+            {
+                Code = "A1-" + (++_seq),
+                Title = "موافق کم",
+                Quorum = 3,
+                MinApproveVotes = 1
+            }));
+        Assert.Equal(DecisionCommitteeService.InvalidMinApproveMessage, approve.Message);
+    }
+
+    [Fact]
+    public async Task ConflictOnBehalf_RequiresAuditEntry()
+    {
+        var world = await SeedCommitteeAsync();
+        var opened = await OpenCaseAsync(world);
+        var audit = new CapturingAuditLogger();
+        EncryptedAudit.Current = audit;
+
+        SignIn(AppRoles.Hr);
+        await _committee.DeclareConflictAsync(opened.Id, world.Members[0], "اعلام به‌نیابت", CancellationToken.None);
+        Assert.Contains(audit.Entries, item =>
+            item.Operation == "DeclareConflictOnBehalf"
+            && item.Message == "اعلام به‌نیابت");
+
+        EncryptedAudit.Current = new ConfirmingAuditLogger(false);
+        var failed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.DeclareConflictAsync(opened.Id, world.Members[1], "ممیزی ناموفق", CancellationToken.None));
+        Assert.Equal(DecisionCommitteeService.ConflictOnBehalfAuditFailedMessage, failed.Message);
+
+        await using var db = _store.Open();
+        Assert.Equal(1, await db.DecisionCaseConflicts.CountAsync(item => item.CaseId == opened.Id));
+    }
+
+    [Fact]
+    public async Task ClosedOrFinalizedCycle_RefusesOpenVoteAndClose()
+    {
+        var world = await SeedCommitteeAsync();
+        var closedCycle = await SeedCycleAsync("بسته", EvaluationCycleStatuses.Closed, null);
+        SignIn(AppRoles.Hr);
+        var openClosed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.OpenAsync(new DecisionCaseDraft
+            {
+                CommitteeId = world.CommitteeId,
+                EmployeeId = world.SubjectId,
+                EvaluationCycleId = closedCycle,
+                CaseType = DecisionCaseTypes.Bonus
+            }, CancellationToken.None));
+        Assert.Equal(DecisionCommitteeService.ClosedCycleMessage, openClosed.Message);
+
+        var finalized = await SeedCycleAsync("نهایی", EvaluationCycleStatuses.Active, EvaluationCycleLifecycleStatuses.Finalized);
+        var openFinal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.OpenAsync(new DecisionCaseDraft
+            {
+                CommitteeId = world.CommitteeId,
+                EmployeeId = world.SubjectId,
+                EvaluationCycleId = finalized,
+                CaseType = DecisionCaseTypes.Bonus
+            }, CancellationToken.None));
+        Assert.Equal(DecisionCommitteeService.FinalizedCycleMessage, openFinal.Message);
+
+        var active = await SeedCycleAsync("فعال", EvaluationCycleStatuses.Active, EvaluationCycleLifecycleStatuses.Open);
+        var opened = await _committee.OpenAsync(new DecisionCaseDraft
+        {
+            CommitteeId = world.CommitteeId,
+            EmployeeId = world.SubjectId,
+            EvaluationCycleId = active,
+            CaseType = DecisionCaseTypes.Bonus
+        }, CancellationToken.None);
+
+        await using (var db = _store.Open())
+        {
+            var cycle = await db.EvaluationCycles.SingleAsync(item => item.Id == active);
+            cycle.Status = EvaluationCycleStatuses.Closed;
+            await db.SaveChangesAsync();
+        }
+
+        var voteDenied = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            VoteAsAsync(world.Members[0], opened.Id, DecisionCaseVotes.Approve));
+        Assert.Equal(DecisionCommitteeService.ClosedCycleMessage, voteDenied.Message);
+
+        SignIn(AppRoles.Hr);
+        var closeDenied = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _committee.CloseAsync(opened.Id, CancellationToken.None));
+        Assert.Equal(DecisionCommitteeService.ClosedCycleMessage, closeDenied.Message);
+    }
+
+    [Fact]
+    public async Task ConcurrentClose_OnSqlite_DoesNotOverwrite()
+    {
+        var world = await SeedCommitteeAsync();
+        var opened = await OpenCaseAsync(world);
+        await VoteAsAsync(world.Members[0], opened.Id, DecisionCaseVotes.Approve);
+        await VoteAsAsync(world.Members[1], opened.Id, DecisionCaseVotes.Approve);
+        await VoteAsAsync(world.Members[2], opened.Id, DecisionCaseVotes.Abstain);
+
+        SignIn(AppRoles.Hr);
+        var first = WrapClose(opened.Id);
+        var second = WrapClose(opened.Id);
+        var outcomes = await Task.WhenAll(first, second);
+        Assert.Equal(1, outcomes.Count(item => item.Record != null));
+        Assert.Equal(1, outcomes.Count(item => item.Error is InvalidOperationException));
+
+        await using var db = _store.Open();
+        var stored = await db.DecisionCases.AsNoTracking().SingleAsync(item => item.Id == opened.Id);
+        Assert.Equal(DecisionCaseStatuses.Approved, stored.Status);
+        Assert.NotNull(stored.ClosedAt);
     }
 
     private async Task<DecisionCaseRecord> OpenCaseAsync(CommitteeWorld world)
@@ -330,7 +548,7 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
 
     private async Task VoteAsAsync(Guid memberId, Guid caseId, string vote)
     {
-        SignIn(AppRoles.DepartmentManager, memberId);
+        SignInVote(memberId);
         await _committee.VoteAsync(caseId, new DecisionVoteDraft
         {
             MemberEmployeeId = memberId,
@@ -457,14 +675,66 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
         return salary;
     }
 
+    private async Task DeclareOwnConflictAsync(Guid memberId, Guid caseId, string reason)
+    {
+        SignInVote(memberId);
+        await _committee.DeclareConflictAsync(caseId, memberId, reason, CancellationToken.None);
+    }
+
+    private async Task<Guid> SeedCycleAsync(string title, string status, string? lifecycle)
+    {
+        await using var db = _store.Open();
+        var cycle = new EvaluationCycle
+        {
+            Id = Guid.NewGuid(),
+            Code = "CY-" + (++_seq),
+            Title = title,
+            StartDate = new DateTime(2026, 1, 1),
+            EndDate = new DateTime(2026, 3, 31),
+            Status = status,
+            LifecycleStatus = lifecycle,
+            IsActive = status != EvaluationCycleStatuses.Closed,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.EvaluationCycles.Add(cycle);
+        await db.SaveChangesAsync();
+        return cycle.Id;
+    }
+
+    private async Task<(DecisionCaseRecord? Record, Exception? Error)> WrapClose(Guid caseId)
+    {
+        try
+        {
+            var record = await new DecisionCommitteeService(_store.Factory())
+                .CloseAsync(caseId, CancellationToken.None);
+            return (record, null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex);
+        }
+    }
+
+    private static void SignInVote(Guid employeeId)
+    {
+        SignIn(AppRoles.Hr, employeeId);
+        PermissionRuntime.Replace(
+            Guid.Empty,
+            new[] { PermissionKeys.CommitteeVote },
+            lastAdminSafety: false);
+    }
+
     private static void SignIn(string role, Guid? employeeId = null)
-        => AuthSession.SignIn(new CurrentUser
+    {
+        PermissionRuntime.Clear();
+        AuthSession.SignIn(new CurrentUser
         {
             Username = role.ToLowerInvariant(),
             DisplayName = role,
             EmployeeId = employeeId,
             Roles = new[] { role }
         });
+    }
 
     private sealed record CommitteeWorld(
         Guid CommitteeId,
@@ -472,4 +742,32 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
         Guid ReviewerId,
         Guid[] Members,
         List<DecisionCommitteeMemberRecord> MemberRows);
+
+    private sealed class ConfirmingAuditLogger : IEncryptedAuditLogger
+    {
+        private readonly bool _confirm;
+        public ConfirmingAuditLogger(bool confirm = true) => _confirm = confirm;
+        public EncryptedLoggingStatus GetStatus() => new();
+        public void Write(EncryptedAuditWrite entry) { }
+        public Task<bool> WriteAndConfirmAsync(EncryptedAuditWrite entry, CancellationToken cancellationToken = default)
+            => Task.FromResult(_confirm);
+        public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public void ReloadSettings() { }
+        public void Dispose() { }
+    }
+
+    private sealed class CapturingAuditLogger : IEncryptedAuditLogger
+    {
+        public List<EncryptedAuditWrite> Entries { get; } = new();
+        public EncryptedLoggingStatus GetStatus() => new();
+        public void Write(EncryptedAuditWrite entry) => Entries.Add(entry);
+        public Task<bool> WriteAndConfirmAsync(EncryptedAuditWrite entry, CancellationToken cancellationToken = default)
+        {
+            Entries.Add(entry);
+            return Task.FromResult(true);
+        }
+        public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public void ReloadSettings() { }
+        public void Dispose() { }
+    }
 }

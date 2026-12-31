@@ -113,6 +113,7 @@ namespace HR.Pages
             AddMemberButton.IsEnabled = canDecide;
             OpenCaseButton.IsEnabled = canDecide;
             CloseCaseButton.IsEnabled = canDecide;
+            ReturnCaseButton.IsEnabled = canDecide;
             MinutesButton.IsEnabled = canDecide;
             VoteButton.IsEnabled = canVote;
             DeclareConflictButton.IsEnabled = canDecide || canVote;
@@ -160,9 +161,9 @@ namespace HR.Pages
                 + " از حد نصاب " + record.Quorum
                 + " · موافق " + record.ApproveVoteCount
                 + " از حداقل " + record.MinApproveVotes;
-            ConflictItems.ItemsSource = record.Conflicts;
-            VoteItems.ItemsSource = record.Votes;
-            MinutesItems.ItemsSource = record.Minutes;
+            ConflictItems.ItemsSource = record.OutcomeOnly ? Array.Empty<DecisionCaseConflictRecord>() : record.Conflicts;
+            VoteItems.ItemsSource = record.OutcomeOnly ? Array.Empty<DecisionCaseVoteRecord>() : record.Votes;
+            MinutesItems.ItemsSource = record.OutcomeOnly ? Array.Empty<DecisionCaseMinutesRecord>() : record.Minutes;
         }
 
         private async void Reload_Click(object sender, RoutedEventArgs e) => await ReloadAsync();
@@ -297,6 +298,25 @@ namespace HR.Pages
             {
                 StatusText.Text = string.Empty;
                 await _committee.CloseAsync(caseId, CancellationToken.None);
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+        }
+
+        private async void ReturnCase_Click(object sender, RoutedEventArgs e)
+        {
+            if (CaseBox.SelectedValue is not Guid caseId)
+                return;
+            try
+            {
+                StatusText.Text = string.Empty;
+                var reason = string.IsNullOrWhiteSpace(MinutesBox.Text)
+                    ? "بازگرداندن پرونده توسط کمیته"
+                    : MinutesBox.Text;
+                await _committee.ReturnAsync(caseId, reason, CancellationToken.None);
                 await ReloadAsync();
             }
             catch (Exception ex)

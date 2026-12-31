@@ -53,7 +53,6 @@ namespace HR.Services.Auth
                     PermissionKeys.CompetenciesRead,
                     PermissionKeys.JobProfilesRead,
                     PermissionKeys.KpiReadUnit,
-                    PermissionKeys.CommitteeVote,
                     PermissionKeys.CareerDevelopmentRead,
                     PermissionKeys.CareerDevelopmentWrite,
                     PermissionKeys.ReportsRead,

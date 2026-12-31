@@ -41,12 +41,25 @@ namespace HR.Services.Assessments
         public const string DuplicateConflictMessage = "تعارض منافع این عضو برای این پرونده قبلاً ثبت شده است.";
         public const string ShortQuorumMessage = "تعداد آرای اعضای فعال بدون تعارض کمتر از حد نصاب است.";
         public const string ShortApproveMessage = "برای تصویب، تعداد آرای موافق کمتر از حداقل لازم است.";
+        public const string InconclusiveCloseMessage =
+            "نتیجه آرا تصویب یا رد قطعی نیست. برای بازگرداندن پرونده از اقدام Return استفاده کنید.";
         public const string MissingSessionEmployeeMessage = "برای رأی یا اعلام تعارض باید کارمند نشست مشخص باشد.";
         public const string ReadDeniedMessage = "مشاهده پرونده کمیته این کارمند مجاز نیست.";
         public const string DuplicateCommitteeCodeMessage = "کد کمیته تصمیم تکراری است.";
         public const string DuplicateMemberMessage = "این کارمند قبلاً عضو این کمیته است.";
-        public const string InvalidQuorumMessage = "حد نصاب باید حداقل ۱ باشد.";
-        public const string InvalidMinApproveMessage = "حداقل آرای موافق باید حداقل ۱ باشد.";
+        public const string InvalidQuorumMessage = "حد نصاب باید حداقل ۳ باشد.";
+        public const string InvalidMinApproveMessage = "حداقل آرای موافق باید حداقل ۲ باشد.";
+        public const string MinApproveExceedsQuorumMessage = "حداقل آرای موافق نمی‌تواند از حد نصاب بیشتر باشد.";
+        public const string DecideHolderSubjectMessage =
+            "دارنده مجوز تصمیم کمیته نمی‌تواند پرونده خودش را بگشاید یا ببندد.";
+        public const string DecideHolderConflictMessage =
+            "دارنده مجوز تصمیم کمیته پس از اعلام تعارض منافع نمی‌تواند این پرونده را ببندد.";
+        public const string ClosedCycleMessage = "چرخه بسته‌شده پرونده کمیته را نمی‌پذیرد.";
+        public const string FinalizedCycleMessage = "چرخه نهایی‌شده پرونده کمیته را نمی‌پذیرد.";
+        public const string MissingReturnReasonMessage = "دلیل بازگرداندن پرونده الزامی است.";
+        public const string ConflictOnBehalfAuditFailedMessage =
+            "ثبت ممیزی اعلام تعارض به‌نیابت انجام نشد و تغییری اعمال نشد.";
+        public const string ConflictSelfOnlyMessage = "فقط خود عضو می‌تواند تعارض منافع خودش را اعلام کند.";
         public const string MissingCommitteeCodeMessage = "کد کمیته الزامی است.";
         public const string MissingCommitteeTitleMessage = "عنوان کمیته الزامی است.";
         public const string MissingMemberRoleMessage = "نقش عضو کمیته الزامی است.";
@@ -112,6 +125,14 @@ namespace HR.Services.Assessments
                 "Close",
                 "DecisionCase",
                 () => CloseCoreAsync(caseId, ct),
+                caseId.ToString());
+
+        public Task<DecisionCaseRecord> ReturnAsync(Guid caseId, string reason, CancellationToken ct)
+            => EncryptedAudit.WatchAsync(
+                "Assessments.Committee",
+                "Return",
+                "DecisionCase",
+                () => ReturnCoreAsync(caseId, reason, ct),
                 caseId.ToString());
 
         public Task<DecisionCommitteeRecord> EnsureDefaultCommitteeAsync(CancellationToken ct = default)
@@ -184,21 +205,19 @@ namespace HR.Services.Assessments
             AccessGuard.RequireAuthenticated();
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            RequireCommitteeScreen();
 
             var cases = await db.DecisionCases.AsNoTracking()
                 .OrderByDescending(item => item.OpenedAt)
                 .ToListAsync(ct);
-            var visible = new List<DecisionCase>();
+            var records = new List<DecisionCaseRecord>();
             foreach (var item in cases)
             {
-                if (await CanReadCaseAsync(db, item, ct))
-                    visible.Add(item);
+                var access = await ResolveReadAccessAsync(db, item, ct);
+                if (access == CaseReadAccess.None)
+                    continue;
+                records.Add(await MapCaseAsync(db, item, access, ct));
             }
 
-            var records = new List<DecisionCaseRecord>(visible.Count);
-            foreach (var item in visible)
-                records.Add(await MapCaseAsync(db, item, ct));
             return records;
         }
 
@@ -211,9 +230,10 @@ namespace HR.Services.Assessments
             var entity = await db.DecisionCases.AsNoTracking()
                 .FirstOrDefaultAsync(item => item.Id == caseId, ct)
                 ?? throw new InvalidOperationException(MissingCaseMessage);
-            if (!await CanReadCaseAsync(db, entity, ct))
+            var access = await ResolveReadAccessAsync(db, entity, ct);
+            if (access == CaseReadAccess.None)
                 throw new UnauthorizedAccessException(ReadDeniedMessage);
-            return await MapCaseAsync(db, entity, ct);
+            return await MapCaseAsync(db, entity, access, ct);
         }
 
         public async Task<IReadOnlyList<DecisionCommitteeEmployeeOption>> ListEmployeesAsync(
@@ -274,15 +294,11 @@ namespace HR.Services.Assessments
             var employee = await db.Employees.AsNoTracking()
                 .FirstOrDefaultAsync(item => item.EmployeeId == draft.EmployeeId && !item.IsDeleted, ct)
                 ?? throw new InvalidOperationException(MissingEmployeeMessage);
+            EnsureDecideHolderIsNotSubject(employee.EmployeeId);
 
             Guid? cycleId = draft.EvaluationCycleId is Guid cycle && cycle != Guid.Empty ? cycle : null;
             if (cycleId is Guid requiredCycle)
-            {
-                var exists = await db.EvaluationCycles.AsNoTracking()
-                    .AnyAsync(item => item.Id == requiredCycle, ct);
-                if (!exists)
-                    throw new InvalidOperationException(MissingCycleMessage);
-            }
+                await EnsureWritableCycleAsync(db, requiredCycle, ct);
 
             Guid? aggregateId = draft.AggregateId is Guid aggregate && aggregate != Guid.Empty ? aggregate : null;
             if (aggregateId is Guid requiredAggregate)
@@ -296,6 +312,9 @@ namespace HR.Services.Assessments
                     throw new InvalidOperationException(AggregateCycleMismatchMessage);
                 cycleId ??= row.EvaluationCycleId;
             }
+
+            if (cycleId is Guid writableCycle)
+                await EnsureWritableCycleAsync(db, writableCycle, ct);
 
             var entity = new DecisionCase
             {
@@ -311,7 +330,7 @@ namespace HR.Services.Assessments
             };
             db.DecisionCases.Add(entity);
             await db.SaveChangesAsync(ct);
-            return await MapCaseAsync(db, entity, ct);
+            return await MapCaseAsync(db, entity, CaseReadAccess.Full, ct);
         }
 
         private async Task DeclareConflictCoreAsync(
@@ -329,33 +348,60 @@ namespace HR.Services.Assessments
             var text = NormalizeRequired(reason, MissingConflictReasonMessage, MaxReasonLength);
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            RequireConflictActor(memberEmployeeId);
+            var onBehalf = RequireConflictActor(memberEmployeeId);
 
-            var decisionCase = await db.DecisionCases
-                .FirstOrDefaultAsync(item => item.Id == caseId, ct)
-                ?? throw new InvalidOperationException(MissingCaseMessage);
-            EnsurePending(decisionCase);
-
-            var member = await db.DecisionCommitteeMembers.AsNoTracking()
-                .FirstOrDefaultAsync(
-                    item => item.CommitteeId == decisionCase.CommitteeId && item.EmployeeId == memberEmployeeId,
-                    ct)
-                ?? throw new InvalidOperationException(MissingMemberMessage);
-
-            var exists = await db.DecisionCaseConflicts.AsNoTracking()
-                .AnyAsync(item => item.CaseId == caseId && item.MemberEmployeeId == member.EmployeeId, ct);
-            if (exists)
-                throw new InvalidOperationException(DuplicateConflictMessage);
-
-            db.DecisionCaseConflicts.Add(new DecisionCaseConflict
+            await DecisionCaseCoordinator.ExecuteAsync(db, caseId, async () =>
             {
-                Id = Guid.NewGuid(),
-                CaseId = caseId,
-                MemberEmployeeId = member.EmployeeId,
-                Reason = text,
-                DeclaredAt = DateTime.UtcNow
+                var decisionCase = await db.DecisionCases
+                    .FirstOrDefaultAsync(item => item.Id == caseId, ct)
+                    ?? throw new InvalidOperationException(MissingCaseMessage);
+                EnsurePending(decisionCase);
+                await EnsureWritableCycleAsync(db, decisionCase.EvaluationCycleId, ct);
+
+                var member = await db.DecisionCommitteeMembers.AsNoTracking()
+                    .FirstOrDefaultAsync(
+                        item => item.CommitteeId == decisionCase.CommitteeId && item.EmployeeId == memberEmployeeId,
+                        ct)
+                    ?? throw new InvalidOperationException(MissingMemberMessage);
+
+                var exists = await db.DecisionCaseConflicts.AsNoTracking()
+                    .AnyAsync(item => item.CaseId == caseId && item.MemberEmployeeId == member.EmployeeId, ct);
+                if (exists)
+                    throw new InvalidOperationException(DuplicateConflictMessage);
+
+                db.DecisionCaseConflicts.Add(new DecisionCaseConflict
+                {
+                    Id = Guid.NewGuid(),
+                    CaseId = caseId,
+                    MemberEmployeeId = member.EmployeeId,
+                    Reason = text,
+                    DeclaredAt = DateTime.UtcNow
+                });
+                await db.SaveChangesAsync(ct);
+
+                if (onBehalf)
+                {
+                    var confirmed = await EncryptedAudit.WriteAndConfirmAsync(new EncryptedAuditWrite
+                    {
+                        Level = "Information",
+                        Category = "Assessments.Committee",
+                        Operation = "DeclareConflictOnBehalf",
+                        EntityType = "DecisionCaseConflict",
+                        EntityId = caseId.ToString(),
+                        Outcome = "success",
+                        Message = text,
+                        ActorUser = AuthSession.Current?.Username,
+                        ActorRole = AuthSession.Current?.RoleLabel,
+                        Context = new Dictionary<string, string>
+                        {
+                            ["MemberEmployeeId"] = member.EmployeeId.ToString(),
+                            ["Reason"] = text
+                        }
+                    });
+                    if (!confirmed)
+                        throw new InvalidOperationException(ConflictOnBehalfAuditFailedMessage);
+                }
             });
-            await db.SaveChangesAsync(ct);
         }
 
         private async Task VoteCoreAsync(Guid caseId, DecisionVoteDraft vote, CancellationToken ct)
@@ -378,50 +424,54 @@ namespace HR.Services.Assessments
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.CommitteeVote);
 
-            var decisionCase = await db.DecisionCases.AsNoTracking()
-                .FirstOrDefaultAsync(item => item.Id == caseId, ct)
-                ?? throw new InvalidOperationException(MissingCaseMessage);
-            EnsurePending(decisionCase);
-
-            if (decisionCase.EmployeeId == actorId)
-                throw new InvalidOperationException(CaseEmployeeCannotVoteMessage);
-
-            var member = await db.DecisionCommitteeMembers.AsNoTracking()
-                .FirstOrDefaultAsync(
-                    item => item.CommitteeId == decisionCase.CommitteeId && item.EmployeeId == actorId,
-                    ct)
-                ?? throw new InvalidOperationException(MissingMemberMessage);
-            if (!member.IsActive)
-                throw new InvalidOperationException(InactiveMemberMessage);
-
-            var conflicted = await db.DecisionCaseConflicts.AsNoTracking()
-                .AnyAsync(item => item.CaseId == caseId && item.MemberEmployeeId == actorId, ct);
-            if (conflicted)
-                throw new InvalidOperationException(ConflictedMemberCannotVoteMessage);
-
-            var alreadyVoted = await db.DecisionCaseVotes.AsNoTracking()
-                .AnyAsync(item => item.CaseId == caseId && item.MemberEmployeeId == actorId, ct);
-            if (alreadyVoted)
-                throw new InvalidOperationException(DuplicateVoteMessage);
-
-            db.DecisionCaseVotes.Add(new DecisionCaseVote
+            await DecisionCaseCoordinator.ExecuteAsync(db, caseId, async () =>
             {
-                Id = Guid.NewGuid(),
-                CaseId = caseId,
-                MemberEmployeeId = actorId,
-                Vote = value,
-                Reason = NormalizeOptional(vote.Reason, MaxReasonLength),
-                VotedAt = DateTime.UtcNow
+                var decisionCase = await db.DecisionCases
+                    .FirstOrDefaultAsync(item => item.Id == caseId, ct)
+                    ?? throw new InvalidOperationException(MissingCaseMessage);
+                EnsurePending(decisionCase);
+                await EnsureWritableCycleAsync(db, decisionCase.EvaluationCycleId, ct);
+
+                if (decisionCase.EmployeeId == actorId)
+                    throw new InvalidOperationException(CaseEmployeeCannotVoteMessage);
+
+                var member = await db.DecisionCommitteeMembers.AsNoTracking()
+                    .FirstOrDefaultAsync(
+                        item => item.CommitteeId == decisionCase.CommitteeId && item.EmployeeId == actorId,
+                        ct)
+                    ?? throw new InvalidOperationException(MissingMemberMessage);
+                if (!member.IsActive)
+                    throw new InvalidOperationException(InactiveMemberMessage);
+
+                var conflicted = await db.DecisionCaseConflicts.AsNoTracking()
+                    .AnyAsync(item => item.CaseId == caseId && item.MemberEmployeeId == actorId, ct);
+                if (conflicted)
+                    throw new InvalidOperationException(ConflictedMemberCannotVoteMessage);
+
+                var alreadyVoted = await db.DecisionCaseVotes.AsNoTracking()
+                    .AnyAsync(item => item.CaseId == caseId && item.MemberEmployeeId == actorId, ct);
+                if (alreadyVoted)
+                    throw new InvalidOperationException(DuplicateVoteMessage);
+
+                db.DecisionCaseVotes.Add(new DecisionCaseVote
+                {
+                    Id = Guid.NewGuid(),
+                    CaseId = caseId,
+                    MemberEmployeeId = actorId,
+                    Vote = value,
+                    Reason = NormalizeOptional(vote.Reason, MaxReasonLength),
+                    VotedAt = DateTime.UtcNow
+                });
+
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateException)
+                {
+                    throw new InvalidOperationException(DuplicateVoteMessage);
+                }
             });
-
-            try
-            {
-                await db.SaveChangesAsync(ct);
-            }
-            catch (DbUpdateException)
-            {
-                throw new InvalidOperationException(DuplicateVoteMessage);
-            }
         }
 
         private async Task<DecisionCaseRecord> CloseCoreAsync(Guid caseId, CancellationToken ct)
@@ -434,27 +484,70 @@ namespace HR.Services.Assessments
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.CommitteeDecide);
 
-            var decisionCase = await db.DecisionCases
-                .FirstOrDefaultAsync(item => item.Id == caseId, ct)
-                ?? throw new InvalidOperationException(MissingCaseMessage);
-            EnsurePending(decisionCase);
+            return await DecisionCaseCoordinator.ExecuteAsync(db, caseId, async () =>
+            {
+                var decisionCase = await db.DecisionCases
+                    .FirstOrDefaultAsync(item => item.Id == caseId, ct)
+                    ?? throw new InvalidOperationException(MissingCaseMessage);
+                EnsurePending(decisionCase);
+                await EnsureCloserMayActAsync(db, decisionCase, ct);
+                await EnsureWritableCycleAsync(db, decisionCase.EvaluationCycleId, ct);
 
-            var committee = await db.DecisionCommittees.AsNoTracking()
-                .FirstOrDefaultAsync(item => item.Id == decisionCase.CommitteeId, ct)
-                ?? throw new InvalidOperationException(MissingCommitteeMessage);
+                var committee = await db.DecisionCommittees.AsNoTracking()
+                    .FirstOrDefaultAsync(item => item.Id == decisionCase.CommitteeId, ct)
+                    ?? throw new InvalidOperationException(MissingCommitteeMessage);
 
-            var tally = await TallyAsync(db, decisionCase, ct);
-            if (tally.EligibleVoteCount < committee.Quorum)
-                throw new InvalidOperationException(ShortQuorumMessage);
+                // Tally stays inside the case lock. Short quorum refuses close and leaves the case Pending.
+                var tally = await TallyAsync(db, decisionCase, ct);
+                if (tally.EligibleVoteCount < committee.Quorum)
+                    throw new InvalidOperationException(ShortQuorumMessage);
 
-            var status = ResolveCloseStatus(tally, committee.MinApproveVotes);
-            if (status == DecisionCaseStatuses.Approved && tally.ApproveVoteCount < committee.MinApproveVotes)
-                throw new InvalidOperationException(ShortApproveMessage);
+                var status = ResolveCloseStatus(tally, committee.MinApproveVotes);
+                if (status == DecisionCaseStatuses.Returned)
+                    throw new InvalidOperationException(InconclusiveCloseMessage);
+                if (status == DecisionCaseStatuses.Approved && tally.ApproveVoteCount < committee.MinApproveVotes)
+                    throw new InvalidOperationException(ShortApproveMessage);
 
-            decisionCase.Status = status;
-            decisionCase.ClosedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
-            return await MapCaseAsync(db, decisionCase, ct);
+                decisionCase.Status = status;
+                decisionCase.ClosedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+                return await MapCaseAsync(db, decisionCase, CaseReadAccess.Full, ct);
+            });
+        }
+
+        private async Task<DecisionCaseRecord> ReturnCoreAsync(Guid caseId, string reason, CancellationToken ct)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.CommitteeDecide);
+            if (caseId == Guid.Empty)
+                throw new InvalidOperationException(MissingCaseMessage);
+            var text = NormalizeRequired(reason, MissingReturnReasonMessage, MaxReasonLength);
+
+            await using var db = await _factory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.CommitteeDecide);
+
+            return await DecisionCaseCoordinator.ExecuteAsync(db, caseId, async () =>
+            {
+                var decisionCase = await db.DecisionCases
+                    .FirstOrDefaultAsync(item => item.Id == caseId, ct)
+                    ?? throw new InvalidOperationException(MissingCaseMessage);
+                EnsurePending(decisionCase);
+                await EnsureCloserMayActAsync(db, decisionCase, ct);
+                await EnsureWritableCycleAsync(db, decisionCase.EvaluationCycleId, ct);
+
+                decisionCase.Status = DecisionCaseStatuses.Returned;
+                decisionCase.ClosedAt = DateTime.UtcNow;
+                db.DecisionCaseMinutes.Add(new DecisionCaseMinutes
+                {
+                    Id = Guid.NewGuid(),
+                    CaseId = caseId,
+                    Body = text,
+                    RecordedAt = DateTime.UtcNow,
+                    RecordedBy = AuthSession.ActorName
+                });
+                await db.SaveChangesAsync(ct);
+                return await MapCaseAsync(db, decisionCase, CaseReadAccess.Full, ct);
+            });
         }
 
         private async Task<DecisionCommitteeRecord> EnsureDefaultCommitteeCoreAsync(CancellationToken ct)
@@ -493,10 +586,12 @@ namespace HR.Services.Assessments
             var title = NormalizeRequired(draft.Title, MissingCommitteeTitleMessage, MaxTitleLength);
             var quorum = draft.Quorum <= 0 ? DefaultQuorum : draft.Quorum;
             var minApprove = draft.MinApproveVotes <= 0 ? DefaultMinApproveVotes : draft.MinApproveVotes;
-            if (quorum < 1)
+            if (quorum < DefaultQuorum)
                 throw new InvalidOperationException(InvalidQuorumMessage);
-            if (minApprove < 1)
+            if (minApprove < DefaultMinApproveVotes)
                 throw new InvalidOperationException(InvalidMinApproveMessage);
+            if (minApprove > quorum)
+                throw new InvalidOperationException(MinApproveExceedsQuorumMessage);
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
@@ -630,6 +725,10 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingCommitteeMessage);
         }
 
+        /// <summary>
+        /// Close writes Approved or Rejected only. A tied or abstain-heavy tally stays Pending
+        /// until the closer uses Return. Short quorum never closes the case.
+        /// </summary>
         private static string ResolveCloseStatus(VoteTally tally, int minApproveVotes)
         {
             if (tally.ApproveVoteCount >= minApproveVotes && tally.ApproveVoteCount > tally.RejectVoteCount)
@@ -669,28 +768,47 @@ namespace HR.Services.Assessments
                 eligible.Count(item => item.Vote == DecisionCaseVotes.Reject));
         }
 
-        private async Task<bool> CanReadCaseAsync(
+        private async Task<CaseReadAccess> ResolveReadAccessAsync(
             PersonnelDbContext db,
             DecisionCase decisionCase,
             CancellationToken ct)
         {
-            if (PermissionRuntime.Has(PermissionKeys.CommitteeDecide))
-                return true;
-
             var currentEmployeeId = AuthSession.Current?.EmployeeId;
-            if (currentEmployeeId is Guid self && self == decisionCase.EmployeeId)
-                return true;
+            var isSubject = currentEmployeeId is Guid self && self == decisionCase.EmployeeId;
+            var closed = !string.Equals(decisionCase.Status, DecisionCaseStatuses.Pending, StringComparison.Ordinal);
 
-            if (PermissionRuntime.Has(PermissionKeys.CommitteeVote) && currentEmployeeId is Guid memberId)
+            if (isSubject)
+                return closed ? CaseReadAccess.OutcomeOnly : CaseReadAccess.None;
+
+            if (PermissionRuntime.Has(PermissionKeys.CommitteeDecide))
             {
-                return await db.DecisionCommitteeMembers.AsNoTracking()
-                    .AnyAsync(
-                        item => item.CommitteeId == decisionCase.CommitteeId && item.EmployeeId == memberId,
-                        ct);
+                if (currentEmployeeId is Guid decideId
+                    && await HasConflictAsync(db, decisionCase.Id, decideId, ct))
+                    return CaseReadAccess.None;
+                return CaseReadAccess.Full;
             }
 
-            return false;
+            if (!PermissionRuntime.Has(PermissionKeys.CommitteeVote) || currentEmployeeId is not Guid memberId)
+                return CaseReadAccess.None;
+
+            var member = await db.DecisionCommitteeMembers.AsNoTracking()
+                .FirstOrDefaultAsync(
+                    item => item.CommitteeId == decisionCase.CommitteeId && item.EmployeeId == memberId,
+                    ct);
+            if (member == null || !member.IsActive)
+                return CaseReadAccess.None;
+            if (await HasConflictAsync(db, decisionCase.Id, memberId, ct))
+                return CaseReadAccess.None;
+            return CaseReadAccess.Full;
         }
+
+        private static Task<bool> HasConflictAsync(
+            PersonnelDbContext db,
+            Guid caseId,
+            Guid memberEmployeeId,
+            CancellationToken ct)
+            => db.DecisionCaseConflicts.AsNoTracking()
+                .AnyAsync(item => item.CaseId == caseId && item.MemberEmployeeId == memberEmployeeId, ct);
 
         private static void RequireCommitteeScreen()
         {
@@ -698,16 +816,56 @@ namespace HR.Services.Assessments
                 throw new UnauthorizedAccessException(ReadDeniedMessage);
         }
 
-        private static void RequireConflictActor(Guid memberEmployeeId)
+        /// <returns>True when a Decide holder records the conflict on behalf of the member.</returns>
+        private static bool RequireConflictActor(Guid memberEmployeeId)
         {
+            var actorId = AuthSession.Current?.EmployeeId;
+            if (actorId is Guid self && self == memberEmployeeId)
+            {
+                if (PermissionRuntime.Has(PermissionKeys.CommitteeVote)
+                    || PermissionRuntime.Has(PermissionKeys.CommitteeDecide))
+                    return false;
+            }
+
             if (PermissionRuntime.Has(PermissionKeys.CommitteeDecide))
-                return;
+                return true;
 
             AccessGuard.RequirePermission(PermissionKeys.CommitteeVote);
-            var actorId = AuthSession.Current?.EmployeeId
-                ?? throw new InvalidOperationException(MissingSessionEmployeeMessage);
-            if (actorId != memberEmployeeId)
-                throw new InvalidOperationException(CannotVoteForAnotherMessage);
+            throw new InvalidOperationException(ConflictSelfOnlyMessage);
+        }
+
+        private static void EnsureDecideHolderIsNotSubject(Guid caseEmployeeId)
+        {
+            if (AuthSession.Current?.EmployeeId == caseEmployeeId)
+                throw new InvalidOperationException(DecideHolderSubjectMessage);
+        }
+
+        private async Task EnsureCloserMayActAsync(
+            PersonnelDbContext db,
+            DecisionCase decisionCase,
+            CancellationToken ct)
+        {
+            EnsureDecideHolderIsNotSubject(decisionCase.EmployeeId);
+            if (AuthSession.Current?.EmployeeId is Guid actorId
+                && await HasConflictAsync(db, decisionCase.Id, actorId, ct))
+                throw new InvalidOperationException(DecideHolderConflictMessage);
+        }
+
+        private static async Task EnsureWritableCycleAsync(
+            PersonnelDbContext db,
+            Guid? cycleId,
+            CancellationToken ct)
+        {
+            if (cycleId is not Guid id || id == Guid.Empty)
+                return;
+
+            var cycle = await db.EvaluationCycles.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == id, ct)
+                ?? throw new InvalidOperationException(MissingCycleMessage);
+            if (EvaluationCycleStatuses.IsClosed(cycle.Status))
+                throw new InvalidOperationException(ClosedCycleMessage);
+            if (string.Equals(cycle.LifecycleStatus, EvaluationCycleLifecycleStatuses.Finalized, StringComparison.Ordinal))
+                throw new InvalidOperationException(FinalizedCycleMessage);
         }
 
         private static void EnsurePending(DecisionCase decisionCase)
@@ -757,12 +915,33 @@ namespace HR.Services.Assessments
         private async Task<DecisionCaseRecord> MapCaseAsync(
             PersonnelDbContext db,
             DecisionCase decisionCase,
+            CaseReadAccess access,
             CancellationToken ct)
         {
             var committee = await db.DecisionCommittees.AsNoTracking()
                 .FirstOrDefaultAsync(item => item.Id == decisionCase.CommitteeId, ct);
             var employee = await db.Employees.AsNoTracking()
                 .FirstOrDefaultAsync(item => item.EmployeeId == decisionCase.EmployeeId, ct);
+
+            if (access == CaseReadAccess.OutcomeOnly)
+            {
+                return new DecisionCaseRecord
+                {
+                    Id = decisionCase.Id,
+                    CommitteeId = decisionCase.CommitteeId,
+                    CommitteeTitle = committee?.Title ?? string.Empty,
+                    EmployeeId = decisionCase.EmployeeId,
+                    EmployeeName = employee == null ? string.Empty : employee.FirstName + " " + employee.LastName,
+                    EvaluationCycleId = decisionCase.EvaluationCycleId,
+                    AggregateId = decisionCase.AggregateId,
+                    CaseType = decisionCase.CaseType,
+                    Status = decisionCase.Status,
+                    OpenedAt = decisionCase.OpenedAt,
+                    ClosedAt = decisionCase.ClosedAt,
+                    OutcomeOnly = true
+                };
+            }
+
             var conflicts = await db.DecisionCaseConflicts.AsNoTracking()
                 .Where(item => item.CaseId == decisionCase.Id)
                 .OrderBy(item => item.DeclaredAt)
@@ -868,5 +1047,12 @@ namespace HR.Services.Assessments
         }
 
         private readonly record struct VoteTally(int EligibleVoteCount, int ApproveVoteCount, int RejectVoteCount);
+
+        private enum CaseReadAccess
+        {
+            None,
+            OutcomeOnly,
+            Full
+        }
     }
 }

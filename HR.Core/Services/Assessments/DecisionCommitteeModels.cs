@@ -74,6 +74,7 @@ namespace HR.Services.Assessments
         public int MinApproveVotes { get; set; }
         public int EligibleVoteCount { get; set; }
         public int ApproveVoteCount { get; set; }
+        public bool OutcomeOnly { get; set; }
         public IReadOnlyList<DecisionCaseConflictRecord> Conflicts { get; set; } =
             Array.Empty<DecisionCaseConflictRecord>();
         public IReadOnlyList<DecisionCaseVoteRecord> Votes { get; set; } =
