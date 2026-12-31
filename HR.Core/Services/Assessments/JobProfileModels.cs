@@ -34,6 +34,7 @@ namespace HR.Services.Assessments
         public decimal MinAcceptableValue { get; set; }
         public decimal MaxScoreValue { get; set; }
         public string? DataSource { get; set; }
+        public string? Unit { get; set; }
         public string MissingDataPolicy { get; set; } = "Zero";
     }
 

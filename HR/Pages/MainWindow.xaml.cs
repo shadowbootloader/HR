@@ -118,6 +118,7 @@ namespace HR.Pages
             DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or ApprovedChartEditorPage =>
                 PermissionRuntime.Has(PermissionKeys.DepartmentsRead),
             JobProfilesPage => PermissionRuntime.Has(PermissionKeys.JobProfilesRead),
+            KpiObservationProvenancePage => KpiObservationService.CanOpenScreen,
             ProjectsPage or ProjectDetailPage => PermissionRuntime.Has(PermissionKeys.ProjectsRead),
             EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or AssessmentEditorPage or AssessmentTestShellPage =>
                 PermissionRuntime.Has(PermissionKeys.AssessmentsRead),
@@ -159,6 +160,7 @@ namespace HR.Pages
                 CareerDevelopmentPage => "توسعه شغلی",
                 ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
                 JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
+                KpiObservationProvenancePage => "ردپای مشاهده شاخص",
                 AiWorkspacePage => "هوش مصنوعی منابع انسانی",
                 CompensationPoliciesPage => "سیاست‌ها و قوانین محاسبه حقوق و مزایا",
                 ShadowPaySimulationPage => "شبیه‌سازی حقوق (سایه)",
@@ -180,6 +182,8 @@ namespace HR.Pages
             {
                 EmployeeListPage or AddEmployeePage or EmployeOverview => EmployeesBtn,
                 DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or ApprovedChartEditorPage or JobProfilesPage => DepartmentsBtn,
+                KpiObservationProvenancePage when PermissionRuntime.Has(PermissionKeys.JobProfilesRead) => DepartmentsBtn,
+                KpiObservationProvenancePage => DashbordBynSide,
                 ProjectsPage or ProjectDetailPage => ProjectsBtn,
                 EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or EvaluationScoreExplanationPage => AssessmentsBtn,
                 EvaluationCyclesPage or EvaluationAggregationPage or AssessmentQualityQueuePage => EvaluationCyclesBtn,
@@ -252,6 +256,10 @@ namespace HR.Pages
                 case JobProfilesPage jobProfiles:
                     jobProfiles.NavigationRequested -= OnChildNavigation;
                     jobProfiles.NavigationRequested += OnChildNavigation;
+                    break;
+                case KpiObservationProvenancePage kpiProvenance:
+                    kpiProvenance.NavigationRequested -= OnChildNavigation;
+                    kpiProvenance.NavigationRequested += OnChildNavigation;
                     break;
                 case CompetenciesPage competencies:
                     competencies.NavigationRequested -= OnChildNavigation;

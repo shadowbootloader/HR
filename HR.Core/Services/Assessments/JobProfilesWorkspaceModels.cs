@@ -247,6 +247,7 @@ namespace HR.Services.Assessments
         public decimal MinAcceptableValue { get; set; }
         public decimal MaxScoreValue { get; set; }
         public string? DataSource { get; set; }
+        public string? Unit { get; set; }
         public string MissingDataPolicy { get; set; } = JobProfileMissingDataPolicies.Zero;
     }
 
@@ -331,6 +332,7 @@ namespace HR.Services.Assessments
         public decimal MaxScoreValue { get; init; }
         public string TargetLabel { get; init; } = JobProfileUiLabels.Unassigned;
         public string? DataSource { get; init; }
+        public string? Unit { get; init; }
         public string MissingDataPolicy { get; init; } = JobProfileMissingDataPolicies.Zero;
         public string MissingDataPolicyLabel { get; init; } = "صفر";
     }

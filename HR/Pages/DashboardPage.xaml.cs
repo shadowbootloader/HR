@@ -62,6 +62,9 @@ namespace HR.Pages
             LaunchReports.Visibility = sidebar.Reports ? Visibility.Visible : Visibility.Collapsed;
             LaunchRecommendations.Visibility = sidebar.Recommendations ? Visibility.Visible : Visibility.Collapsed;
             LaunchCompetencies.Visibility = PermissionRuntime.Has(PermissionKeys.CompetenciesRead) ? Visibility.Visible : Visibility.Collapsed;
+            LaunchKpiProvenance.Visibility = HR.Services.Assessments.KpiObservationService.CanOpenScreen
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private void ApplySnapshot(DashboardWorkspaceSnapshot snapshot)
@@ -183,6 +186,7 @@ namespace HR.Pages
                 "reports" => new ReportsAnalyticsPage(_dbContextFactory),
                 "recommendations" => new RecommendationsPage(_dbContextFactory),
                 "competencies" => new CompetenciesPage(_dbContextFactory),
+                "kpi-provenance" => new KpiObservationProvenancePage(_dbContextFactory, AuthSession.Current?.EmployeeId),
                 _ => null
             };
             if (page != null)
@@ -200,6 +204,7 @@ namespace HR.Pages
             "reports" => PermissionRuntime.Has(PermissionKeys.ReportsRead),
             "recommendations" => PermissionRuntime.Has(PermissionKeys.RecommendationsRead),
             "competencies" => PermissionRuntime.Has(PermissionKeys.CompetenciesRead),
+            "kpi-provenance" => HR.Services.Assessments.KpiObservationService.CanOpenScreen,
             _ => false
         };
 

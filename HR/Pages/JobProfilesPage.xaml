@@ -224,6 +224,12 @@
                         <TextBlock Text="استنتاج شایستگی نقش" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
+                <Button x:Name="KpiProvenanceButton" Style="{StaticResource GhostButton}" Margin="8,0,0,0" Click="KpiProvenance_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <materialDesign:PackIcon Kind="ChartTimelineVariant" Width="18" Height="18" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="ردپای مشاهده شاخص" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </StackPanel>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <Border Width="42" Height="42" CornerRadius="12" Background="#0C2A33" BorderBrush="#00E5D4" BorderThickness="1" Margin="0,0,12,0">
@@ -573,6 +579,10 @@
                                                         <TextBlock Text="منبع داده" Style="{StaticResource FormLabel}"/>
                                                         <TextBox Height="34" Margin="0,0,0,8"
                                                                  Text="{Binding DataSource, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                                        <TextBlock Text="واحد" Style="{StaticResource FormLabel}"/>
+                                                        <TextBox Height="34" Margin="0,0,0,8"
+                                                                 Text="{Binding Unit, UpdateSourceTrigger=PropertyChanged}"
                                                                  Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                                                         <TextBlock Text="سیاست داده ناقص" Style="{StaticResource FormLabel}"/>
                                                         <ComboBox Height="34"

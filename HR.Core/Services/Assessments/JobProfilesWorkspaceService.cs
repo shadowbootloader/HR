@@ -88,6 +88,8 @@ namespace HR.Services.Assessments
                 var policy = JobProfileUiLabels.MissingDataPolicyValue(kpi.MissingDataPolicy);
                 if (!JobProfileMissingDataPolicies.IsDefined(policy))
                     return InvalidMissingDataPolicyMessage;
+                if (!string.IsNullOrWhiteSpace(kpi.Unit) && kpi.Unit.Trim().Length > JobProfileService.MaxUnitLength)
+                    return JobProfileService.UnitTooLongMessage;
                 weightSum += kpi.WeightPercent;
             }
 
@@ -474,6 +476,7 @@ namespace HR.Services.Assessments
                 MaxScoreValue = entity.MaxScoreValue,
                 TargetLabel = "هدف " + JobProfileUiLabels.ToPersianDigits(entity.TargetValue),
                 DataSource = entity.DataSource,
+                Unit = entity.Unit,
                 MissingDataPolicy = entity.MissingDataPolicy,
                 MissingDataPolicyLabel = JobProfileUiLabels.MissingDataPolicy(entity.MissingDataPolicy)
             };
@@ -526,6 +529,7 @@ namespace HR.Services.Assessments
                 MinAcceptableValue = draft.MinAcceptableValue,
                 MaxScoreValue = draft.MaxScoreValue,
                 DataSource = draft.DataSource,
+                Unit = draft.Unit,
                 MissingDataPolicy = JobProfileUiLabels.MissingDataPolicyValue(draft.MissingDataPolicy)
                     ?? JobProfileMissingDataPolicies.Zero
             };

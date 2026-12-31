@@ -209,6 +209,9 @@ namespace HR.Pages
         private void AiRoleFit_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new AiWorkspacePage(_dbContextFactory));
 
+        private void KpiProvenance_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new KpiObservationProvenancePage(_dbContextFactory));
+
         private void NewProfile_Click(object sender, RoutedEventArgs e) => ResetForm();
 
         private void ResetForm()
@@ -576,6 +579,7 @@ namespace HR.Pages
         private string _targetText = "0";
         private string _maxText = "0";
         private string? _dataSource;
+        private string? _unit;
         private string _missingDataPolicy = JobProfileMissingDataPolicies.Zero;
 
         public Guid Id { get; set; }
@@ -636,6 +640,12 @@ namespace HR.Pages
             set => SetField(ref _dataSource, value);
         }
 
+        public string? Unit
+        {
+            get => _unit;
+            set => SetField(ref _unit, value);
+        }
+
         public string MissingDataPolicy
         {
             get => _missingDataPolicy;
@@ -664,6 +674,7 @@ namespace HR.Pages
             editor.TargetText = row.TargetValue.ToString(CultureInfo.InvariantCulture);
             editor.MaxText = row.MaxScoreValue.ToString(CultureInfo.InvariantCulture);
             editor.DataSource = row.DataSource;
+            editor.Unit = row.Unit;
             editor.MissingDataPolicy = row.MissingDataPolicy;
             return editor;
         }
@@ -692,6 +703,7 @@ namespace HR.Pages
                 TargetValue = target,
                 MaxScoreValue = max,
                 DataSource = DataSource,
+                Unit = Unit,
                 MissingDataPolicy = MissingDataPolicy
             };
             error = null;
