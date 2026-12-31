@@ -580,6 +580,10 @@
                                                         <TextBox Height="34" Margin="0,0,0,8"
                                                                  Text="{Binding DataSource, UpdateSourceTrigger=PropertyChanged}"
                                                                  Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                                        <TextBlock Text="واحد" Style="{StaticResource FormLabel}"/>
+                                                        <TextBox Height="34" Margin="0,0,0,8"
+                                                                 Text="{Binding Unit, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
                                                         <TextBlock Text="سیاست داده ناقص" Style="{StaticResource FormLabel}"/>
                                                         <ComboBox Height="34"
                                                                   ItemsSource="{Binding PolicyChoices}"

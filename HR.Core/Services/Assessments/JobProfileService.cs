@@ -30,6 +30,8 @@ namespace HR.Services.Assessments
         public const string InvalidKpiCodeMessage = "شناسه شاخص الزامی است.";
         public const string InvalidKpiTitleMessage = "عنوان شاخص الزامی است.";
         public const string InvalidMissingDataPolicyMessage = "سیاست داده ناقص معتبر نیست.";
+        public const string UnitTooLongMessage = "واحد شاخص بیش از حد طولانی است.";
+        public const int MaxUnitLength = 32;
         public const string InvalidRequiredLevelMessage = "سطح شایستگی باید بین ۱ تا ۵ باشد.";
         public const string MissingCompetencyMessage = "شایستگی یافت نشد.";
         public const string DuplicateCompetencyMessage = "این شایستگی قبلاً برای شناسنامه شغل ثبت شده است.";
@@ -750,6 +752,8 @@ namespace HR.Services.Assessments
                     throw new InvalidOperationException(NegativeWeightMessage);
                 if (!JobProfileMissingDataPolicies.IsDefined(kpi.MissingDataPolicy))
                     throw new InvalidOperationException(InvalidMissingDataPolicyMessage);
+                if (kpi.Unit != null && kpi.Unit.Length > MaxUnitLength)
+                    throw new InvalidOperationException(UnitTooLongMessage);
                 weightSum += kpi.WeightPercent;
             }
 

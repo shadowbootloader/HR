@@ -240,6 +240,23 @@ public class JobProfilesWorkspaceServiceTests : IAsyncLifetime
         Assert.True(saved.IsReverseScored);
         Assert.Equal(JobProfileKpiDimensions.Timeliness, saved.Dimension);
 
+        reverse.Unit = "روز";
+        await _workspace.SetKpisAsync(created.Id, [reverse]);
+        var unitDetail = await _workspace.LoadDetailAsync(created.Id);
+        var loaded = Assert.Single(unitDetail.Kpis);
+        Assert.Equal("روز", loaded.Unit);
+        var edited = Kpi(loaded.Code, loaded.Dimension, loaded.WeightPercent);
+        edited.Id = loaded.Id;
+        edited.Title = "تأخیر تازه";
+        edited.Unit = loaded.Unit;
+        edited.IsReverseScored = loaded.IsReverseScored;
+        edited.MinAcceptableValue = loaded.MinAcceptableValue;
+        edited.TargetValue = loaded.TargetValue;
+        edited.MaxScoreValue = loaded.MaxScoreValue;
+        var kept = Assert.Single(await _workspace.SetKpisAsync(created.Id, [edited]));
+        Assert.Equal("تأخیر تازه", kept.Title);
+        Assert.Equal("روز", kept.Unit);
+
         var incomplete = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             _workspace.SetKpisAsync(created.Id,
             [

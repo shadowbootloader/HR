@@ -10,6 +10,7 @@ public class KpiObservationUiAuditTests
         var code = File.ReadAllText(Path.Combine(root, "HR", "Pages", "KpiObservationProvenancePage.xaml.cs"));
         var main = File.ReadAllText(Path.Combine(root, "HR", "Pages", "MainWindow.xaml.cs"));
         var profiles = File.ReadAllText(Path.Combine(root, "HR", "Pages", "JobProfilesPage.xaml.cs"));
+        var profilesXaml = File.ReadAllText(Path.Combine(root, "HR", "Pages", "JobProfilesPage.xaml"));
         var dashboard = File.ReadAllText(Path.Combine(root, "HR", "Pages", "DashboardPage.xaml.cs"));
         var dashboardXaml = File.ReadAllText(Path.Combine(root, "HR", "Pages", "DashboardPage.xaml"));
 
@@ -21,6 +22,8 @@ public class KpiObservationUiAuditTests
         Assert.DoesNotContain("new PersonnelDbContext(", code);
         Assert.Contains("KpiObservationProvenancePage => KpiObservationService.CanOpenScreen", main);
         Assert.Contains("new KpiObservationProvenancePage(_dbContextFactory)", profiles);
+        Assert.Contains("Binding Unit", profilesXaml);
+        Assert.Contains("editor.Unit = row.Unit", profiles);
         Assert.Contains("new DashboardPage(_dbContextFactory)", code);
         Assert.Contains("PermissionKeys.JobProfilesRead", code);
         Assert.Contains("kpi-provenance", dashboard);

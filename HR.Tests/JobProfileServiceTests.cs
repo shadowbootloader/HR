@@ -182,6 +182,29 @@ public class JobProfileServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SetKpisAsync_KeepsUnitWhenAnUnrelatedKpiFieldChanges()
+    {
+        var profile = await _profiles.CreateJobProfileAsync(SampleProfile("JP-UNIT", "واحد شاخص"));
+        var kpi = SampleKpi("QTY", JobProfileKpiDimensions.Quantity, 100m);
+        kpi.Unit = "عدد";
+        await _profiles.SetKpisAsync(profile.Id, new[] { kpi });
+
+        var loaded = await _profiles.GetByCodeAsync("JP-UNIT");
+        var current = Assert.Single(loaded!.Kpis);
+        Assert.Equal("عدد", current.Unit);
+
+        current.Title = "عنوان تازه";
+        var saved = await _profiles.SetKpisAsync(profile.Id, new[] { current });
+        Assert.Equal("عدد", Assert.Single(saved).Unit);
+
+        var tooLong = SampleKpi("QLT", JobProfileKpiDimensions.Quality, 100m);
+        tooLong.Unit = new string('و', JobProfileService.MaxUnitLength + 1);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _profiles.SetKpisAsync(profile.Id, new[] { tooLong }));
+        Assert.Equal(JobProfileService.UnitTooLongMessage, error.Message);
+    }
+
+    [Fact]
     public void EvaluateKpiScore_NormalReverseMixedWeightsClampAndMissingPolicies()
     {
         var quantity = SampleKpi("QTY", JobProfileKpiDimensions.Quantity, 40m);
