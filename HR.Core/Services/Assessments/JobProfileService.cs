@@ -470,6 +470,8 @@ namespace HR.Services.Assessments
             EmployeeJobAssignment created;
             try
             {
+                if (compensationReady)
+                    await CompensationAutoRecalc.LockJobProfilesForAssignmentSaveAsync(db, employeeId, jobProfileId, ct);
                 if (isPrimary)
                 {
                     var openPrimary = await db.EmployeeJobAssignments
