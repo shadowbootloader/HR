@@ -307,14 +307,21 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                var message = ex.Message;
-                if (ex.InnerException != null &&
-                    !string.Equals(ex.InnerException.Message, ex.Message, StringComparison.Ordinal))
+                if (EmployeeSaveDeadlock.IsSqlDeadlock(ex))
                 {
-                    message += Environment.NewLine + ex.InnerException.Message;
+                    NotificationService.Warning("خطا در ذخیره", EmployeeSaveDeadlock.NothingSavedRetryMessage);
                 }
+                else
+                {
+                    var message = ex.Message;
+                    if (ex.InnerException != null &&
+                        !string.Equals(ex.InnerException.Message, ex.Message, StringComparison.Ordinal))
+                    {
+                        message += Environment.NewLine + ex.InnerException.Message;
+                    }
 
-                NotificationService.Warning("خطا در ذخیره", message);
+                    NotificationService.Warning("خطا در ذخیره", message);
+                }
             }
             finally
             {

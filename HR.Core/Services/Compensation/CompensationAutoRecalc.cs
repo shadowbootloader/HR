@@ -1,5 +1,6 @@
 using System.Data;
 using HR.Data;
+using HR.Data.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -73,6 +74,47 @@ namespace HR.Services.Compensation
 
             await using var db = await factory.CreateDbContextAsync(ct);
             await AfterJobProfileChangeAsync(db, jobProfileId, triggerReason, ct);
+        }
+
+        /// <summary>
+        /// Holds the employee's current job-profile row before the employee write.
+        /// Compensation later re-reads that profile, and a concurrent profile edit
+        /// locks the profile first and the employee second. Taking the profile lock
+        /// first keeps both saves in the same order. The profile read stays after
+        /// the employee write so the recalculation still sees the saved employee
+        /// and the latest committed profile.
+        /// </summary>
+        public static async Task LockCurrentJobProfileForEmployeeSaveAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            if (employeeId == Guid.Empty || !db.Database.IsSqlServer())
+                return;
+            if (db.Database.CurrentTransaction == null)
+                return;
+
+            var profileId = await db.OrgPositions.AsNoTracking()
+                .Where(item => item.OccupantEmployeeId == employeeId && item.JobProfileId != null)
+                .Select(item => item.JobProfileId)
+                .FirstOrDefaultAsync(ct);
+            if (profileId == null)
+            {
+                profileId = await db.EmployeeJobAssignments.AsNoTracking()
+                    .Where(item => item.EmployeeId == employeeId && item.IsPrimary && item.EffectiveTo == null)
+                    .OrderByDescending(item => item.EffectiveFrom)
+                    .Select(item => (Guid?)item.JobProfileId)
+                    .FirstOrDefaultAsync(ct);
+            }
+
+            if (profileId is not Guid id)
+                return;
+
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+SELECT [Id]
+FROM [JobProfile] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
+WHERE [Id] = {id}", ct);
         }
 
         /// <summary>
