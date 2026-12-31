@@ -7,8 +7,9 @@ using Microsoft.EntityFrameworkCore;
 namespace HR.Tests;
 
 /// <summary>
-/// SQL Server proof that Verify, Reject, and Link re-check related cycles
-/// immediately before commit. Skipped when HR_TEST_SQL is unset.
+/// SQL Server proof that Verify, Reject, and Link hold the evidence-row lock
+/// until commit, including when the evidence has no related cycle.
+/// Skipped when HR_TEST_SQL is unset.
 /// </summary>
 [Collection("AuthSession")]
 public class AssessmentEvidenceSqlTests
@@ -18,35 +19,63 @@ public class AssessmentEvidenceSqlTests
     public AssessmentEvidenceSqlTests(SqlServerFixture sql) => _sql = sql;
 
     [SkippableFact]
-    public async Task VerifyRejectAndLink_PausedBeforeSave_AreRefusedAfterLinkAndFinalize()
+    public async Task VerifyRejectAndLink_PausedBeforeSave_HoldEvidenceLock_AndLaterWriteIsRefused()
+        => await RunPausedBeforeSaveAsync(removeSemaphore: false);
+
+    [SkippableFact]
+    public async Task VerifyRejectAndLink_PausedBeforeSave_WithoutSemaphore_DbLockRefusesLaterWrite()
+        => await RunPausedBeforeSaveAsync(removeSemaphore: true);
+
+    private async Task RunPausedBeforeSaveAsync(bool removeSemaphore)
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
         SignInHr();
         var factory = new SqlFactory(_sql.PersonnelConnection);
 
-        await AssertPausedWriteRefusedAsync(factory, "verify", async (evidence, _) =>
+        await AssertPausedWriteHoldsLockAsync(factory, "verify-open", assigned: false, removeSemaphore, async (evidence, _) =>
         {
             SignInReviewer();
             await new AssessmentEvidenceService(factory).VerifyEvidenceAsync(
                 evidence.Id, EvidenceVerificationStatuses.Verified);
         });
-        await AssertPausedWriteRefusedAsync(factory, "reject", async (evidence, _) =>
+        await AssertPausedWriteHoldsLockAsync(factory, "reject-open", assigned: false, removeSemaphore, async (evidence, _) =>
         {
             SignInReviewer();
             await new AssessmentEvidenceService(factory).VerifyEvidenceAsync(
                 evidence.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "رد پس از نهایی");
         });
-        await AssertPausedWriteRefusedAsync(factory, "link", async (evidence, cycleId) =>
+        await AssertPausedWriteHoldsLockAsync(factory, "link-open", assigned: false, removeSemaphore, async (evidence, cycleId) =>
+            await new AssessmentEvidenceService(factory).LinkEvidenceToCriterionAsync(
+                evidence.Id, "LEAD", cycleId));
+
+        await AssertPausedWriteHoldsLockAsync(factory, "verify-cycle", assigned: true, removeSemaphore, async (evidence, _) =>
+        {
+            SignInReviewer();
+            await new AssessmentEvidenceService(factory).VerifyEvidenceAsync(
+                evidence.Id, EvidenceVerificationStatuses.Verified);
+        });
+        await AssertPausedWriteHoldsLockAsync(factory, "reject-cycle", assigned: true, removeSemaphore, async (evidence, _) =>
+        {
+            SignInReviewer();
+            await new AssessmentEvidenceService(factory).VerifyEvidenceAsync(
+                evidence.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "رد پس از نهایی");
+        });
+        await AssertPausedWriteHoldsLockAsync(factory, "link-cycle", assigned: true, removeSemaphore, async (evidence, cycleId) =>
             await new AssessmentEvidenceService(factory).LinkEvidenceToCriterionAsync(
                 evidence.Id, "LEAD", cycleId));
     }
 
-    private async Task AssertPausedWriteRefusedAsync(
+    private async Task AssertPausedWriteHoldsLockAsync(
         SqlFactory factory,
         string suffix,
+        bool assigned,
+        bool removeSemaphore,
         Func<AssessmentEvidence, Guid, Task> write)
     {
-        var seeded = await SeedUnassignedEvidenceAsync(factory, suffix);
+        var seeded = await SeedEvidenceAsync(factory, suffix, assigned);
+        if (removeSemaphore)
+            AssessmentEvidenceService.RemoveEvidenceGateForTests(seeded.Evidence.Id);
+
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var pauseOnce = 0;
@@ -65,41 +94,47 @@ public class AssessmentEvidenceSqlTests
             if (first == pending)
                 await pending;
 
+            if (removeSemaphore)
+                AssessmentEvidenceService.RemoveEvidenceGateForTests(seeded.Evidence.Id);
+
             var link = Task.Run(async () =>
             {
                 SignInHr();
                 await new AssessmentEvidenceService(factory).LinkEvidenceToCriterionAsync(
                     seeded.Evidence.Id, "COMM", seeded.CycleId);
-                await using var db = factory.CreateDbContext();
+            });
+
+            var linkFinishedEarly = await Task.WhenAny(link, Task.Delay(1500)) == link;
+            Assert.False(linkFinishedEarly, "پیوند هم‌زمان نباید تا آزادشدن قفل ردیف مدرک تمام شود.");
+
+            resume.TrySetResult();
+            await pending.WaitAsync(TimeSpan.FromSeconds(20));
+            await link.WaitAsync(TimeSpan.FromSeconds(20));
+
+            await using (var db = factory.CreateDbContext())
+            {
                 var cycle = await db.EvaluationCycles.SingleAsync(item => item.Id == seeded.CycleId);
                 cycle.Status = EvaluationCycleStatuses.Closed;
                 cycle.LifecycleStatus = EvaluationCycleLifecycleStatuses.Finalized;
                 cycle.IsActive = false;
                 await db.SaveChangesAsync();
-            });
-
-            await link.WaitAsync(TimeSpan.FromSeconds(20));
-            resume.TrySetResult();
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => pending);
-            Assert.Equal(AssessmentEvidenceService.FinalizedCycleStatusChangeMessage, error.Message);
-
-            await using var check = factory.CreateDbContext();
-            var stored = await check.AssessmentEvidences.AsNoTracking().SingleAsync(item => item.Id == seeded.Evidence.Id);
-            Assert.Equal(EvidenceVerificationStatuses.Pending, stored.VerificationStatus);
-            if (suffix == "link")
-            {
-                Assert.False(await check.AssessmentEvidenceCriterionLinks.AsNoTracking()
-                    .AnyAsync(item => item.EvidenceId == seeded.Evidence.Id && item.CriterionCode == "LEAD"));
             }
+
+            SignInReviewer();
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new AssessmentEvidenceService(factory).VerifyEvidenceAsync(
+                    seeded.Evidence.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "پس از نهایی"));
+            Assert.Equal(AssessmentEvidenceService.FinalizedCycleStatusChangeMessage, refused.Message);
         }
         finally
         {
             resume.TrySetResult();
             AssessmentEvidenceService.TestHookBeforeEvidenceSaveChanges = null;
+            AssessmentEvidenceService.TestHookAfterEvidenceLocks = null;
         }
     }
 
-    private static async Task<Seeded> SeedUnassignedEvidenceAsync(SqlFactory factory, string suffix)
+    private static async Task<Seeded> SeedEvidenceAsync(SqlFactory factory, string suffix, bool assigned)
     {
         await using var db = factory.CreateDbContext();
         if (!await db.Genders.AnyAsync())
@@ -145,7 +180,9 @@ public class AssessmentEvidenceSqlTests
         var evidence = await new AssessmentEvidenceService(factory).RecordEvidenceAsync(
             employee.EmployeeId,
             EvidenceTypes.Document,
-            "مدرک بدون چرخه " + suffix);
+            "مدرک " + suffix,
+            evaluationCycleId: assigned ? cycle.Id : null);
+        evidence.EvaluationCycleId = assigned ? cycle.Id : evidence.EvaluationCycleId;
         return new Seeded(evidence, cycle.Id);
     }
 

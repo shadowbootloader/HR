@@ -52,9 +52,13 @@ namespace HR.Services.Assessments
             "چرخه‌های مرتبط مدرک هم‌زمان تغییر کرد و ثبت انجام نشد.";
         internal const int RelatedCycleLockAttempts = 5;
         internal static Func<Task>? TestHookAfterRelatedCycleLoad;
+        internal static Func<Task>? TestHookAfterEvidenceLocks;
         internal static Func<Task>? TestHookBeforeEvidenceSaveChanges;
 
         private static readonly ConcurrentDictionary<int, SemaphoreSlim> EvidenceGates = new();
+
+        internal static void RemoveEvidenceGateForTests(int evidenceId)
+            => EvidenceGates.TryRemove(evidenceId, out _);
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
 
@@ -103,7 +107,7 @@ namespace HR.Services.Assessments
             var relatedCycles = await LoadRecordRelatedCycleIdsAsync(db, evaluationCycleId, attemptId);
             AssessmentEvidence? evidence = null;
             IReadOnlyList<PeerEvidenceNameAccount>? nameAccounts = null;
-            await EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, relatedCycles, async () =>
+            await ExecuteEvidenceCycleScopeAsync(db, relatedCycles, async () =>
             {
                 RequireEvidenceRecord(employeeId);
                 await EnsureEvidenceCyclesOpenAsync(db, relatedCycles);
@@ -147,9 +151,11 @@ namespace HR.Services.Assessments
 
                 db.AssessmentEvidences.Add(evidence);
                 await SaveEvidenceChangesAsync(db, evidence, relatedCycles);
+                await LockEvidenceRowAsync(db, evidence.Id);
+                if (TestHookAfterEvidenceLocks != null)
+                    await TestHookAfterEvidenceLocks();
                 if (normalizedCriterion != null && evaluationCycleId is Guid cycleId)
                 {
-                    await LockEvidenceRowAsync(db, evidence.Id);
                     await EnsureEvidenceCyclesOpenAsync(db, relatedCycles);
                     db.AssessmentEvidenceCriterionLinks.Add(new AssessmentEvidenceCriterionLink
                     {
@@ -195,8 +201,11 @@ namespace HR.Services.Assessments
             string? evaluationType = null;
             IReadOnlyList<PeerEvidenceNameAccount>? nameAccounts = null;
             var selfReview = false;
+            var selfReviewConfirmed = false;
             var oldStatus = evidence.VerificationStatus;
 
+            try
+            {
             await ExecuteRelatedCycleWriteAsync(db, evidence, extraCycleId: null, async () =>
             {
                 AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
@@ -231,12 +240,22 @@ namespace HR.Services.Assessments
                 if (selfReview)
                 {
                     await SaveSelfReviewAsync(db, evidence, oldStatus, status, rejectReason!);
-                    NoteWasUsed = true;
+                    selfReviewConfirmed = true;
                     return;
                 }
 
                 await SaveEvidenceChangesAsync(db, evidence, extraCycleId: null);
             });
+            }
+            catch (Exception)
+            {
+                if (selfReviewConfirmed)
+                    WriteSelfReviewNotSavedAudit(evidence.Id, savedKnownFalse: false);
+                throw;
+            }
+
+            if (selfReviewConfirmed)
+                NoteWasUsed = true;
 
             if (!selfReview && status == EvidenceVerificationStatuses.Rejected)
             {
@@ -1027,16 +1046,15 @@ WHERE [Id] = {cycleId}");
                     await TestHookAfterRelatedCycleLoad();
 
                 var retry = false;
-                if (TestHookBeforeEvidenceSaveChanges != null)
-                    await TestHookBeforeEvidenceSaveChanges();
-
                 var evidenceGate = EvidenceGates.GetOrAdd(evidence.Id, static _ => new SemaphoreSlim(1, 1));
-                await EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, lockedCycles, async () =>
+                await ExecuteEvidenceCycleScopeAsync(db, lockedCycles, async () =>
                 {
                     await evidenceGate.WaitAsync();
                     try
                     {
                         await LockEvidenceRowAsync(db, evidence.Id);
+                        if (TestHookAfterEvidenceLocks != null)
+                            await TestHookAfterEvidenceLocks();
                         await db.Entry(evidence).ReloadAsync();
                         var currentCycles = await LoadRelatedCycleIdsAsync(db, evidence);
                         if (extraCycleId is Guid currentExtra && currentExtra != Guid.Empty)
@@ -1070,6 +1088,18 @@ WHERE [Id] = {cycleId}");
             }
 
             throw new InvalidOperationException(RelatedCycleSetChangedMessage);
+        }
+
+        private static Task ExecuteEvidenceCycleScopeAsync(
+            PersonnelDbContext db,
+            IReadOnlyCollection<Guid> cycleIds,
+            Func<Task> action)
+        {
+            if (cycleIds.Any(id => id != Guid.Empty))
+                return EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, cycleIds, action);
+
+            // Zero related cycles still needs a transaction so the evidence-row UPDLOCK is held until commit.
+            return EvaluationCycleAggregationCoordinator.ExecuteWithoutCycleLockAsync(db, action);
         }
 
         private static async Task LockEvidenceRowAsync(PersonnelDbContext db, int evidenceId)

@@ -63,7 +63,7 @@ namespace HR.Services.Assessments
                 .OrderBy(item => item)
                 .ToList();
             if (ids.Count == 0)
-                return await action();
+                return await ExecuteWithoutCycleLockAsync(db, action);
 
             var gates = new List<SemaphoreSlim>(ids.Count);
             foreach (var cycleId in ids)
@@ -101,6 +101,47 @@ namespace HR.Services.Assessments
                     await transaction.DisposeAsync();
                 for (var i = gates.Count - 1; i >= 0; i--)
                     gates[i].Release();
+            }
+        }
+
+        /// <summary>
+        /// Opens a transaction even when no cycle row is locked, so a later evidence-row
+        /// UPDLOCK stays held until commit.
+        /// </summary>
+        public static async Task ExecuteWithoutCycleLockAsync(
+            PersonnelDbContext db,
+            Func<Task> action)
+        {
+            await ExecuteWithoutCycleLockAsync(db, async () =>
+            {
+                await action();
+                return true;
+            });
+        }
+
+        public static async Task<T> ExecuteWithoutCycleLockAsync<T>(
+            PersonnelDbContext db,
+            Func<Task<T>> action)
+        {
+            IDbContextTransaction? transaction = null;
+            var ownsTransaction = false;
+            try
+            {
+                if (db.Database.IsRelational() && db.Database.CurrentTransaction == null)
+                {
+                    transaction = await db.Database.BeginTransactionAsync();
+                    ownsTransaction = true;
+                }
+
+                var result = await action();
+                if (ownsTransaction && transaction != null)
+                    await transaction.CommitAsync();
+                return result;
+            }
+            finally
+            {
+                if (ownsTransaction && transaction != null)
+                    await transaction.DisposeAsync();
             }
         }
 
