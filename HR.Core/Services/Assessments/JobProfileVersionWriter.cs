@@ -129,6 +129,7 @@ namespace HR.Services.Assessments
                         MinAcceptableValue = kpi.MinAcceptableValue,
                         MaxScoreValue = kpi.MaxScoreValue,
                         DataSource = kpi.DataSource,
+                        Unit = kpi.Unit,
                         MissingDataPolicy = kpi.MissingDataPolicy
                     });
                 }

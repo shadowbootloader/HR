@@ -2587,6 +2587,7 @@ BEGIN
 		[MinAcceptableValue] [decimal](18, 4) NOT NULL,
 		[MaxScoreValue] [decimal](18, 4) NOT NULL,
 		[DataSource] [nvarchar](200) NULL,
+		[Unit] [nvarchar](32) NULL,
 		[MissingDataPolicy] [nvarchar](32) NOT NULL,
 	 CONSTRAINT [PK_JobProfileVersionKpi] PRIMARY KEY CLUSTERED ([Id] ASC),
 	 CONSTRAINT [UX_JobProfileVersionKpi_VersionCode] UNIQUE NONCLUSTERED ([JobProfileVersionId] ASC, [Code] ASC),
@@ -4638,6 +4639,27 @@ IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NOT NULL
 IF OBJECT_ID(N''dbo.AssessmentQualityFlag'', N''U'') IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_AssessmentQualityFlag_EvaluationCycleId'' AND object_id = OBJECT_ID(N''dbo.AssessmentQualityFlag''))
 	CREATE NONCLUSTERED INDEX [IX_AssessmentQualityFlag_EvaluationCycleId] ON [dbo].[AssessmentQualityFlag] ([EvaluationCycleId] ASC);
+';
+
+
+    -- WP-L04 column dbo.JobProfileKpi.Unit
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileKpi'', N''U'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.JobProfileKpi'', N''Unit'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[JobProfileKpi]
+		ADD [Unit] [nvarchar](32) NULL;
+END
+';
+
+    -- WP-L04 column dbo.JobProfileVersionKpi.Unit
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.JobProfileVersionKpi'', N''U'') IS NOT NULL
+   AND COL_LENGTH(N''dbo.JobProfileVersionKpi'', N''Unit'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[JobProfileVersionKpi]
+		ADD [Unit] [nvarchar](32) NULL;
+END
 ';
 
     COMMIT TRANSACTION;

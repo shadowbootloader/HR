@@ -652,6 +652,7 @@ public class JobProfileVersionServiceTests : IAsyncLifetime
             MinAcceptableValue = source.MinAcceptableValue,
             MaxScoreValue = source.MaxScoreValue,
             DataSource = source.DataSource,
+            Unit = source.Unit,
             MissingDataPolicy = source.MissingDataPolicy
         };
 

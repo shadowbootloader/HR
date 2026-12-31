@@ -56,6 +56,7 @@ namespace HR.Services.Assessments
                 .ThenBy(item => item.MinAcceptableValue)
                 .ThenBy(item => item.MaxScoreValue)
                 .ThenBy(item => item.DataSource, StringComparer.Ordinal)
+                .ThenBy(item => item.Unit, StringComparer.Ordinal)
                 .ThenBy(item => item.MissingDataPolicy, StringComparer.Ordinal)
                 .ToList();
             AppendInt(builder, "KpiCount", orderedKpis.Count);
@@ -72,6 +73,7 @@ namespace HR.Services.Assessments
                 AppendDecimal(builder, prefix + "MinAcceptableValue", kpi.MinAcceptableValue);
                 AppendDecimal(builder, prefix + "MaxScoreValue", kpi.MaxScoreValue);
                 AppendNullableString(builder, prefix + "DataSource", kpi.DataSource);
+                AppendNullableString(builder, prefix + "Unit", kpi.Unit);
                 AppendString(builder, prefix + "MissingDataPolicy", kpi.MissingDataPolicy);
             }
 

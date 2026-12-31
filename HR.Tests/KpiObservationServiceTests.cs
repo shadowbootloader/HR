@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Tests;
@@ -25,6 +26,8 @@ public class KpiObservationServiceTests : IAsyncLifetime
     {
         AuthSession.ResetForTests();
         PermissionRuntime.Clear();
+        EncryptedAudit.ResetForTests();
+        EncryptedAudit.Current = new ConfirmingAuditLogger(true);
         _store = await SqlitePersonnelStore.CreateAsync();
         await SeedLookupsAsync();
         _profiles = new JobProfileService(_store.Factory());
@@ -36,6 +39,7 @@ public class KpiObservationServiceTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        EncryptedAudit.ResetForTests();
         PermissionRuntime.Clear();
         AuthSession.ResetForTests();
         await _store.DisposeAsync();
@@ -273,13 +277,97 @@ public class KpiObservationServiceTests : IAsyncLifetime
         var denied = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             _observations.GetProvenanceAsync(other.EmployeeId, seeded.CycleId));
         Assert.Equal(EmployeeReadAccess.SelfScopeDeniedMessage, denied.Message);
+        Assert.False(PermissionCatalog.RoleDefaultAllows(new[] { AppRoles.Employee }, PermissionKeys.JobProfilesRead));
+        Assert.True(PermissionCatalog.RoleDefaultAllows(new[] { AppRoles.Employee }, PermissionKeys.KpiReadSelf));
+        Assert.False(KpiObservationService.CanOpenScreen && PermissionRuntime.Has(PermissionKeys.JobProfilesRead));
+    }
+
+    [Fact]
+    public async Task Viewer_CannotReadAnyEmployeeProvenance()
+    {
+        var seeded = await SeedReadyCycleAsync("VIEW");
+        await RecordAndVerifyAsync(seeded, "QTY", 80m);
+        SignIn(AppRoles.Viewer);
+        var denied = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _observations.GetProvenanceAsync(seeded.EmployeeId, seeded.CycleId));
+        Assert.Equal(KpiObservationService.ReadDeniedMessage, denied.Message);
+    }
+
+    [Fact]
+    public async Task DepartmentManager_ReadsOnlyOwnUnit()
+    {
+        var ownDept = await SeedDepartmentAsync("واحد-خود");
+        var otherDept = await SeedDepartmentAsync("واحد-دیگر");
+        var manager = await SeedEmployeeAsync("مدیر", ownDept);
+        await using (var db = _store.Open())
+        {
+            var dept = await db.Departments.SingleAsync(item => item.DepartmentId == ownDept);
+            dept.ManagerEmployeeId = manager.EmployeeId;
+            await db.SaveChangesAsync();
+        }
+
+        var own = await SeedReadyCycleAsync("UNIT-OWN", departmentId: ownDept);
+        var other = await SeedReadyCycleAsync("UNIT-OTH", departmentId: otherDept);
+        await RecordAndVerifyAsync(own, "QTY", 80m);
+        await RecordAndVerifyAsync(other, "QTY", 80m);
+
+        SignIn(AppRoles.DepartmentManager, manager.EmployeeId);
+        var visible = await _observations.GetProvenanceAsync(own.EmployeeId, own.CycleId);
+        Assert.Equal(own.EmployeeId, visible.EmployeeId);
+
+        var denied = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _observations.GetProvenanceAsync(other.EmployeeId, other.CycleId));
+        Assert.Equal(EmployeeReadAccess.SelfScopeDeniedMessage, denied.Message);
+    }
+
+    [Fact]
+    public async Task ReproduceAsync_AuthorizesEveryObservationAndEmptyVersionRead()
+    {
+        var first = await SeedReadyCycleAsync("REP-A");
+        var second = await SeedReadyCycleAsync("REP-B");
+        var firstObs = await RecordAndVerifyAsync(first, "QTY", 80m);
+        var secondObs = await RecordAndVerifyAsync(second, "QTY", 80m);
+
+        SignIn(AppRoles.Employee, first.EmployeeId);
+        var mixed = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _observations.ReproduceAsync(first.VersionId, new[] { firstObs.Id, secondObs.Id }));
+        Assert.Equal(EmployeeReadAccess.SelfScopeDeniedMessage, mixed.Message);
+
+        var emptyForeign = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            _observations.ReproduceAsync(second.VersionId, Array.Empty<Guid>()));
+        Assert.Equal(KpiObservationService.VersionReadDeniedMessage, emptyForeign.Message);
+
+        var ownEmpty = await _observations.ReproduceAsync(first.VersionId, Array.Empty<Guid>());
+        Assert.Contains("QTY", ownEmpty.MissingKpiCodes);
+
+        SignIn(AppRoles.Hr);
+        var both = await _observations.ReproduceAsync(first.VersionId, new[] { firstObs.Id });
+        Assert.Equal(80m, both.Items.Single(item => item.Code == "QTY").ActualValue);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_RollsBackWhenAuditWriteFails()
+    {
+        var seeded = await SeedReadyCycleAsync("AUD");
+        var recorded = await RecordAsync(seeded, "QTY", 80m);
+        EncryptedAudit.Current = new ConfirmingAuditLogger(false);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _observations.VerifyAsync(recorded.Id, KpiObservationStatuses.Verified, "تأیید"));
+        Assert.Equal(KpiObservationService.AuditFailedMessage, error.Message);
+
+        await using var db = _store.Open();
+        var stored = await db.KpiObservations.AsNoTracking().SingleAsync(item => item.Id == recorded.Id);
+        Assert.Equal(KpiObservationStatuses.PendingValidation, stored.Status);
+        Assert.Null(stored.VerifiedAt);
     }
 
     private async Task<SeededCycle> SeedReadyCycleAsync(
         string suffix,
-        string missingPolicy = JobProfileMissingDataPolicies.Zero)
+        string missingPolicy = JobProfileMissingDataPolicies.Zero,
+        short? departmentId = null)
     {
-        var employee = await SeedEmployeeAsync("شاخص-" + suffix);
+        var employee = await SeedEmployeeAsync("شاخص-" + suffix, departmentId);
         var profile = await _profiles.CreateJobProfileAsync(new JobProfileRecord
         {
             Code = "JP-" + suffix,
@@ -351,7 +439,8 @@ public class KpiObservationServiceTests : IAsyncLifetime
             MinAcceptableValue = 50m,
             MaxScoreValue = 100m,
             MissingDataPolicy = missingPolicy,
-            DataSource = "عدد"
+            DataSource = "سامانه",
+            Unit = "عدد"
         };
 
     private static EvaluationCycleRecord Cycle(string code, string title)
@@ -418,7 +507,16 @@ public class KpiObservationServiceTests : IAsyncLifetime
         await db.SaveChangesAsync();
     }
 
-    private async Task<Employee> SeedEmployeeAsync(string lastName)
+    private async Task<short> SeedDepartmentAsync(string title)
+    {
+        await using var db = _store.Open();
+        var dept = new Department { Title = title + "-" + (++_seq), IsActive = true };
+        db.Departments.Add(dept);
+        await db.SaveChangesAsync();
+        return dept.DepartmentId;
+    }
+
+    private async Task<Employee> SeedEmployeeAsync(string lastName, short? departmentId = null)
     {
         await using var db = _store.Open();
         var n = ++_seq;
@@ -427,7 +525,7 @@ public class KpiObservationServiceTests : IAsyncLifetime
             $"kpi-{n}@example.com");
         employee.LastName = lastName;
         db.Employees.Add(employee);
-        var deptId = await db.Departments.Select(item => item.DepartmentId).FirstOrDefaultAsync();
+        var deptId = departmentId ?? await db.Departments.Select(item => item.DepartmentId).FirstOrDefaultAsync();
         if (deptId == 0)
         {
             var dept = new Department { Title = "شاخص", IsActive = true };
@@ -467,4 +565,17 @@ public class KpiObservationServiceTests : IAsyncLifetime
         Guid VersionId,
         DateTime PeriodStart,
         DateTime PeriodEnd);
+
+    private sealed class ConfirmingAuditLogger : IEncryptedAuditLogger
+    {
+        private readonly bool _confirm;
+        public ConfirmingAuditLogger(bool confirm) => _confirm = confirm;
+        public EncryptedLoggingStatus GetStatus() => new();
+        public void Write(EncryptedAuditWrite entry) { }
+        public Task<bool> WriteAndConfirmAsync(EncryptedAuditWrite entry, CancellationToken cancellationToken = default)
+            => Task.FromResult(_confirm);
+        public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public void ReloadSettings() { }
+        public void Dispose() { }
+    }
 }

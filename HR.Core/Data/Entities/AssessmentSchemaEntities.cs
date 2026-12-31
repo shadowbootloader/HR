@@ -190,6 +190,7 @@ namespace HR.Data.Entities
         public decimal MinAcceptableValue { get; set; }
         public decimal MaxScoreValue { get; set; }
         public string? DataSource { get; set; }
+        public string? Unit { get; set; }
         public string MissingDataPolicy { get; set; } = string.Empty;
     }
 

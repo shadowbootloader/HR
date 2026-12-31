@@ -193,7 +193,12 @@ namespace HR.Pages
         private async void Reload_Click(object sender, RoutedEventArgs e) => await ReloadAsync();
 
         private void Back_Click(object sender, RoutedEventArgs e)
-            => NavigationRequested?.Invoke(new JobProfilesPage(_dbContextFactory));
+        {
+            if (PermissionRuntime.Has(PermissionKeys.JobProfilesRead))
+                NavigationRequested?.Invoke(new JobProfilesPage(_dbContextFactory));
+            else
+                NavigationRequested?.Invoke(new DashboardPage(_dbContextFactory));
+        }
 
         private async void EmployeeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {

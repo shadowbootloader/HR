@@ -261,6 +261,15 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
+                        <Button x:Name="LaunchKpiProvenance" Style="{StaticResource LaunchCard}" Tag="kpi-provenance" Click="Launch_Click">
+                            <DockPanel>
+                                <materialDesign:PackIcon DockPanel.Dock="Right" Kind="ChartTimelineVariant" Width="22" Height="22" Foreground="#22D3EE" Margin="10,0,0,0"/>
+                                <StackPanel>
+                                    <TextBlock Text="ردپای مشاهده شاخص" FontWeight="SemiBold"/>
+                                    <TextBlock Text="مقدار، واحد، منبع و سابقه اصلاح شاخص خودتان" Foreground="#94A3B8" FontSize="12"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
                         <Button x:Name="LaunchCompetencies" Style="{StaticResource LaunchCard}" Tag="competencies" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="PuzzleOutline" Width="22" Height="22" Foreground="#00E5D4" Margin="10,0,0,0"/>

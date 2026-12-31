@@ -235,6 +235,7 @@ namespace HR.Services.Assessments
                         MinAcceptableValue = kpi.MinAcceptableValue,
                         MaxScoreValue = kpi.MaxScoreValue,
                         DataSource = kpi.DataSource,
+                        Unit = kpi.Unit,
                         MissingDataPolicy = kpi.MissingDataPolicy
                     });
                 }
@@ -726,6 +727,7 @@ namespace HR.Services.Assessments
                 MinAcceptableValue = kpi.MinAcceptableValue,
                 MaxScoreValue = kpi.MaxScoreValue,
                 DataSource = TrimToNull(kpi.DataSource),
+                Unit = TrimToNull(kpi.Unit),
                 MissingDataPolicy = JobProfileMissingDataPolicies.Normalize(kpi.MissingDataPolicy)
             };
         }
@@ -864,6 +866,7 @@ namespace HR.Services.Assessments
                 MinAcceptableValue = entity.MinAcceptableValue,
                 MaxScoreValue = entity.MaxScoreValue,
                 DataSource = entity.DataSource,
+                Unit = entity.Unit,
                 MissingDataPolicy = entity.MissingDataPolicy
             };
 

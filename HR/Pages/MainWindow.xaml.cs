@@ -181,7 +181,9 @@ namespace HR.Pages
             Button? target = page switch
             {
                 EmployeeListPage or AddEmployeePage or EmployeOverview => EmployeesBtn,
-                DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or ApprovedChartEditorPage or JobProfilesPage or KpiObservationProvenancePage => DepartmentsBtn,
+                DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or ApprovedChartEditorPage or JobProfilesPage => DepartmentsBtn,
+                KpiObservationProvenancePage when PermissionRuntime.Has(PermissionKeys.JobProfilesRead) => DepartmentsBtn,
+                KpiObservationProvenancePage => DashbordBynSide,
                 ProjectsPage or ProjectDetailPage => ProjectsBtn,
                 EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or EvaluationScoreExplanationPage => AssessmentsBtn,
                 EvaluationCyclesPage or EvaluationAggregationPage or AssessmentQualityQueuePage => EvaluationCyclesBtn,

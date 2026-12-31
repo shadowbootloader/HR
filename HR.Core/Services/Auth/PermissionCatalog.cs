@@ -51,6 +51,7 @@ namespace HR.Services.Auth
                     PermissionKeys.EvaluationCyclesRead,
                     PermissionKeys.CompetenciesRead,
                     PermissionKeys.JobProfilesRead,
+                    PermissionKeys.KpiReadUnit,
                     PermissionKeys.CareerDevelopmentRead,
                     PermissionKeys.CareerDevelopmentWrite,
                     PermissionKeys.ReportsRead,
@@ -63,7 +64,7 @@ namespace HR.Services.Auth
                     PermissionKeys.AssessmentsRead,
                     PermissionKeys.CareerDevelopmentRead,
                     PermissionKeys.CompensationRead,
-                    PermissionKeys.JobProfilesRead
+                    PermissionKeys.KpiReadSelf
                 }
             };
 

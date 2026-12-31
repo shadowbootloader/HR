@@ -1348,6 +1348,7 @@ namespace HR.Data
                 entity.Property(e => e.MinAcceptableValue).HasColumnType("decimal(18,4)");
                 entity.Property(e => e.MaxScoreValue).HasColumnType("decimal(18,4)");
                 entity.Property(e => e.DataSource).HasMaxLength(200);
+                entity.Property(e => e.Unit).HasMaxLength(32);
                 entity.Property(e => e.MissingDataPolicy).HasMaxLength(32).IsRequired()
                     .HasDefaultValue(JobProfileMissingDataPolicies.Zero);
                 entity.Property(e => e.IsReverseScored).HasDefaultValue(false).IsRequired();
@@ -2074,6 +2075,7 @@ namespace HR.Data
                 entity.Property(e => e.MinAcceptableValue).HasColumnType("decimal(18,4)");
                 entity.Property(e => e.MaxScoreValue).HasColumnType("decimal(18,4)");
                 entity.Property(e => e.DataSource).HasMaxLength(200);
+                entity.Property(e => e.Unit).HasMaxLength(32);
                 entity.Property(e => e.MissingDataPolicy).HasMaxLength(32).IsRequired();
                 entity.HasIndex(e => new { e.JobProfileVersionId, e.Code })
                     .IsUnique()

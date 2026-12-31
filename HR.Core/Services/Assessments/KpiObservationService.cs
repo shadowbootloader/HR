@@ -35,6 +35,9 @@ namespace HR.Services.Assessments
         public const string MissingRawMessage = "مقدار خام مشاهده شاخص الزامی است.";
         public const string KpiCodeMismatchMessage = "شناسه شاخص با ردیف نسخه یکی نیست.";
         public const string ReadDeniedMessage = "مشاهده ردپای شاخص این کارمند مجاز نیست.";
+        public const string AuditFailedMessage = "ثبت دلیل تأیید مشاهده شاخص انجام نشد و تغییر وضعیت برگشت.";
+        public const string VersionReadDeniedMessage = "خواندن نسخه شناسنامه شغل برای بازتولید نمره مجاز نیست.";
+        public const string ObservationSetMismatchMessage = "فهرست مشاهده با نسخه شناسنامه شغل یکی نیست.";
         public const int MaxUnitLength = 32;
         public const int MaxSourceRefLength = 200;
         public const int MaxReasonLength = 1000;
@@ -64,7 +67,8 @@ namespace HR.Services.Assessments
         }
 
         public static bool CanOpenScreen
-            => PermissionRuntime.Has(PermissionKeys.JobProfilesRead)
+            => PermissionRuntime.Has(PermissionKeys.KpiReadSelf)
+                || PermissionRuntime.Has(PermissionKeys.KpiReadUnit)
                 || PermissionRuntime.Has(PermissionKeys.KpiRecord)
                 || PermissionRuntime.Has(PermissionKeys.KpiVerify);
 
@@ -128,10 +132,9 @@ namespace HR.Services.Assessments
             Guid employeeId,
             CancellationToken ct = default)
         {
-            await RequireReadAsync(employeeId, ct);
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            await RequireReadAsync(employeeId, ct);
+            await RequireReadAsync(db, employeeId, ct);
 
             var snapshotCycleIds = await (
                 from row in db.EvaluationCycleEmployeeSnapshots.AsNoTracking()
@@ -163,9 +166,8 @@ namespace HR.Services.Assessments
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
 
-            if (EmployeeReadAccess.CanReadDirectory)
+            if (HasCrossEmployeeWrite())
             {
-                AccessGuard.RequirePermission(PermissionKeys.JobProfilesRead);
                 var rows = await db.Employees.AsNoTracking()
                     .Where(item => !item.IsDeleted)
                     .OrderBy(item => item.LastName)
@@ -179,20 +181,45 @@ namespace HR.Services.Assessments
                 return rows;
             }
 
-            var selfId = AuthSession.Current?.EmployeeId
+            if (PermissionRuntime.Has(PermissionKeys.KpiReadUnit))
+            {
+                var managed = await LoadManagedDepartmentIdsAsync(db, ct);
+                var unitIds = await db.EmployeeSupplements.AsNoTracking()
+                    .Where(item => item.DepartmentId != null && managed.Contains(item.DepartmentId.Value))
+                    .Select(item => item.EmployeeId)
+                    .ToListAsync(ct);
+                var selfId = AuthSession.Current?.EmployeeId;
+                if (selfId is Guid self && PermissionRuntime.Has(PermissionKeys.KpiReadSelf) && !unitIds.Contains(self))
+                    unitIds.Add(self);
+
+                return await db.Employees.AsNoTracking()
+                    .Where(item => !item.IsDeleted && unitIds.Contains(item.EmployeeId))
+                    .OrderBy(item => item.LastName)
+                    .ThenBy(item => item.FirstName)
+                    .Select(item => new KpiObservationEmployeeOption
+                    {
+                        EmployeeId = item.EmployeeId,
+                        DisplayName = item.FirstName + " " + item.LastName
+                    })
+                    .ToListAsync(ct);
+            }
+
+            if (!PermissionRuntime.Has(PermissionKeys.KpiReadSelf))
+                throw new UnauthorizedAccessException(ReadDeniedMessage);
+
+            var ownId = AuthSession.Current?.EmployeeId
                 ?? throw new UnauthorizedAccessException(ReadDeniedMessage);
-            await RequireReadAsync(selfId, ct);
-            var self = await db.Employees.AsNoTracking()
-                .Where(item => item.EmployeeId == selfId && !item.IsDeleted)
+            var own = await db.Employees.AsNoTracking()
+                .Where(item => item.EmployeeId == ownId && !item.IsDeleted)
                 .Select(item => new KpiObservationEmployeeOption
                 {
                     EmployeeId = item.EmployeeId,
                     DisplayName = item.FirstName + " " + item.LastName
                 })
                 .FirstOrDefaultAsync(ct);
-            return self == null
+            return own == null
                 ? Array.Empty<KpiObservationEmployeeOption>()
-                : new[] { self };
+                : new[] { own };
         }
 
         public async Task<JobProfileKpiEvaluationResult> ReproduceAsync(
@@ -210,12 +237,22 @@ namespace HR.Services.Assessments
                 : await db.KpiObservations.AsNoTracking()
                     .Where(item => observationIds.Contains(item.Id))
                     .ToListAsync(ct);
-            if (observations.Count > 0)
-                await RequireReadAsync(observations[0].EmployeeId, ct);
-            else
-                AccessGuard.RequirePermission(PermissionKeys.JobProfilesRead);
+            if (observations.Count != observationIds.Distinct().Count())
+                throw new InvalidOperationException(MissingObservationMessage);
 
+            foreach (var observation in observations)
+            {
+                await RequireReadAsync(db, observation.EmployeeId, ct);
+                if (observation.JobProfileVersionId != jobProfileVersionId)
+                    throw new InvalidOperationException(ObservationSetMismatchMessage);
+            }
+
+            await RequireVersionReadAsync(db, jobProfileVersionId, ct);
             var kpis = await LoadVersionKpiRecordsAsync(db, jobProfileVersionId, ct);
+            if (kpis.Count == 0
+                && !await db.JobProfileVersions.AsNoTracking().AnyAsync(item => item.Id == jobProfileVersionId, ct))
+                throw new InvalidOperationException(MissingVersionMessage);
+
             var actuals = BuildVerifiedDictionary(observations);
             return _profiles.EvaluateKpiScore(kpis, actuals);
         }
@@ -321,6 +358,7 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingCycleMessage);
             EnsureWritableCycle(cycle);
 
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             entity.Status = nextStatus;
             entity.VerifiedBy = AuthSession.ActorName;
             entity.VerifiedAt = DateTime.UtcNow;
@@ -332,7 +370,7 @@ namespace HR.Services.Assessments
             }
 
             await db.SaveChangesAsync(ct);
-            EncryptedAudit.Write(new EncryptedAuditWrite
+            var confirmed = await EncryptedAudit.WriteAndConfirmAsync(new EncryptedAuditWrite
             {
                 Level = "Information",
                 Category = "Assessments.KpiObservation",
@@ -340,8 +378,17 @@ namespace HR.Services.Assessments
                 EntityType = "KpiObservation",
                 EntityId = entity.Id.ToString(),
                 Outcome = "success",
-                Message = trimmedReason
+                Message = trimmedReason,
+                ActorUser = AuthSession.Current?.Username,
+                ActorRole = AuthSession.Current?.RoleLabel
             });
+            if (!confirmed)
+            {
+                await tx.RollbackAsync(ct);
+                throw new InvalidOperationException(AuditFailedMessage);
+            }
+
+            await tx.CommitAsync(ct);
             return await LoadRecordAsync(db, entity.Id, ct);
         }
 
@@ -426,13 +473,12 @@ namespace HR.Services.Assessments
             bool evaluate,
             CancellationToken ct)
         {
-            await RequireReadAsync(employeeId, ct);
             if (cycleId == Guid.Empty)
                 throw new InvalidOperationException(MissingCycleMessage);
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            await RequireReadAsync(employeeId, ct);
+            await RequireReadAsync(db, employeeId, ct);
 
             var employee = await db.Employees.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId && !item.IsDeleted)
@@ -500,28 +546,113 @@ namespace HR.Services.Assessments
             };
         }
 
-        private static Task RequireReadAsync(Guid employeeId, CancellationToken ct)
+        private static bool HasCrossEmployeeWrite()
+            => PermissionRuntime.Has(PermissionKeys.KpiRecord)
+                || PermissionRuntime.Has(PermissionKeys.KpiVerify);
+
+        private static async Task RequireReadAsync(PersonnelDbContext db, Guid employeeId, CancellationToken ct)
         {
-            _ = ct;
             AccessGuard.RequireAuthenticated();
             if (employeeId == Guid.Empty)
                 throw new InvalidOperationException(MissingEmployeeMessage);
 
-            var canReadCatalog = PermissionRuntime.Has(PermissionKeys.JobProfilesRead)
-                || PermissionRuntime.Has(PermissionKeys.KpiRecord)
-                || PermissionRuntime.Has(PermissionKeys.KpiVerify);
-            if (!canReadCatalog)
-                throw new UnauthorizedAccessException(ReadDeniedMessage);
+            if (HasCrossEmployeeWrite())
+                return;
 
-            if (AppRoles.CanManagePeople(AuthSession.Current?.Roles)
-                || EmployeeReadAccess.CanReadDirectory)
-                return Task.CompletedTask;
+            if (PermissionRuntime.Has(PermissionKeys.KpiReadUnit)
+                && await IsInManagedUnitAsync(db, employeeId, ct))
+                return;
 
-            if (!PermissionRuntime.Has(PermissionKeys.JobProfilesRead))
-                throw new UnauthorizedAccessException(ReadDeniedMessage);
-            if (AuthSession.Current?.EmployeeId != employeeId)
+            if (PermissionRuntime.Has(PermissionKeys.KpiReadSelf)
+                && AuthSession.Current?.EmployeeId == employeeId)
+                return;
+
+            if (PermissionRuntime.Has(PermissionKeys.KpiReadSelf)
+                || PermissionRuntime.Has(PermissionKeys.KpiReadUnit))
                 throw new UnauthorizedAccessException(EmployeeReadAccess.SelfScopeDeniedMessage);
-            return Task.CompletedTask;
+
+            throw new UnauthorizedAccessException(ReadDeniedMessage);
+        }
+
+        private static async Task RequireVersionReadAsync(
+            PersonnelDbContext db,
+            Guid jobProfileVersionId,
+            CancellationToken ct)
+        {
+            if (jobProfileVersionId == Guid.Empty)
+                throw new InvalidOperationException(MissingVersionMessage);
+            if (!await db.JobProfileVersions.AsNoTracking().AnyAsync(item => item.Id == jobProfileVersionId, ct))
+                throw new InvalidOperationException(MissingVersionMessage);
+
+            if (HasCrossEmployeeWrite())
+                return;
+
+            var employeeIds = await (
+                from row in db.EvaluationCycleEmployeeSnapshots.AsNoTracking()
+                where row.JobProfileVersionId == jobProfileVersionId
+                select row.EmployeeId)
+                .Distinct()
+                .ToListAsync(ct);
+
+            foreach (var employeeId in employeeIds)
+            {
+                try
+                {
+                    await RequireReadAsync(db, employeeId, ct);
+                    return;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+
+            throw new UnauthorizedAccessException(VersionReadDeniedMessage);
+        }
+
+        private static async Task<bool> IsInManagedUnitAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            CancellationToken ct)
+        {
+            var managed = await LoadManagedDepartmentIdsAsync(db, ct);
+            if (managed.Count == 0)
+                return false;
+            var departmentId = await db.EmployeeSupplements.AsNoTracking()
+                .Where(item => item.EmployeeId == employeeId)
+                .Select(item => item.DepartmentId)
+                .FirstOrDefaultAsync(ct);
+            return departmentId is short id && managed.Contains(id);
+        }
+
+        private static async Task<HashSet<short>> LoadManagedDepartmentIdsAsync(
+            PersonnelDbContext db,
+            CancellationToken ct)
+        {
+            var managerId = AuthSession.Current?.EmployeeId;
+            if (managerId is not Guid linked)
+                return new HashSet<short>();
+
+            var departments = await db.Departments.AsNoTracking()
+                .Select(item => new { item.DepartmentId, item.ParentDepartmentId, item.ManagerEmployeeId })
+                .ToListAsync(ct);
+            var managed = departments
+                .Where(item => item.ManagerEmployeeId == linked)
+                .Select(item => item.DepartmentId)
+                .ToHashSet();
+            var changed = true;
+            while (changed)
+            {
+                changed = false;
+                foreach (var department in departments)
+                {
+                    if (department.ParentDepartmentId is short parent
+                        && managed.Contains(parent)
+                        && managed.Add(department.DepartmentId))
+                        changed = true;
+                }
+            }
+
+            return managed;
         }
 
         private static async Task<Guid> RequireSnapshotVersionAsync(
@@ -653,12 +784,7 @@ namespace HR.Services.Assessments
         }
 
         internal static string? ExpectedUnit(JobProfileVersionKpi kpi)
-        {
-            var source = string.IsNullOrWhiteSpace(kpi.DataSource) ? null : kpi.DataSource.Trim();
-            if (source == null)
-                return null;
-            return source.Length <= MaxUnitLength ? source : source[..MaxUnitLength];
-        }
+            => string.IsNullOrWhiteSpace(kpi.Unit) ? null : kpi.Unit.Trim();
 
         private static string ResolveRecordStatus(KpiObservationDraft draft)
         {

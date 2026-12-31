@@ -4114,6 +4114,10 @@ namespace HR.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("Unit")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.Property<decimal>("WeightPercent")
                         .HasColumnType("decimal(9,4)");
 
@@ -4295,6 +4299,10 @@ namespace HR.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
 
                     b.Property<decimal>("WeightPercent")
                         .HasColumnType("decimal(9,4)");

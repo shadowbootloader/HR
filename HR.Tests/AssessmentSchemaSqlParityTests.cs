@@ -56,7 +56,8 @@ public class AssessmentSchemaSqlParityTests
         ("AssessmentEvidence", "CriterionCode"),
         ("AssessmentEvidence", "ContentVersion"),
         ("EmployeeSupplement", "MatrixManagerEmployeeId"),
-        ("AssessmentAppeal", "DeadlineAt")
+        ("AssessmentAppeal", "DeadlineAt"),
+        ("JobProfileKpi", "Unit")
     ];
 
     [Fact]
