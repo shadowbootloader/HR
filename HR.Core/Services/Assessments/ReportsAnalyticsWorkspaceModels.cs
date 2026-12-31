@@ -14,6 +14,17 @@ namespace HR.Services.Assessments
         public const string AccessDenied = "برای مشاهده گزارش‌های سرمایه انسانی باید وارد سامانه شوید.";
         public const string DefaultTargetHint = "هدف پیش‌فرض شایستگی ۷۰ است؛ در صورت وجود پروفایل شغلی، سطح الزامی همان شغل استفاده می‌شود.";
         public const string CompetencyAccessNotice = "برخی کارکنان به‌خاطر دسترسی این حساب در بخش شایستگی نیامده‌اند.";
+        public const string SnapshotNoJobProfileNoticeSuffix = " نفر شناسنامه شغلی در این دوره ندارد.";
+        public const string SnapshotNoJobProfileRowSuffix = " نفر شناسنامه شغلی در این دوره ندارد";
+        public const string SnapshotNoLevelRowSuffix = " نفر شناسنامه دارد اما برای این شایستگی سطح تعیین نشده است";
+        public const string SnapshotLeftOutOfTargetSuffix = " نفر در هدف و شکاف این ردیف نیامده‌اند";
+        public const string SnapshotLateJoinerNoticeSuffix = " نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی.";
+        public const string SnapshotLateJoinerRowSuffix = " نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی";
+        public const string GapCaption = "شکاف";
+        public const string TargetedGapCaption = "شکاف افراد دارای هدف";
+        public const string MixedGapNotice = "در ردیف‌هایی که همه افراد هدف ندارند، شکاف فقط افراد دارای هدف را پوشش می‌دهد.";
+        public const string CriticalGapsUnavailableHint = "هیچ‌کس در این انتخاب برای شایستگی ارزیابی‌شده هدف واقعی ندارد.";
+        public const string CriticalGapsLeftOutHintSuffix = " نفر در شمارش شکاف بحرانی نیامده‌اند.";
         public const string ManagerScoreCompareOnlyManagers = "در این بخش فقط ارزیابی مدیران مقایسه می‌شود.";
         public const string ManagerScoreCompareSelectCycle = "برای مقایسه دپارتمان‌ها یک چرخه ارزیابی را انتخاب کنید.";
         public const string ManagerScoreCompareInsufficientPrefix = "داده کافی برای مقایسه نیست: ";
@@ -32,6 +43,7 @@ namespace HR.Services.Assessments
         public const string SeverityMedium = "متوسط";
         public const string SeverityLow = "کم";
         public const string SeverityCovered = "پوشش‌شده";
+        public const string SeverityNoTarget = "بدون هدف";
 
         public const string BandLow = "نیازمند بهبود";
         public const string BandMid = "در حال توسعه";
@@ -130,17 +142,23 @@ namespace HR.Services.Assessments
         public short? DepartmentId { get; init; }
         public string DepartmentName { get; init; } = ReportsAnalyticsUiLabels.AllFilter;
         public int AssessedCount { get; init; }
-        public int BelowTargetCount { get; init; }
+        public int? BelowTargetCount { get; init; }
         public double AverageScore { get; init; }
-        public double TargetScore { get; init; }
-        public double Gap { get; init; }
+        public double? TargetScore { get; init; }
+        public double? Gap { get; init; }
         public bool IsCriticalRequirement { get; init; }
         public string Severity { get; init; } = ReportsAnalyticsUiLabels.SeverityCovered;
         public string AverageScoreLabel { get; init; } = ReportsAnalyticsUiLabels.Unassigned;
         public string TargetScoreLabel { get; init; } = ReportsAnalyticsUiLabels.Unassigned;
         public string GapLabel { get; init; } = ReportsAnalyticsUiLabels.Unassigned;
+        public string GapCaption { get; init; } = ReportsAnalyticsUiLabels.GapCaption;
         public string AssessedCountLabel { get; init; } = "۰";
         public string BelowTargetCountLabel { get; init; } = "۰";
+        public string SnapshotBasisLabel { get; init; } = string.Empty;
+        public bool HasSnapshotBasisLabel { get; init; }
+        public string TargetCsv { get; init; } = string.Empty;
+        public string GapCsv { get; init; } = string.Empty;
+        public string BelowTargetCsv { get; init; } = string.Empty;
         public string SeverityForeground { get; init; } = "#6EE7B7";
         public string SeverityBackground { get; init; } = "#064E3B";
         public string SeverityBorder { get; init; } = "#34D399";
@@ -219,6 +237,11 @@ namespace HR.Services.Assessments
         public int? HighPotentialCount { get; init; }
         public int ActiveProjectCount { get; init; }
         public string CompetencyAccessNotice { get; init; } = string.Empty;
+        public string GapSnapshotNotice { get; init; } = string.Empty;
+        public string GapSnapshotNoProfileNotice { get; init; } = string.Empty;
+        public string GapSnapshotLateJoinerNotice { get; init; } = string.Empty;
+        public string GapSnapshotMixedNotice { get; init; } = string.Empty;
+        public string CriticalGapHint { get; init; } = ReportsAnalyticsUiLabels.DefaultTargetHint;
         public string ManagerScoreCompareNotice { get; init; } = string.Empty;
         public IReadOnlyList<ReportsDepartmentScoreDifferenceWarning> ManagerScoreWarnings { get; init; }
             = Array.Empty<ReportsDepartmentScoreDifferenceWarning>();
