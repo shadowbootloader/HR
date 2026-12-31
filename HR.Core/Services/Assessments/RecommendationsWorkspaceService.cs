@@ -639,6 +639,8 @@ namespace HR.Services.Assessments
                 BreakdownEmptyLabel = string.Equals(snapshotBasisLabel, RecommendationUiLabels.MissingCycleJobProfile, StringComparison.Ordinal)
                     ? RecommendationUiLabels.MissingCycleJobProfile
                     : RecommendationUiLabels.TalentBreakdownEmpty,
+                MissingCycleJobProfileOnly = keepWithoutTalentSignal
+                    && !keyTalent && !retentionRisk && !succession && !hasGaps,
                 NextSteps = BuildTalentNextSteps(kind, placement, gaps, retentionRisk, highCriticality, snapshotBasisLabel),
                 GovernanceDisclaimer = placement.GovernanceDisclaimerFa
             };
@@ -869,6 +871,7 @@ namespace HR.Services.Assessments
                 .OrderByDescending(item => item.HasRetentionRisk)
                 .ThenByDescending(item => item.IsKeyTalent)
                 .ThenByDescending(item => item.HasSuccessionOpportunity)
+                .ThenBy(item => item.MissingCycleJobProfileOnly)
                 .ThenBy(item => item.EmployeeName, StringComparer.OrdinalIgnoreCase);
         }
 

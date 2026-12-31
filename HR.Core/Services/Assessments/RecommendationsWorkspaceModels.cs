@@ -228,6 +228,7 @@ namespace HR.Services.Assessments
         public string IdpFocusPreview { get; init; } = RecommendationUiLabels.Unassigned;
         public IReadOnlyList<CompetencyBreakdownRow> Breakdowns { get; init; } = Array.Empty<CompetencyBreakdownRow>();
         public string BreakdownEmptyLabel { get; init; } = RecommendationUiLabels.TalentBreakdownEmpty;
+        public bool MissingCycleJobProfileOnly { get; init; }
         public IReadOnlyList<string> NextSteps { get; init; } = Array.Empty<string>();
         public string GovernanceDisclaimer { get; init; } = RecommendationUiLabels.AdvisoryDisclaimer;
     }

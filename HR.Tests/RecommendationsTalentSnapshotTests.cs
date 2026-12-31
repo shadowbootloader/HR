@@ -220,6 +220,106 @@ public class RecommendationsTalentSnapshotTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MissingCycleProfile_DoesNotInventGenericGapsFocusOrNextSteps()
+    {
+        var deptId = await SeedDepartmentAsync("هدف");
+        var employeeId = await SeedEmployeeAsync("بی", "هدف", deptId);
+        var leadership = await SeedCompetencyAsync("lead-generic", "رهبری عمومی");
+        await SeedCompetencyScoreAsync(employeeId, leadership, 50);
+        await SeedReadyAxesAsync(employeeId, 70, 70);
+        var (retentionId, qRetention) = await SeedRetentionAssessmentAsync();
+        await SeedAttemptAsync(retentionId, employeeId, new DateTime(2026, 6, 1, 9, 0, 0, DateTimeKind.Utc), 88, (qRetention, 88));
+        var cycle = await CreatePlannedCycleAsync("CY-GENERIC", "بدون هدف عمومی");
+        await _cycleWorkspace.ActivateAsync(cycle.Id);
+
+        var live = await _workspace.LoadWorkspaceAsync();
+        var liveRow = Assert.Single(live.TalentRecommendations, item => item.EmployeeId == employeeId);
+        Assert.Contains(liveRow.Breakdowns, item =>
+            item.CompetencyCode == "lead-generic"
+            && item.RequiredScore == RecommendationUiLabels.StrongMatchScoreInclusiveLowerBound
+            && !item.IsMet);
+        Assert.Contains("رهبری عمومی", liveRow.IdpFocusAreas);
+        Assert.Contains(liveRow.NextSteps, step => step.Contains("تمرکز پیشنهادی برنامه توسعه", StringComparison.Ordinal));
+
+        var snapshot = await _workspace.LoadWorkspaceAsync(new RecommendationsWorkspaceFilter { EvaluationCycleId = cycle.Id });
+        var row = Assert.Single(snapshot.TalentRecommendations, item => item.EmployeeId == employeeId);
+        Assert.Empty(row.Breakdowns);
+        Assert.DoesNotContain("رهبری عمومی", row.IdpFocusAreas);
+        Assert.DoesNotContain(row.NextSteps, step => step.Contains("تمرکز پیشنهادی برنامه توسعه", StringComparison.Ordinal));
+        Assert.DoesNotContain(row.NextSteps, step => step.Contains("رهبری عمومی", StringComparison.Ordinal));
+        Assert.Contains(RecommendationUiLabels.MissingCycleJobProfile, row.Summary, StringComparison.Ordinal);
+        Assert.True(row.MissingCycleJobProfileOnly);
+    }
+
+    [Fact]
+    public async Task MissingCycleProfileOnlyRows_SortAfterGapOnlyPeople()
+    {
+        var deptId = await SeedDepartmentAsync("ترتیب");
+        var missing = await SeedEmployeeAsync("آوا", "بی‌نقش", deptId);
+        var gap = await SeedEmployeeAsync("بهرام", "شکاف", deptId);
+        var leadership = await SeedCompetencyAsync("lead-order", "رهبری ترتیب");
+        var profile = await _profiles.CreateJobProfileAsync(SampleProfile("JP-ORDER", "نقش ترتیب", deptId));
+        await _profiles.SetCompetencyRequirementsAsync(profile.Id, new[]
+        {
+            new JobProfileCompetencyRecord { CompetencyId = leadership, RequiredLevel = 5, IsCritical = true }
+        });
+        await _profiles.AssignEmployeeJobProfileAsync(gap, profile.Id, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), true);
+        await SeedCompetencyScoreAsync(missing, leadership, 85);
+        await SeedCompetencyScoreAsync(gap, leadership, 40);
+        await SeedReadyAxesAsync(missing, 70, 70);
+        await SeedReadyAxesAsync(gap, 70, 70);
+        var (retentionId, qRetention) = await SeedRetentionAssessmentAsync();
+        await SeedAttemptAsync(retentionId, missing, new DateTime(2026, 6, 1, 9, 0, 0, DateTimeKind.Utc), 88, (qRetention, 88));
+        await SeedAttemptAsync(retentionId, gap, new DateTime(2026, 6, 1, 9, 0, 0, DateTimeKind.Utc), 88, (qRetention, 88));
+
+        var cycle = await CreatePlannedCycleAsync("CY-ORDER", "ترتیب تصویر");
+        await _cycleWorkspace.ActivateAsync(cycle.Id);
+
+        var unfiltered = await _workspace.LoadWorkspaceAsync();
+        Assert.Equal(gap, Assert.Single(unfiltered.TalentRecommendations).EmployeeId);
+
+        var snapshot = await _workspace.LoadWorkspaceAsync(new RecommendationsWorkspaceFilter { EvaluationCycleId = cycle.Id });
+        Assert.Equal(new[] { gap, missing }, snapshot.TalentRecommendations.Select(item => item.EmployeeId).ToArray());
+        Assert.False(snapshot.TalentRecommendations[0].MissingCycleJobProfileOnly);
+        Assert.True(snapshot.TalentRecommendations[1].MissingCycleJobProfileOnly);
+        Assert.True(string.Compare(snapshot.TalentRecommendations[1].EmployeeName, snapshot.TalentRecommendations[0].EmployeeName, StringComparison.OrdinalIgnoreCase) < 0);
+
+        var planned = await CreatePlannedCycleAsync("CY-ORDER-OLD", "ترتیب بدون تصویر");
+        var noSnapshot = await _workspace.LoadWorkspaceAsync(new RecommendationsWorkspaceFilter { EvaluationCycleId = planned.Id });
+        Assert.Equal(gap, Assert.Single(noSnapshot.TalentRecommendations).EmployeeId);
+    }
+
+    [Fact]
+    public async Task MissingCycleProfile_WithAnotherTalentSignal_KeepsNameOrder()
+    {
+        var deptId = await SeedDepartmentAsync("سیگنال");
+        var missing = await SeedEmployeeAsync("آوا", "کلیدی", deptId);
+        var other = await SeedEmployeeAsync("بهرام", "کلیدی", deptId);
+        var leadership = await SeedCompetencyAsync("lead-signal", "رهبری سیگنال");
+        var profile = await _profiles.CreateJobProfileAsync(SampleProfile("JP-SIGNAL", "نقش سیگنال", deptId));
+        await _profiles.SetCompetencyRequirementsAsync(profile.Id, new[]
+        {
+            new JobProfileCompetencyRecord { CompetencyId = leadership, RequiredLevel = 5, IsCritical = true }
+        });
+        await _profiles.AssignEmployeeJobProfileAsync(other, profile.Id, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), true);
+        await SeedCompetencyScoreAsync(missing, leadership, 85);
+        await SeedCompetencyScoreAsync(other, leadership, 40);
+        await SeedReadyAxesAsync(missing, 90, 90);
+        await SeedReadyAxesAsync(other, 90, 90);
+
+        var cycle = await CreatePlannedCycleAsync("CY-SIGNAL", "سیگنال تصویر");
+        await _cycleWorkspace.ActivateAsync(cycle.Id);
+
+        var snapshot = await _workspace.LoadWorkspaceAsync(new RecommendationsWorkspaceFilter { EvaluationCycleId = cycle.Id });
+        Assert.Equal(new[] { missing, other }, snapshot.TalentRecommendations.Select(item => item.EmployeeId).ToArray());
+        Assert.True(snapshot.TalentRecommendations[0].IsKeyTalent);
+        Assert.True(snapshot.TalentRecommendations[1].IsKeyTalent);
+        Assert.False(snapshot.TalentRecommendations[0].MissingCycleJobProfileOnly);
+        Assert.Contains(RecommendationUiLabels.MissingCycleJobProfile, snapshot.TalentRecommendations[0].Summary, StringComparison.Ordinal);
+        Assert.Empty(snapshot.TalentRecommendations[0].Breakdowns);
+    }
+
+    [Fact]
     public async Task LateJoiner_KeepsLiveGapsAndAddsOutsideSnapshotLabel()
     {
         var deptId = await SeedDepartmentAsync("دیر");
