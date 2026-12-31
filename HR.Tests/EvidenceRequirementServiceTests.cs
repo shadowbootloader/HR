@@ -232,6 +232,82 @@ public class EvidenceRequirementServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpsertExistingCriterion_PreservesOtherSettings_AndDoesNotMergeRows()
+    {
+        var ctx = await SeedCycleContextAsync();
+        await _requirements.ReplaceForProfileVersionAsync(ctx.VersionId, new[]
+        {
+            new EvidenceRequirementDraft
+            {
+                CriterionCode = "LEAD",
+                EvidenceType = EvidenceTypes.WorkSample,
+                MinimumCount = 2,
+                MaxAgeDays = 14,
+                RequiresVerification = false,
+                Sensitivity = "High"
+            },
+            new EvidenceRequirementDraft
+            {
+                CriterionCode = "LEAD",
+                EvidenceType = EvidenceTypes.Document,
+                MinimumCount = 1,
+                MaxAgeDays = 30,
+                RequiresVerification = true,
+                Sensitivity = "Normal"
+            }
+        }, CancellationToken.None);
+
+        await _requirements.UpsertForCriterionAsync(ctx.VersionId, new EvidenceRequirementDraft
+        {
+            CriterionCode = "LEAD",
+            MinimumCount = 2,
+            RequiresVerification = true
+        }, CancellationToken.None);
+
+        var rows = await _requirements.ListForProfileVersionAsync(ctx.VersionId);
+        Assert.Equal(2, rows.Count);
+        var workSample = Assert.Single(rows, item => item.EvidenceType == EvidenceTypes.WorkSample);
+        Assert.Equal("LEAD", workSample.CriterionCode);
+        Assert.Equal(2, workSample.MinimumCount);
+        Assert.Equal(14, workSample.MaxAgeDays);
+        Assert.False(workSample.RequiresVerification);
+        Assert.Equal("High", workSample.Sensitivity);
+        var document = Assert.Single(rows, item => item.EvidenceType == EvidenceTypes.Document);
+        Assert.Equal("LEAD", document.CriterionCode);
+        Assert.Equal(1, document.MinimumCount);
+        Assert.Equal(30, document.MaxAgeDays);
+        Assert.True(document.RequiresVerification);
+        Assert.Equal("Normal", document.Sensitivity);
+
+        await _requirements.ReplaceForProfileVersionAsync(ctx.VersionId, new[]
+        {
+            new EvidenceRequirementDraft
+            {
+                CriterionCode = "COMM",
+                EvidenceType = EvidenceTypes.MeetingMinutes,
+                MinimumCount = 3,
+                MaxAgeDays = 21,
+                RequiresVerification = false,
+                Sensitivity = "Restricted"
+            }
+        }, CancellationToken.None);
+        await _requirements.UpsertForCriterionAsync(ctx.VersionId, new EvidenceRequirementDraft
+        {
+            CriterionCode = "COMM",
+            MinimumCount = 3,
+            RequiresVerification = true
+        }, CancellationToken.None);
+
+        var single = Assert.Single(await _requirements.ListForProfileVersionAsync(ctx.VersionId));
+        Assert.Equal("COMM", single.CriterionCode);
+        Assert.Equal(EvidenceTypes.MeetingMinutes, single.EvidenceType);
+        Assert.Equal(3, single.MinimumCount);
+        Assert.Equal(21, single.MaxAgeDays);
+        Assert.False(single.RequiresVerification);
+        Assert.Equal("Restricted", single.Sensitivity);
+    }
+
+    [Fact]
     public async Task StatusChange_ChecksEveryRelatedCycle_NotOnlyTheFirst()
     {
         var ctx = await SeedCycleContextAsync();

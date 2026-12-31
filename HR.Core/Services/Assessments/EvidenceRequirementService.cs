@@ -197,10 +197,27 @@ namespace HR.Services.Assessments
             if (row == null)
                 throw new InvalidOperationException(MissingCriterionMessage);
 
-            var drafts = NormalizeDrafts(new[] { row });
-            if (drafts.Count != 1)
-                throw new InvalidOperationException(MissingCriterionMessage);
-            var draft = drafts[0];
+            var criterion = NormalizeCriterion(row.CriterionCode);
+            if (row.MinimumCount < 0)
+                throw new InvalidOperationException(InvalidMinimumCountMessage);
+            if (row.MaxAgeDays is int age && age < 0)
+                throw new InvalidOperationException(InvalidMaxAgeMessage);
+
+            string? evidenceType = null;
+            if (!string.IsNullOrWhiteSpace(row.EvidenceType))
+            {
+                evidenceType = row.EvidenceType.Trim();
+                if (!EvidenceTypes.IsDefined(evidenceType))
+                    throw new InvalidOperationException(InvalidEvidenceTypeMessage);
+            }
+
+            var competencyId = row.CompetencyId is Guid id && id != Guid.Empty ? id : (Guid?)null;
+            var kpiCode = string.IsNullOrWhiteSpace(row.KpiCode) ? null : row.KpiCode.Trim();
+            if (kpiCode != null && kpiCode.Length > MaxKpiCodeLength)
+                throw new InvalidOperationException(CriterionTooLongMessage);
+            var sensitivity = string.IsNullOrWhiteSpace(row.Sensitivity) ? null : row.Sensitivity.Trim();
+            if (sensitivity != null && sensitivity.Length > MaxSensitivityLength)
+                sensitivity = sensitivity[..MaxSensitivityLength];
 
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
@@ -211,8 +228,8 @@ namespace HR.Services.Assessments
 
             await EnsureVersionNotOnFinalizedCycleAsync(db, jobProfileVersionId, ct);
 
-            if (draft.CompetencyId is Guid competencyId
-                && !await db.Competencies.AsNoTracking().AnyAsync(item => item.Id == competencyId, ct))
+            if (competencyId is Guid requiredCompetency
+                && !await db.Competencies.AsNoTracking().AnyAsync(item => item.Id == requiredCompetency, ct))
             {
                 throw new InvalidOperationException(MissingCompetencyMessage);
             }
@@ -220,29 +237,88 @@ namespace HR.Services.Assessments
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var existing = await db.EvidenceRequirements
                 .Where(item => item.JobProfileVersionId == jobProfileVersionId
-                    && item.CriterionCode == draft.CriterionCode)
+                    && item.CriterionCode == criterion)
                 .ToListAsync(ct);
 
+            var identifiesRow = evidenceType != null || competencyId != null || kpiCode != null;
             if (existing.Count == 0)
             {
-                db.EvidenceRequirements.Add(ToEntity(jobProfileVersionId, draft));
+                db.EvidenceRequirements.Add(ToEntity(jobProfileVersionId, new EvidenceRequirementDraft
+                {
+                    CompetencyId = competencyId,
+                    KpiCode = kpiCode,
+                    CriterionCode = criterion,
+                    EvidenceType = evidenceType,
+                    MinimumCount = row.MinimumCount,
+                    MaxAgeDays = row.MaxAgeDays,
+                    RequiresVerification = row.RequiresVerification,
+                    Sensitivity = sensitivity
+                }));
             }
-            else
+            else if (identifiesRow)
             {
-                var keep = existing[0];
-                keep.CompetencyId = draft.CompetencyId;
-                keep.KpiCode = draft.KpiCode;
-                keep.EvidenceType = draft.EvidenceType;
-                keep.MinimumCount = draft.MinimumCount;
-                keep.MaxAgeDays = draft.MaxAgeDays;
-                keep.RequiresVerification = draft.RequiresVerification;
-                keep.Sensitivity = draft.Sensitivity;
-                if (existing.Count > 1)
-                    db.EvidenceRequirements.RemoveRange(existing.Skip(1));
+                var match = existing.FirstOrDefault(item =>
+                    string.Equals(item.EvidenceType, evidenceType, StringComparison.Ordinal)
+                    && item.CompetencyId == competencyId
+                    && string.Equals(item.KpiCode, kpiCode, StringComparison.Ordinal));
+                if (match == null)
+                {
+                    db.EvidenceRequirements.Add(ToEntity(jobProfileVersionId, new EvidenceRequirementDraft
+                    {
+                        CompetencyId = competencyId,
+                        KpiCode = kpiCode,
+                        CriterionCode = criterion,
+                        EvidenceType = evidenceType,
+                        MinimumCount = row.MinimumCount,
+                        MaxAgeDays = row.MaxAgeDays,
+                        RequiresVerification = row.RequiresVerification,
+                        Sensitivity = sensitivity
+                    }));
+                }
+                else
+                {
+                    PatchExistingRequirement(match, row.MinimumCount, evidenceType, competencyId, kpiCode, row.MaxAgeDays, sensitivity);
+                }
+            }
+            else if (existing.Count == 1)
+            {
+                PatchExistingRequirement(
+                    existing[0],
+                    row.MinimumCount,
+                    evidenceType,
+                    competencyId,
+                    kpiCode,
+                    row.MaxAgeDays,
+                    sensitivity);
             }
 
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
+        }
+
+        /// <summary>
+        /// فیلدهایی که فراخوان نفرستاده حفظ می‌شوند. ردیف‌های متمایز همان معیار حذف نمی‌شوند.
+        /// </summary>
+        private static void PatchExistingRequirement(
+            EvidenceRequirement existing,
+            int minimumCount,
+            string? evidenceType,
+            Guid? competencyId,
+            string? kpiCode,
+            int? maxAgeDays,
+            string? sensitivity)
+        {
+            existing.MinimumCount = minimumCount;
+            if (evidenceType != null)
+                existing.EvidenceType = evidenceType;
+            if (competencyId != null)
+                existing.CompetencyId = competencyId;
+            if (kpiCode != null)
+                existing.KpiCode = kpiCode;
+            if (maxAgeDays != null)
+                existing.MaxAgeDays = maxAgeDays;
+            if (sensitivity != null)
+                existing.Sensitivity = sensitivity;
         }
 
         internal static bool IsCycleFinalized(EvaluationCycle cycle)
