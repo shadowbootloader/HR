@@ -119,6 +119,8 @@ namespace HR.Services.Assessments
                     return new EvaluationCycleSnapshotEmployeePlan
                     {
                         EmployeeId = item.EmployeeId,
+                        FirstName = item.FirstName,
+                        LastName = item.LastName,
                         DirectManagerEmployeeId = supplement?.DirectManagerEmployeeId,
                         DepartmentId = supplement?.DepartmentId,
                         AssignmentId = assignment?.Id,
@@ -272,6 +274,8 @@ namespace HR.Services.Assessments
     internal sealed class EvaluationCycleSnapshotEmployeePlan
     {
         public Guid EmployeeId { get; init; }
+        public string FirstName { get; init; } = string.Empty;
+        public string LastName { get; init; } = string.Empty;
         public Guid? DirectManagerEmployeeId { get; init; }
         public short? DepartmentId { get; init; }
         public Guid? AssignmentId { get; init; }

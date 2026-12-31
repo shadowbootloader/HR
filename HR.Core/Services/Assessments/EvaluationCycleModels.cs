@@ -15,4 +15,11 @@ namespace HR.Services.Assessments
         public IReadOnlyList<string> OverlappingAssignmentNames { get; set; } = Array.Empty<string>();
         public int OverlappingAssignmentHiddenCount { get; set; }
     }
+
+    public sealed class EvaluationCycleMissingJobProfilePreview
+    {
+        public bool WouldSnapshot { get; init; }
+        public int Count { get; init; }
+        public IReadOnlyList<string> Names { get; init; } = Array.Empty<string>();
+    }
 }
