@@ -9,6 +9,8 @@ public class EvidenceReviewClickGuardSourceTests
     private static readonly string[] WriteHandlers =
     [
         "SaveEvidence_Click",
+        "LinkCriterion_Click",
+        "SaveRequirement_Click",
         "SaveBarrier_Click",
         "ResolveBarrier_Click",
         "UpdateAssignmentStatusFromTagAsync",
@@ -26,6 +28,8 @@ public class EvidenceReviewClickGuardSourceTests
         "AssignEvaluationAsync",
         "UpdateAssignmentStatusAsync",
         "RecordEvidenceAsync",
+        "LinkEvidenceToCriterionAsync",
+        "ReplaceEvidenceRequirementsAsync",
         "ReviewEvidenceAsync",
         "RecordBarrierFactorAsync",
         "ResolveBarrierFactorAsync",
@@ -39,6 +43,8 @@ public class EvidenceReviewClickGuardSourceTests
         "ExpireOverdueButton",
         "AssignSubmitButton",
         "SaveEvidenceButton",
+        "LinkCriterionButton",
+        "SaveRequirementButton",
         "SaveBarrierButton",
         "AddDocLinkButton",
         "SyncEmployeeDocsButton"

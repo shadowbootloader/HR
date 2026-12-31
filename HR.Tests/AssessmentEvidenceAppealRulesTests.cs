@@ -869,6 +869,14 @@ public class AssessmentEvidenceAppealRulesTests : IAsyncLifetime
         {
             Id = Guid.NewGuid(),
             AppUserId = userId,
+            PermissionKey = PermissionKeys.AssessmentsVerifyEvidence,
+            Effect = PermissionOverrideEffects.Allow,
+            UpdatedAt = DateTime.UtcNow
+        });
+        db.UserPermissionOverrides.Add(new UserPermissionOverride
+        {
+            Id = Guid.NewGuid(),
+            AppUserId = userId,
             PermissionKey = PermissionKeys.EmployeesRead,
             Effect = PermissionOverrideEffects.Allow,
             UpdatedAt = DateTime.UtcNow

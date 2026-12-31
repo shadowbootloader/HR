@@ -21,6 +21,7 @@ namespace HR.Services.Auth
 
         public const string AssessmentsRead = "Assessments.Read";
         public const string AssessmentsWrite = "Assessments.Write";
+        public const string AssessmentsVerifyEvidence = "Assessments.VerifyEvidence";
 
         public const string EvaluationCyclesRead = "EvaluationCycles.Read";
         public const string EvaluationCyclesWrite = "EvaluationCycles.Write";
@@ -54,7 +55,7 @@ namespace HR.Services.Auth
             EmployeesRead, EmployeesWrite, EmployeesSensitiveData,
             DepartmentsRead, DepartmentsWrite, DepartmentsApproveChart,
             ProjectsRead, ProjectsWrite,
-            AssessmentsRead, AssessmentsWrite,
+            AssessmentsRead, AssessmentsWrite, AssessmentsVerifyEvidence,
             EvaluationCyclesRead, EvaluationCyclesWrite,
             CompetenciesRead, CompetenciesWrite,
             JobProfilesRead, JobProfilesWrite,
@@ -83,6 +84,7 @@ namespace HR.Services.Auth
             ProjectsWrite => "ویرایش / مدیریت پروژه‌ها",
             AssessmentsRead => "مشاهده آزمون و ارزیابی",
             AssessmentsWrite => "ویرایش / مدیریت آزمون و شواهد",
+            AssessmentsVerifyEvidence => "تأیید یا رد شواهد ارزیابی",
             EvaluationCyclesRead => "مشاهده چرخه‌های ارزیابی",
             EvaluationCyclesWrite => "ویرایش / مدیریت چرخه‌های ارزیابی",
             CompetenciesRead => "مشاهده شایستگی‌ها",

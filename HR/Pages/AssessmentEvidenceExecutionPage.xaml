@@ -472,16 +472,18 @@
                                             <DataTemplate>
                                                 <Border Background="#111827" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
                                                     <StackPanel>
-                                                        <TextBlock Text="{Binding CriterionTitle}" FontWeight="SemiBold" Foreground="#E8F4FF" Margin="0,0,0,6"/>
+                                                        <TextBlock Text="{Binding CriterionTitle}" FontWeight="SemiBold" Foreground="#E8F4FF" Margin="0,0,0,4"/>
+                                                        <TextBlock Text="{Binding CriterionMeta}" Foreground="#67E8F9" FontSize="12" Margin="0,0,0,6"/>
                                                         <TextBlock Text="{Binding EmptyLabel}" Foreground="#64748B" FontSize="12"/>
                                                         <ItemsControl ItemsSource="{Binding Evidence}">
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate>
                                                                     <WrapPanel Margin="0,0,0,4">
                                                                         <TextBlock Text="{Binding Title}" Foreground="#CBD5E1" Margin="0,0,8,0"/>
-                                                                        <Border Background="{Binding StatusBackground}" CornerRadius="10" Padding="8,2">
+                                                                        <Border Background="{Binding StatusBackground}" CornerRadius="10" Padding="8,2" Margin="0,0,8,0">
                                                                             <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding StatusForeground}" FontSize="12" FontWeight="SemiBold"/>
                                                                         </Border>
+                                                                        <TextBlock Text="{Binding CriterionMeta}" Foreground="#94A3B8" FontSize="12"/>
                                                                     </WrapPanel>
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
@@ -531,6 +533,10 @@
                                                                 <Run Text="کارمند: "/><Run Text="{Binding EmployeeName}"/>
                                                                 <Run Text="  |  ثبت: "/><Run Text="{Binding RecordedAtText}"/>
                                                                 <Run Text="  |  ثبت‌کننده: "/><Run Text="{Binding RecordedBy}"/>
+                                                            </TextBlock>
+                                                            <TextBlock Foreground="#67E8F9" FontSize="12" Margin="0,2,0,0">
+                                                                <Run Text="کد معیار: "/><Run Text="{Binding CriterionLabel}"/>
+                                                                <Run Text="  |  چرخه: "/><Run Text="{Binding CycleTitle}"/>
                                                             </TextBlock>
                                                             <TextBlock Text="{Binding ReviewBlockedReason}" Foreground="#FBBF24" FontSize="12" TextWrapping="Wrap"
                                                                        Visibility="{Binding HasReviewBlockedReason, Converter={StaticResource BoolToVis}}"/>
@@ -641,6 +647,13 @@
                                     <ComboBox x:Name="EvidenceCompetencyBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedComboBox}"
                                               DisplayMemberPath="DisplayLabel"/>
 
+                                    <TextBlock Text="چرخه ارزیابی (اختیاری)" Style="{StaticResource FormLabel}"/>
+                                    <ComboBox x:Name="EvidenceCycleBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedComboBox}"
+                                              DisplayMemberPath="DisplayLabel"/>
+
+                                    <TextBlock Text="کد معیار (اختیاری)" Style="{StaticResource FormLabel}"/>
+                                    <TextBox x:Name="EvidenceCriterionCodeBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+
                                     <TextBlock Text="شرح شاهد" Style="{StaticResource FormLabel}"/>
                                     <TextBox x:Name="EvidenceDescBox" Height="64" Margin="0,0,0,8" TextWrapping="Wrap" AcceptsReturn="True"
                                              Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
@@ -650,6 +663,22 @@
 
                                     <TextBlock x:Name="EvidenceFormErrorText" Foreground="#F87171" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                     <Button x:Name="SaveEvidenceButton" Content="ثبت شاهد" Style="{StaticResource PrimaryButton}" Click="SaveEvidence_Click"/>
+
+                                    <TextBlock Text="پیوند شاهد به معیار دیگر" FontSize="14" FontWeight="SemiBold" Foreground="#E8F4FF" Margin="0,16,0,8"/>
+                                    <TextBlock Text="شناسه شاهد" Style="{StaticResource FormLabel}"/>
+                                    <TextBox x:Name="LinkEvidenceIdBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                    <TextBlock Text="کد معیار تازه" Style="{StaticResource FormLabel}"/>
+                                    <TextBox x:Name="LinkCriterionCodeBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                    <Button x:Name="LinkCriterionButton" Content="پیوند معیار" Style="{StaticResource GhostButton}" Click="LinkCriterion_Click"/>
+                                    <TextBlock x:Name="LinkCriterionErrorText" Foreground="#F87171" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+
+                                    <TextBlock Text="الزام مدرک نسخه شناسنامه" FontSize="14" FontWeight="SemiBold" Foreground="#E8F4FF" Margin="0,16,0,8"/>
+                                    <TextBlock Text="کد معیار الزام" Style="{StaticResource FormLabel}"/>
+                                    <TextBox x:Name="RequirementCriterionCodeBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White"/>
+                                    <TextBlock Text="حداقل تعداد" Style="{StaticResource FormLabel}"/>
+                                    <TextBox x:Name="RequirementMinimumCountBox" Height="36" Margin="0,0,0,8" Style="{StaticResource DarkOutlinedTextBox}" Foreground="White" Text="1"/>
+                                    <Button x:Name="SaveRequirementButton" Content="ذخیره الزام مدرک" Style="{StaticResource GhostButton}" Click="SaveRequirement_Click"/>
+                                    <TextBlock x:Name="RequirementFormErrorText" Foreground="#F87171" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                 </StackPanel>
                             </Border>
 

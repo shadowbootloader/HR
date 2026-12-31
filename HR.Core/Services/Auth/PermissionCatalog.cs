@@ -48,6 +48,7 @@ namespace HR.Services.Auth
                     PermissionKeys.ProjectsRead,
                     PermissionKeys.AssessmentsRead,
                     PermissionKeys.AssessmentsWrite,
+                    PermissionKeys.AssessmentsVerifyEvidence,
                     PermissionKeys.EvaluationCyclesRead,
                     PermissionKeys.CompetenciesRead,
                     PermissionKeys.JobProfilesRead,
@@ -124,7 +125,8 @@ namespace HR.Services.Auth
             => key.EndsWith(".Write", StringComparison.Ordinal)
                || key is PermissionKeys.AiWorkspaceConfigure
                    or PermissionKeys.UsersAndAccessManage
-                   or PermissionKeys.DepartmentsApproveChart;
+                   or PermissionKeys.DepartmentsApproveChart
+                   or PermissionKeys.AssessmentsVerifyEvidence;
 
         private static HashSet<string> ViewerReads() => new(StringComparer.Ordinal)
         {

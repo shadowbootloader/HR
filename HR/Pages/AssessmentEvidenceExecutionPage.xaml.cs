@@ -204,6 +204,15 @@ namespace HR.Pages
                 EvidenceCompetencyBox.ItemsSource = compItems;
                 EvidenceCompetencyBox.SelectedItem = compItems.FirstOrDefault(c => c.Id == prevComp) ?? NoCompetencyOption;
 
+                var evidenceCycles = new List<CycleLookupOption> { AllCyclesOption };
+                evidenceCycles.AddRange(snapshot.Cycles);
+                var prevEvidenceCycle = (EvidenceCycleBox.SelectedItem as CycleLookupOption)?.Id
+                    ?? snapshot.SelectedCycleId
+                    ?? snapshot.ActiveCycleId
+                    ?? Guid.Empty;
+                EvidenceCycleBox.ItemsSource = evidenceCycles;
+                EvidenceCycleBox.SelectedItem = evidenceCycles.FirstOrDefault(c => c.Id == prevEvidenceCycle) ?? AllCyclesOption;
+
                 // Lists
                 _assignmentRows = snapshot.Assignments.ToList();
                 ExecEmptyText.Visibility = _assignmentRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -448,6 +457,7 @@ namespace HR.Pages
             if (_snapshot != null && !_snapshot.CanManage && _snapshot.CanAttachOwnEvidence)
                 employeeId = HR.Services.Auth.AuthSession.Current?.EmployeeId ?? Guid.Empty;
 
+            var cycle = EvidenceCycleBox.SelectedItem as CycleLookupOption;
             var draft = new EvidenceFormDraft
             {
                 EmployeeId = employeeId,
@@ -455,7 +465,9 @@ namespace HR.Pages
                 Title = EvidenceTitleBox.Text,
                 CompetencyId = comp != null && comp.Id != Guid.Empty ? comp.Id : null,
                 Description = EvidenceDescBox.Text,
-                ReferencePathOrUrl = EvidenceRefBox.Text
+                ReferencePathOrUrl = EvidenceRefBox.Text,
+                EvaluationCycleId = cycle != null && cycle.Id != Guid.Empty ? cycle.Id : null,
+                CriterionCode = EvidenceCriterionCodeBox.Text
             };
 
             var validation = AssessmentEvidenceExecutionWorkspaceService.ValidateEvidenceDraft(draft);
@@ -475,6 +487,7 @@ namespace HR.Pages
                 EvidenceTitleBox.Text = string.Empty;
                 EvidenceDescBox.Text = string.Empty;
                 EvidenceRefBox.Text = string.Empty;
+                EvidenceCriterionCodeBox.Text = string.Empty;
                 await ReloadAsync("شاهد ارزیابی با موفقیت ثبت شد.");
             }
             catch (Exception ex)
@@ -583,6 +596,8 @@ namespace HR.Pages
                 SaveBarrierButton.IsEnabled = canManage && writesEnabled;
                 AddDocLinkButton.IsEnabled = canManage && writesEnabled;
                 SyncEmployeeDocsButton.IsEnabled = canManage && writesEnabled;
+                LinkCriterionButton.IsEnabled = canManage && writesEnabled;
+                SaveRequirementButton.IsEnabled = AssessmentEvidenceExecutionWorkspaceService.CanDefineRequirements && writesEnabled;
             }
             else if (!writesEnabled)
             {
@@ -591,6 +606,8 @@ namespace HR.Pages
                 SaveBarrierButton.IsEnabled = false;
                 AddDocLinkButton.IsEnabled = false;
                 SyncEmployeeDocsButton.IsEnabled = false;
+                LinkCriterionButton.IsEnabled = false;
+                SaveRequirementButton.IsEnabled = false;
             }
 
             foreach (var row in _assignmentRows)
@@ -612,6 +629,102 @@ namespace HR.Pages
         {
             list.ItemsSource = null;
             list.ItemsSource = source;
+        }
+
+        private async void LinkCriterion_Click(object sender, RoutedEventArgs e)
+        {
+            LinkCriterionErrorText.Text = string.Empty;
+            if (!int.TryParse(LinkEvidenceIdBox.Text?.Trim(), out var evidenceId) || evidenceId <= 0)
+            {
+                LinkCriterionErrorText.Text = "شناسه شاهد معتبر نیست.";
+                return;
+            }
+
+            var cycle = EvidenceCycleBox.SelectedItem as CycleLookupOption;
+            if (cycle == null || cycle.Id == Guid.Empty)
+            {
+                LinkCriterionErrorText.Text = AssessmentEvidenceService.CriterionRequiresCycleMessage;
+                return;
+            }
+
+            if (!_reviewGuard.TryBegin())
+                return;
+
+            ApplyWriteGuard();
+            try
+            {
+                await _workspace.LinkEvidenceToCriterionAsync(evidenceId, LinkCriterionCodeBox.Text, cycle.Id);
+                LinkEvidenceIdBox.Text = string.Empty;
+                LinkCriterionCodeBox.Text = string.Empty;
+                await ReloadAsync("پیوند معیار با موفقیت ثبت شد.");
+            }
+            catch (Exception ex)
+            {
+                LinkCriterionErrorText.Text = ex.Message;
+            }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
+            }
+        }
+
+        private async void SaveRequirement_Click(object sender, RoutedEventArgs e)
+        {
+            RequirementFormErrorText.Text = string.Empty;
+            var cycle = EvidenceCycleBox.SelectedItem as CycleLookupOption;
+            var employee = EvidenceEmployeeBox.SelectedItem as EmployeeLookupOption;
+            if (cycle == null || cycle.Id == Guid.Empty)
+            {
+                RequirementFormErrorText.Text = AssessmentEvidenceService.MissingCycleMessage;
+                return;
+            }
+
+            if (employee == null || employee.Id == Guid.Empty)
+            {
+                RequirementFormErrorText.Text = AssessmentEvidenceExecutionWorkspaceService.MissingEmployeeMessage;
+                return;
+            }
+
+            if (!int.TryParse(RequirementMinimumCountBox.Text?.Trim(), out var minimum) || minimum < 0)
+            {
+                RequirementFormErrorText.Text = EvidenceRequirementService.InvalidMinimumCountMessage;
+                return;
+            }
+
+            if (!_reviewGuard.TryBegin())
+                return;
+
+            ApplyWriteGuard();
+            try
+            {
+                var versionId = await _workspace.GetSnapshotJobProfileVersionIdAsync(cycle.Id, employee.Id);
+                if (versionId == null)
+                {
+                    RequirementFormErrorText.Text = EvidenceRequirementService.MissingVersionMessage;
+                    return;
+                }
+
+                await _workspace.ReplaceEvidenceRequirementsAsync(versionId.Value, new[]
+                {
+                    new EvidenceRequirementDraft
+                    {
+                        CriterionCode = RequirementCriterionCodeBox.Text,
+                        MinimumCount = minimum,
+                        RequiresVerification = true
+                    }
+                });
+                await ReloadAsync("الزام مدرک ذخیره شد.");
+            }
+            catch (Exception ex)
+            {
+                RequirementFormErrorText.Text = ex.Message;
+            }
+            finally
+            {
+                _reviewGuard.End();
+                ApplyWriteGuard();
+            }
         }
 
         private async void VerifyEvidence_Click(object sender, RoutedEventArgs e)
