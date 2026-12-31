@@ -37,6 +37,9 @@ namespace HR.Services.Auth
         public const string KpiReadSelf = "Kpi.ReadSelf";
         public const string KpiReadUnit = "Kpi.ReadUnit";
 
+        public const string CommitteeDecide = "Committee.Decide";
+        public const string CommitteeVote = "Committee.Vote";
+
         public const string CareerDevelopmentRead = "CareerDevelopment.Read";
         public const string CareerDevelopmentWrite = "CareerDevelopment.Write";
 
@@ -65,6 +68,7 @@ namespace HR.Services.Auth
             CompetenciesRead, CompetenciesWrite,
             JobProfilesRead, JobProfilesWrite,
             KpiRecord, KpiVerify, KpiReadSelf, KpiReadUnit,
+            CommitteeDecide, CommitteeVote,
             CareerDevelopmentRead, CareerDevelopmentWrite,
             ReportsRead, ReportsExport,
             RecommendationsRead, RecommendationsWrite,
@@ -101,6 +105,8 @@ namespace HR.Services.Auth
             KpiVerify => "تأیید مشاهده شاخص",
             KpiReadSelf => "مشاهده ردپای شاخص خود",
             KpiReadUnit => "مشاهده ردپای شاخص واحد",
+            CommitteeDecide => "گشودن و بستن پرونده کمیته تصمیم",
+            CommitteeVote => "رأی کمیته تصمیم",
             CareerDevelopmentRead => "مشاهده توسعه شغلی",
             CareerDevelopmentWrite => "ویرایش / مدیریت توسعه شغلی",
             ReportsRead => "مشاهده گزارش‌ها",
@@ -130,6 +136,7 @@ namespace HR.Services.Auth
                 "Competencies" => "شایستگی‌ها",
                 "JobProfiles" => "شناسنامه شغل",
                 "Kpi" => "شاخص عملکرد",
+                "Committee" => "کمیته تصمیم",
                 "CareerDevelopment" => "توسعه شغلی",
                 "Reports" => "گزارش‌ها",
                 "Recommendations" => "پیشنهادها",
