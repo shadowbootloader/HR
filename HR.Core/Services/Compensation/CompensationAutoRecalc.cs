@@ -108,13 +108,10 @@ namespace HR.Services.Compensation
                     .FirstOrDefaultAsync(ct);
             }
 
-            if (profileId is not Guid id)
-                return;
+            if (profileId is Guid id)
+                await LockJobProfileRowsAsync(db, new[] { id }, ct);
 
-            await db.Database.ExecuteSqlInterpolatedAsync($@"
-SELECT [Id]
-FROM [JobProfile] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
-WHERE [Id] = {id}", ct);
+            await LockEmployeeRowsAsync(db, new[] { employeeId }, ct);
         }
 
         /// <summary>
@@ -156,12 +153,83 @@ WHERE [Id] = {id}", ct);
                 ids.Add(current);
 
             ids.Sort();
-            foreach (var id in ids)
+            await LockJobProfileRowsAsync(db, ids, ct);
+        }
+
+        /// <summary>
+        /// Holds the profile being saved, and the current profiles of employees that
+        /// recalculation will re-read, before the profile write. Those employees are
+        /// locked next, in Id order, so a concurrent assignment or activation waits
+        /// instead of taking Employee/assignment locks first.
+        /// </summary>
+        public static async Task LockForJobProfileChangeAsync(
+            PersonnelDbContext db,
+            Guid jobProfileId,
+            CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            if (jobProfileId == Guid.Empty || !db.Database.IsSqlServer())
+                return;
+            if (db.Database.CurrentTransaction == null)
+                return;
+
+            var employeeIds = await db.OrgPositions.AsNoTracking()
+                .Where(item => item.JobProfileId == jobProfileId && item.OccupantEmployeeId != null)
+                .Select(item => item.OccupantEmployeeId!.Value)
+                .ToListAsync(ct);
+            var assignedIds = await db.EmployeeJobAssignments.AsNoTracking()
+                .Where(item => item.JobProfileId == jobProfileId && item.EffectiveTo == null)
+                .Select(item => item.EmployeeId)
+                .ToListAsync(ct);
+            employeeIds.AddRange(assignedIds);
+            employeeIds = employeeIds.Distinct().ToList();
+
+            var profileIds = new List<Guid> { jobProfileId };
+            if (employeeIds.Count > 0)
+            {
+                var positionProfiles = await db.OrgPositions.AsNoTracking()
+                    .Where(item => item.OccupantEmployeeId != null
+                        && employeeIds.Contains(item.OccupantEmployeeId.Value)
+                        && item.JobProfileId != null)
+                    .Select(item => item.JobProfileId!.Value)
+                    .ToListAsync(ct);
+                var assignmentProfiles = await db.EmployeeJobAssignments.AsNoTracking()
+                    .Where(item => employeeIds.Contains(item.EmployeeId) && item.IsPrimary && item.EffectiveTo == null)
+                    .Select(item => item.JobProfileId)
+                    .ToListAsync(ct);
+                profileIds.AddRange(positionProfiles);
+                profileIds.AddRange(assignmentProfiles);
+            }
+
+            await LockJobProfileRowsAsync(db, profileIds, ct);
+            await LockEmployeeRowsAsync(db, employeeIds, ct);
+        }
+
+        private static async Task LockJobProfileRowsAsync(
+            PersonnelDbContext db,
+            IEnumerable<Guid> profileIds,
+            CancellationToken ct)
+        {
+            foreach (var id in profileIds.Where(item => item != Guid.Empty).Distinct().OrderBy(item => item))
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($@"
 SELECT [Id]
 FROM [JobProfile] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
 WHERE [Id] = {id}", ct);
+            }
+        }
+
+        private static async Task LockEmployeeRowsAsync(
+            PersonnelDbContext db,
+            IEnumerable<Guid> employeeIds,
+            CancellationToken ct)
+        {
+            foreach (var id in employeeIds.Where(item => item != Guid.Empty).Distinct().OrderBy(item => item))
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($@"
+SELECT [EmployeeId]
+FROM [Employee] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
+WHERE [EmployeeId] = {id}", ct);
             }
         }
 

@@ -44,6 +44,29 @@ namespace HR.Services.Assessments
                 };
             }
 
+            // Read current assignments and their profiles before Employee rows.
+            // Profile, employee, and assignment saves lock JobProfile before Employee.
+            // Serializable holds these reads until commit, so the snapshot must use
+            // that same order. The assignment read stays here so it still sees the
+            // latest committed profile and assignment rows.
+            var assignments = await db.EmployeeJobAssignments.AsNoTracking()
+                .Where(item => !item.Employee.IsDeleted
+                    && item.IsPrimary
+                    && item.EffectiveFrom <= utcNow
+                    && (item.EffectiveTo == null || item.EffectiveTo > utcNow)
+                    && item.JobProfile.IsActive)
+                .OrderByDescending(item => item.EffectiveFrom)
+                .ThenByDescending(item => item.Id)
+                .Select(item => new AssignmentRow
+                {
+                    Id = item.Id,
+                    EmployeeId = item.EmployeeId,
+                    JobProfileId = item.JobProfileId,
+                    EffectiveFrom = item.EffectiveFrom,
+                    ProfileCode = item.JobProfile.Code
+                })
+                .ToListAsync(ct);
+
             var employees = await db.Employees.AsNoTracking()
                 .Where(item => !item.IsDeleted)
                 .Select(item => new { item.EmployeeId, item.FirstName, item.LastName })
@@ -62,24 +85,6 @@ namespace HR.Services.Assessments
             var supplementByEmployee = supplements
                 .GroupBy(item => item.EmployeeId)
                 .ToDictionary(group => group.Key, group => group.First());
-
-            var assignments = await db.EmployeeJobAssignments.AsNoTracking()
-                .Where(item => employeeIds.Contains(item.EmployeeId)
-                    && item.IsPrimary
-                    && item.EffectiveFrom <= utcNow
-                    && (item.EffectiveTo == null || item.EffectiveTo > utcNow)
-                    && item.JobProfile.IsActive)
-                .OrderByDescending(item => item.EffectiveFrom)
-                .ThenByDescending(item => item.Id)
-                .Select(item => new AssignmentRow
-                {
-                    Id = item.Id,
-                    EmployeeId = item.EmployeeId,
-                    JobProfileId = item.JobProfileId,
-                    EffectiveFrom = item.EffectiveFrom,
-                    ProfileCode = item.JobProfile.Code
-                })
-                .ToListAsync(ct);
 
             var chosen = new Dictionary<Guid, AssignmentRow>();
             var overlapping = new List<Guid>();

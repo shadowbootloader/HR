@@ -43,6 +43,7 @@ public class AssignmentProfileDeadlockTests
                 await using var tx = await db.Database.BeginTransactionAsync();
                 await CompensationAutoRecalc.LockJobProfilesForAssignmentSaveAsync(db, employeeId, destination.Id);
                 await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(db, employeeId);
+                await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, destination.Id);
                 await tx.CommitAsync();
             }
 

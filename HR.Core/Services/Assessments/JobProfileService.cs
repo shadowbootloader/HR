@@ -122,6 +122,8 @@ namespace HR.Services.Assessments
             var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
             await using (var tx = await db.Database.BeginTransactionAsync(ct))
             {
+                if (compensationReady)
+                    await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, entity.Id, ct);
                 await db.SaveChangesAsync(ct);
                 if (compensationReady)
                     await CompensationAutoRecalc.AfterJobProfileChangeAsync(db, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
@@ -150,6 +152,8 @@ namespace HR.Services.Assessments
             var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
             await using (var tx = await db.Database.BeginTransactionAsync(ct))
             {
+                if (compensationReady)
+                    await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, entity.Id, ct);
                 await db.SaveChangesAsync(ct);
                 if (compensationReady)
                     await CompensationAutoRecalc.AfterJobProfileChangeAsync(db, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
