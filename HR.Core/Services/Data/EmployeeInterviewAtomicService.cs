@@ -97,29 +97,46 @@ namespace HR.Services.Data
             {
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
                 using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
-                await using var tx = ownsTransaction
-                    ? await Db.Database.BeginTransactionAsync()
-                    : null;
-                try
+                var attempts = ownsTransaction ? CompensationAutoRecalc.MaxLockSetAttempts : 1;
+                for (var attempt = 1; attempt <= attempts; attempt++)
                 {
-                    if (await CompensationAutoRecalc.IsSchemaReadyAsync(Db))
-                        await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(Db, employeeId());
-                    var saved = await persistEmployee();
-                    await PersistInterviewsAsync(employeeId(), employeeDrafts);
-                    if (tx != null)
-                        await tx.CommitAsync();
-                    files.Succeed();
-                    if (ownsTransaction)
-                        await ConfirmSelfAssessmentAuditIfOwnedAsync();
-                    return saved;
+                    await using var tx = ownsTransaction
+                        ? await Db.Database.BeginTransactionAsync()
+                        : null;
+                    try
+                    {
+                        if (await CompensationAutoRecalc.IsSchemaReadyAsync(Db))
+                            await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(Db, employeeId());
+                        var saved = await persistEmployee();
+                        await PersistInterviewsAsync(employeeId(), employeeDrafts);
+                        if (tx != null)
+                            await tx.CommitAsync();
+                        files.Succeed();
+                        if (ownsTransaction)
+                            await ConfirmSelfAssessmentAuditIfOwnedAsync();
+                        return saved;
+                    }
+                    catch (Exception ex) when (ownsTransaction && CompensationAutoRecalc.IsLockSetChanged(ex))
+                    {
+                        if (tx != null)
+                            await tx.RollbackAsync();
+                        CompensationAutoRecalc.NoteLockSetRerun();
+                        if (attempt == attempts)
+                        {
+                            files.Fail();
+                            throw new InvalidOperationException(CompensationAutoRecalc.LockSetChangedMessage);
+                        }
+                    }
+                    catch
+                    {
+                        if (tx != null)
+                            await tx.RollbackAsync();
+                        files.Fail();
+                        throw;
+                    }
                 }
-                catch
-                {
-                    if (tx != null)
-                        await tx.RollbackAsync();
-                    files.Fail();
-                    throw;
-                }
+
+                throw new InvalidOperationException(CompensationAutoRecalc.LockSetChangedMessage);
             });
         }
 

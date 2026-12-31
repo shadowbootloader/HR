@@ -2,6 +2,7 @@ using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Compensation;
 using HR.Services.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -23,14 +24,14 @@ public class RemainingProfileDeadlockSqlTests
     public async Task TwoEmployees_AssignmentAndBothProfileEdits_WithoutActivation_DoNotDeadlock()
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
-        await RunHeavyRaceAsync(withActivation: false, reps: 80);
+        await RunHeavyRaceAsync(withActivation: false, reps: 200);
     }
 
     [SkippableFact]
     public async Task TwoEmployees_AssignmentAndBothProfileEdits_WithActivation_DoNotDeadlock()
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
-        await RunHeavyRaceAsync(withActivation: true, reps: 80);
+        await RunHeavyRaceAsync(withActivation: true, reps: 200);
     }
 
     private async Task RunHeavyRaceAsync(bool withActivation, int reps)
@@ -59,6 +60,7 @@ public class RemainingProfileDeadlockSqlTests
             var currentDeadlocks = 0;
             var destinationDeadlocks = 0;
             var activationDeadlocks = 0;
+            CompensationAutoRecalc.ResetLockSetRerunCount();
 
             for (var i = 0; i < reps; i++)
             {
@@ -133,7 +135,11 @@ public class RemainingProfileDeadlockSqlTests
                 "assignment=" + assignmentDeadlocks
                 + ", current=" + currentDeadlocks
                 + ", destination=" + destinationDeadlocks
-                + ", activation=" + activationDeadlocks);
+                + ", activation=" + activationDeadlocks
+                + ", reruns=" + CompensationAutoRecalc.LockSetRerunCount);
+            Console.WriteLine(
+                "heavy-race activation=" + withActivation
+                + " reruns=" + CompensationAutoRecalc.LockSetRerunCount);
         }
         finally
         {

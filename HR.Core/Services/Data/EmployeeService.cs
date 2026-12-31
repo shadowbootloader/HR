@@ -763,37 +763,53 @@ namespace HR.Services.Data
                 var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(Db);
                 var ownsTransaction = Db.Database.CurrentTransaction == null;
                 using var files = FileConsistencyScope.EnterFor(Db, ownsTransaction);
-                await using var tx = ownsTransaction
-                    ? await Db.Database.BeginTransactionAsync()
-                    : null;
-                try
+                var attempts = ownsTransaction ? CompensationAutoRecalc.MaxLockSetAttempts : 1;
+                for (var attempt = 1; attempt <= attempts; attempt++)
                 {
-                    if (compensationReady)
-                        await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(Db, existing.EmployeeId);
-                    await EnsureUniqueCodesAsync(employee);
-                    await Documents.SyncEmployeeAsync(Db, existing);
-                    await Db.SaveChangesAsync();
-                    if (existing.SelfAssessment != null)
+                    await using var tx = ownsTransaction
+                        ? await Db.Database.BeginTransactionAsync()
+                        : null;
+                    try
                     {
-                        var assessments = new AssessmentService(Db);
-                        await assessments.RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
-                        PendingSelfAssessmentAudit = assessments.PendingRecordingAudit;
-                        LastSelfAssessmentAuditWarning = assessments.LastRecordingAuditWarning;
+                        if (compensationReady)
+                            await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(Db, existing.EmployeeId);
+                        await EnsureUniqueCodesAsync(employee);
+                        await Documents.SyncEmployeeAsync(Db, existing);
+                        await Db.SaveChangesAsync();
+                        if (existing.SelfAssessment != null)
+                        {
+                            var assessments = new AssessmentService(Db);
+                            await assessments.RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                            PendingSelfAssessmentAudit = assessments.PendingRecordingAudit;
+                            LastSelfAssessmentAuditWarning = assessments.LastRecordingAuditWarning;
+                        }
+                        if (compensationReady)
+                            await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);
+                        if (tx != null)
+                            await tx.CommitAsync();
+                        files.Succeed();
+                        if (ownsTransaction)
+                            await ConfirmSelfAssessmentAuditIfOwnedAsync();
+                        break;
                     }
-                    if (compensationReady)
-                        await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);
-                    if (tx != null)
-                        await tx.CommitAsync();
-                    files.Succeed();
-                    if (ownsTransaction)
-                        await ConfirmSelfAssessmentAuditIfOwnedAsync();
-                }
-                catch
-                {
-                    if (tx != null)
-                        await tx.RollbackAsync();
-                    files.Fail();
-                    throw;
+                    catch (Exception ex) when (ownsTransaction && CompensationAutoRecalc.IsLockSetChanged(ex))
+                    {
+                        if (tx != null)
+                            await tx.RollbackAsync();
+                        CompensationAutoRecalc.NoteLockSetRerun();
+                        if (attempt == attempts)
+                        {
+                            files.Fail();
+                            throw new InvalidOperationException(CompensationAutoRecalc.LockSetChangedMessage);
+                        }
+                    }
+                    catch
+                    {
+                        if (tx != null)
+                            await tx.RollbackAsync();
+                        files.Fail();
+                        throw;
+                    }
                 }
             }
             catch (DbUpdateException ex)
@@ -808,25 +824,44 @@ namespace HR.Services.Data
         {
             try
             {
-                await using var tx = await Db.Database.BeginTransactionAsync();
-                if (compensationReady)
-                    await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(Db, existing.EmployeeId);
-                if (plan?.Group != null)
-                    Db.DocumentOperationGroups.Add(plan.Group);
-                await Db.SaveChangesAsync();
-                if (existing.SelfAssessment != null)
+                for (var attempt = 1; attempt <= CompensationAutoRecalc.MaxLockSetAttempts; attempt++)
                 {
-                    if (Db.Database.CurrentTransaction == null)
-                        throw new InvalidOperationException("Self-assessment must join the employee transaction.");
-                    var assessments = new AssessmentService(Db);
-                    await assessments.RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
-                    PendingSelfAssessmentAudit = assessments.PendingRecordingAudit;
-                    LastSelfAssessmentAuditWarning = assessments.LastRecordingAuditWarning;
+                    await using var tx = await Db.Database.BeginTransactionAsync();
+                    try
+                    {
+                        if (compensationReady)
+                            await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(Db, existing.EmployeeId);
+                        if (plan?.Group != null && Db.Entry(plan.Group).State == EntityState.Detached)
+                            Db.DocumentOperationGroups.Add(plan.Group);
+                        await Db.SaveChangesAsync();
+                        if (existing.SelfAssessment != null)
+                        {
+                            if (Db.Database.CurrentTransaction == null)
+                                throw new InvalidOperationException("Self-assessment must join the employee transaction.");
+                            var assessments = new AssessmentService(Db);
+                            await assessments.RecordSelfAssessmentAsync(existing.EmployeeId, ToScores(existing.SelfAssessment));
+                            PendingSelfAssessmentAudit = assessments.PendingRecordingAudit;
+                            LastSelfAssessmentAuditWarning = assessments.LastRecordingAuditWarning;
+                        }
+                        if (compensationReady)
+                            await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);
+                        await tx.CommitAsync();
+                        await ConfirmSelfAssessmentAuditIfOwnedAsync();
+                        break;
+                    }
+                    catch (Exception ex) when (CompensationAutoRecalc.IsLockSetChanged(ex))
+                    {
+                        await tx.RollbackAsync();
+                        CompensationAutoRecalc.NoteLockSetRerun();
+                        if (attempt == CompensationAutoRecalc.MaxLockSetAttempts)
+                            throw new InvalidOperationException(CompensationAutoRecalc.LockSetChangedMessage);
+                    }
+                    catch
+                    {
+                        await tx.RollbackAsync();
+                        throw;
+                    }
                 }
-                if (compensationReady)
-                    await CompensationAutoRecalc.AfterEmployeeChangeAsync(Db, existing.EmployeeId, CompensationTriggerReasons.ConditionChanged);
-                await tx.CommitAsync();
-                await ConfirmSelfAssessmentAuditIfOwnedAsync();
             }
             catch (DbUpdateException ex)
             {

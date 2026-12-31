@@ -120,14 +120,31 @@ namespace HR.Services.Assessments
             entity.IsActive = prepared.IsActive;
             StampUpdated(entity);
             var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
-            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            for (var attempt = 1; attempt <= CompensationAutoRecalc.MaxLockSetAttempts; attempt++)
             {
-                if (compensationReady)
-                    await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, entity.Id, ct);
-                await db.SaveChangesAsync(ct);
-                if (compensationReady)
-                    await CompensationAutoRecalc.AfterJobProfileChangeAsync(db, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
-                await tx.CommitAsync(ct);
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                try
+                {
+                    if (compensationReady)
+                        await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, entity.Id, ct);
+                    await db.SaveChangesAsync(ct);
+                    if (compensationReady)
+                        await CompensationAutoRecalc.AfterJobProfileChangeAsync(db, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
+                    await tx.CommitAsync(ct);
+                    break;
+                }
+                catch (Exception ex) when (CompensationAutoRecalc.IsLockSetChanged(ex))
+                {
+                    await tx.RollbackAsync(ct);
+                    CompensationAutoRecalc.NoteLockSetRerun();
+                    if (attempt == CompensationAutoRecalc.MaxLockSetAttempts)
+                        throw new InvalidOperationException(CompensationAutoRecalc.LockSetChangedMessage);
+                }
+                catch
+                {
+                    await tx.RollbackAsync(ct);
+                    throw;
+                }
             }
             return ToRecord(entity);
         }
@@ -150,14 +167,31 @@ namespace HR.Services.Assessments
             entity.IsActive = isActive;
             StampUpdated(entity);
             var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
-            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            for (var attempt = 1; attempt <= CompensationAutoRecalc.MaxLockSetAttempts; attempt++)
             {
-                if (compensationReady)
-                    await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, entity.Id, ct);
-                await db.SaveChangesAsync(ct);
-                if (compensationReady)
-                    await CompensationAutoRecalc.AfterJobProfileChangeAsync(db, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
-                await tx.CommitAsync(ct);
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                try
+                {
+                    if (compensationReady)
+                        await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, entity.Id, ct);
+                    await db.SaveChangesAsync(ct);
+                    if (compensationReady)
+                        await CompensationAutoRecalc.AfterJobProfileChangeAsync(db, entity.Id, CompensationTriggerReasons.JobProfileUpdated, ct);
+                    await tx.CommitAsync(ct);
+                    break;
+                }
+                catch (Exception ex) when (CompensationAutoRecalc.IsLockSetChanged(ex))
+                {
+                    await tx.RollbackAsync(ct);
+                    CompensationAutoRecalc.NoteLockSetRerun();
+                    if (attempt == CompensationAutoRecalc.MaxLockSetAttempts)
+                        throw new InvalidOperationException(CompensationAutoRecalc.LockSetChangedMessage);
+                }
+                catch
+                {
+                    await tx.RollbackAsync(ct);
+                    throw;
+                }
             }
             return ToRecord(entity);
         }
@@ -470,45 +504,57 @@ namespace HR.Services.Assessments
                 throw new InvalidOperationException(InactiveProfileMessage);
 
             var compensationReady = await CompensationAutoRecalc.IsSchemaReadyAsync(db, ct);
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            EmployeeJobAssignment created;
-            try
+            EmployeeJobAssignment created = null!;
+            for (var attempt = 1; attempt <= CompensationAutoRecalc.MaxLockSetAttempts; attempt++)
             {
-                if (compensationReady)
-                    await CompensationAutoRecalc.LockJobProfilesForAssignmentSaveAsync(db, employeeId, jobProfileId, ct);
-                if (isPrimary)
+                db.ChangeTracker.Clear();
+                await using var transaction = await db.Database.BeginTransactionAsync(ct);
+                try
                 {
-                    var openPrimary = await db.EmployeeJobAssignments
-                        .Where(item => item.EmployeeId == employeeId && item.IsPrimary && item.EffectiveTo == null)
-                        .ToListAsync(ct);
-
-                    foreach (var prior in openPrimary)
+                    if (compensationReady)
+                        await CompensationAutoRecalc.LockJobProfilesForAssignmentSaveAsync(db, employeeId, jobProfileId, ct);
+                    if (isPrimary)
                     {
-                        if (effectiveFrom <= prior.EffectiveFrom)
-                            throw new InvalidOperationException(OverlappingPrimaryMessage);
-                        prior.EffectiveTo = effectiveFrom;
-                    }
-                }
+                        var openPrimary = await db.EmployeeJobAssignments
+                            .Where(item => item.EmployeeId == employeeId && item.IsPrimary && item.EffectiveTo == null)
+                            .ToListAsync(ct);
 
-                created = new EmployeeJobAssignment
+                        foreach (var prior in openPrimary)
+                        {
+                            if (effectiveFrom <= prior.EffectiveFrom)
+                                throw new InvalidOperationException(OverlappingPrimaryMessage);
+                            prior.EffectiveTo = effectiveFrom;
+                        }
+                    }
+
+                    created = new EmployeeJobAssignment
+                    {
+                        Id = Guid.NewGuid(),
+                        EmployeeId = employeeId,
+                        JobProfileId = jobProfileId,
+                        EffectiveFrom = effectiveFrom,
+                        EffectiveTo = effectiveTo,
+                        IsPrimary = isPrimary
+                    };
+                    db.EmployeeJobAssignments.Add(created);
+                    await db.SaveChangesAsync(ct);
+                    if (compensationReady)
+                        await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, employeeId, CompensationTriggerReasons.JobProfileAssigned, ct);
+                    await transaction.CommitAsync(ct);
+                    break;
+                }
+                catch (Exception ex) when (CompensationAutoRecalc.IsLockSetChanged(ex))
                 {
-                    Id = Guid.NewGuid(),
-                    EmployeeId = employeeId,
-                    JobProfileId = jobProfileId,
-                    EffectiveFrom = effectiveFrom,
-                    EffectiveTo = effectiveTo,
-                    IsPrimary = isPrimary
-                };
-                db.EmployeeJobAssignments.Add(created);
-                await db.SaveChangesAsync(ct);
-                if (compensationReady)
-                    await CompensationAutoRecalc.AfterEmployeeChangeAsync(db, employeeId, CompensationTriggerReasons.JobProfileAssigned, ct);
-                await transaction.CommitAsync(ct);
-            }
-            catch
-            {
-                await transaction.RollbackAsync(ct);
-                throw;
+                    await transaction.RollbackAsync(ct);
+                    CompensationAutoRecalc.NoteLockSetRerun();
+                    if (attempt == CompensationAutoRecalc.MaxLockSetAttempts)
+                        throw new InvalidOperationException(CompensationAutoRecalc.LockSetChangedMessage);
+                }
+                catch
+                {
+                    await transaction.RollbackAsync(ct);
+                    throw;
+                }
             }
 
             return ToAssignmentRecord(created);

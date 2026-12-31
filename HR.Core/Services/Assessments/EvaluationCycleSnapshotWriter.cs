@@ -44,14 +44,11 @@ namespace HR.Services.Assessments
                 };
             }
 
-            // Read current assignments and their profiles before Employee rows.
-            // Profile, employee, and assignment saves lock JobProfile before Employee.
-            // Serializable holds these reads until commit, so the snapshot must use
-            // that same order. The assignment read stays here so it still sees the
-            // latest committed profile and assignment rows.
+            // Read assignments and profiles without referencing Employee, then read
+            // Employee rows and drop deleted employees in memory. A join to Employee
+            // lets the plan scan Employee first under Serializable.
             var assignments = await db.EmployeeJobAssignments.AsNoTracking()
-                .Where(item => !item.Employee.IsDeleted
-                    && item.IsPrimary
+                .Where(item => item.IsPrimary
                     && item.EffectiveFrom <= utcNow
                     && (item.EffectiveTo == null || item.EffectiveTo > utcNow)
                     && item.JobProfile.IsActive)
@@ -72,6 +69,8 @@ namespace HR.Services.Assessments
                 .Select(item => new { item.EmployeeId, item.FirstName, item.LastName })
                 .ToListAsync(ct);
             var employeeIds = employees.Select(item => item.EmployeeId).ToList();
+            var liveEmployees = employeeIds.ToHashSet();
+            assignments = assignments.Where(item => liveEmployees.Contains(item.EmployeeId)).ToList();
 
             var supplements = await db.EmployeeSupplements.AsNoTracking()
                 .Where(item => employeeIds.Contains(item.EmployeeId))

@@ -96,6 +96,8 @@ public class AssignmentProfileDeadlockTests
         Assert.Contains("IsSqlServer()", helper, StringComparison.Ordinal);
         Assert.Contains("CurrentTransaction == null", helper, StringComparison.Ordinal);
         Assert.Contains("UPDLOCK, HOLDLOCK, ROWLOCK", helper, StringComparison.Ordinal);
+        Assert.Contains("OPENJSON", helper, StringComparison.Ordinal);
+        Assert.Contains("INDEX(PK_JobProfile)", helper, StringComparison.Ordinal);
         Assert.Contains("ids.Sort()", helper, StringComparison.Ordinal);
     }
 
