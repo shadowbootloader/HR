@@ -426,6 +426,47 @@
                         </Button.Template>
                     </Button>
                     <Button
+    x:Name="BtnScoreExplanation"
+    Height="40"
+    MinWidth="150"
+    Cursor="Hand"
+    Click="BtnScoreExplanation_Click" Margin="0,0,8,0"
+    FontFamily="pack://application:,,,/Fonts/#B Nazanin"
+    ToolTip="توضیح نمره نهایی ارزیابی"
+    Visibility="Collapsed">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="ScoreExplainBd"
+          Background="#0A1628"
+          BorderBrush="#1A3A5C"
+          BorderThickness="1"
+          CornerRadius="20"
+          Padding="14,0">
+                                    <StackPanel Orientation="Horizontal"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+                                        <TextBlock Text="توضیح نمره نهایی"
+                 FontSize="13"
+                 FontWeight="SemiBold"
+                 Foreground="#E8F4FF"
+                 VerticalAlignment="Center"
+                 Margin="0,0,8,0"/>
+                                        <materialDesign:PackIcon Kind="TextBoxSearchOutline"
+                               Width="18" Height="18"
+                               Foreground="#22D3EE"
+                               VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="ScoreExplainBd" Property="Background" Value="#152033"/>
+                                        <Setter TargetName="ScoreExplainBd" Property="BorderBrush" Value="#22D3EE"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                    <Button
     x:Name="BtnEvidenceExecution"
     Height="40"
     MinWidth="165"

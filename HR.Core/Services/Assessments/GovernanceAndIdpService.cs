@@ -201,6 +201,7 @@ namespace HR.Services.Assessments
             reviewNotes = CombineReviewNotes(appeal.ReviewNotes, reviewNotes) ?? reviewNotes;
 
             var now = DateTime.UtcNow;
+            AppealResultCorrection? resolvedCorrection = null;
 
             if (string.Equals(targetStatus, AppealStatuses.Adjusted, StringComparison.Ordinal))
             {
@@ -209,32 +210,64 @@ namespace HR.Services.Assessments
 
                 var auditReason = NormalizeOptional(request.AdjustmentReason, 1000) ?? reviewNotes;
                 var approvedBy = NormalizeOptional(request.ApprovedBy, 100) ?? AuthSession.ActorName;
-                var oldScore = RoundScore(appeal.Attempt.TotalScore);
                 var newScore = Math.Round(request.NewScore.Value, 2, MidpointRounding.AwayFromZero);
 
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-
-                appeal.Attempt.TotalScore = (double)newScore;
-                appeal.Status = AppealStatuses.Adjusted;
-                appeal.ReviewNotes = reviewNotes;
-                appeal.ResolutionDecision = resolutionDecision;
-                appeal.ResolvedAt = now;
-
-                db.ScoreAdjustmentAudits.Add(new ScoreAdjustmentAudit
+                AppealResultCorrection correction;
+                if (appeal.Attempt.EvaluationCycleId is Guid cycleId)
                 {
-                    AttemptId = appeal.AttemptId,
-                    AppealId = appeal.Id,
-                    OldScore = oldScore,
-                    NewScore = newScore,
-                    Reason = auditReason,
-                    ChangedBy = NormalizeActor(AuthSession.ActorName),
-                    ChangedAt = now,
-                    ApprovedBy = approvedBy,
-                    IsCalibrationAdjustment = false
-                });
+                    correction = await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, cycleId, async () =>
+                    {
+                        if (AppealStatuses.IsResolved(appeal.Status))
+                            throw new InvalidOperationException("این درخواست اعتراض قبلاً تعیین تکلیف شده است.");
 
-                await db.SaveChangesAsync(ct);
-                await tx.CommitAsync(ct);
+                        appeal.Status = AppealStatuses.Adjusted;
+                        appeal.ReviewNotes = reviewNotes;
+                        appeal.ResolutionDecision = resolutionDecision;
+                        appeal.ResolvedAt = now;
+
+                        var applied = await AppealResultVersioning.ApplyAsync(
+                            db,
+                            appeal.Attempt,
+                            appeal,
+                            newScore,
+                            auditReason,
+                            approvedBy,
+                            now,
+                            ct);
+                        await db.SaveChangesAsync(ct);
+                        return applied;
+                    });
+                }
+                else
+                {
+                    await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+                    appeal.Status = AppealStatuses.Adjusted;
+                    appeal.ReviewNotes = reviewNotes;
+                    appeal.ResolutionDecision = resolutionDecision;
+                    appeal.ResolvedAt = now;
+
+                    correction = await AppealResultVersioning.ApplyAsync(
+                        db,
+                        appeal.Attempt,
+                        appeal,
+                        newScore,
+                        auditReason,
+                        approvedBy,
+                        now,
+                        ct);
+
+                    await db.SaveChangesAsync(ct);
+                    await tx.CommitAsync(ct);
+                }
+
+                AppealResultVersioning.WriteVersionedAudit(
+                    "Assessments.Appeal",
+                    "Resolve",
+                    "AssessmentAppeal",
+                    appeal.Id.ToString(),
+                    correction);
+                resolvedCorrection = correction;
             }
             else
             {
@@ -266,10 +299,21 @@ namespace HR.Services.Assessments
                 appeal.ReviewerEmployee == null ? null : FormatEmployeeName(appeal.ReviewerEmployee),
                 appeal.Attempt.TotalScore,
                 appeal.Attempt,
-                auditWarning);
+                auditWarning,
+                resolvedCorrection);
         }
 
-        public async Task<ScoreAdjustmentAuditDto> RecordCalibrationAdjustmentAsync(
+        public Task<ScoreAdjustmentAuditDto> RecordCalibrationAdjustmentAsync(
+            CalibrationAdjustmentRequest request,
+            CancellationToken ct = default)
+            => EncryptedAudit.WatchAsync(
+                "Assessments.Calibration",
+                "Adjust",
+                "ScoreAdjustmentAudit",
+                () => RecordCalibrationAdjustmentCoreAsync(request, ct),
+                request?.AttemptId.ToString());
+
+        private async Task<ScoreAdjustmentAuditDto> RecordCalibrationAdjustmentCoreAsync(
             CalibrationAdjustmentRequest request,
             CancellationToken ct = default)
         {
@@ -297,31 +341,55 @@ namespace HR.Services.Assessments
 
             await EnsureCalibrationCycleOpenAsync(db, attempt.EvaluationCycleId, ct);
 
-            var oldScore = RoundScore(attempt.TotalScore);
             var newScore = Math.Round(request.NewScore, 2, MidpointRounding.AwayFromZero);
             var now = DateTime.UtcNow;
+            AppealResultCorrection correction;
+            ScoreAdjustmentAudit audit;
 
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
-
-            attempt.TotalScore = (double)newScore;
-            var audit = new ScoreAdjustmentAudit
+            if (attempt.EvaluationCycleId is Guid cycleId)
             {
-                AttemptId = attempt.AttemptId,
-                AppealId = null,
-                OldScore = oldScore,
-                NewScore = newScore,
-                Reason = reason,
-                ChangedBy = NormalizeActor(AuthSession.ActorName),
-                ChangedAt = now,
-                ApprovedBy = approvedBy,
-                IsCalibrationAdjustment = true
-            };
+                correction = await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, cycleId, async () =>
+                {
+                    var applied = await AppealResultVersioning.ApplyAsync(
+                        db,
+                        attempt,
+                        appeal: null,
+                        newScore,
+                        reason,
+                        approvedBy,
+                        now,
+                        ct);
+                    await db.SaveChangesAsync(ct);
+                    return applied;
+                });
+            }
+            else
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                correction = await AppealResultVersioning.ApplyAsync(
+                    db,
+                    attempt,
+                    appeal: null,
+                    newScore,
+                    reason,
+                    approvedBy,
+                    now,
+                    ct);
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
 
-            db.ScoreAdjustmentAudits.Add(audit);
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-
-            return MapAudit(audit);
+            AppealResultVersioning.WriteVersionedAudit(
+                "Assessments.Calibration",
+                "Adjust",
+                "ScoreAdjustmentAudit",
+                attempt.AttemptId.ToString(),
+                correction);
+            audit = await db.ScoreAdjustmentAudits
+                .Where(item => item.AttemptId == attempt.AttemptId && item.IsCalibrationAdjustment)
+                .OrderByDescending(item => item.Id)
+                .FirstAsync(ct);
+            return MapAudit(audit, correction);
         }
 
         public async Task<IReadOnlyList<AssessmentAppealDto>> ListAppealsAsync(
@@ -370,13 +438,23 @@ namespace HR.Services.Assessments
                 .ThenByDescending(a => a.Id)
                 .ToListAsync(ct);
 
+            var corrections = await AppealResultVersioning.LoadIndexAsync(
+                db,
+                items.Select(item => item.AttemptId).Distinct().ToList(),
+                ct);
+
             return items
-                .Select(a => MapAppeal(
-                    a,
-                    FormatEmployeeName(a.Employee),
-                    a.ReviewerEmployee == null ? null : FormatEmployeeName(a.ReviewerEmployee),
-                    a.Attempt.TotalScore,
-                    a.Attempt))
+                .Select(a =>
+                {
+                    corrections.TryGetForAppeal(a.Id, out var correction);
+                    return MapAppeal(
+                        a,
+                        FormatEmployeeName(a.Employee),
+                        a.ReviewerEmployee == null ? null : FormatEmployeeName(a.ReviewerEmployee),
+                        a.Attempt.TotalScore,
+                        a.Attempt,
+                        correction: correction);
+                })
                 .ToList();
         }
 
@@ -414,7 +492,27 @@ namespace HR.Services.Assessments
                 .ThenByDescending(a => a.Id)
                 .ToListAsync(ct);
 
-            return rows.Select(MapAudit).ToList();
+            var corrections = await AppealResultVersioning.LoadIndexAsync(
+                db,
+                rows.Select(item => item.AttemptId).Distinct().ToList(),
+                ct);
+
+            return rows.Select(row =>
+            {
+                AppealResultCorrection? correction = null;
+                if (row.AppealId is int matchedAppealId
+                    && corrections.TryGetForAppeal(matchedAppealId, out var appealCorrection))
+                {
+                    correction = appealCorrection;
+                }
+                else if (row.IsCalibrationAdjustment
+                    && corrections.TryGetForCalibration(row.AttemptId, row.ChangedAt, out var calibrationCorrection))
+                {
+                    correction = calibrationCorrection;
+                }
+
+                return MapAudit(row, correction);
+            }).ToList();
         }
 
         public async Task<IndividualDevelopmentPlanDto> CreateIdpAsync(
@@ -989,7 +1087,8 @@ namespace HR.Services.Assessments
             string? reviewerName,
             double? attemptTotalScore,
             AssessmentAttempt? attempt = null,
-            string? auditWarning = null)
+            string? auditWarning = null,
+            AppealResultCorrection? correction = null)
         {
             var dto = new AssessmentAppealDto
             {
@@ -1016,7 +1115,10 @@ namespace HR.Services.Assessments
                     : ResolveOriginalScorerEmployeeId(attempt, out _),
                 AssessorIdentityConfidential = false,
                 AssessorIdentityLabel = string.Empty,
-                AuditWarning = auditWarning
+                AuditWarning = auditWarning,
+                ResultAggregateId = correction?.ResultAggregateId,
+                PreviousAggregateId = correction?.PreviousAggregateId,
+                IsVersionedAggregateCorrection = correction?.IsVersionedAggregateCorrection == true
             };
             return HidePeerAssessorIfNeeded(dto, attempt);
         }
@@ -1037,7 +1139,9 @@ namespace HR.Services.Assessments
             return dto;
         }
 
-        private static ScoreAdjustmentAuditDto MapAudit(ScoreAdjustmentAudit entity) => new()
+        private static ScoreAdjustmentAuditDto MapAudit(
+            ScoreAdjustmentAudit entity,
+            AppealResultCorrection? correction = null) => new()
         {
             Id = entity.Id,
             AttemptId = entity.AttemptId,
@@ -1048,7 +1152,10 @@ namespace HR.Services.Assessments
             ChangedBy = entity.ChangedBy,
             ChangedAt = entity.ChangedAt,
             ApprovedBy = entity.ApprovedBy,
-            IsCalibrationAdjustment = entity.IsCalibrationAdjustment
+            IsCalibrationAdjustment = entity.IsCalibrationAdjustment,
+            ResultAggregateId = correction?.ResultAggregateId,
+            PreviousAggregateId = correction?.PreviousAggregateId,
+            IsVersionedAggregateCorrection = correction?.IsVersionedAggregateCorrection == true
         };
 
         private static IndividualDevelopmentPlanDto MapPlan(
@@ -1351,9 +1458,6 @@ namespace HR.Services.Assessments
             var scorer = ResolveOriginalScorerEmployeeId(attempt, out var missing);
             return !missing && scorer.HasValue && scorer.Value == employeeId;
         }
-
-        private static decimal RoundScore(double? score)
-            => Math.Round((decimal)(score ?? 0d), 2, MidpointRounding.AwayFromZero);
 
         private static string FormatEmployeeName(Employee employee)
             => $"{employee.FirstName} {employee.LastName}".Trim();

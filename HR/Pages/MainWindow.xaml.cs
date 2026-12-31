@@ -10,6 +10,7 @@ using HR.Controls;
 using HR.Data;
 using HR.Services;
 using HR.Services.Ai;
+using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Logging;
 using Microsoft.EntityFrameworkCore;
@@ -120,10 +121,14 @@ namespace HR.Pages
             ProjectsPage or ProjectDetailPage => PermissionRuntime.Has(PermissionKeys.ProjectsRead),
             EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or AssessmentEditorPage or AssessmentTestShellPage =>
                 PermissionRuntime.Has(PermissionKeys.AssessmentsRead),
+            EvaluationScoreExplanationPage => EvaluationScoreExplanationService.CanOpenScreen,
             EvaluationCyclesPage => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesRead),
+            EvaluationAggregationPage => EvaluationAggregationWorkspaceService.CanOpenScreen,
+            AssessmentQualityQueuePage => AssessmentQualityQueueService.CanOpenScreen,
             CareerDevelopmentPage => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead),
             ReportsAnalyticsPage => PermissionRuntime.Has(PermissionKeys.ReportsRead),
             CompensationPoliciesPage => PermissionRuntime.Has(PermissionKeys.CompensationRead) || EmployeeReadAccess.IsSelfScoped,
+            ShadowPaySimulationPage => PermissionRuntime.Has(PermissionKeys.CompensationRead) && EmployeeReadAccess.CanReadFullEmployeeFile,
             RecommendationsPage => PermissionRuntime.Has(PermissionKeys.RecommendationsRead),
             CompetenciesPage => PermissionRuntime.Has(PermissionKeys.CompetenciesRead),
             AiWorkspacePage => PermissionRuntime.Has(PermissionKeys.AiWorkspaceUse) || PermissionRuntime.Has(PermissionKeys.AiWorkspaceConfigure),
@@ -147,12 +152,16 @@ namespace HR.Pages
                 ProjectDetailPage => "جزئیات پروژه",
                 CompetenciesPage => "مدیریت شایستگی‌ها",
                 EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
+                EvaluationAggregationPage => "تجمیع نتایج ارزیابی",
+                AssessmentQualityQueuePage => "صف بررسی کیفیت ارزیابی‌ها",
+                EvaluationScoreExplanationPage => "توضیح نمره ارزیابی",
                 RecommendationsPage => "پیشنهادها و تطبیق استعداد",
                 CareerDevelopmentPage => "توسعه شغلی",
                 ReportsAnalyticsPage => "گزارش‌ها و تحلیل‌های سرمایه انسانی",
                 JobProfilesPage => "شناسنامه شغل و KPI چهاربعدی",
                 AiWorkspacePage => "هوش مصنوعی منابع انسانی",
                 CompensationPoliciesPage => "سیاست‌ها و قوانین محاسبه حقوق و مزایا",
+                ShadowPaySimulationPage => "شبیه‌سازی حقوق (سایه)",
                 AssessmentEvidenceExecutionPage => "شواهد، موانع بیرونی و اجرای ارزیابی",
                 EmployeeAssessmentCenterPage => "آزمون‌ها",
                 UsersPage => "کاربران",
@@ -172,11 +181,11 @@ namespace HR.Pages
                 EmployeeListPage or AddEmployeePage or EmployeOverview => EmployeesBtn,
                 DepartmentsPage or AddDepartmentPage or DepartmentDetailPage or OrgChartPage or ApprovedChartEditorPage or JobProfilesPage => DepartmentsBtn,
                 ProjectsPage or ProjectDetailPage => ProjectsBtn,
-                EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage => AssessmentsBtn,
-                EvaluationCyclesPage => EvaluationCyclesBtn,
+                EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or EvaluationScoreExplanationPage => AssessmentsBtn,
+                EvaluationCyclesPage or EvaluationAggregationPage or AssessmentQualityQueuePage => EvaluationCyclesBtn,
                 CareerDevelopmentPage => CareerBtn,
                 ReportsAnalyticsPage => ReportsBtn,
-                CompensationPoliciesPage => CompensationBtn,
+                CompensationPoliciesPage or ShadowPaySimulationPage => CompensationBtn,
                 RecommendationsPage => RecommendedBtn,
                 CompetenciesPage or AiWorkspacePage or EncryptedLoggingSettingsPage => SettingsBtn,
                 UsersPage => UsersBtn,
@@ -247,6 +256,30 @@ namespace HR.Pages
                 case CompetenciesPage competencies:
                     competencies.NavigationRequested -= OnChildNavigation;
                     competencies.NavigationRequested += OnChildNavigation;
+                    break;
+                case EvaluationCyclesPage evaluationCycles:
+                    evaluationCycles.NavigationRequested -= OnChildNavigation;
+                    evaluationCycles.NavigationRequested += OnChildNavigation;
+                    break;
+                case EvaluationAggregationPage aggregation:
+                    aggregation.NavigationRequested -= OnChildNavigation;
+                    aggregation.NavigationRequested += OnChildNavigation;
+                    break;
+                case AssessmentQualityQueuePage qualityQueue:
+                    qualityQueue.NavigationRequested -= OnChildNavigation;
+                    qualityQueue.NavigationRequested += OnChildNavigation;
+                    break;
+                case EvaluationScoreExplanationPage scoreExplanation:
+                    scoreExplanation.NavigationRequested -= OnChildNavigation;
+                    scoreExplanation.NavigationRequested += OnChildNavigation;
+                    break;
+                case CompensationPoliciesPage compensation:
+                    compensation.NavigationRequested -= OnChildNavigation;
+                    compensation.NavigationRequested += OnChildNavigation;
+                    break;
+                case ShadowPaySimulationPage shadowPay:
+                    shadowPay.NavigationRequested -= OnChildNavigation;
+                    shadowPay.NavigationRequested += OnChildNavigation;
                     break;
                 case EncryptedLoggingSettingsPage logging:
                     logging.NavigationRequested -= OnChildNavigation;

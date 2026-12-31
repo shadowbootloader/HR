@@ -63,6 +63,13 @@ namespace HR.Services.Assessments
             var competencyLoad = await LoadCompetencyScoresAsync(db, analytics, employees, attempts, selectedCycleId);
             var competencyScores = competencyLoad.Rows;
             var competencyScoresLimited = competencyLoad.EmployeesLeftOut;
+            var managerScoreCompare = await LoadManagerScoreDifferenceAsync(
+                db,
+                employees,
+                attempts,
+                selectedCycleId,
+                selectedDepartmentId,
+                competencyScoresLimited);
             var targets = await LoadCompetencyTargetsAsync(db, employeeIds);
 
             var gaps = BuildGaps(employees, competencyScores, targets, selectedDepartmentId);
@@ -133,6 +140,10 @@ namespace HR.Services.Assessments
                 HighPotentialCount = highPotential,
                 ActiveProjectCount = activeProjects,
                 CompetencyAccessNotice = competencyAccessNotice,
+                ManagerScoreCompareNotice = managerScoreCompare.CompareNotice,
+                ManagerScoreWarnings = managerScoreCompare.Warnings,
+                ManagerScoreInsufficientNotice = managerScoreCompare.InsufficientNotice,
+                ManagerScoreNeutralNotice = managerScoreCompare.NeutralNotice,
                 IsEmpty = headcount == 0 && attempts.Count == 0 && gaps.Count == 0,
                 EmptyTitle = headcount == 0
                     ? "در محدوده دسترسی شما کارمندی برای تحلیل وجود ندارد."
@@ -186,6 +197,8 @@ namespace HR.Services.Assessments
                     Escape(row.ActiveProjectCountLabel),
                     Escape(row.AverageProjectProgressLabel)));
             }
+
+            AppendManagerScoreCsv(builder, snapshot);
 
             builder.AppendLine("توزیع,بازه,تعداد,درصد");
             foreach (var band in snapshot.Distribution)
@@ -290,6 +303,8 @@ namespace HR.Services.Assessments
                 }
             }
 
+            AppendManagerScoreText(builder, snapshot);
+
             builder.AppendLine();
             builder.AppendLine("توزیع نتایج ارزیابی");
             if (snapshot.Distribution.All(item => item.Count == 0))
@@ -350,6 +365,10 @@ namespace HR.Services.Assessments
                 HighPotentialCount = snapshot.HighPotentialCount,
                 ActiveProjectCount = snapshot.ActiveProjectCount,
                 CompetencyAccessNotice = snapshot.CompetencyAccessNotice,
+                ManagerScoreCompareNotice = snapshot.ManagerScoreCompareNotice,
+                ManagerScoreWarnings = snapshot.ManagerScoreWarnings,
+                ManagerScoreInsufficientNotice = snapshot.ManagerScoreInsufficientNotice,
+                ManagerScoreNeutralNotice = snapshot.ManagerScoreNeutralNotice,
                 IsEmpty = snapshot.IsEmpty,
                 EmptyTitle = snapshot.EmptyTitle,
                 EmptyHint = snapshot.EmptyHint,
@@ -506,7 +525,8 @@ namespace HR.Services.Assessments
                     item.Status,
                     item.SubmittedAt!.Value,
                     item.TotalScore,
-                    item.EvaluationCycleId))
+                    item.EvaluationCycleId,
+                    item.EvaluationType))
                 .ToListAsync();
 
             return rows
@@ -569,35 +589,35 @@ namespace HR.Services.Assessments
                 {
                     var dimensionScores = await db.AttemptDimensionScores.AsNoTracking()
                         .Where(item => readableAttemptIds.Contains(item.AttemptId) && item.CompetencyId != null)
-                        .Select(item => new
-                        {
+                        .Select(item => new StoredDimensionScoreRow(
                             item.AttemptId,
-                            CompetencyId = item.CompetencyId!.Value,
+                            item.DimensionKey,
+                            item.CompetencyId!.Value,
                             item.NormalizedScore,
-                            Code = item.Competency != null ? item.Competency.Code : string.Empty,
-                            Title = item.Competency != null ? item.Competency.Title : string.Empty
-                        })
+                            item.Competency != null ? item.Competency.Code : string.Empty,
+                            item.Competency != null ? item.Competency.Title : string.Empty))
                         .ToListAsync();
 
-                    var attemptEmployee = attempts.ToDictionary(item => item.AttemptId, item => item.EmployeeId);
-                    var employeeMap = employees.ToDictionary(item => item.EmployeeId);
+                    var readableAssessmentIds = attempts
+                        .Where(item => storedReadable.Ids.Contains(item.EmployeeId))
+                        .Select(item => item.AssessmentId)
+                        .Distinct()
+                        .ToList();
+                    var dimensionWeights = readableAssessmentIds.Count == 0
+                        ? new List<DimensionWeightRow>()
+                        : await db.AssessmentDimensions.AsNoTracking()
+                            .Where(item => readableAssessmentIds.Contains(item.AssessmentId))
+                            .Select(item => new DimensionWeightRow(item.AssessmentId, item.Key, item.Weight))
+                            .ToListAsync();
 
-                    foreach (var score in dimensionScores)
-                    {
-                        if (!attemptEmployee.TryGetValue(score.AttemptId, out var employeeId))
-                            continue;
-                        if (!employeeMap.TryGetValue(employeeId, out var employee))
-                            continue;
+                    var storedAnswers = await StoredDimensionAnswerRule.LoadAsync(db, readableAttemptIds);
 
-                        var key = (employeeId, score.CompetencyId);
-                        latest[key] = new CompetencyScoreRow(
-                            employeeId,
-                            employee.DepartmentId,
-                            employee.DepartmentName,
-                            string.IsNullOrWhiteSpace(score.Code) ? score.CompetencyId.ToString("N") : score.Code,
-                            string.IsNullOrWhiteSpace(score.Title) ? score.Code : score.Title,
-                            Math.Round(score.NormalizedScore, 2));
-                    }
+                    latest = CombineStoredCompetencyScores(
+                        dimensionScores,
+                        dimensionWeights,
+                        attempts,
+                        employees,
+                        storedAnswers);
                 }
 
                 return new CompetencyScoreLoad(latest.Values.ToList(), storedReadable.LeftOut);
@@ -623,6 +643,109 @@ namespace HR.Services.Assessments
             }
 
             return new CompetencyScoreLoad(fallbackRows, storedReadable.LeftOut);
+        }
+
+        private static Dictionary<(Guid EmployeeId, Guid CompetencyId), CompetencyScoreRow> CombineStoredCompetencyScores(
+            IReadOnlyList<StoredDimensionScoreRow> dimensionScores,
+            IReadOnlyList<DimensionWeightRow> dimensionWeights,
+            IReadOnlyList<AttemptScopeRow> attempts,
+            IReadOnlyList<EmployeeScopeRow> employees,
+            IReadOnlyList<StoredDimensionAnswerRule.StoredAnswer> storedAnswers)
+        {
+            var latest = new Dictionary<(Guid EmployeeId, Guid CompetencyId), CompetencyScoreRow>();
+            var attemptById = attempts.ToDictionary(item => item.AttemptId);
+            var employeeMap = employees.ToDictionary(item => item.EmployeeId);
+            var answerIndex = StoredDimensionAnswerRule.Index(storedAnswers);
+            var weightsByAssessment = new Dictionary<Guid, Dictionary<string, double>>();
+            foreach (var dimension in dimensionWeights)
+            {
+                var dimKey = dimension.Key?.Trim() ?? string.Empty;
+                if (dimKey.Length == 0)
+                    continue;
+                if (!weightsByAssessment.TryGetValue(dimension.AssessmentId, out var byKey))
+                {
+                    byKey = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                    weightsByAssessment[dimension.AssessmentId] = byKey;
+                }
+
+                byKey[dimKey] = dimension.Weight;
+            }
+
+            var rowsByAttemptCompetency = new Dictionary<(Guid AttemptId, Guid CompetencyId), List<StoredDimensionScoreRow>>();
+            foreach (var score in dimensionScores)
+            {
+                if (!attemptById.ContainsKey(score.AttemptId))
+                    continue;
+                if (StoredDimensionAnswerRule.LeaveOutDimension(
+                    score.AttemptId,
+                    score.DimensionKey,
+                    answerIndex.AttemptsWithAnswers,
+                    answerIndex.AnsweredDimensions))
+                    continue;
+
+                var groupKey = (score.AttemptId, score.CompetencyId);
+                if (!rowsByAttemptCompetency.TryGetValue(groupKey, out var bucket))
+                {
+                    bucket = new List<StoredDimensionScoreRow>();
+                    rowsByAttemptCompetency[groupKey] = bucket;
+                }
+
+                bucket.Add(score);
+            }
+
+            var chosen = new Dictionary<(Guid EmployeeId, Guid CompetencyId), (DateTime SubmittedAt, Guid AttemptId)>();
+            foreach (var pair in rowsByAttemptCompetency)
+            {
+                if (!attemptById.TryGetValue(pair.Key.AttemptId, out var attempt))
+                    continue;
+                if (!employeeMap.TryGetValue(attempt.EmployeeId, out var employee))
+                    continue;
+
+                var orderedRows = pair.Value
+                    .OrderBy(item => (item.DimensionKey ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(item => item.DimensionKey ?? string.Empty, StringComparer.Ordinal)
+                    .ToList();
+                var label = orderedRows[0];
+                weightsByAssessment.TryGetValue(attempt.AssessmentId, out var assessmentWeights);
+                var combined = AssessmentAnalyticsService.ComputeWeightedAverage(
+                    orderedRows.Select(item => (
+                        item.NormalizedScore,
+                        StoredDimensionWeight(assessmentWeights, item.DimensionKey))));
+                var row = new CompetencyScoreRow(
+                    attempt.EmployeeId,
+                    employee.DepartmentId,
+                    employee.DepartmentName,
+                    string.IsNullOrWhiteSpace(label.Code) ? pair.Key.CompetencyId.ToString("N") : label.Code,
+                    string.IsNullOrWhiteSpace(label.Title) ? label.Code : label.Title,
+                    Math.Round(combined, 2));
+
+                var competencyKey = (attempt.EmployeeId, pair.Key.CompetencyId);
+                if (!chosen.TryGetValue(competencyKey, out var current)
+                    || attempt.SubmittedAt > current.SubmittedAt
+                    || (attempt.SubmittedAt == current.SubmittedAt && attempt.AttemptId.CompareTo(current.AttemptId) > 0))
+                {
+                    chosen[competencyKey] = (attempt.SubmittedAt, attempt.AttemptId);
+                    latest[competencyKey] = row;
+                }
+            }
+
+            return latest;
+        }
+
+        private static double StoredDimensionWeight(
+            Dictionary<string, double>? assessmentWeights,
+            string? dimensionKey)
+        {
+            var key = dimensionKey?.Trim() ?? string.Empty;
+            if (assessmentWeights != null
+                && key.Length > 0
+                && assessmentWeights.TryGetValue(key, out var weight)
+                && weight > 0)
+            {
+                return weight;
+            }
+
+            return 1.0;
         }
 
         private static (List<Guid> Ids, bool LeftOut) ReadableComparisonIds(IEnumerable<Guid> employeeIds)
@@ -990,6 +1113,145 @@ namespace HR.Services.Assessments
             _ => 0
         };
 
+        private static async Task<ManagerScoreCompareLoad> LoadManagerScoreDifferenceAsync(
+            PersonnelDbContext db,
+            IReadOnlyList<EmployeeScopeRow> employees,
+            IReadOnlyList<AttemptScopeRow> attempts,
+            Guid? cycleId,
+            short? departmentId,
+            bool employeesLeftOut)
+        {
+            if (employeesLeftOut)
+                return ManagerScoreCompareLoad.Hidden;
+
+            var departments = InScopeDepartments(employees);
+            if (departmentId != null || departments.Count <= 1)
+                return ManagerScoreCompareLoad.Hidden;
+
+            if (cycleId == null)
+            {
+                return new ManagerScoreCompareLoad(
+                    ReportsAnalyticsUiLabels.ManagerScoreCompareSelectCycle,
+                    Array.Empty<ReportsDepartmentScoreDifferenceWarning>(),
+                    string.Empty,
+                    string.Empty);
+            }
+
+            var people = await LoadManagerPersonScoresAsync(db, employees, attempts);
+            var compared = DepartmentManagerScoreDifferenceRules.Compare(departments, people);
+            return new ManagerScoreCompareLoad(
+                ReportsAnalyticsUiLabels.ManagerScoreCompareOnlyManagers,
+                compared.Warnings,
+                compared.InsufficientNotice,
+                compared.NeutralNotice);
+        }
+
+        private static List<DepartmentManagerScoreDepartment> InScopeDepartments(
+            IReadOnlyList<EmployeeScopeRow> employees)
+        {
+            return employees
+                .Where(item => item.DepartmentId.HasValue)
+                .GroupBy(item => item.DepartmentId!.Value)
+                .Select(group => new DepartmentManagerScoreDepartment(
+                    group.Key,
+                    group.Select(item => item.DepartmentName).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name))
+                        ?? ("دپارتمان " + group.Key)))
+                .ToList();
+        }
+
+        private static async Task<List<DepartmentManagerScorePerson>> LoadManagerPersonScoresAsync(
+            PersonnelDbContext db,
+            IReadOnlyList<EmployeeScopeRow> employees,
+            IReadOnlyList<AttemptScopeRow> attempts)
+        {
+            var managerAttempts = attempts
+                .Where(item => string.Equals(
+                    EvaluationTypes.Normalize(item.EvaluationType),
+                    EvaluationTypes.Manager,
+                    StringComparison.Ordinal))
+                .ToList();
+            if (managerAttempts.Count == 0)
+                return new List<DepartmentManagerScorePerson>();
+
+            var readable = ReadableComparisonIds(managerAttempts.Select(item => item.EmployeeId).Distinct());
+            var readableAttemptIds = managerAttempts
+                .Where(item => readable.Ids.Contains(item.EmployeeId))
+                .Select(item => item.AttemptId)
+                .ToList();
+            if (readableAttemptIds.Count == 0)
+                return new List<DepartmentManagerScorePerson>();
+
+            var dimensionScores = await db.AttemptDimensionScores.AsNoTracking()
+                .Where(item => readableAttemptIds.Contains(item.AttemptId) && item.CompetencyId != null)
+                .Select(item => new StoredDimensionScoreRow(
+                    item.AttemptId,
+                    item.DimensionKey,
+                    item.CompetencyId!.Value,
+                    item.NormalizedScore,
+                    item.Competency != null ? item.Competency.Code : string.Empty,
+                    item.Competency != null ? item.Competency.Title : string.Empty))
+                .ToListAsync();
+            if (dimensionScores.Count == 0)
+                return new List<DepartmentManagerScorePerson>();
+
+            var readableAssessmentIds = managerAttempts
+                .Where(item => readable.Ids.Contains(item.EmployeeId))
+                .Select(item => item.AssessmentId)
+                .Distinct()
+                .ToList();
+            var dimensionWeights = readableAssessmentIds.Count == 0
+                ? new List<DimensionWeightRow>()
+                : await db.AssessmentDimensions.AsNoTracking()
+                    .Where(item => readableAssessmentIds.Contains(item.AssessmentId))
+                    .Select(item => new DimensionWeightRow(item.AssessmentId, item.Key, item.Weight))
+                    .ToListAsync();
+
+            var readableManagerAttempts = managerAttempts
+                .Where(item => readable.Ids.Contains(item.EmployeeId))
+                .ToList();
+            var storedAnswers = await StoredDimensionAnswerRule.LoadAsync(db, readableAttemptIds);
+            var latest = CombineStoredCompetencyScores(
+                dimensionScores,
+                dimensionWeights,
+                readableManagerAttempts,
+                employees,
+                storedAnswers);
+
+            return latest.Values
+                .GroupBy(item => item.EmployeeId)
+                .Select(group => new DepartmentManagerScorePerson(
+                    group.Key,
+                    group.Select(item => item.DepartmentId).First(),
+                    group.Average(item => item.Score)))
+                .ToList();
+        }
+
+        private static void AppendManagerScoreCsv(StringBuilder builder, ReportsAnalyticsSnapshot snapshot)
+        {
+            if (!string.IsNullOrWhiteSpace(snapshot.ManagerScoreCompareNotice))
+                builder.AppendLine(Csv("پوشش", "مقایسه ارزیابی مدیران", snapshot.ManagerScoreCompareNotice, string.Empty));
+
+            foreach (var warning in snapshot.ManagerScoreWarnings)
+                builder.AppendLine(Csv("پوشش", warning.DepartmentName, warning.Line, string.Empty));
+
+            if (!string.IsNullOrWhiteSpace(snapshot.ManagerScoreInsufficientNotice))
+                builder.AppendLine(Csv("پوشش", "مقایسه ارزیابی مدیران", snapshot.ManagerScoreInsufficientNotice, string.Empty));
+            if (!string.IsNullOrWhiteSpace(snapshot.ManagerScoreNeutralNotice))
+                builder.AppendLine(Csv("پوشش", "مقایسه ارزیابی مدیران", snapshot.ManagerScoreNeutralNotice, string.Empty));
+        }
+
+        private static void AppendManagerScoreText(StringBuilder builder, ReportsAnalyticsSnapshot snapshot)
+        {
+            if (!string.IsNullOrWhiteSpace(snapshot.ManagerScoreCompareNotice))
+                builder.AppendLine("- " + snapshot.ManagerScoreCompareNotice);
+            foreach (var warning in snapshot.ManagerScoreWarnings)
+                builder.AppendLine("- " + warning.Line);
+            if (!string.IsNullOrWhiteSpace(snapshot.ManagerScoreInsufficientNotice))
+                builder.AppendLine("- " + snapshot.ManagerScoreInsufficientNotice);
+            if (!string.IsNullOrWhiteSpace(snapshot.ManagerScoreNeutralNotice))
+                builder.AppendLine("- " + snapshot.ManagerScoreNeutralNotice);
+        }
+
         private static string Csv(string section, string title, string value, string hint)
             => string.Join(",", Escape(section), Escape(title), Escape(value), Escape(hint));
 
@@ -1070,7 +1332,8 @@ namespace HR.Services.Assessments
             string Status,
             DateTime SubmittedAt,
             double? TotalScore,
-            Guid? EvaluationCycleId);
+            Guid? EvaluationCycleId,
+            string EvaluationType);
 
         private sealed record CompetencyScoreRow(
             Guid EmployeeId,
@@ -1080,6 +1343,19 @@ namespace HR.Services.Assessments
             string CompetencyTitle,
             double Score);
 
+        private sealed record StoredDimensionScoreRow(
+            Guid AttemptId,
+            string DimensionKey,
+            Guid CompetencyId,
+            double NormalizedScore,
+            string Code,
+            string Title);
+
+        private sealed record DimensionWeightRow(
+            Guid AssessmentId,
+            string Key,
+            double Weight);
+
         private sealed record CompetencyTarget(double TargetScore, bool IsCritical);
 
         private sealed record CompetencyScoreLoad(IReadOnlyList<CompetencyScoreRow> Rows, bool EmployeesLeftOut)
@@ -1088,5 +1364,18 @@ namespace HR.Services.Assessments
         }
 
         private sealed record NineBoxLoad(bool Available, IReadOnlyList<ReportsNineBoxCell> Cells, string Hint);
+
+        private sealed record ManagerScoreCompareLoad(
+            string CompareNotice,
+            IReadOnlyList<ReportsDepartmentScoreDifferenceWarning> Warnings,
+            string InsufficientNotice,
+            string NeutralNotice)
+        {
+            public static ManagerScoreCompareLoad Hidden { get; } = new(
+                string.Empty,
+                Array.Empty<ReportsDepartmentScoreDifferenceWarning>(),
+                string.Empty,
+                string.Empty);
+        }
     }
 }

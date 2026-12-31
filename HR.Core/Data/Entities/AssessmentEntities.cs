@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 namespace HR.Data.Entities
 {
@@ -240,6 +241,10 @@ namespace HR.Data.Entities
         public int AttemptNumber { get; set; } = 1;
         public DateTime? ValidUntil { get; set; }
         public string? ResponseDisposition { get; set; }
+        /// <summary>
+        /// حسابی که این تلاش را ذخیره کرده است. در خواندن، خروجی و گزارش نشان داده نمی‌شود.
+        /// </summary>
+        [JsonIgnore]
         public Guid? RecordedByUserId { get; set; }
         public Assessment Assessment { get; set; } = null!;
         public Employee Employee { get; set; } = null!;

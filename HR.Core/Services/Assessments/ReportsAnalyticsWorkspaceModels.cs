@@ -14,6 +14,12 @@ namespace HR.Services.Assessments
         public const string AccessDenied = "برای مشاهده گزارش‌های سرمایه انسانی باید وارد سامانه شوید.";
         public const string DefaultTargetHint = "هدف پیش‌فرض شایستگی ۷۰ است؛ در صورت وجود پروفایل شغلی، سطح الزامی همان شغل استفاده می‌شود.";
         public const string CompetencyAccessNotice = "برخی کارکنان به‌خاطر دسترسی این حساب در بخش شایستگی نیامده‌اند.";
+        public const string ManagerScoreCompareOnlyManagers = "در این بخش فقط ارزیابی مدیران مقایسه می‌شود.";
+        public const string ManagerScoreCompareSelectCycle = "برای مقایسه دپارتمان‌ها یک چرخه ارزیابی را انتخاب کنید.";
+        public const string ManagerScoreCompareInsufficientPrefix = "داده کافی برای مقایسه نیست: ";
+        public const string ManagerScoreCompareNeutral = "فاصله میانگین ارزیابی مدیران به حد هشدار نرسید.";
+        public const string ManagerScoreAverageLabel = "میانگین ارزیابی مدیران";
+        public const string ManagerScoreCompareReviewHint = "میانگین ارزیابی مدیران در این دپارتمان با بقیه فاصله زیادی دارد و بهتر است بررسی شود.";
 
         public const string ViewExecutive = "نمای اجرایی";
         public const string ViewHumanResources = "نمای منابع انسانی";
@@ -213,9 +219,31 @@ namespace HR.Services.Assessments
         public int? HighPotentialCount { get; init; }
         public int ActiveProjectCount { get; init; }
         public string CompetencyAccessNotice { get; init; } = string.Empty;
+        public string ManagerScoreCompareNotice { get; init; } = string.Empty;
+        public IReadOnlyList<ReportsDepartmentScoreDifferenceWarning> ManagerScoreWarnings { get; init; }
+            = Array.Empty<ReportsDepartmentScoreDifferenceWarning>();
+        public string ManagerScoreInsufficientNotice { get; init; } = string.Empty;
+        public string ManagerScoreNeutralNotice { get; init; } = string.Empty;
         public bool IsEmpty { get; init; }
         public string EmptyTitle { get; init; } = string.Empty;
         public string EmptyHint { get; init; } = string.Empty;
         public string TextSummary { get; init; } = string.Empty;
+    }
+
+    public sealed class ReportsDepartmentScoreDifferenceWarning
+    {
+        public short DepartmentId { get; init; }
+        public string DepartmentName { get; init; } = string.Empty;
+        public double DepartmentAverage { get; init; }
+        public int DepartmentCount { get; init; }
+        public double OthersAverage { get; init; }
+        public int OthersCount { get; init; }
+        public double Difference { get; init; }
+        public string DepartmentAverageLabel { get; init; } = ReportsAnalyticsUiLabels.Unassigned;
+        public string DepartmentCountLabel { get; init; } = "۰";
+        public string OthersAverageLabel { get; init; } = ReportsAnalyticsUiLabels.Unassigned;
+        public string OthersCountLabel { get; init; } = "۰";
+        public string DifferenceLabel { get; init; } = ReportsAnalyticsUiLabels.Unassigned;
+        public string Line { get; init; } = string.Empty;
     }
 }

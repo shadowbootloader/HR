@@ -16,6 +16,7 @@ namespace HR.Controls.AddEmployees
         private string _resumePath = string.Empty;
         private Guid _selfId;
         private Guid? _pendingManager;
+        private Guid? _pendingMatrixManager;
         private EmployeeProfile? _pendingProfile;
         private bool _applying;
         private readonly IDbContextFactory<PersonnelDbContext> _dbContextFactory;
@@ -71,6 +72,7 @@ namespace HR.Controls.AddEmployees
             if (CooperationTypeCombo.Items.Count > 0 && CooperationTypeCombo.SelectedIndex < 0) CooperationTypeCombo.SelectedIndex = 0;
             if (DepartmentCombo.Items.Count > 0 && DepartmentCombo.SelectedIndex < 0) DepartmentCombo.SelectedIndex = 0;
             BindManagers(Array.Empty<PersonPick>(), null);
+            await BindMatrixManagersAsync(_pendingMatrixManager);
             ApplyPending();
         }
 
@@ -108,23 +110,50 @@ namespace HR.Controls.AddEmployees
 
         private void BindManagers(IEnumerable<PersonPick> people, Guid? selected)
         {
-            var items = new List<PersonPick> { new() { Id = Guid.Empty, Label = "—" } };
-            items.AddRange(people);
-            DirectManagerCombo.ItemsSource = items;
-            DirectManagerCombo.DisplayMemberPath = nameof(PersonPick.Label);
-            DirectManagerCombo.SelectedValuePath = nameof(PersonPick.Id);
-            DirectManagerCombo.SelectedValue = selected is Guid id && items.Any(item => item.Id == id) ? id : Guid.Empty;
+            BindPersonCombo(DirectManagerCombo, people, selected);
         }
 
-        private void ApplyPending()
+        private async Task BindMatrixManagersAsync(Guid? selected)
+        {
+            try
+            {
+                using var people = new EmployeeService(_dbContextFactory);
+                var options = await people.ListMatrixManagerOptionsAsync(_selfId == Guid.Empty ? null : _selfId);
+                BindPersonCombo(
+                    MatrixManagerCombo,
+                    options.Select(item => new PersonPick { Id = item.EmployeeId, Label = item.Label }),
+                    selected);
+            }
+            catch (Exception ex)
+            {
+                BindPersonCombo(MatrixManagerCombo, Array.Empty<PersonPick>(), null);
+                NotificationService.Warning("مدیر ماتریسی", ex.Message);
+            }
+        }
+
+        private static void BindPersonCombo(ComboBox combo, IEnumerable<PersonPick> people, Guid? selected)
+        {
+            var items = new List<PersonPick> { new() { Id = Guid.Empty, Label = "—" } };
+            items.AddRange(people);
+            combo.ItemsSource = items;
+            combo.DisplayMemberPath = nameof(PersonPick.Label);
+            combo.SelectedValuePath = nameof(PersonPick.Id);
+            combo.SelectedValue = selected is Guid id && items.Any(item => item.Id == id) ? id : Guid.Empty;
+        }
+
+        private async void ApplyPending()
         {
             if (_pendingProfile == null || DepartmentCombo.Items.Count == 0) return;
             _applying = true;
             SelectText(DepartmentCombo, _pendingProfile.DepartmentName);
             _selfId = _pendingProfile.EmployeeKey;
             _pendingManager = _pendingProfile.DirectManagerEmployeeId;
+            _pendingMatrixManager = _pendingProfile.MatrixManagerEmployeeId;
             _applying = false;
             DepartmentCombo_SelectionChanged(DepartmentCombo, null!);
+            var selectedMatrix = _pendingMatrixManager;
+            _pendingMatrixManager = null;
+            await BindMatrixManagersAsync(selectedMatrix);
         }
 
         private void CVImageBtn_Click(object sender, RoutedEventArgs e)
@@ -166,6 +195,9 @@ namespace HR.Controls.AddEmployees
             profile.DepartmentName = BlankDash(DepartmentCombo.Text);
             profile.DirectManagerEmployeeId = DirectManagerCombo.SelectedValue is Guid manager && manager != Guid.Empty
                 ? manager
+                : null;
+            profile.MatrixManagerEmployeeId = MatrixManagerCombo.SelectedValue is Guid matrix && matrix != Guid.Empty
+                ? matrix
                 : null;
             info.Post = NullIfEmpty(SelectedPostTB.Text);
             info.Position = BlankDash(OragPlaceCombo.Text);

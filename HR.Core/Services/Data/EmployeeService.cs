@@ -428,6 +428,27 @@ namespace HR.Services.Data
                 .ToListAsync();
         }
 
+        public async Task<List<DirectManagerOption>> ListMatrixManagerOptionsAsync(Guid? excludeEmployeeId)
+        {
+            EmployeeReadAccess.RequireAuthenticated();
+            await using var operation = Enter();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(Db);
+            if (!EmployeeReadAccess.CanReadDirectory)
+                return new List<DirectManagerOption>();
+            return await Db.Employees.AsNoTracking()
+                .Where(item => !item.IsDeleted)
+                .Where(item => excludeEmployeeId == null || item.EmployeeId != excludeEmployeeId)
+                .OrderBy(item => item.LastName)
+                .ThenBy(item => item.FirstName)
+                .Select(item => new DirectManagerOption
+                {
+                    EmployeeId = item.EmployeeId,
+                    Label = (item.FirstName + " " + item.LastName).Trim()
+                        + (item.Supplement != null ? " — " + item.Supplement.PersonnelCode : string.Empty)
+                })
+                .ToListAsync();
+        }
+
         // ==================== نوشتن ====================
 
         public async Task<Employee> CreateAsync(Employee employee)
@@ -844,6 +865,7 @@ namespace HR.Services.Data
             employee.ExemptionReason = null;
             employee.Supplement?.Department = null!;
             if (employee.Supplement != null) employee.Supplement.DirectManager = null;
+            if (employee.Supplement != null) employee.Supplement.MatrixManager = null;
             employee.Supplement?.InsuranceType = null!;
             employee.Supplement?.CooperationType = null!;
             if (employee.Supplement != null) employee.Supplement.Employee = null!;
@@ -1433,6 +1455,24 @@ namespace HR.Services.Data
                             && !item.Employee.IsDeleted);
                     if (!sameDepartment)
                         throw new InvalidOperationException("مدیر مستقیم باید از کارکنان فعال همان دپارتمان باشد.");
+                }
+
+                if (employee.Supplement.MatrixManagerEmployeeId is Guid matrixManagerId)
+                {
+                    if (matrixManagerId == Guid.Empty)
+                    {
+                        employee.Supplement.MatrixManagerEmployeeId = null;
+                    }
+                    else
+                    {
+                        if (matrixManagerId == employee.EmployeeId)
+                            throw new InvalidOperationException("کارمند نمی‌تواند مدیر ماتریسی خودش باشد.");
+
+                        var liveMatrixManager = await Db.Employees.AsNoTracking()
+                            .AnyAsync(item => item.EmployeeId == matrixManagerId && !item.IsDeleted);
+                        if (!liveMatrixManager)
+                            throw new InvalidOperationException("مدیر ماتریسی باید از کارکنان فعال باشد.");
+                    }
                 }
 
                 if (string.IsNullOrWhiteSpace(employee.Supplement.PersonnelCode))

@@ -174,6 +174,7 @@ namespace HR.Services.Assessments
         public bool CanMarkInProgress { get; init; }
         public bool CanMarkAssigned { get; init; }
         public bool CanCancel { get; init; }
+        public bool WriteActionsEnabled { get; set; } = true;
     }
 
     public sealed class EvidenceRowItem
@@ -250,6 +251,7 @@ namespace HR.Services.Assessments
         public string StatusForeground { get; init; } = "#F87171";
         public string StatusBackground { get; init; } = "#2B1419";
         public bool CanResolve { get; init; }
+        public bool WriteActionsEnabled { get; set; } = true;
     }
 
     public sealed class DocumentLinkRowItem
@@ -267,6 +269,7 @@ namespace HR.Services.Assessments
         public string CreatedAtText { get; init; } = string.Empty;
         public string VerificationStatusLabel { get; init; } = string.Empty;
         public bool CanRemove { get; init; }
+        public bool WriteActionsEnabled { get; set; } = true;
     }
 
     public sealed class AssessmentEvidenceExecutionSnapshot

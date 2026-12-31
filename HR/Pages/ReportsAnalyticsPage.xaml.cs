@@ -81,6 +81,19 @@ namespace HR.Pages
                 : Visibility.Visible;
             GapEmptyText.Visibility = snapshot.Gaps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             CoverageEmptyText.Visibility = snapshot.Coverage.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            CoverageManagerCompareNoticeText.Text = snapshot.ManagerScoreCompareNotice;
+            CoverageManagerCompareNoticeText.Visibility = string.IsNullOrWhiteSpace(snapshot.ManagerScoreCompareNotice)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            ManagerScoreWarningItems.ItemsSource = snapshot.ManagerScoreWarnings;
+            CoverageManagerScoreInsufficientText.Text = snapshot.ManagerScoreInsufficientNotice;
+            CoverageManagerScoreInsufficientText.Visibility = string.IsNullOrWhiteSpace(snapshot.ManagerScoreInsufficientNotice)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            CoverageManagerScoreNeutralText.Text = snapshot.ManagerScoreNeutralNotice;
+            CoverageManagerScoreNeutralText.Visibility = string.IsNullOrWhiteSpace(snapshot.ManagerScoreNeutralNotice)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
             DistributionEmptyText.Visibility = snapshot.Distribution.All(item => item.Count == 0)
                 ? Visibility.Visible
                 : Visibility.Collapsed;

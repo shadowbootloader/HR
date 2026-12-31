@@ -27,6 +27,8 @@ namespace HR.Services.Auth
         public const string LastActiveAdminDeletionMessage = "آخرین مدیر فعال را نمی‌توان حذف کرد.";
         public const string LastActiveAdminLockFailedMessage = "قفل تغییر مدیران سامانه گرفته نشد. دوباره تلاش کنید.";
         public const string AdminMutationSqlFailedMessage = "تغییر مدیران سامانه انجام نشد. دوباره تلاش کنید.";
+        public const string RecordedAssessmentsDeletionMessage =
+            "این حساب ارزیابی ثبت کرده است و حذف نمی‌شود. به‌جای حذف، حساب را غیرفعال کنید.";
 
         /// <summary>
         /// Serializes admin-reducing mutations inside this process. SQL Server also takes a
@@ -205,9 +207,19 @@ namespace HR.Services.Auth
                     if (IsAdmin(user) && user.IsActive && await CountOtherActiveAdminsAsync(db, userId, cancellationToken) == 0)
                         throw new InvalidOperationException(LastActiveAdminDeletionMessage);
 
+                    if (await db.AssessmentAttempts.AnyAsync(item => item.RecordedByUserId == userId, cancellationToken))
+                        throw new InvalidOperationException(RecordedAssessmentsDeletionMessage);
+
                     db.UserRoles.RemoveRange(user.Roles);
                     db.AppUsers.Remove(user);
-                    await db.SaveChangesAsync(cancellationToken);
+                    try
+                    {
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+                    catch (DbUpdateException ex) when (IsRecordedAssessmentDeleteConflict(ex))
+                    {
+                        throw new InvalidOperationException(RecordedAssessmentsDeletionMessage);
+                    }
                 });
             }, cancellationToken);
         }
@@ -1033,6 +1045,27 @@ namespace HR.Services.Auth
                 EmployeeId = user.EmployeeId,
                 Roles = roles
             };
+        }
+
+        internal static bool IsRecordedAssessmentDeleteConflict(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                var message = current.Message ?? string.Empty;
+                if (message.Contains("RecordedByUserId", StringComparison.OrdinalIgnoreCase)
+                    || message.Contains("FK_AssessmentAttempt_AppUser_RecordedByUserId", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (message.Contains("FOREIGN KEY constraint failed", StringComparison.OrdinalIgnoreCase)
+                    && message.Contains("AssessmentAttempt", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         public void Dispose()

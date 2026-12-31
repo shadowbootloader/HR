@@ -260,20 +260,31 @@ namespace HR.Services.Data
             for (var current = exception; current != null; current = current.InnerException)
             {
                 if (current is SqlException sql && sql.Number == 547
-                    && ContainsForeignKey(sql.Message))
+                    && IsForeignKeyFailureMessage(sql.Message))
                 {
                     return true;
                 }
 
-                if (current.GetType().Name == "SqliteException" && ContainsForeignKey(current.Message))
+                if (current.GetType().Name == "SqliteException" && IsForeignKeyFailureMessage(current.Message))
                     return true;
             }
 
             return false;
         }
 
-        private static bool ContainsForeignKey(string? message)
-            => !string.IsNullOrWhiteSpace(message)
-                && message.Contains("FOREIGN KEY", StringComparison.OrdinalIgnoreCase);
+        internal static bool IsForeignKeyFailureMessage(string? message)
+        {
+            if (string.IsNullOrWhiteSpace(message))
+                return false;
+
+            return ContainsConstraintConflict(message, "FOREIGN KEY constraint")
+                || ContainsConstraintConflict(message, "FOREIGN KEY SAME TABLE constraint")
+                || ContainsConstraintConflict(message, "REFERENCE constraint")
+                || ContainsConstraintConflict(message, "SAME TABLE REFERENCE constraint")
+                || message.Contains("FOREIGN KEY constraint failed", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool ContainsConstraintConflict(string message, string constraintKind)
+            => message.Contains("conflicted with the " + constraintKind, StringComparison.OrdinalIgnoreCase);
     }
 }

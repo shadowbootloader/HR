@@ -592,14 +592,16 @@ namespace HR.Services.Assessments
                         item.EmployeeId,
                         item.AssessmentId,
                         item.Status,
-                        item.TotalScore))
+                        item.TotalScore,
+                        item.ProjectId,
+                        item.EvaluationCycleId,
+                        item.EvaluationType,
+                        item.EvaluatorEmployeeId,
+                        item.SubmittedAt,
+                        item.ResponseDisposition))
                     .ToListAsync(ct))
                     .Where(item => IsCompletedStatus(item.Status))
                     .ToList();
-
-            var completedPairs = completedAttempts
-                .Select(item => (item.EmployeeId, item.AssessmentId))
-                .ToHashSet();
 
             var assignments = activeEmployeeIds.Count == 0
                 ? new List<AssignmentDeptRow>()
@@ -608,7 +610,13 @@ namespace HR.Services.Assessments
                     .Select(item => new AssignmentDeptRow(
                         item.EmployeeId,
                         item.AssessmentId,
-                        item.DueDate))
+                        item.DueDate,
+                        item.Status,
+                        item.CompletedAttemptId,
+                        item.ProjectId,
+                        item.EvaluationCycleId,
+                        item.EvaluationType,
+                        item.EvaluatorEmployeeId))
                     .ToListAsync(ct);
 
             var activeProjects = await db.Projects.AsNoTracking()
@@ -635,7 +643,7 @@ namespace HR.Services.Assessments
             var overdueByDept = new Dictionary<short, int>();
             foreach (var assignment in assignments)
             {
-                if (completedPairs.Contains((assignment.EmployeeId, assignment.AssessmentId)))
+                if (!IsOutstandingAssignment(assignment, completedAttempts))
                     continue;
 
                 var deptId = employeeDeptMap[assignment.EmployeeId];
@@ -886,7 +894,7 @@ namespace HR.Services.Assessments
             return map;
         }
 
-        private static double ComputeWeightedAverage(IEnumerable<(double Value, double Weight)> items)
+        internal static double ComputeWeightedAverage(IEnumerable<(double Value, double Weight)> items)
         {
             double weightedSum = 0;
             double weightSum = 0;
@@ -912,6 +920,38 @@ namespace HR.Services.Assessments
 
         private static bool IsCompletedStatus(string? status)
             => string.Equals(status?.Trim(), CompletedStatus, StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsOutstandingAssignment(
+            AssignmentDeptRow assignment,
+            IReadOnlyList<AttemptDeptRow> completedAttempts)
+        {
+            if (!AssignmentStatuses.IsOpen(assignment.Status) || assignment.CompletedAttemptId != null)
+                return false;
+
+            var probe = new AssessmentAssignment
+            {
+                EmployeeId = assignment.EmployeeId,
+                AssessmentId = assignment.AssessmentId,
+                ProjectId = assignment.ProjectId,
+                EvaluationCycleId = assignment.EvaluationCycleId,
+                EvaluationType = assignment.EvaluationType,
+                EvaluatorEmployeeId = assignment.EvaluatorEmployeeId,
+                Status = assignment.Status,
+                CompletedAttemptId = assignment.CompletedAttemptId
+            };
+            var attempts = completedAttempts.Select(item => new AssessmentAttempt
+            {
+                EmployeeId = item.EmployeeId,
+                AssessmentId = item.AssessmentId,
+                ProjectId = item.ProjectId,
+                EvaluationCycleId = item.EvaluationCycleId,
+                EvaluationType = item.EvaluationType,
+                EvaluatorEmployeeId = item.EvaluatorEmployeeId,
+                SubmittedAt = item.SubmittedAt,
+                ResponseDisposition = item.ResponseDisposition
+            });
+            return AssessmentAssignmentMatching.IsOutstanding(probe, attempts);
+        }
 
         private static bool IsScoredQuestion(bool countsTowardTotal, string? questionType)
             => countsTowardTotal
@@ -964,12 +1004,24 @@ namespace HR.Services.Assessments
             Guid EmployeeId,
             Guid AssessmentId,
             string Status,
-            double? TotalScore);
+            double? TotalScore,
+            int? ProjectId,
+            Guid? EvaluationCycleId,
+            string EvaluationType,
+            Guid? EvaluatorEmployeeId,
+            DateTime? SubmittedAt,
+            string? ResponseDisposition);
 
         private sealed record AssignmentDeptRow(
             Guid EmployeeId,
             Guid AssessmentId,
-            DateTime DueDate);
+            DateTime DueDate,
+            string Status,
+            Guid? CompletedAttemptId,
+            int? ProjectId,
+            Guid? EvaluationCycleId,
+            string EvaluationType,
+            Guid? EvaluatorEmployeeId);
 
         private sealed record TrendAnswerRow(
             Guid AttemptId,
