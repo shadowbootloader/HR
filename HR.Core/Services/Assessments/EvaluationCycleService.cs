@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
@@ -26,6 +27,7 @@ namespace HR.Services.Assessments
         public const string ConcurrentActivationMessage = "این چرخه ارزیابی هم‌زمان توسط کاربر دیگری فعال شد. صفحه را تازه کنید.";
         public const string ActivationFailedMessage = "چرخه ارزیابی فعال نشد و هیچ تغییری ذخیره نشد.";
         public const int OverlapNameLimit = 20;
+        public const int MissingJobProfileNameLimit = 20;
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
 
@@ -254,6 +256,64 @@ namespace HR.Services.Assessments
             return ToRecord(entity);
         }
 
+        public async Task<EvaluationCycleMissingJobProfilePreview> PreviewMissingJobProfilesForActivationAsync(Guid cycleId)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
+
+            await using var db = _factory.CreateDbContext();
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
+
+            EvaluationCycle cycle;
+            if (cycleId == Guid.Empty)
+            {
+                cycle = new EvaluationCycle { Id = Guid.Empty };
+            }
+            else
+            {
+                cycle = await db.EvaluationCycles.AsNoTracking().FirstOrDefaultAsync(item => item.Id == cycleId)
+                    ?? throw new InvalidOperationException(MissingCycleMessage);
+                if (!string.Equals(cycle.Status, EvaluationCycleStatuses.Planned, StringComparison.Ordinal))
+                    return EmptyMissingJobProfilePreview();
+            }
+
+            var plan = await EvaluationCycleSnapshotWriter.PlanAsync(db, cycle, DateTime.UtcNow);
+            if (!plan.TakeNew)
+                return EmptyMissingJobProfilePreview();
+
+            var missing = plan.Employees
+                .Where(item => item.JobProfileId == null)
+                .OrderBy(item => item.LastName, PersianNameComparer)
+                .ThenBy(item => item.FirstName, PersianNameComparer)
+                .ThenBy(item => item.EmployeeId)
+                .ToList();
+
+            var names = new List<string>();
+            var hidden = 0;
+            foreach (var item in missing)
+            {
+                if (!CanReadEmployeeName(item.EmployeeId))
+                {
+                    hidden++;
+                    continue;
+                }
+
+                var name = (item.FirstName + " " + item.LastName).Trim();
+                if (name.Length == 0)
+                    hidden++;
+                else
+                    names.Add(name);
+            }
+
+            return new EvaluationCycleMissingJobProfilePreview
+            {
+                WouldSnapshot = true,
+                Count = missing.Count,
+                Names = names,
+                HiddenCount = hidden
+            };
+        }
+
         public async Task<IReadOnlyList<EvaluationCycleRecord>> ListCyclesAsync(
             string? status = null,
             bool includeInactive = false,
@@ -373,6 +433,43 @@ namespace HR.Services.Assessments
 
             return string.Join(" ", parts);
         }
+
+        public static string? FormatMissingJobProfileWarning(EvaluationCycleMissingJobProfilePreview preview)
+        {
+            ArgumentNullException.ThrowIfNull(preview);
+            if (!preview.WouldSnapshot || preview.Count <= 0)
+                return null;
+
+            var names = preview.Names ?? Array.Empty<string>();
+            var hidden = preview.HiddenCount;
+            var shown = names.Take(MissingJobProfileNameLimit).ToList();
+            var extra = names.Count - shown.Count;
+            var listed = string.Join("، ", shown);
+            if (extra > 0)
+                listed += " و " + EvaluationCycleUiLabels.ToPersianDigits(extra) + " نفر دیگر";
+            if (hidden > 0)
+            {
+                var hiddenText = EvaluationCycleUiLabels.ToPersianDigits(hidden)
+                    + " کارمند دیگر به‌خاطر محدودیت دسترسی نام برده نشد.";
+                listed = listed.Length == 0 ? hiddenText : listed + " " + hiddenText;
+            }
+
+            return EvaluationCycleUiLabels.ToPersianDigits(preview.Count)
+                + " نفر شناسنامه شغلی ندارند و در اسنپ‌شات این دوره بدون شناسنامه ثبت می‌شوند:"
+                + Environment.NewLine
+                + listed;
+        }
+
+        private static EvaluationCycleMissingJobProfilePreview EmptyMissingJobProfilePreview()
+            => new()
+            {
+                WouldSnapshot = false,
+                Count = 0,
+                Names = Array.Empty<string>()
+            };
+
+        private static readonly StringComparer PersianNameComparer =
+            StringComparer.Create(CultureInfo.GetCultureInfo("fa-IR"), ignoreCase: true);
 
         private static async Task<EvaluationCycleSnapshotTakeResult> TakeSnapshotAsync(
             PersonnelDbContext db,

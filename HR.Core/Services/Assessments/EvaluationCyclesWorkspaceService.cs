@@ -102,6 +102,13 @@ namespace HR.Services.Assessments
             return await cycles.UpdateCycleAsync(ToRecord(draft, draft.Id));
         }
 
+        public async Task<EvaluationCycleMissingJobProfilePreview> PreviewMissingJobProfilesForActivationAsync(Guid id)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
+            var cycles = new EvaluationCycleService(_factory);
+            return await cycles.PreviewMissingJobProfilesForActivationAsync(id);
+        }
+
         public async Task<EvaluationCycleRecord> ActivateAsync(Guid id)
         {
             AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
