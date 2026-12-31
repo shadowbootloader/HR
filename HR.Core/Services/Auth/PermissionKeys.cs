@@ -31,6 +31,9 @@ namespace HR.Services.Auth
         public const string JobProfilesRead = "JobProfiles.Read";
         public const string JobProfilesWrite = "JobProfiles.Write";
 
+        public const string KpiRecord = "Kpi.Record";
+        public const string KpiVerify = "Kpi.Verify";
+
         public const string CareerDevelopmentRead = "CareerDevelopment.Read";
         public const string CareerDevelopmentWrite = "CareerDevelopment.Write";
 
@@ -58,6 +61,7 @@ namespace HR.Services.Auth
             EvaluationCyclesRead, EvaluationCyclesWrite,
             CompetenciesRead, CompetenciesWrite,
             JobProfilesRead, JobProfilesWrite,
+            KpiRecord, KpiVerify,
             CareerDevelopmentRead, CareerDevelopmentWrite,
             ReportsRead, ReportsExport,
             RecommendationsRead, RecommendationsWrite,
@@ -89,6 +93,8 @@ namespace HR.Services.Auth
             CompetenciesWrite => "ویرایش / مدیریت شایستگی‌ها",
             JobProfilesRead => "مشاهده شناسنامه شغل",
             JobProfilesWrite => "ویرایش / مدیریت شناسنامه شغل",
+            KpiRecord => "ثبت مشاهده شاخص",
+            KpiVerify => "تأیید مشاهده شاخص",
             CareerDevelopmentRead => "مشاهده توسعه شغلی",
             CareerDevelopmentWrite => "ویرایش / مدیریت توسعه شغلی",
             ReportsRead => "مشاهده گزارش‌ها",
@@ -117,6 +123,7 @@ namespace HR.Services.Auth
                 "EvaluationCycles" => "چرخه‌های ارزیابی",
                 "Competencies" => "شایستگی‌ها",
                 "JobProfiles" => "شناسنامه شغل",
+                "Kpi" => "شاخص عملکرد",
                 "CareerDevelopment" => "توسعه شغلی",
                 "Reports" => "گزارش‌ها",
                 "Recommendations" => "پیشنهادها",

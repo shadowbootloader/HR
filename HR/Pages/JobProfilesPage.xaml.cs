@@ -209,6 +209,9 @@ namespace HR.Pages
         private void AiRoleFit_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new AiWorkspacePage(_dbContextFactory));
 
+        private void KpiProvenance_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new KpiObservationProvenancePage(_dbContextFactory));
+
         private void NewProfile_Click(object sender, RoutedEventArgs e) => ResetForm();
 
         private void ResetForm()
