@@ -261,6 +261,15 @@
                                 </StackPanel>
                             </DockPanel>
                         </Button>
+                        <Button x:Name="LaunchCommittee" Style="{StaticResource LaunchCard}" Tag="committee" Click="Launch_Click">
+                            <DockPanel>
+                                <materialDesign:PackIcon DockPanel.Dock="Right" Kind="Gavel" Width="22" Height="22" Foreground="#F59E0B" Margin="10,0,0,0"/>
+                                <StackPanel>
+                                    <TextBlock Text="کمیته تصمیم" FontWeight="SemiBold"/>
+                                    <TextBlock Text="حد نصاب، رأی و تعارض منافع" Foreground="#94A3B8" FontSize="12"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
                         <Button x:Name="LaunchKpiProvenance" Style="{StaticResource LaunchCard}" Tag="kpi-provenance" Click="Launch_Click">
                             <DockPanel>
                                 <materialDesign:PackIcon DockPanel.Dock="Right" Kind="ChartTimelineVariant" Width="22" Height="22" Foreground="#22D3EE" Margin="10,0,0,0"/>
