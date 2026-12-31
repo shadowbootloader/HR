@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Auth;
@@ -51,6 +52,9 @@ namespace HR.Services.Assessments
             "چرخه‌های مرتبط مدرک هم‌زمان تغییر کرد و ثبت انجام نشد.";
         internal const int RelatedCycleLockAttempts = 5;
         internal static Func<Task>? TestHookAfterRelatedCycleLoad;
+        internal static Func<Task>? TestHookBeforeEvidenceSaveChanges;
+
+        private static readonly ConcurrentDictionary<int, SemaphoreSlim> EvidenceGates = new();
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
 
@@ -142,9 +146,11 @@ namespace HR.Services.Assessments
                 };
 
                 db.AssessmentEvidences.Add(evidence);
-                await db.SaveChangesAsync();
+                await SaveEvidenceChangesAsync(db, evidence, relatedCycles);
                 if (normalizedCriterion != null && evaluationCycleId is Guid cycleId)
                 {
+                    await LockEvidenceRowAsync(db, evidence.Id);
+                    await EnsureEvidenceCyclesOpenAsync(db, relatedCycles);
                     db.AssessmentEvidenceCriterionLinks.Add(new AssessmentEvidenceCriterionLink
                     {
                         Id = Guid.NewGuid(),
@@ -153,7 +159,7 @@ namespace HR.Services.Assessments
                         EvaluationCycleId = cycleId,
                         EmployeeId = employeeId
                     });
-                    await db.SaveChangesAsync();
+                    await SaveEvidenceChangesAsync(db, evidence, relatedCycles);
                 }
             });
 
@@ -229,7 +235,7 @@ namespace HR.Services.Assessments
                     return;
                 }
 
-                await db.SaveChangesAsync();
+                await SaveEvidenceChangesAsync(db, evidence, extraCycleId: null);
             });
 
             if (!selfReview && status == EvidenceVerificationStatuses.Rejected)
@@ -311,7 +317,7 @@ namespace HR.Services.Assessments
 
                 try
                 {
-                    await db.SaveChangesAsync(ct);
+                    await SaveEvidenceChangesAsync(db, evidence, evaluationCycleId, ct);
                 }
                 catch (DbUpdateException)
                 {
@@ -886,7 +892,7 @@ WHERE [Id] = {cycleId}");
                 }
             }
 
-            await db.SaveChangesAsync();
+            await SaveEvidenceChangesAsync(db, evidence, extraCycleId: null);
             var confirmed = await EncryptedAudit.WriteAndConfirmAsync(new EncryptedAuditWrite
             {
                 Level = "Information",
@@ -1021,28 +1027,122 @@ WHERE [Id] = {cycleId}");
                     await TestHookAfterRelatedCycleLoad();
 
                 var retry = false;
+                if (TestHookBeforeEvidenceSaveChanges != null)
+                    await TestHookBeforeEvidenceSaveChanges();
+
+                var evidenceGate = EvidenceGates.GetOrAdd(evidence.Id, static _ => new SemaphoreSlim(1, 1));
                 await EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, lockedCycles, async () =>
                 {
-                    await db.Entry(evidence).ReloadAsync();
-                    var currentCycles = await LoadRelatedCycleIdsAsync(db, evidence);
-                    if (extraCycleId is Guid currentExtra && currentExtra != Guid.Empty)
-                        currentCycles.Add(currentExtra);
-                    currentCycles = currentCycles.Distinct().ToList();
-                    if (currentCycles.Any(id => !lockedCycles.Contains(id)))
+                    await evidenceGate.WaitAsync();
+                    try
+                    {
+                        await LockEvidenceRowAsync(db, evidence.Id);
+                        await db.Entry(evidence).ReloadAsync();
+                        var currentCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+                        if (extraCycleId is Guid currentExtra && currentExtra != Guid.Empty)
+                            currentCycles.Add(currentExtra);
+                        currentCycles = currentCycles.Distinct().ToList();
+                        if (currentCycles.Any(id => !lockedCycles.Contains(id)))
+                        {
+                            retry = true;
+                            return;
+                        }
+
+                        await EnsureEvidenceCyclesOpenAsync(db, currentCycles);
+                        await write();
+                    }
+                    catch (RelatedCycleSetChangedRetryException)
                     {
                         retry = true;
-                        return;
                     }
-
-                    await EnsureEvidenceCyclesOpenAsync(db, currentCycles);
-                    await write();
+                    finally
+                    {
+                        evidenceGate.Release();
+                    }
                 });
 
                 if (!retry)
                     return;
+
+                foreach (var entry in db.ChangeTracker.Entries().Where(item => !ReferenceEquals(item.Entity, evidence)).ToList())
+                    entry.State = EntityState.Detached;
+                await db.Entry(evidence).ReloadAsync();
             }
 
             throw new InvalidOperationException(RelatedCycleSetChangedMessage);
+        }
+
+        private static async Task LockEvidenceRowAsync(PersonnelDbContext db, int evidenceId)
+        {
+            if (!db.Database.IsSqlServer() || evidenceId <= 0)
+                return;
+
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+SELECT [Id]
+FROM [AssessmentEvidence] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
+WHERE [Id] = {evidenceId}");
+        }
+
+        private static async Task SaveEvidenceChangesAsync(
+            PersonnelDbContext db,
+            AssessmentEvidence evidence,
+            Guid? extraCycleId,
+            CancellationToken ct = default)
+        {
+            if (TestHookBeforeEvidenceSaveChanges != null)
+                await TestHookBeforeEvidenceSaveChanges();
+
+            if (evidence.Id > 0)
+            {
+                var lockedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+                // The in-memory evidence row may already carry a pending cycle assignment.
+                if (evidence.EvaluationCycleId is Guid pendingCycle && pendingCycle != Guid.Empty)
+                    lockedCycles.Add(pendingCycle);
+                if (extraCycleId is Guid extra && extra != Guid.Empty)
+                    lockedCycles.Add(extra);
+                var currentCycles = await LoadRelatedCycleIdsFromStoreAsync(db, evidence.Id);
+                if (extraCycleId is Guid currentExtra && currentExtra != Guid.Empty)
+                    currentCycles.Add(currentExtra);
+                if (currentCycles.Any(id => !lockedCycles.Contains(id)))
+                    throw new RelatedCycleSetChangedRetryException();
+                await EnsureEvidenceCyclesOpenAsync(db, currentCycles);
+            }
+
+            await db.SaveChangesAsync(ct);
+        }
+
+        private static async Task SaveEvidenceChangesAsync(
+            PersonnelDbContext db,
+            AssessmentEvidence evidence,
+            IReadOnlyCollection<Guid> lockedCycles)
+        {
+            if (TestHookBeforeEvidenceSaveChanges != null)
+                await TestHookBeforeEvidenceSaveChanges();
+            await EnsureEvidenceCyclesOpenAsync(db, lockedCycles);
+            await db.SaveChangesAsync();
+        }
+
+        private static async Task<List<Guid>> LoadRelatedCycleIdsFromStoreAsync(
+            PersonnelDbContext db,
+            int evidenceId)
+        {
+            var stored = await db.AssessmentEvidences.AsNoTracking()
+                .Where(item => item.Id == evidenceId)
+                .Select(item => new { item.EvaluationCycleId, item.AttemptId })
+                .FirstOrDefaultAsync();
+            if (stored == null)
+                return [];
+
+            return await LoadRelatedCycleIdsAsync(db, new AssessmentEvidence
+            {
+                Id = evidenceId,
+                EvaluationCycleId = stored.EvaluationCycleId,
+                AttemptId = stored.AttemptId
+            });
+        }
+
+        private sealed class RelatedCycleSetChangedRetryException : Exception
+        {
         }
 
         private static async Task EnsureEvidenceCyclesOpenAsync(
