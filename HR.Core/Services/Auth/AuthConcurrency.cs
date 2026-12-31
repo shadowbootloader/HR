@@ -292,6 +292,17 @@ namespace HR.Services.Auth
             return false;
         }
 
+        internal static bool ExceptionIsSqlDeadlock(Exception? exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                if (current is SqlException sql && SqlExceptionIsDeadlock(sql))
+                    return true;
+            }
+
+            return false;
+        }
+
         public static Exception ClassifyAppLockResult(int code, string resource, int timeoutMs = AuthLockCatalog.DefaultTimeoutMs)
         {
             return code switch

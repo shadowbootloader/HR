@@ -1,6 +1,7 @@
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
+using HR.Services.Compensation;
 using HR.Services.Files;
 using Microsoft.EntityFrameworkCore;
 
@@ -101,6 +102,8 @@ namespace HR.Services.Data
                     : null;
                 try
                 {
+                    if (await CompensationAutoRecalc.IsSchemaReadyAsync(Db))
+                        await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(Db, employeeId());
                     var saved = await persistEmployee();
                     await PersistInterviewsAsync(employeeId(), employeeDrafts);
                     if (tx != null)

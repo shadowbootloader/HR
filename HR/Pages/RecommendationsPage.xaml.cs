@@ -176,7 +176,7 @@ namespace HR.Pages
                 DetailBadge.BorderBrush = BrushFrom(row.KindBorder);
                 DetailBadgeText.Text = row.KindLabel;
                 DetailBadgeText.Foreground = BrushFrom(row.KindForeground);
-                BindBreakdown(row.Breakdowns);
+                BindBreakdown(row.Breakdowns, row.BreakdownEmptyLabel);
                 DetailNextStepItems.ItemsSource = row.NextSteps;
                 return;
             }
@@ -201,9 +201,12 @@ namespace HR.Pages
             DetailNextStepItems.ItemsSource = match.NextSteps;
         }
 
-        private void BindBreakdown(IReadOnlyList<CompetencyBreakdownRow> breakdowns)
+        private void BindBreakdown(IReadOnlyList<CompetencyBreakdownRow> breakdowns, string? emptyLabel = null)
         {
             DetailBreakdownItems.ItemsSource = breakdowns;
+            DetailBreakdownEmpty.Text = string.IsNullOrWhiteSpace(emptyLabel)
+                ? RecommendationUiLabels.TalentBreakdownEmpty
+                : emptyLabel;
             DetailBreakdownEmpty.Visibility = breakdowns.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 

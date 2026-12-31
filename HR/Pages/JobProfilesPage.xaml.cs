@@ -10,6 +10,7 @@ using HR.Data.Entities;
 using HR.Services;
 using HR.Services.Assessments;
 using HR.Services.Auth;
+using HR.Services.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace HR.Pages
@@ -269,7 +270,7 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                FormErrorText.Text = ex.Message;
+                FormErrorText.Text = SaveErrorText(ex);
             }
         }
 
@@ -309,7 +310,7 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                FormErrorText.Text = ex.Message;
+                FormErrorText.Text = SaveErrorText(ex);
             }
         }
 
@@ -338,7 +339,7 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                FormErrorText.Text = ex.Message;
+                FormErrorText.Text = SaveErrorText(ex);
             }
         }
 
@@ -395,10 +396,16 @@ namespace HR.Pages
             }
             catch (Exception ex)
             {
-                FormErrorText.Text = ex.Message;
-                StatusText.Text = ex.Message;
+                var message = SaveErrorText(ex);
+                FormErrorText.Text = message;
+                StatusText.Text = message;
             }
         }
+
+        private static string SaveErrorText(Exception ex)
+            => EmployeeSaveDeadlock.IsSqlDeadlock(ex)
+                ? EmployeeSaveDeadlock.NothingSavedRetryMessage
+                : ex.Message;
 
         private async Task BeginEditAsync(Guid id)
         {
