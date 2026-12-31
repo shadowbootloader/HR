@@ -265,7 +265,7 @@ public class DepartmentDeleteBlockerTests : IAsyncLifetime
         }
         finally
         {
-            try { Directory.Delete(storageRoot, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(storageRoot, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
