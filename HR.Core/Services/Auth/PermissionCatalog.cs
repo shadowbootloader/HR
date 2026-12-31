@@ -48,6 +48,7 @@ namespace HR.Services.Auth
                     PermissionKeys.ProjectsRead,
                     PermissionKeys.AssessmentsRead,
                     PermissionKeys.AssessmentsWrite,
+                    PermissionKeys.AssessmentsVerifyEvidence,
                     PermissionKeys.EvaluationCyclesRead,
                     PermissionKeys.CompetenciesRead,
                     PermissionKeys.JobProfilesRead,
@@ -127,6 +128,7 @@ namespace HR.Services.Auth
                || key is PermissionKeys.AiWorkspaceConfigure
                    or PermissionKeys.UsersAndAccessManage
                    or PermissionKeys.DepartmentsApproveChart
+                   or PermissionKeys.AssessmentsVerifyEvidence
                    or PermissionKeys.KpiRecord
                    or PermissionKeys.KpiVerify;
 

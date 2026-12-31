@@ -37,6 +37,16 @@ namespace HR.Services.Assessments
         public const string SelfReviewAuditLoggingDisabledMessage = "بازبینی ذخیره نشد؛ ثبت گزارش رمزنگاری‌شده خاموش است. مدیر سیستم باید ثبت گزارش را روشن کند.";
         public const string SelfReviewAuditMissingPublicKeyMessage = "بازبینی ذخیره نشد؛ کلید عمومی گزارش رمزنگاری‌شده تنظیم نشده است. مدیر سیستم باید کلید گزارش را تنظیم کند.";
         public const string UnlinkedCriterionTitle = "بدون معیار";
+        public const string ConflictedVerifierMessage =
+            "بازبین دارای تعارض نمی‌تواند مدرک کارمند مورد ارزیابی را تأیید یا رد کند.";
+        public const string DuplicateCriterionLinkMessage =
+            "این مدرک قبلاً به همین معیار در این چرخه پیوند خورده است. پیوند دوم فقط با اقدام صریح منابع انسانی برای معیار دیگر مجاز است.";
+        public const string MissingCriterionCodeMessage = "کد معیار الزامی است.";
+        public const string CriterionRequiresCycleMessage = "برای پیوند معیار، انتخاب چرخه ارزیابی الزامی است.";
+        public const string CriterionTooLongMessage = EvidenceRequirementService.CriterionTooLongMessage;
+        public const string EvidenceCycleMismatchMessage = "چرخه پیوند با چرخه ثبت‌شده مدرک یکی نیست.";
+        public const string FinalizedCycleStatusChangeMessage =
+            "پس از نهایی‌شدن چرخه، تغییر وضعیت مدرک مجاز نیست.";
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
 
@@ -56,7 +66,11 @@ namespace HR.Services.Assessments
             Guid? competencyId = null,
             string? description = null,
             string? referencePathOrUrl = null,
-            DateTime? validUntil = null)
+            DateTime? validUntil = null,
+            Guid? evaluationCycleId = null,
+            Guid? jobProfileVersionId = null,
+            string? criterionCode = null,
+            int? contentVersion = null)
         {
             RequireEvidenceRecord(employeeId);
             var type = NormalizeRequired(evidenceType, InvalidEvidenceTypeMessage);
@@ -74,6 +88,20 @@ namespace HR.Services.Assessments
             var evaluationType = await LoadAttemptEvaluationTypeAsync(db, attemptId);
             await EnsureProjectAsync(db, projectId);
             await EnsureCompetencyAsync(db, competencyId);
+            await EnsureCycleAsync(db, evaluationCycleId);
+            var normalizedCriterion = NormalizeCriterionCode(criterionCode);
+            if (normalizedCriterion != null && evaluationCycleId is null)
+                throw new InvalidOperationException(CriterionRequiresCycleMessage);
+            await EvidenceRequirementService.EnsureCycleOpenForEvidenceChangeAsync(
+                db, evaluationCycleId, CancellationToken.None);
+            var resolvedVersionId = jobProfileVersionId
+                ?? await ResolveSnapshotVersionAsync(db, evaluationCycleId, employeeId);
+            if (resolvedVersionId is Guid versionId
+                && !await db.JobProfileVersions.AsNoTracking().AnyAsync(item => item.Id == versionId))
+            {
+                throw new InvalidOperationException(EvidenceRequirementService.MissingVersionMessage);
+            }
+
             var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
                 db, employeeId, attemptId, evaluationType, AuthSession.ActorName, verifiedBy: null);
 
@@ -97,11 +125,28 @@ namespace HR.Services.Assessments
                 VerificationStatus = EvidenceVerificationStatuses.Pending,
                 VerifiedBy = null,
                 VerifiedAt = null,
-                ValidUntil = normalizedValidUntil
+                ValidUntil = normalizedValidUntil,
+                EvaluationCycleId = evaluationCycleId,
+                JobProfileVersionId = resolvedVersionId,
+                CriterionCode = normalizedCriterion,
+                ContentVersion = contentVersion is int version && version >= 1 ? version : 1
             };
 
             db.AssessmentEvidences.Add(evidence);
             await db.SaveChangesAsync();
+            if (normalizedCriterion != null && evaluationCycleId is Guid cycleId)
+            {
+                db.AssessmentEvidenceCriterionLinks.Add(new AssessmentEvidenceCriterionLink
+                {
+                    Id = Guid.NewGuid(),
+                    EvidenceId = evidence.Id,
+                    CriterionCode = normalizedCriterion,
+                    EvaluationCycleId = cycleId,
+                    EmployeeId = employeeId
+                });
+                await db.SaveChangesAsync();
+            }
+
             return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType, nameAccounts);
         }
 
@@ -113,6 +158,7 @@ namespace HR.Services.Assessments
         {
             NoteWasUsed = false;
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsVerifyEvidence);
             var status = NormalizeRequired(verificationStatus, InvalidReviewStatusMessage);
             if (!EvidenceVerificationStatuses.IsReviewOutcome(status))
                 throw new InvalidOperationException(InvalidReviewStatusMessage);
@@ -123,11 +169,14 @@ namespace HR.Services.Assessments
             await using var db = _factory.CreateDbContext();
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsVerifyEvidence);
 
             var evidence = await db.AssessmentEvidences.FirstOrDefaultAsync(item => item.Id == evidenceId)
                 ?? throw new InvalidOperationException(MissingEvidenceMessage);
 
             EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
+            EnsureVerifierNotConflicted(evidence);
+            await EnsureEvidenceCycleOpenAsync(db, evidence);
             var selfReview = await EnsureReviewAllowedAsync(db, evidence, rejectReason);
             NoteWasUsed = !selfReview && status == EvidenceVerificationStatuses.Rejected;
 
@@ -187,6 +236,70 @@ namespace HR.Services.Assessments
             return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType, nameAccounts);
         }
 
+        /// <summary>
+        /// پیوند صریح مدرک به یک معیار دیگر. یک فایل نمی‌تواند بی‌صدا چند معیار نامرتبط را پوشش دهد.
+        /// </summary>
+        public async Task<AssessmentEvidenceCriterionLink> LinkEvidenceToCriterionAsync(
+            int evidenceId,
+            string criterionCode,
+            Guid evaluationCycleId,
+            CancellationToken ct = default)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+            var code = NormalizeCriterionCode(criterionCode)
+                ?? throw new InvalidOperationException(MissingCriterionCodeMessage);
+            if (evaluationCycleId == Guid.Empty)
+                throw new InvalidOperationException(MissingCycleMessage);
+
+            await using var db = await _factory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+
+            var evidence = await db.AssessmentEvidences.FirstOrDefaultAsync(item => item.Id == evidenceId, ct)
+                ?? throw new InvalidOperationException(MissingEvidenceMessage);
+            EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
+            await EnsureCycleAsync(db, evaluationCycleId);
+            var relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+            relatedCycles.Add(evaluationCycleId);
+            await EvidenceRequirementService.EnsureCyclesOpenForEvidenceChangeAsync(db, relatedCycles, ct);
+            if (evidence.EvaluationCycleId is Guid recordedCycle && recordedCycle != evaluationCycleId)
+                throw new InvalidOperationException(EvidenceCycleMismatchMessage);
+
+            var exists = await db.AssessmentEvidenceCriterionLinks.AsNoTracking()
+                .AnyAsync(item => item.EvidenceId == evidenceId
+                    && item.CriterionCode == code
+                    && item.EvaluationCycleId == evaluationCycleId, ct);
+            if (exists)
+                throw new InvalidOperationException(DuplicateCriterionLinkMessage);
+
+            var link = new AssessmentEvidenceCriterionLink
+            {
+                Id = Guid.NewGuid(),
+                EvidenceId = evidence.Id,
+                CriterionCode = code,
+                EvaluationCycleId = evaluationCycleId,
+                EmployeeId = evidence.EmployeeId
+            };
+            db.AssessmentEvidenceCriterionLinks.Add(link);
+            if (string.IsNullOrWhiteSpace(evidence.CriterionCode))
+                evidence.CriterionCode = code;
+            if (evidence.EvaluationCycleId == null)
+                evidence.EvaluationCycleId = evaluationCycleId;
+            if (evidence.JobProfileVersionId == null)
+                evidence.JobProfileVersionId = await ResolveSnapshotVersionAsync(db, evaluationCycleId, evidence.EmployeeId);
+
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                throw new InvalidOperationException(DuplicateCriterionLinkMessage);
+            }
+
+            return link;
+        }
+
         public async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync()
         {
             await using var db = _factory.CreateDbContext();
@@ -223,7 +336,8 @@ namespace HR.Services.Assessments
                 evidence.VerifiedBy,
                 actorNames);
 
-            var canReview = PermissionRuntime.Has(PermissionKeys.AssessmentsWrite);
+            var canReview = PermissionRuntime.Has(PermissionKeys.AssessmentsWrite)
+                && PermissionRuntime.Has(PermissionKeys.AssessmentsVerifyEvidence);
             var rows = new List<AssessmentEvidenceHistoryEvent>(events.Count);
             foreach (var item in events)
             {
@@ -371,6 +485,17 @@ namespace HR.Services.Assessments
                     .Where(item => competencyIds.Contains(item.Id))
                     .ToDictionaryAsync(item => item.Id, item => item.Title);
 
+            var cycleIds = evidence
+                .Where(item => item.EvaluationCycleId.HasValue)
+                .Select(item => item.EvaluationCycleId!.Value)
+                .Distinct()
+                .ToArray();
+            var cycleTitles = cycleIds.Length == 0
+                ? new Dictionary<Guid, string>()
+                : await db.EvaluationCycles.AsNoTracking()
+                    .Where(item => cycleIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.Title);
+
             var now = DateTime.UtcNow;
             return evidence
                 .GroupBy(item => item.CompetencyId)
@@ -382,6 +507,12 @@ namespace HR.Services.Assessments
                     CriterionTitle = group.Key is Guid id && titles.TryGetValue(id, out var title)
                         ? title
                         : UnlinkedCriterionTitle,
+                    CriterionCode = group.Select(item => item.CriterionCode).FirstOrDefault(code => !string.IsNullOrWhiteSpace(code)),
+                    EvaluationCycleId = group.Select(item => item.EvaluationCycleId).FirstOrDefault(id => id.HasValue),
+                    CycleTitle = group.Select(item => item.EvaluationCycleId)
+                        .Where(id => id.HasValue && cycleTitles.ContainsKey(id.Value))
+                        .Select(id => cycleTitles[id!.Value])
+                        .FirstOrDefault(),
                     Evidence = group.Select(item => new CriterionEvidenceItem
                     {
                         EvidenceId = item.Id,
@@ -389,7 +520,12 @@ namespace HR.Services.Assessments
                         StoredStatus = item.VerificationStatus,
                         EffectiveStatus = EvidenceVerificationStatuses.EffectiveStatus(
                             item.VerificationStatus, item.ValidUntil, now),
-                        ValidUntil = item.ValidUntil
+                        ValidUntil = item.ValidUntil,
+                        CriterionCode = item.CriterionCode,
+                        EvaluationCycleId = item.EvaluationCycleId,
+                        CycleTitle = item.EvaluationCycleId is Guid cycleId && cycleTitles.TryGetValue(cycleId, out var cycleTitle)
+                            ? cycleTitle
+                            : null
                     }).ToList()
                 })
                 .ToList();
@@ -811,6 +947,91 @@ namespace HR.Services.Assessments
             AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
         }
 
+        private static void EnsureVerifierNotConflicted(AssessmentEvidence evidence)
+        {
+            if (AuthSession.Current?.EmployeeId is not Guid verifierEmployee
+                || verifierEmployee == Guid.Empty
+                || verifierEmployee != evidence.EmployeeId)
+            {
+                return;
+            }
+
+            // بازبینی ثبت خود وقتی بازبین دیگری نیست، مسیر جداگانه WP-00-B است.
+            if (IsCurrentSubmitter(evidence.RecordedBy))
+                return;
+
+            throw new InvalidOperationException(ConflictedVerifierMessage);
+        }
+
+        private static async Task EnsureEvidenceCycleOpenAsync(PersonnelDbContext db, AssessmentEvidence evidence)
+        {
+            var cycleIds = await LoadRelatedCycleIdsAsync(db, evidence);
+            try
+            {
+                await EvidenceRequirementService.EnsureCyclesOpenForEvidenceChangeAsync(
+                    db, cycleIds, CancellationToken.None);
+            }
+            catch (InvalidOperationException ex) when (ex.Message == EvidenceRequirementService.FinalizedCycleMessage)
+            {
+                throw new InvalidOperationException(FinalizedCycleStatusChangeMessage);
+            }
+        }
+
+        private static async Task<List<Guid>> LoadRelatedCycleIdsAsync(
+            PersonnelDbContext db,
+            AssessmentEvidence evidence)
+        {
+            var cycleIds = new List<Guid>();
+            if (evidence.EvaluationCycleId is Guid evidenceCycle && evidenceCycle != Guid.Empty)
+                cycleIds.Add(evidenceCycle);
+
+            if (evidence.AttemptId is Guid attemptId)
+            {
+                var attemptCycle = await db.AssessmentAttempts.AsNoTracking()
+                    .Where(item => item.AttemptId == attemptId)
+                    .Select(item => item.EvaluationCycleId)
+                    .FirstOrDefaultAsync();
+                if (attemptCycle is Guid id && id != Guid.Empty)
+                    cycleIds.Add(id);
+            }
+
+            var linkCycles = await db.AssessmentEvidenceCriterionLinks.AsNoTracking()
+                .Where(item => item.EvidenceId == evidence.Id)
+                .Select(item => item.EvaluationCycleId)
+                .ToListAsync();
+            cycleIds.AddRange(linkCycles.Where(id => id != Guid.Empty));
+            return cycleIds.Distinct().ToList();
+        }
+
+        private static async Task<Guid?> ResolveSnapshotVersionAsync(
+            PersonnelDbContext db,
+            Guid? cycleId,
+            Guid employeeId)
+        {
+            if (cycleId is not Guid id)
+                return null;
+
+            var snapshot = await EvaluationCycleSnapshotReader.LoadForReadableEmployeesAsync(
+                db, id, new[] { employeeId });
+            if (snapshot.HasSnapshot
+                && snapshot.Employees.TryGetValue(employeeId, out var employeeSnapshot))
+            {
+                return employeeSnapshot.JobProfileVersionId;
+            }
+
+            return null;
+        }
+
+        private static string? NormalizeCriterionCode(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+            var code = value.Trim();
+            if (code.Length > EvidenceRequirementService.MaxCriterionCodeLength)
+                throw new InvalidOperationException(CriterionTooLongMessage);
+            return code;
+        }
+
         private static async Task<bool> EnsureReviewAllowedAsync(
             PersonnelDbContext db,
             AssessmentEvidence evidence,
@@ -877,7 +1098,9 @@ namespace HR.Services.Assessments
                     DisplayName = string.IsNullOrWhiteSpace(user.DisplayName) ? user.Username : user.DisplayName.Trim(),
                     EmployeeId = user.EmployeeId,
                     CanWrite = PermissionService.ResolveOne(
-                        PermissionKeys.AssessmentsWrite, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
+                        PermissionKeys.AssessmentsWrite, roles, rules, userOverrides, lastAdminSafety: false).Allowed
+                        && PermissionService.ResolveOne(
+                            PermissionKeys.AssessmentsVerifyEvidence, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
                     CanDecideAppeals = PermissionService.ResolveOne(
                         PermissionKeys.CareerDevelopmentWrite, roles, rules, userOverrides, lastAdminSafety: false).Allowed,
                     CanReadDirectory = PermissionService.ResolveOne(

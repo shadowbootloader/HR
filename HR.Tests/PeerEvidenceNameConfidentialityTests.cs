@@ -177,12 +177,16 @@ public class PeerEvidenceNameConfidentialityTests : IAsyncLifetime
         Assert.Equal(Hidden, linked.RecordedBy);
         await AssertStoredNamesAsync(linked.Id, RecorderName, verifiedBy: null);
 
-        SignInNamed("peer-assessed-admin", "مدیر ارزیابی‌شونده", AppRoles.Admin, employeeId);
+        SignInNamed("peer-reviewer", ReviewerName, AppRoles.Hr);
         var reviewed = await _workspace.ReviewEvidenceAsync(
-            recorded.Id, EvidenceVerificationStatuses.Verified, "یادداشت مدیر ارزیابی‌شونده");
-        Assert.Equal(Hidden, reviewed.RecordedBy);
-        Assert.Equal(Hidden, reviewed.VerifiedBy);
-        await AssertStoredNamesAsync(recorded.Id, RecorderName, "مدیر ارزیابی‌شونده");
+            recorded.Id, EvidenceVerificationStatuses.Verified, "یادداشت بازبین همتا");
+        await AssertStoredNamesAsync(recorded.Id, RecorderName, ReviewerName);
+
+        SignInNamed("peer-assessed-admin", "مدیر ارزیابی‌شونده", AppRoles.Admin, employeeId);
+        var visible = Assert.Single(await _service.ListEvidenceAsync(employeeId: employeeId, attemptId: attemptId), item => item.Id == recorded.Id);
+        Assert.Equal(Hidden, visible.RecordedBy);
+        Assert.Equal(Hidden, visible.VerifiedBy);
+        await AssertStoredNamesAsync(recorded.Id, RecorderName, ReviewerName);
     }
 
     [Fact]

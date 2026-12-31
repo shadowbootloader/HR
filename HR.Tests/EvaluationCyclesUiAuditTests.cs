@@ -56,6 +56,9 @@ public class EvaluationCyclesUiAuditTests
         Assert.Contains("ActivateAsync", code);
         Assert.Contains("CloseAsync", code);
         Assert.Contains("ValidateDraft", code);
+        Assert.Contains("PreviewMissingJobProfilesForActivationAsync", code);
+        Assert.Contains("FormatMissingJobProfileWarning", code);
+        Assert.Contains("شناسنامه شغلی ناقص", code);
 
         Assert.Contains("AccessGuard.RequireAuthenticated()", workspace);
         Assert.Contains("AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite)", workspace);

@@ -273,6 +273,12 @@ namespace HR.Pages
             try
             {
                 FormErrorText.Text = string.Empty;
+                var activating = string.Equals(draft.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal)
+                    && (_editingId == null
+                        || !string.Equals(_editingStatus, EvaluationCycleStatuses.Active, StringComparison.Ordinal));
+                if (activating && !await ConfirmMissingJobProfilesAsync(_editingId ?? Guid.Empty))
+                    return;
+
                 if (_editingId == null)
                 {
                     var created = await _workspace.CreateAsync(draft);
@@ -352,6 +358,8 @@ namespace HR.Pages
 
             try
             {
+                if (!await ConfirmMissingJobProfilesAsync(id))
+                    return;
                 var activated = await _workspace.ActivateAsync(id);
                 NotificationService.Success("فعال شد", title);
                 ShowOverlapNotice(activated);
@@ -365,6 +373,21 @@ namespace HR.Pages
                 FormErrorText.Text = ex.Message;
                 StatusText.Text = ex.Message;
             }
+        }
+
+        private async Task<bool> ConfirmMissingJobProfilesAsync(Guid cycleId)
+        {
+            var preview = await _workspace.PreviewMissingJobProfilesForActivationAsync(cycleId);
+            var message = EvaluationCycleService.FormatMissingJobProfileWarning(preview);
+            if (string.IsNullOrWhiteSpace(message))
+                return true;
+
+            var answer = MessageBox.Show(
+                message,
+                "شناسنامه شغلی ناقص",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            return answer == MessageBoxResult.Yes;
         }
 
         private static void ShowOverlapNotice(EvaluationCycleRecord record)

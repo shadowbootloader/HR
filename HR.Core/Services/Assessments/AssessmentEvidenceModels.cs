@@ -133,12 +133,18 @@ namespace HR.Services.Assessments
         public string StoredStatus { get; init; } = string.Empty;
         public string EffectiveStatus { get; init; } = string.Empty;
         public DateTime? ValidUntil { get; init; }
+        public string? CriterionCode { get; init; }
+        public Guid? EvaluationCycleId { get; init; }
+        public string? CycleTitle { get; init; }
     }
 
     public sealed class CriterionEvidenceGroup
     {
         public Guid? CompetencyId { get; init; }
         public string CriterionTitle { get; init; } = string.Empty;
+        public string? CriterionCode { get; init; }
+        public Guid? EvaluationCycleId { get; init; }
+        public string? CycleTitle { get; init; }
         public IReadOnlyList<CriterionEvidenceItem> Evidence { get; init; } = Array.Empty<CriterionEvidenceItem>();
     }
 
