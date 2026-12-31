@@ -415,6 +415,8 @@ public class EvaluationCycleSnapshotTests : IAsyncLifetime
         var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Assessments", "EvaluationCycleService.cs"));
         Assert.DoesNotContain("JobProfileVersionService.PublishAsync", source);
         Assert.Contains("JobProfileVersionWriter.PublishAsync", File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Assessments", "EvaluationCycleSnapshotWriter.cs")));
+        Assert.Contains("BeginTransactionAsync(IsolationLevel.Serializable)", source);
+        Assert.Contains("ExecuteUpdateAsync(set => set.SetProperty(item => item.Status, item => item.Status))", source);
     }
 
     [Fact]

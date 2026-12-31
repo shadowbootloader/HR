@@ -47,6 +47,10 @@ namespace HR.Services.Assessments
         public const string EvidenceCycleMismatchMessage = "چرخه پیوند با چرخه ثبت‌شده مدرک یکی نیست.";
         public const string FinalizedCycleStatusChangeMessage =
             "پس از نهایی‌شدن چرخه، تغییر وضعیت مدرک مجاز نیست.";
+        public const string RelatedCycleSetChangedMessage =
+            "چرخه‌های مرتبط مدرک هم‌زمان تغییر کرد و ثبت انجام نشد.";
+        internal const int RelatedCycleLockAttempts = 5;
+        internal static Func<Task>? TestHookAfterRelatedCycleLoad;
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
 
@@ -182,19 +186,15 @@ namespace HR.Services.Assessments
 
             EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
             EnsureVerifierNotConflicted(evidence);
-            var relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
             string? evaluationType = null;
             IReadOnlyList<PeerEvidenceNameAccount>? nameAccounts = null;
             var selfReview = false;
             var oldStatus = evidence.VerificationStatus;
 
-            await EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, relatedCycles, async () =>
+            await ExecuteRelatedCycleWriteAsync(db, evidence, extraCycleId: null, async () =>
             {
                 AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
                 AccessGuard.RequirePermission(PermissionKeys.AssessmentsVerifyEvidence);
-                await db.Entry(evidence).ReloadAsync();
-                relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
-                await EnsureEvidenceCyclesOpenAsync(db, relatedCycles);
                 selfReview = await EnsureReviewAllowedAsync(db, evidence, rejectReason);
                 NoteWasUsed = !selfReview && status == EvidenceVerificationStatuses.Rejected;
 
@@ -279,16 +279,10 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingEvidenceMessage);
             EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
             await EnsureCycleAsync(db, evaluationCycleId);
-            var relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
-            relatedCycles.Add(evaluationCycleId);
             AssessmentEvidenceCriterionLink? link = null;
-            await EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, relatedCycles, async () =>
+            await ExecuteRelatedCycleWriteAsync(db, evidence, evaluationCycleId, async () =>
             {
                 AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
-                await db.Entry(evidence).ReloadAsync();
-                relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
-                relatedCycles.Add(evaluationCycleId);
-                await EnsureEvidenceCyclesOpenAsync(db, relatedCycles);
                 if (evidence.EvaluationCycleId is Guid recordedCycle && recordedCycle != evaluationCycleId)
                     throw new InvalidOperationException(EvidenceCycleMismatchMessage);
 
@@ -1008,6 +1002,47 @@ WHERE [Id] = {cycleId}");
                 return;
 
             throw new InvalidOperationException(ConflictedVerifierMessage);
+        }
+
+        private static async Task ExecuteRelatedCycleWriteAsync(
+            PersonnelDbContext db,
+            AssessmentEvidence evidence,
+            Guid? extraCycleId,
+            Func<Task> write)
+        {
+            for (var attempt = 1; attempt <= RelatedCycleLockAttempts; attempt++)
+            {
+                await db.Entry(evidence).ReloadAsync();
+                var lockedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+                if (extraCycleId is Guid extra && extra != Guid.Empty)
+                    lockedCycles.Add(extra);
+                lockedCycles = lockedCycles.Distinct().ToList();
+                if (TestHookAfterRelatedCycleLoad != null)
+                    await TestHookAfterRelatedCycleLoad();
+
+                var retry = false;
+                await EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, lockedCycles, async () =>
+                {
+                    await db.Entry(evidence).ReloadAsync();
+                    var currentCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+                    if (extraCycleId is Guid currentExtra && currentExtra != Guid.Empty)
+                        currentCycles.Add(currentExtra);
+                    currentCycles = currentCycles.Distinct().ToList();
+                    if (currentCycles.Any(id => !lockedCycles.Contains(id)))
+                    {
+                        retry = true;
+                        return;
+                    }
+
+                    await EnsureEvidenceCyclesOpenAsync(db, currentCycles);
+                    await write();
+                });
+
+                if (!retry)
+                    return;
+            }
+
+            throw new InvalidOperationException(RelatedCycleSetChangedMessage);
         }
 
         private static async Task EnsureEvidenceCyclesOpenAsync(
