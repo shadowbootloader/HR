@@ -3357,9 +3357,9 @@ namespace HR.Data.Migrations
 
                     b.ToTable("CycleGateWaiverEvent", null, t =>
                         {
-                            t.HasCheckConstraint("CK_CycleGateWaiverEvent_Decision", "[Decision] IN (N'Waived', N'Missing')");
+                            t.HasCheckConstraint("CK_CycleGateWaiverEvent_Decision", "[Decision] IN (N'Waived', N'Missing', N'InsufficientData')");
 
-                            t.HasCheckConstraint("CK_CycleGateWaiverEvent_Kind", "[Kind] IN (N'Evidence', N'Kpi')");
+                            t.HasCheckConstraint("CK_CycleGateWaiverEvent_Kind", "[Kind] IN (N'Evidence', N'Kpi', N'InsufficientData')");
                         });
                 });
 

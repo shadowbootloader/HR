@@ -2177,10 +2177,10 @@ namespace HR.Data
                 {
                     table.HasCheckConstraint(
                         "CK_CycleGateWaiverEvent_Kind",
-                        "[Kind] IN (N'Evidence', N'Kpi')");
+                        "[Kind] IN (N'Evidence', N'Kpi', N'InsufficientData')");
                     table.HasCheckConstraint(
                         "CK_CycleGateWaiverEvent_Decision",
-                        "[Decision] IN (N'Waived', N'Missing')");
+                        "[Decision] IN (N'Waived', N'Missing', N'InsufficientData')");
                 });
                 entity.HasKey(e => e.Id);
                 entity.Property(e => e.Kind).HasMaxLength(20).IsRequired();

@@ -357,22 +357,18 @@ public class EvidenceRequirementServiceTests : IAsyncLifetime
         var ctx = await SeedCycleContextAsync();
         var closedCycleId = await SeedClosedCycleAsync();
         var attemptId = await SeedAttemptAsync(ctx.EmployeeId, closedCycleId, totalScore: 70);
-        var recorded = await _evidence.RecordEvidenceAsync(
-            ctx.EmployeeId,
-            EvidenceTypes.WorkSample,
-            "چرخه دوم بسته",
-            attemptId: attemptId,
-            evaluationCycleId: ctx.CycleId,
-            criterionCode: "LEAD");
-
-        SignInReviewer();
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => _evidence.VerifyEvidenceAsync(recorded.Id, EvidenceVerificationStatuses.Verified));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _evidence.RecordEvidenceAsync(
+                ctx.EmployeeId,
+                EvidenceTypes.WorkSample,
+                "چرخه دوم بسته",
+                attemptId: attemptId,
+                evaluationCycleId: ctx.CycleId,
+                criterionCode: "LEAD"));
         Assert.Equal(AssessmentEvidenceService.FinalizedCycleStatusChangeMessage, refused.Message);
 
         await using var db = _store.Open();
-        var stored = await db.AssessmentEvidences.AsNoTracking().SingleAsync(item => item.Id == recorded.Id);
-        Assert.Equal(EvidenceVerificationStatuses.Pending, stored.VerificationStatus);
+        Assert.False(await db.AssessmentEvidences.AsNoTracking().AnyAsync(item => item.Title == "چرخه دوم بسته"));
         var openCycle = await db.EvaluationCycles.AsNoTracking().SingleAsync(item => item.Id == ctx.CycleId);
         Assert.Equal(EvaluationCycleStatuses.Active, openCycle.Status);
     }

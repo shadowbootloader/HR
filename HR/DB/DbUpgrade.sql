@@ -4715,8 +4715,8 @@ BEGIN
 		[RecordedAt] [datetime2] NOT NULL,
 		[RecordedBy] [nvarchar](100) NULL,
 	 CONSTRAINT [PK_CycleGateWaiverEvent] PRIMARY KEY CLUSTERED ([Id] ASC),
-	 CONSTRAINT [CK_CycleGateWaiverEvent_Kind] CHECK ([Kind] IN (N''Evidence'', N''Kpi'')),
-	 CONSTRAINT [CK_CycleGateWaiverEvent_Decision] CHECK ([Decision] IN (N''Waived'', N''Missing'')),
+	 CONSTRAINT [CK_CycleGateWaiverEvent_Kind] CHECK ([Kind] IN (N''Evidence'', N''Kpi'', N''InsufficientData'')),
+	 CONSTRAINT [CK_CycleGateWaiverEvent_Decision] CHECK ([Decision] IN (N''Waived'', N''Missing'', N''InsufficientData'')),
 	 CONSTRAINT [FK_CycleGateWaiverEvent_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
 	 CONSTRAINT [FK_CycleGateWaiverEvent_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION
 	);

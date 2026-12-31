@@ -268,12 +268,14 @@ namespace HR.Data.Entities
     {
         public const string Evidence = "Evidence";
         public const string Kpi = "Kpi";
+        public const string InsufficientData = "InsufficientData";
     }
 
     public static class CycleGateWaiverDecisions
     {
         public const string Waived = "Waived";
         public const string Missing = "Missing";
+        public const string InsufficientData = "InsufficientData";
     }
 
     public class EvidenceRequirement

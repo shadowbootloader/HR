@@ -163,7 +163,7 @@ public class CycleLockAppealWindowTests : IAsyncLifetime
     {
         var employeeId = await SeedEmployeeAsync("آزاد", "مهلت");
         var assessmentId = await SeedAssessmentAsync("appeal-unlimited");
-        var defaultCycle = await SeedCycleAsync("CYC-WIN-DEF", EvaluationCycleStatuses.Closed, default);
+        var defaultCycle = await SeedCycleAsync("CYC-WIN-DEF", EvaluationCycleStatuses.Active, default);
         var noCycleAttempt = await SeedAttemptAsync(assessmentId, employeeId, 60.0, cycleId: null);
         var defaultAttempt = await SeedAttemptAsync(assessmentId, employeeId, 61.0, defaultCycle);
 

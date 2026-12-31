@@ -139,6 +139,13 @@ public class AssessmentSchemaSqlParityTests
                 stripped);
         }
 
+        Assert.DoesNotMatch(
+            new Regex(@"\bDELETE\s+FROM\s+\[?dbo\]?\.?\[?EvaluationCycle\]?", RegexOptions.IgnoreCase),
+            stripped);
+        Assert.DoesNotMatch(
+            new Regex(@"\bMERGE\s+\[?dbo\]?\.?\[?EvaluationCycle\]?", RegexOptions.IgnoreCase),
+            stripped);
+
         Assert.DoesNotContain("FeatureEnabled] = 1", addition, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("FeatureEnabled = 1", addition, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("SelfReviewNote", addition, StringComparison.Ordinal);

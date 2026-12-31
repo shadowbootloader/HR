@@ -272,6 +272,10 @@ namespace HR.Pages
                     evaluationCycles.NavigationRequested -= OnChildNavigation;
                     evaluationCycles.NavigationRequested += OnChildNavigation;
                     break;
+                case EvaluationCycleWaiverPage waiver:
+                    waiver.NavigationRequested -= OnChildNavigation;
+                    waiver.NavigationRequested += OnChildNavigation;
+                    break;
                 case EvaluationAggregationPage aggregation:
                     aggregation.NavigationRequested -= OnChildNavigation;
                     aggregation.NavigationRequested += OnChildNavigation;

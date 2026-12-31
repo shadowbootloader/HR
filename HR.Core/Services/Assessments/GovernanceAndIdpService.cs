@@ -80,6 +80,9 @@ namespace HR.Services.Assessments
                 attempt.EvaluationCycleId,
                 async () =>
                 {
+                    RequireAppealView();
+                    await EnsureCycleAcceptsNewAppealAsync(db, attempt.EvaluationCycleId, ct);
+                    AppealWindow.EnsureOpen(await LoadCycleEndDateAsync(db, attempt.EvaluationCycleId, ct));
                     db.AssessmentAppeals.Add(entity);
                     await db.SaveChangesAsync(ct);
                 });
@@ -1227,6 +1230,8 @@ namespace HR.Services.Assessments
             "یادداشت بازبینی از ۱۰۰۰ نویسه بیشتر می‌شود و ذخیره نشد.";
         public const string ClosedCycleCalibrationRefusedMessage =
             "کالیبراسیون نمره برای دوره ارزیابی بسته‌شده مجاز نیست.";
+        public const string FinalizedCycleAppealRefusedMessage =
+            "چرخه ارزیابی نهایی‌شده درخواست اعتراض جدید نمی‌پذیرد.";
         public const string AppealSelfReviewAssignAuditWarning =
             "ارجاع ذخیره شد، اما ثبت آن در گزارش رمزنگاری‌شده تأیید نشد.";
         public const string AppealSelfReviewDecideAuditWarning =
@@ -1421,6 +1426,26 @@ namespace HR.Services.Assessments
                 .FirstOrDefaultAsync(c => c.Id == cycleId, ct);
             if (cycle != null && EvaluationCycleStatuses.IsClosed(cycle.Status))
                 throw new InvalidOperationException(ClosedCycleCalibrationRefusedMessage);
+        }
+
+        private static async Task EnsureCycleAcceptsNewAppealAsync(
+            PersonnelDbContext db,
+            Guid? evaluationCycleId,
+            CancellationToken ct)
+        {
+            if (evaluationCycleId is not Guid cycleId)
+                return;
+
+            var cycle = await db.EvaluationCycles
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == cycleId, ct);
+            if (cycle == null)
+                return;
+            if (EvaluationCycleStatuses.IsClosed(cycle.Status)
+                || EvaluationCycleLifecycle.IsTerminal(EvaluationCycleLifecycle.Resolve(cycle)))
+            {
+                throw new InvalidOperationException(FinalizedCycleAppealRefusedMessage);
+            }
         }
 
         private static async Task<DateTime?> LoadCycleEndDateAsync(

@@ -39,6 +39,7 @@ namespace HR.Services.Assessments
         public const int MaxReasonLength = 1000;
 
         internal static Action? TestHookBeforeStoredRead;
+        internal static Func<Task>? TestHookBeforeTransitionLock;
 
         private readonly IDbContextFactory<PersonnelDbContext> _factory;
 
@@ -173,6 +174,7 @@ namespace HR.Services.Assessments
 
             return await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, cycleId, async () =>
             {
+                AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
                 var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == cycleId, ct)
                     ?? throw new InvalidOperationException(MissingCycleMessage);
                 if (EvaluationCycleStatuses.IsClosed(entity.Status) && !entity.IsActive)
@@ -232,13 +234,8 @@ namespace HR.Services.Assessments
                 return;
             }
 
-            if (string.Equals(target, EvaluationCycleLifecycleStatuses.Cancelled, StringComparison.Ordinal)
-                && (EvaluationCycleLifecycle.IsActiveLifecycle(previewCurrent)
-                    || string.Equals(preview.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal)))
-            {
-                if (!PermissionRuntime.Has(PermissionKeys.EvaluationCyclesFinalize))
-                    throw new UnauthorizedAccessException(CancelActiveRequiresFinalizeMessage);
-            }
+            if (TestHookBeforeTransitionLock != null)
+                await TestHookBeforeTransitionLock();
 
             var activating = string.Equals(previewCurrent, EvaluationCycleLifecycleStatuses.Draft, StringComparison.Ordinal)
                 && string.Equals(target, EvaluationCycleLifecycleStatuses.Open, StringComparison.Ordinal);
@@ -250,10 +247,19 @@ namespace HR.Services.Assessments
 
             await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, cycleId, async () =>
             {
+                AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
                 var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == cycleId, ct)
                     ?? throw new InvalidOperationException(MissingCycleMessage);
                 var current = EvaluationCycleLifecycle.Resolve(entity);
                 EvaluationCycleLifecycle.EnsureAllowed(current, target);
+                if (string.Equals(target, EvaluationCycleLifecycleStatuses.Cancelled, StringComparison.Ordinal)
+                    && (EvaluationCycleLifecycle.IsActiveLifecycle(current)
+                        || string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal)))
+                {
+                    if (!PermissionRuntime.Has(PermissionKeys.EvaluationCyclesFinalize))
+                        throw new UnauthorizedAccessException(CancelActiveRequiresFinalizeMessage);
+                }
+
                 ApplyLifecycle(db, entity, target, trimmedReason);
                 await db.SaveChangesAsync(ct);
                 return true;
@@ -272,6 +278,7 @@ namespace HR.Services.Assessments
 
             await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, cycleId, async () =>
             {
+                AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesFinalize);
                 var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == cycleId, ct)
                     ?? throw new InvalidOperationException(MissingCycleMessage);
                 var current = EvaluationCycleLifecycle.Resolve(entity);
@@ -317,17 +324,27 @@ namespace HR.Services.Assessments
             });
 
             await using var db = await _factory.CreateDbContextAsync(ct);
-            var stored = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == entity.Id, ct)
-                ?? throw new InvalidOperationException(MissingCycleMessage);
-            stored.LifecycleStatus = EvaluationCycleLifecycleStatuses.Open;
-            var last = await db.EvaluationCycleEvents
-                .Where(item => item.EvaluationCycleId == entity.Id)
-                .OrderByDescending(item => item.OccurredAt)
-                .ThenByDescending(item => item.Id)
-                .FirstOrDefaultAsync(ct);
-            if (last != null && string.IsNullOrWhiteSpace(last.Reason))
-                last.Reason = EvaluationCycleEventWriter.Cut(reason, EvaluationCycleEventWriter.ReasonMaxLength);
-            await db.SaveChangesAsync(ct);
+            await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, entity.Id, async () =>
+            {
+                AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
+                var stored = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == entity.Id, ct)
+                    ?? throw new InvalidOperationException(MissingCycleMessage);
+                if (EvaluationCycleLifecycle.IsTerminal(EvaluationCycleLifecycle.Resolve(stored))
+                    || EvaluationCycleStatuses.IsClosed(stored.Status))
+                {
+                    throw new InvalidOperationException(ClosedCycleMessage);
+                }
+
+                stored.LifecycleStatus = EvaluationCycleLifecycleStatuses.Open;
+                var last = await db.EvaluationCycleEvents
+                    .Where(item => item.EvaluationCycleId == entity.Id)
+                    .OrderByDescending(item => item.OccurredAt)
+                    .ThenByDescending(item => item.Id)
+                    .FirstOrDefaultAsync(ct);
+                if (last != null && string.IsNullOrWhiteSpace(last.Reason))
+                    last.Reason = EvaluationCycleEventWriter.Cut(reason, EvaluationCycleEventWriter.ReasonMaxLength);
+                await db.SaveChangesAsync(ct);
+            });
         }
 
         private Task RecordGateDecisionAsync(
@@ -467,17 +484,31 @@ namespace HR.Services.Assessments
             string reason,
             CancellationToken ct)
         {
-            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesFinalize);
+            RequireWaiverAccess();
+            if (cycleId == Guid.Empty)
+                throw new InvalidOperationException(MissingCycleMessage);
+            if (employeeId == Guid.Empty)
+                throw new InvalidOperationException(EvidenceRequirementService.MissingEmployeeMessage);
+            if (AuthSession.Current?.EmployeeId == employeeId)
+                throw new InvalidOperationException(SelfWaiverDeniedMessage);
+
             var trimmedReason = RequireReason(reason);
             await using var db = await _factory.CreateDbContextAsync(ct);
             await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesFinalize);
+            RequireWaiverAccess();
 
             await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, cycleId, async () =>
             {
+                RequireWaiverAccess();
                 var cycle = await db.EvaluationCycles.AsNoTracking()
                     .FirstOrDefaultAsync(item => item.Id == cycleId, ct)
                     ?? throw new InvalidOperationException(MissingCycleMessage);
+                if (EvaluationCycleLifecycle.IsTerminal(EvaluationCycleLifecycle.Resolve(cycle))
+                    || EvaluationCycleStatuses.IsClosed(cycle.Status))
+                {
+                    throw new InvalidOperationException(ClosedCycleMessage);
+                }
+
                 if (cycle.AggregationPolicyVersionId is not Guid policyId)
                     throw new InvalidOperationException("برای ثبت InsufficientData باید سیاست تجمیع چرخه وصل باشد.");
 
@@ -498,7 +529,34 @@ namespace HR.Services.Assessments
                     ComputedAt = DateTime.UtcNow,
                     ComputedBy = AuthSession.ActorName
                 });
+                db.CycleGateWaiverEvents.Add(new CycleGateWaiverEvent
+                {
+                    Id = Guid.NewGuid(),
+                    EvaluationCycleId = cycleId,
+                    EmployeeId = employeeId,
+                    Kind = CycleGateWaiverKinds.InsufficientData,
+                    Code = CycleGateWaiverKinds.InsufficientData,
+                    Decision = CycleGateWaiverDecisions.InsufficientData,
+                    Reason = trimmedReason,
+                    RecordedAt = DateTime.UtcNow,
+                    RecordedBy = AuthSession.ActorName
+                });
                 await db.SaveChangesAsync(ct);
+                var confirmed = await EncryptedAudit.WriteAndConfirmAsync(new EncryptedAuditWrite
+                {
+                    Level = "Information",
+                    Category = "Assessments.Cycle",
+                    Operation = "MarkInsufficientData",
+                    EntityType = "CycleGateWaiverEvent",
+                    EntityId = cycleId.ToString(),
+                    Outcome = "success",
+                    Message = CycleGateWaiverKinds.InsufficientData + ":" + trimmedReason,
+                    ActorUser = AuthSession.Current?.Username,
+                    ActorRole = AuthSession.Current?.RoleLabel
+                });
+                if (!confirmed)
+                    throw new InvalidOperationException(WaiverAuditFailedMessage);
+
                 return true;
             });
         }

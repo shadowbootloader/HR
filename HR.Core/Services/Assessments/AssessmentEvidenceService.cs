@@ -92,62 +92,68 @@ namespace HR.Services.Assessments
             var normalizedCriterion = NormalizeCriterionCode(criterionCode);
             if (normalizedCriterion != null && evaluationCycleId is null)
                 throw new InvalidOperationException(CriterionRequiresCycleMessage);
-            await EvidenceRequirementService.EnsureCycleOpenForEvidenceChangeAsync(
-                db, evaluationCycleId, CancellationToken.None);
-            var resolvedVersionId = jobProfileVersionId
-                ?? await ResolveSnapshotVersionAsync(db, evaluationCycleId, employeeId);
-            if (resolvedVersionId is Guid versionId
-                && !await db.JobProfileVersions.AsNoTracking().AnyAsync(item => item.Id == versionId))
+            var relatedCycles = await LoadRecordRelatedCycleIdsAsync(db, evaluationCycleId, attemptId);
+            AssessmentEvidence? evidence = null;
+            IReadOnlyList<PeerEvidenceNameAccount>? nameAccounts = null;
+            await EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, relatedCycles, async () =>
             {
-                throw new InvalidOperationException(EvidenceRequirementService.MissingVersionMessage);
-            }
-
-            var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
-                db, employeeId, attemptId, evaluationType, AuthSession.ActorName, verifiedBy: null);
-
-            var recordedAt = DateTime.UtcNow;
-            var normalizedValidUntil = NormalizeUtc(validUntil);
-            if (normalizedValidUntil is DateTime until && until < recordedAt)
-                throw new InvalidOperationException(InvalidValidUntilMessage);
-
-            var evidence = new AssessmentEvidence
-            {
-                EmployeeId = employeeId,
-                AttemptId = attemptId,
-                ProjectId = projectId,
-                CompetencyId = competencyId,
-                EvidenceType = type,
-                Title = normalizedTitle,
-                Description = NormalizeOptional(description),
-                ReferencePathOrUrl = NormalizeOptional(referencePathOrUrl),
-                RecordedAt = recordedAt,
-                RecordedBy = AuthSession.ActorName,
-                VerificationStatus = EvidenceVerificationStatuses.Pending,
-                VerifiedBy = null,
-                VerifiedAt = null,
-                ValidUntil = normalizedValidUntil,
-                EvaluationCycleId = evaluationCycleId,
-                JobProfileVersionId = resolvedVersionId,
-                CriterionCode = normalizedCriterion,
-                ContentVersion = contentVersion is int version && version >= 1 ? version : 1
-            };
-
-            db.AssessmentEvidences.Add(evidence);
-            await db.SaveChangesAsync();
-            if (normalizedCriterion != null && evaluationCycleId is Guid cycleId)
-            {
-                db.AssessmentEvidenceCriterionLinks.Add(new AssessmentEvidenceCriterionLink
+                RequireEvidenceRecord(employeeId);
+                await EnsureEvidenceCyclesOpenAsync(db, relatedCycles);
+                var resolvedVersionId = jobProfileVersionId
+                    ?? await ResolveSnapshotVersionAsync(db, evaluationCycleId, employeeId);
+                if (resolvedVersionId is Guid versionId
+                    && !await db.JobProfileVersions.AsNoTracking().AnyAsync(item => item.Id == versionId))
                 {
-                    Id = Guid.NewGuid(),
-                    EvidenceId = evidence.Id,
-                    CriterionCode = normalizedCriterion,
-                    EvaluationCycleId = cycleId,
-                    EmployeeId = employeeId
-                });
-                await db.SaveChangesAsync();
-            }
+                    throw new InvalidOperationException(EvidenceRequirementService.MissingVersionMessage);
+                }
 
-            return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType, nameAccounts);
+                nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
+                    db, employeeId, attemptId, evaluationType, AuthSession.ActorName, verifiedBy: null);
+
+                var recordedAt = DateTime.UtcNow;
+                var normalizedValidUntil = NormalizeUtc(validUntil);
+                if (normalizedValidUntil is DateTime until && until < recordedAt)
+                    throw new InvalidOperationException(InvalidValidUntilMessage);
+
+                evidence = new AssessmentEvidence
+                {
+                    EmployeeId = employeeId,
+                    AttemptId = attemptId,
+                    ProjectId = projectId,
+                    CompetencyId = competencyId,
+                    EvidenceType = type,
+                    Title = normalizedTitle,
+                    Description = NormalizeOptional(description),
+                    ReferencePathOrUrl = NormalizeOptional(referencePathOrUrl),
+                    RecordedAt = recordedAt,
+                    RecordedBy = AuthSession.ActorName,
+                    VerificationStatus = EvidenceVerificationStatuses.Pending,
+                    VerifiedBy = null,
+                    VerifiedAt = null,
+                    ValidUntil = normalizedValidUntil,
+                    EvaluationCycleId = evaluationCycleId,
+                    JobProfileVersionId = resolvedVersionId,
+                    CriterionCode = normalizedCriterion,
+                    ContentVersion = contentVersion is int version && version >= 1 ? version : 1
+                };
+
+                db.AssessmentEvidences.Add(evidence);
+                await db.SaveChangesAsync();
+                if (normalizedCriterion != null && evaluationCycleId is Guid cycleId)
+                {
+                    db.AssessmentEvidenceCriterionLinks.Add(new AssessmentEvidenceCriterionLink
+                    {
+                        Id = Guid.NewGuid(),
+                        EvidenceId = evidence.Id,
+                        CriterionCode = normalizedCriterion,
+                        EvaluationCycleId = cycleId,
+                        EmployeeId = employeeId
+                    });
+                    await db.SaveChangesAsync();
+                }
+            });
+
+            return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence!, evaluationType, nameAccounts!);
         }
 
         public async Task<AssessmentEvidence> VerifyEvidenceAsync(
@@ -176,46 +182,57 @@ namespace HR.Services.Assessments
 
             EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
             EnsureVerifierNotConflicted(evidence);
-            await EnsureEvidenceCycleOpenAsync(db, evidence);
-            var selfReview = await EnsureReviewAllowedAsync(db, evidence, rejectReason);
-            NoteWasUsed = !selfReview && status == EvidenceVerificationStatuses.Rejected;
-
+            var relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+            string? evaluationType = null;
+            IReadOnlyList<PeerEvidenceNameAccount>? nameAccounts = null;
+            var selfReview = false;
             var oldStatus = evidence.VerificationStatus;
-            evidence.VerificationStatus = status;
-            evidence.VerifiedBy = AuthSession.ActorName;
-            evidence.VerifiedAt = DateTime.UtcNow;
-            db.AssessmentEvidenceVerificationEvents.Add(new AssessmentEvidenceVerificationEvent
-            {
-                EvidenceId = evidence.Id,
-                FromStatus = oldStatus,
-                ToStatus = status,
-                Actor = evidence.VerifiedBy,
-                Reason = !selfReview && status == EvidenceVerificationStatuses.Rejected
-                    ? rejectReason!.Trim()
-                    : null,
-                SelfReviewNote = selfReview ? rejectReason!.Trim() : null,
-                OccurredAt = evidence.VerifiedAt.Value
-            });
-            var evaluationType = await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId);
-            var nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
-                db,
-                evidence.EmployeeId,
-                evidence.AttemptId,
-                evaluationType,
-                evidence.RecordedBy,
-                AuthSession.ActorName);
-            if (selfReview)
-            {
-                await SaveSelfReviewAsync(db, evidence, oldStatus, status, rejectReason!);
-                NoteWasUsed = true;
-                return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType, nameAccounts);
-            }
 
-            await EvaluationCycleAggregationCoordinator.ExecuteForOptionalCycleAsync(
-                db,
-                evidence.EvaluationCycleId,
-                () => db.SaveChangesAsync());
-            if (status == EvidenceVerificationStatuses.Rejected)
+            await EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, relatedCycles, async () =>
+            {
+                AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+                AccessGuard.RequirePermission(PermissionKeys.AssessmentsVerifyEvidence);
+                await db.Entry(evidence).ReloadAsync();
+                relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+                await EnsureEvidenceCyclesOpenAsync(db, relatedCycles);
+                selfReview = await EnsureReviewAllowedAsync(db, evidence, rejectReason);
+                NoteWasUsed = !selfReview && status == EvidenceVerificationStatuses.Rejected;
+
+                oldStatus = evidence.VerificationStatus;
+                evidence.VerificationStatus = status;
+                evidence.VerifiedBy = AuthSession.ActorName;
+                evidence.VerifiedAt = DateTime.UtcNow;
+                db.AssessmentEvidenceVerificationEvents.Add(new AssessmentEvidenceVerificationEvent
+                {
+                    EvidenceId = evidence.Id,
+                    FromStatus = oldStatus,
+                    ToStatus = status,
+                    Actor = evidence.VerifiedBy,
+                    Reason = !selfReview && status == EvidenceVerificationStatuses.Rejected
+                        ? rejectReason!.Trim()
+                        : null,
+                    SelfReviewNote = selfReview ? rejectReason!.Trim() : null,
+                    OccurredAt = evidence.VerifiedAt.Value
+                });
+                evaluationType = await LoadAttemptEvaluationTypeAsync(db, evidence.AttemptId);
+                nameAccounts = await AssessmentAssessorRules.LoadAccountsForEvidenceNamesIfNeededAsync(
+                    db,
+                    evidence.EmployeeId,
+                    evidence.AttemptId,
+                    evaluationType,
+                    evidence.RecordedBy,
+                    AuthSession.ActorName);
+                if (selfReview)
+                {
+                    await SaveSelfReviewAsync(db, evidence, oldStatus, status, rejectReason!);
+                    NoteWasUsed = true;
+                    return;
+                }
+
+                await db.SaveChangesAsync();
+            });
+
+            if (!selfReview && status == EvidenceVerificationStatuses.Rejected)
             {
                 EncryptedAudit.Write(new EncryptedAuditWrite
                 {
@@ -236,7 +253,7 @@ namespace HR.Services.Assessments
                 });
             }
 
-            return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType, nameAccounts);
+            return AssessmentAssessorRules.DetachAndMaskEvidence(db, evidence, evaluationType, nameAccounts!);
         }
 
         /// <summary>
@@ -264,43 +281,51 @@ namespace HR.Services.Assessments
             await EnsureCycleAsync(db, evaluationCycleId);
             var relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
             relatedCycles.Add(evaluationCycleId);
-            await EvidenceRequirementService.EnsureCyclesOpenForEvidenceChangeAsync(db, relatedCycles, ct);
-            if (evidence.EvaluationCycleId is Guid recordedCycle && recordedCycle != evaluationCycleId)
-                throw new InvalidOperationException(EvidenceCycleMismatchMessage);
-
-            var exists = await db.AssessmentEvidenceCriterionLinks.AsNoTracking()
-                .AnyAsync(item => item.EvidenceId == evidenceId
-                    && item.CriterionCode == code
-                    && item.EvaluationCycleId == evaluationCycleId, ct);
-            if (exists)
-                throw new InvalidOperationException(DuplicateCriterionLinkMessage);
-
-            var link = new AssessmentEvidenceCriterionLink
+            AssessmentEvidenceCriterionLink? link = null;
+            await EvaluationCycleAggregationCoordinator.ExecuteManyAsync(db, relatedCycles, async () =>
             {
-                Id = Guid.NewGuid(),
-                EvidenceId = evidence.Id,
-                CriterionCode = code,
-                EvaluationCycleId = evaluationCycleId,
-                EmployeeId = evidence.EmployeeId
-            };
-            db.AssessmentEvidenceCriterionLinks.Add(link);
-            if (string.IsNullOrWhiteSpace(evidence.CriterionCode))
-                evidence.CriterionCode = code;
-            if (evidence.EvaluationCycleId == null)
-                evidence.EvaluationCycleId = evaluationCycleId;
-            if (evidence.JobProfileVersionId == null)
-                evidence.JobProfileVersionId = await ResolveSnapshotVersionAsync(db, evaluationCycleId, evidence.EmployeeId);
+                AccessGuard.RequirePermission(PermissionKeys.AssessmentsWrite);
+                await db.Entry(evidence).ReloadAsync();
+                relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+                relatedCycles.Add(evaluationCycleId);
+                await EnsureEvidenceCyclesOpenAsync(db, relatedCycles);
+                if (evidence.EvaluationCycleId is Guid recordedCycle && recordedCycle != evaluationCycleId)
+                    throw new InvalidOperationException(EvidenceCycleMismatchMessage);
 
-            try
-            {
-                await db.SaveChangesAsync(ct);
-            }
-            catch (DbUpdateException)
-            {
-                throw new InvalidOperationException(DuplicateCriterionLinkMessage);
-            }
+                var exists = await db.AssessmentEvidenceCriterionLinks.AsNoTracking()
+                    .AnyAsync(item => item.EvidenceId == evidenceId
+                        && item.CriterionCode == code
+                        && item.EvaluationCycleId == evaluationCycleId, ct);
+                if (exists)
+                    throw new InvalidOperationException(DuplicateCriterionLinkMessage);
 
-            return link;
+                link = new AssessmentEvidenceCriterionLink
+                {
+                    Id = Guid.NewGuid(),
+                    EvidenceId = evidence.Id,
+                    CriterionCode = code,
+                    EvaluationCycleId = evaluationCycleId,
+                    EmployeeId = evidence.EmployeeId
+                };
+                db.AssessmentEvidenceCriterionLinks.Add(link);
+                if (string.IsNullOrWhiteSpace(evidence.CriterionCode))
+                    evidence.CriterionCode = code;
+                if (evidence.EvaluationCycleId == null)
+                    evidence.EvaluationCycleId = evaluationCycleId;
+                if (evidence.JobProfileVersionId == null)
+                    evidence.JobProfileVersionId = await ResolveSnapshotVersionAsync(db, evaluationCycleId, evidence.EmployeeId);
+
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateException)
+                {
+                    throw new InvalidOperationException(DuplicateCriterionLinkMessage);
+                }
+            });
+
+            return link!;
         }
 
         public async Task<EvidenceReviewerCatalog> LoadReviewerCatalogAsync()
@@ -851,14 +876,22 @@ namespace HR.Services.Assessments
             string status,
             string note)
         {
-            await using var tx = await db.Database.BeginTransactionAsync();
-            if (evidence.EvaluationCycleId is Guid cycleId && cycleId != Guid.Empty && db.Database.IsSqlServer())
+            var ownsTransaction = db.Database.IsRelational() && db.Database.CurrentTransaction == null;
+            await using var tx = ownsTransaction ? await db.Database.BeginTransactionAsync() : null;
+            if (ownsTransaction)
             {
-                await db.Database.ExecuteSqlInterpolatedAsync($@"
+                var relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+                foreach (var cycleId in relatedCycles.OrderBy(item => item))
+                {
+                    if (!db.Database.IsSqlServer())
+                        continue;
+                    await db.Database.ExecuteSqlInterpolatedAsync($@"
 SELECT [Id]
 FROM [EvaluationCycle] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
 WHERE [Id] = {cycleId}");
+                }
             }
+
             await db.SaveChangesAsync();
             var confirmed = await EncryptedAudit.WriteAndConfirmAsync(new EncryptedAuditWrite
             {
@@ -881,10 +914,14 @@ WHERE [Id] = {cycleId}");
             });
             if (!confirmed)
             {
-                await tx.RollbackAsync();
+                if (tx != null)
+                    await tx.RollbackAsync();
                 WriteSelfReviewNotSavedAudit(evidence.Id, savedKnownFalse: true);
                 throw new InvalidOperationException(SelfReviewUnconfirmedMessage());
             }
+
+            if (tx == null)
+                return;
 
             try
             {
@@ -973,9 +1010,10 @@ WHERE [Id] = {cycleId}");
             throw new InvalidOperationException(ConflictedVerifierMessage);
         }
 
-        private static async Task EnsureEvidenceCycleOpenAsync(PersonnelDbContext db, AssessmentEvidence evidence)
+        private static async Task EnsureEvidenceCyclesOpenAsync(
+            PersonnelDbContext db,
+            IReadOnlyCollection<Guid> cycleIds)
         {
-            var cycleIds = await LoadRelatedCycleIdsAsync(db, evidence);
             try
             {
                 await EvidenceRequirementService.EnsureCyclesOpenForEvidenceChangeAsync(
@@ -985,6 +1023,27 @@ WHERE [Id] = {cycleId}");
             {
                 throw new InvalidOperationException(FinalizedCycleStatusChangeMessage);
             }
+        }
+
+        private static async Task<List<Guid>> LoadRecordRelatedCycleIdsAsync(
+            PersonnelDbContext db,
+            Guid? evaluationCycleId,
+            Guid? attemptId)
+        {
+            var cycleIds = new List<Guid>();
+            if (evaluationCycleId is Guid cycle && cycle != Guid.Empty)
+                cycleIds.Add(cycle);
+            if (attemptId is Guid id)
+            {
+                var attemptCycle = await db.AssessmentAttempts.AsNoTracking()
+                    .Where(item => item.AttemptId == id)
+                    .Select(item => item.EvaluationCycleId)
+                    .FirstOrDefaultAsync();
+                if (attemptCycle is Guid attemptCycleId && attemptCycleId != Guid.Empty)
+                    cycleIds.Add(attemptCycleId);
+            }
+
+            return cycleIds.Distinct().ToList();
         }
 
         private static async Task<List<Guid>> LoadRelatedCycleIdsAsync(
