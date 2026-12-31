@@ -36,6 +36,7 @@ namespace HR.Pages
             InitializeComponent();
             ApplyManageVisibility(PermissionRuntime.Has(PermissionKeys.EvaluationCyclesWrite));
             ApplyAggregationVisibility();
+            ApplyCommitteeVisibility();
             ApplyQualityQueueVisibility();
             ApplyWaiverVisibility();
             ResetForm();
@@ -142,6 +143,7 @@ namespace HR.Pages
             FormColumn.Width = canManage ? new GridLength(360) : new GridLength(0);
             FormGapColumn.Width = canManage ? new GridLength(16) : new GridLength(0);
             ApplyAggregationVisibility();
+            ApplyCommitteeVisibility();
             ApplyQualityQueueVisibility();
             ApplyWaiverVisibility();
         }
@@ -173,6 +175,13 @@ namespace HR.Pages
                 : Visibility.Collapsed;
         }
 
+        private void ApplyCommitteeVisibility()
+        {
+            CommitteeButton.Visibility = DecisionCommitteeService.CanOpenScreen
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
         private void ApplyQualityQueueVisibility()
         {
             QualityQueueButton.Visibility = AssessmentQualityQueueService.CanOpenScreen
@@ -182,6 +191,9 @@ namespace HR.Pages
 
         private void OpenAggregation_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new EvaluationAggregationPage(_dbContextFactory));
+
+        private void OpenCommittee_Click(object sender, RoutedEventArgs e)
+            => NavigationRequested?.Invoke(new DecisionCommitteePage(_dbContextFactory));
 
         private void OpenQualityQueue_Click(object sender, RoutedEventArgs e)
             => NavigationRequested?.Invoke(new AssessmentQualityQueuePage(_dbContextFactory));

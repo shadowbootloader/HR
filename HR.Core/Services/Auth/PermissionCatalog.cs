@@ -132,7 +132,9 @@ namespace HR.Services.Auth
                    or PermissionKeys.KpiRecord
                    or PermissionKeys.KpiVerify
                    or PermissionKeys.EvaluationCyclesFinalize
-                   or PermissionKeys.EvaluationCyclesWaive;
+                   or PermissionKeys.EvaluationCyclesWaive
+                   or PermissionKeys.CommitteeDecide
+                   or PermissionKeys.CommitteeVote;
 
         private static HashSet<string> ViewerReads() => new(StringComparer.Ordinal)
         {

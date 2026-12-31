@@ -125,6 +125,7 @@ namespace HR.Pages
             EvaluationScoreExplanationPage => EvaluationScoreExplanationService.CanOpenScreen,
             EvaluationCyclesPage => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesRead),
             EvaluationAggregationPage => EvaluationAggregationWorkspaceService.CanOpenScreen,
+            DecisionCommitteePage => DecisionCommitteeService.CanOpenScreen,
             AssessmentQualityQueuePage => AssessmentQualityQueueService.CanOpenScreen,
             CareerDevelopmentPage => PermissionRuntime.Has(PermissionKeys.CareerDevelopmentRead),
             ReportsAnalyticsPage => PermissionRuntime.Has(PermissionKeys.ReportsRead),
@@ -154,6 +155,7 @@ namespace HR.Pages
                 CompetenciesPage => "مدیریت شایستگی‌ها",
                 EvaluationCyclesPage => "مدیریت چرخه‌های ارزیابی",
                 EvaluationAggregationPage => "تجمیع نتایج ارزیابی",
+                DecisionCommitteePage => "کمیته تصمیم",
                 AssessmentQualityQueuePage => "صف بررسی کیفیت ارزیابی‌ها",
                 EvaluationScoreExplanationPage => "توضیح نمره ارزیابی",
                 RecommendationsPage => "پیشنهادها و تطبیق استعداد",
@@ -187,6 +189,7 @@ namespace HR.Pages
                 ProjectsPage or ProjectDetailPage => ProjectsBtn,
                 EmployeeAssessmentCenterPage or AssessmentEvidenceExecutionPage or EvaluationScoreExplanationPage => AssessmentsBtn,
                 EvaluationCyclesPage or EvaluationAggregationPage or AssessmentQualityQueuePage => EvaluationCyclesBtn,
+                DecisionCommitteePage => EvaluationCyclesBtn,
                 CareerDevelopmentPage => CareerBtn,
                 ReportsAnalyticsPage => ReportsBtn,
                 CompensationPoliciesPage or ShadowPaySimulationPage => CompensationBtn,
@@ -272,6 +275,10 @@ namespace HR.Pages
                 case EvaluationAggregationPage aggregation:
                     aggregation.NavigationRequested -= OnChildNavigation;
                     aggregation.NavigationRequested += OnChildNavigation;
+                    break;
+                case DecisionCommitteePage committee:
+                    committee.NavigationRequested -= OnChildNavigation;
+                    committee.NavigationRequested += OnChildNavigation;
                     break;
                 case AssessmentQualityQueuePage qualityQueue:
                     qualityQueue.NavigationRequested -= OnChildNavigation;
