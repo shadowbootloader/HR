@@ -4662,6 +4662,34 @@ BEGIN
 END
 ';
 
+
+    -- WP-L06 table dbo.EvidenceRequirementWaiver
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirementWaiver'', N''U'') IS NULL
+BEGIN
+	CREATE TABLE [dbo].[EvidenceRequirementWaiver](
+		[Id] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[CriterionCode] [nvarchar](64) NOT NULL,
+		[Reason] [nvarchar](1000) NOT NULL,
+		[WaivedAt] [datetime2] NOT NULL,
+		[WaivedBy] [nvarchar](100) NULL,
+	 CONSTRAINT [PK_EvidenceRequirementWaiver] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_EvidenceRequirementWaiver_CycleEmployeeCriterion] UNIQUE NONCLUSTERED ([EvaluationCycleId] ASC, [EmployeeId] ASC, [CriterionCode] ASC),
+	 CONSTRAINT [FK_EvidenceRequirementWaiver_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvidenceRequirementWaiver_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-L06 index IX_EvidenceRequirementWaiver_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirementWaiver'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvidenceRequirementWaiver_EmployeeId'' AND object_id = OBJECT_ID(N''dbo.EvidenceRequirementWaiver''))
+	CREATE NONCLUSTERED INDEX [IX_EvidenceRequirementWaiver_EmployeeId] ON [dbo].[EvidenceRequirementWaiver] ([EmployeeId] ASC);
+';
+
     COMMIT TRANSACTION;
     PRINT N'HR database upgrade completed successfully on [' + @TargetDb + N'].';
 END TRY

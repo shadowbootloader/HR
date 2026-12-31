@@ -82,6 +82,7 @@ namespace HR.Services.Assessments
                 StartDate = prepared.StartDate,
                 EndDate = prepared.EndDate,
                 Status = prepared.Status,
+                LifecycleStatus = LifecycleFromLegacy(prepared.Status),
                 IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive,
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = AuthSession.ActorName
@@ -168,6 +169,8 @@ namespace HR.Services.Assessments
                 await TestHookAfterCycleLoad();
             if (EvaluationCycleStatuses.IsClosed(entity.Status))
                 throw new InvalidOperationException(ClosedCycleMessage);
+            if (string.Equals(prepared.Status, EvaluationCycleStatuses.Closed, StringComparison.Ordinal))
+                return await CloseCycleCoreAsync(prepared.Id);
             if (expectActivation
                 && string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
                 throw new InvalidOperationException(ConcurrentActivationMessage);
@@ -184,6 +187,7 @@ namespace HR.Services.Assessments
                 entity.StartDate = prepared.StartDate;
                 entity.EndDate = prepared.EndDate;
                 entity.Status = prepared.Status;
+                entity.LifecycleStatus = LifecycleFromLegacy(prepared.Status, entity.LifecycleStatus);
                 entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
                 if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
                     EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
@@ -212,6 +216,7 @@ namespace HR.Services.Assessments
                 entity.StartDate = prepared.StartDate;
                 entity.EndDate = prepared.EndDate;
                 entity.Status = prepared.Status;
+                entity.LifecycleStatus = EvaluationCycleLifecycleStatuses.Open;
                 entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
                 if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
                     EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
@@ -234,26 +239,8 @@ namespace HR.Services.Assessments
 
         private async Task<EvaluationCycleRecord> CloseCycleCoreAsync(Guid cycleId)
         {
-            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
-            if (cycleId == Guid.Empty)
-                throw new InvalidOperationException(MissingCycleMessage);
-
-            await using var db = _factory.CreateDbContext();
-            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
-
-            var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == cycleId)
-                ?? throw new InvalidOperationException(MissingCycleMessage);
-            if (EvaluationCycleStatuses.IsClosed(entity.Status) && !entity.IsActive)
-                throw new InvalidOperationException(AlreadyClosedMessage);
-
-            var fromStatus = entity.Status;
-            entity.Status = EvaluationCycleStatuses.Closed;
-            entity.IsActive = false;
-            if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
-                EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
-            await db.SaveChangesAsync();
-            return ToRecord(entity);
+            var lifecycle = new EvaluationCycleLifecycleService(_factory);
+            return await lifecycle.CloseThroughGateAsync(cycleId, CancellationToken.None);
         }
 
         public async Task<EvaluationCycleMissingJobProfilePreview> PreviewMissingJobProfilesForActivationAsync(Guid cycleId)
@@ -350,6 +337,25 @@ namespace HR.Services.Assessments
             return rows.Select(item => ToRecord(item)).ToList();
         }
 
+        internal static string LifecycleFromLegacy(string status, string? currentLifecycle = null)
+        {
+            if (string.Equals(status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+            {
+                if (EvaluationCycleLifecycle.IsActiveLifecycle(currentLifecycle))
+                    return currentLifecycle!;
+                return EvaluationCycleLifecycleStatuses.Open;
+            }
+
+            if (string.Equals(status, EvaluationCycleStatuses.Closed, StringComparison.Ordinal))
+            {
+                if (EvaluationCycleLifecycle.IsTerminal(currentLifecycle))
+                    return currentLifecycle!;
+                return EvaluationCycleLifecycleStatuses.Finalized;
+            }
+
+            return EvaluationCycleLifecycleStatuses.Draft;
+        }
+
         private static EvaluationCycleRecord Normalize(EvaluationCycleRecord draft)
         {
             var status = string.IsNullOrWhiteSpace(draft.Status)
@@ -400,6 +406,7 @@ namespace HR.Services.Assessments
                 StartDate = entity.StartDate,
                 EndDate = entity.EndDate,
                 Status = entity.Status,
+                LifecycleStatus = entity.LifecycleStatus,
                 IsActive = entity.IsActive,
                 CreatedAt = entity.CreatedAt,
                 CreatedBy = entity.CreatedBy,

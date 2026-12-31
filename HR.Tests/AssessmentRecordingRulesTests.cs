@@ -437,7 +437,9 @@ public class AssessmentRecordingRulesTests : IAsyncLifetime
     {
         var employeeId = await SeedEmployeeAsync();
         await SeedScaleAssessmentAsync("record-closed");
-        var cycle = await _cycles.CreateCycleAsync(Cycle("CLS-REC"));
+        var cycleDraft = Cycle("CLS-REC");
+        cycleDraft.Status = EvaluationCycleStatuses.Planned;
+        var cycle = await _cycles.CreateCycleAsync(cycleDraft);
         await _cycles.CloseCycleAsync(cycle.Id);
 
         await using var db = _store.Open();

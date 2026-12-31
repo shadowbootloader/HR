@@ -560,6 +560,7 @@ public class EvaluationCycleEventHistoryTests : IAsyncLifetime
         await _workspace.ActivateAsync(created.Id);
         await _reader.LoadHistoryAsync(created.Id);
         await _reader.LoadRecentChangesAsync();
+        await SeedInsufficientAggregatesAsync(created.Id);
         await _workspace.CloseAsync(created.Id);
 
         var afterPlacement = await _talent.EvaluateNineBoxAsync(employeeId);
@@ -675,6 +676,55 @@ public class EvaluationCycleEventHistoryTests : IAsyncLifetime
         db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = roleId });
         await db.SaveChangesAsync();
         return userId;
+    }
+
+    private async Task SeedInsufficientAggregatesAsync(Guid cycleId)
+    {
+        await using var db = _store.Open();
+        var snapshotId = await db.EvaluationCycleSnapshots
+            .Where(item => item.EvaluationCycleId == cycleId)
+            .Select(item => item.Id)
+            .SingleAsync();
+        var employeeIds = await db.EvaluationCycleEmployeeSnapshots
+            .Where(item => item.CycleSnapshotId == snapshotId)
+            .Select(item => item.EmployeeId)
+            .ToListAsync();
+        var policyId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        db.AggregationPolicies.Add(new AggregationPolicy
+        {
+            Id = policyId,
+            Code = "POL-EVT-" + cycleId.ToString("N")[..8],
+            Title = "سیاست رویداد",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        db.AggregationPolicyVersions.Add(new AggregationPolicyVersion
+        {
+            Id = versionId,
+            PolicyId = policyId,
+            VersionNumber = 1,
+            MissingSourcePolicy = AggregationMissingSourcePolicies.Skip,
+            LateResponsePolicy = AggregationLateResponsePolicies.Reject,
+            IsImmutable = true,
+            PublishedAt = DateTime.UtcNow
+        });
+        foreach (var employeeId in employeeIds)
+        {
+            db.EvaluationAggregates.Add(new EvaluationAggregate
+            {
+                Id = Guid.NewGuid(),
+                EmployeeId = employeeId,
+                EvaluationCycleId = cycleId,
+                PolicyVersionId = versionId,
+                Score = null,
+                Status = EvaluationAggregateStatuses.Draft,
+                ComputedAt = DateTime.UtcNow,
+                ComputedBy = "test"
+            });
+        }
+
+        await db.SaveChangesAsync();
     }
 
     private async Task<Guid> SeedScoredEmployeeAsync()

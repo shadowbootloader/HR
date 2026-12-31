@@ -357,7 +357,9 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
     {
         var employeeId = await SeedEmployeeAsync();
         await SeedScaleAssessmentAsync("disp-cycle");
-        var cycle = await _cycles.CreateCycleAsync(Cycle("CLS-1"));
+        var cycleDraft = Cycle("CLS-1");
+        cycleDraft.Status = EvaluationCycleStatuses.Planned;
+        var cycle = await _cycles.CreateCycleAsync(cycleDraft);
         await _cycles.CloseCycleAsync(cycle.Id);
 
         await using var db = _store.Open();
@@ -911,6 +913,7 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         Assert.Equal(AssessmentAssessorRules.MustNameSelfAssessorMessage, wrongAssessor.Message);
 
         SignIn(AppRoles.Hr);
+        await SeedInsufficientAggregatesAsync(cycle.Id);
         await _cycles.CloseCycleAsync(cycle.Id);
         SignIn(AppRoles.DepartmentManager, peerId);
         var closed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -1426,6 +1429,55 @@ public class AssessmentResponseDispositionTests : IAsyncLifetime
         EvaluationType = EvaluationTypes.Self,
         Answers = { new AnswerSave { QuestionCode = "q1", NumericValue = value } }
     };
+
+    private async Task SeedInsufficientAggregatesAsync(Guid cycleId)
+    {
+        await using var db = _store.Open();
+        var snapshotId = await db.EvaluationCycleSnapshots.AsNoTracking()
+            .Where(item => item.EvaluationCycleId == cycleId)
+            .Select(item => item.Id)
+            .SingleAsync();
+        var employeeIds = await db.EvaluationCycleEmployeeSnapshots.AsNoTracking()
+            .Where(item => item.CycleSnapshotId == snapshotId)
+            .Select(item => item.EmployeeId)
+            .ToListAsync();
+        var policyId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        db.AggregationPolicies.Add(new AggregationPolicy
+        {
+            Id = policyId,
+            Code = "POL-HID-" + cycleId.ToString("N")[..8],
+            Title = "سیاست بستن",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        db.AggregationPolicyVersions.Add(new AggregationPolicyVersion
+        {
+            Id = versionId,
+            PolicyId = policyId,
+            VersionNumber = 1,
+            MissingSourcePolicy = AggregationMissingSourcePolicies.Skip,
+            LateResponsePolicy = AggregationLateResponsePolicies.Reject,
+            IsImmutable = true,
+            PublishedAt = DateTime.UtcNow
+        });
+        foreach (var employeeId in employeeIds)
+        {
+            db.EvaluationAggregates.Add(new EvaluationAggregate
+            {
+                Id = Guid.NewGuid(),
+                EmployeeId = employeeId,
+                EvaluationCycleId = cycleId,
+                PolicyVersionId = versionId,
+                Score = null,
+                Status = EvaluationAggregateStatuses.Draft,
+                ComputedAt = DateTime.UtcNow,
+                ComputedBy = "test"
+            });
+        }
+
+        await db.SaveChangesAsync();
+    }
 
     private static EvaluationCycleRecord Cycle(string code) => new()
     {

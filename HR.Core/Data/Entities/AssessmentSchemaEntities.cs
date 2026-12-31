@@ -224,6 +224,20 @@ namespace HR.Data.Entities
         public DateTime? EffectiveFrom { get; set; }
     }
 
+    /// <summary>
+    /// چشم‌پوشی صریح از الزام مدرک برای یک کارمند و معیار در یک چرخه. دلیل الزامی است.
+    /// </summary>
+    public class EvidenceRequirementWaiver
+    {
+        public Guid Id { get; set; }
+        public Guid EvaluationCycleId { get; set; }
+        public Guid EmployeeId { get; set; }
+        public string CriterionCode { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
+        public DateTime WaivedAt { get; set; }
+        public string? WaivedBy { get; set; }
+    }
+
     public class EvidenceRequirement
     {
         public Guid Id { get; set; }

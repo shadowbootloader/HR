@@ -33,6 +33,8 @@ namespace HR.Services.Assessments
 
         public static bool CanManage => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesWrite);
 
+        public static bool CanFinalize => PermissionRuntime.Has(PermissionKeys.EvaluationCyclesFinalize);
+
         public static string? ValidateDraft(EvaluationCycleFormDraft? draft)
         {
             if (draft == null)
@@ -144,6 +146,28 @@ namespace HR.Services.Assessments
             return await cycles.CloseCycleAsync(id);
         }
 
+        public Task<FinalizationGateResult> EvaluateGateAsync(Guid id, CancellationToken ct = default)
+        {
+            if (id == Guid.Empty)
+                throw new InvalidOperationException(MissingIdMessage);
+            return new EvaluationCycleLifecycleService(_factory).EvaluateGateAsync(id, ct);
+        }
+
+        public async Task FinalizeAsync(Guid id, CancellationToken ct = default)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesFinalize);
+            if (id == Guid.Empty)
+                throw new InvalidOperationException(MissingIdMessage);
+            await new EvaluationCycleLifecycleService(_factory).FinalizeAsync(id, ct);
+        }
+
+        public Task TransitionAsync(Guid id, string toLifecycleStatus, string reason, CancellationToken ct = default)
+        {
+            if (id == Guid.Empty)
+                throw new InvalidOperationException(MissingIdMessage);
+            return new EvaluationCycleLifecycleService(_factory).TransitionAsync(id, toLifecycleStatus, reason, ct);
+        }
+
         public async Task<EvaluationCycleRecord> TransitionAsync(Guid id, string nextStatus)
         {
             AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
@@ -237,8 +261,11 @@ namespace HR.Services.Assessments
                 StartDate = item.StartDate,
                 EndDate = item.EndDate,
                 Status = item.Status,
+                LifecycleStatus = EvaluationCycleLifecycle.Resolve(item.LifecycleStatus, item.Status),
                 IsActive = item.IsActive,
                 StatusLabel = EvaluationCycleUiLabels.Status(item.Status),
+                LifecycleLabel = EvaluationCycleLifecycle.Persian(
+                    EvaluationCycleLifecycle.Resolve(item.LifecycleStatus, item.Status)),
                 StatusForeground = tone.Foreground,
                 StatusBackground = tone.Background,
                 StatusBorder = tone.Border,
@@ -249,7 +276,7 @@ namespace HR.Services.Assessments
                 CanManage = canManage,
                 CanEdit = canManage && !closed,
                 CanActivate = canManage && planned,
-                CanClose = canManage && !closed,
+                CanClose = !closed && (planned ? canManage : CanFinalize),
                 ActivateActionLabel = planned ? "فعال‌سازی" : "فعال"
             };
         }

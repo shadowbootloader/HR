@@ -27,6 +27,7 @@ public class AssessmentSchemaSqlParityTests
         "EvaluationCycleSnapshot",
         "EvaluationCycleEmployeeSnapshot",
         "EvidenceRequirement",
+        "EvidenceRequirementWaiver",
         "AssessmentEvidenceCriterionLink",
         "AssessmentEvidenceVerificationEvent",
         "KpiObservation",

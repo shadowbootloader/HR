@@ -256,6 +256,9 @@ namespace HR.Pages
             SaveButton.IsEnabled = true;
             ActivateButton.Visibility = Visibility.Collapsed;
             CloseButton.Visibility = Visibility.Collapsed;
+            EvaluateGateButton.Visibility = Visibility.Collapsed;
+            FinalizeButton.Visibility = Visibility.Collapsed;
+            GateResultText.Text = string.Empty;
             SetFormEnabled(true);
             CodeBox.Focus();
         }
@@ -410,6 +413,16 @@ namespace HR.Pages
 
             try
             {
+                var gate = await _workspace.EvaluateGateAsync(id);
+                if (!gate.Passed)
+                {
+                    var failures = gate.FormatFailures();
+                    FormErrorText.Text = failures;
+                    StatusText.Text = failures;
+                    GateResultText.Text = failures;
+                    return;
+                }
+
                 await _workspace.CloseAsync(id);
                 NotificationService.Success("بسته شد", title);
                 _eventView.SelectCycle(id, title);
@@ -421,6 +434,70 @@ namespace HR.Pages
             {
                 FormErrorText.Text = ex.Message;
                 StatusText.Text = ex.Message;
+                GateResultText.Text = ex.Message;
+            }
+        }
+
+        private async void EvaluateGate_Click(object sender, RoutedEventArgs e)
+        {
+            if (_editingId == null)
+                return;
+
+            try
+            {
+                var gate = await _workspace.EvaluateGateAsync(_editingId.Value);
+                var text = gate.Passed
+                    ? "دروازه نهایی‌سازی برقرار است."
+                    : gate.FormatFailures();
+                GateResultText.Text = text;
+                FormErrorText.Text = gate.Passed ? string.Empty : text;
+                StatusText.Text = text;
+            }
+            catch (Exception ex)
+            {
+                FormErrorText.Text = ex.Message;
+                StatusText.Text = ex.Message;
+                GateResultText.Text = ex.Message;
+            }
+        }
+
+        private async void FinalizeForm_Click(object sender, RoutedEventArgs e)
+        {
+            if (_editingId == null)
+                return;
+
+            var title = TitleBox.Text;
+            var answer = MessageBox.Show(
+                "چرخه «" + title + "» نهایی شود؟ پس از نهایی‌سازی، ثبت ارزیابی و اصلاح درجا ممکن نیست.",
+                "نهایی‌سازی چرخه",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes)
+                return;
+
+            try
+            {
+                var gate = await _workspace.EvaluateGateAsync(_editingId.Value);
+                if (!gate.Passed)
+                {
+                    var failures = gate.FormatFailures();
+                    FormErrorText.Text = failures;
+                    StatusText.Text = failures;
+                    GateResultText.Text = failures;
+                    return;
+                }
+
+                await _workspace.FinalizeAsync(_editingId.Value);
+                NotificationService.Success("نهایی شد", title);
+                _eventView.SelectCycle(_editingId.Value, title);
+                ResetForm();
+                await RunLoadAsync(EvaluationCyclePageLoadTrigger.SavedChange);
+            }
+            catch (Exception ex)
+            {
+                FormErrorText.Text = ex.Message;
+                StatusText.Text = ex.Message;
+                GateResultText.Text = ex.Message;
             }
         }
 
@@ -480,6 +557,16 @@ namespace HR.Pages
             SaveButton.IsEnabled = !closed;
             ActivateButton.Visibility = row.CanActivate ? Visibility.Visible : Visibility.Collapsed;
             CloseButton.Visibility = row.CanClose ? Visibility.Visible : Visibility.Collapsed;
+            EvaluateGateButton.Visibility = !closed && _snapshot?.CanManage == true ? Visibility.Visible : Visibility.Collapsed;
+            FinalizeButton.Visibility = !closed
+                && string.Equals(row.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal)
+                && EvaluationCyclesWorkspaceService.CanFinalize
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            GateResultText.Text = string.Empty;
+            FormStatusHint.Text = closed
+                ? "این دوره بسته شده و فقط برای مشاهده در فهرست می‌ماند."
+                : "وضعیت جزئی: " + row.LifecycleLabel + ". بستن چرخه ابتدا دروازه نهایی‌سازی را بررسی می‌کند.";
             SetFormEnabled(!closed);
             if (!closed)
                 TitleBox.Focus();

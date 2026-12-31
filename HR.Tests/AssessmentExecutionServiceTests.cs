@@ -90,7 +90,9 @@ public class AssessmentExecutionServiceTests : IAsyncLifetime
         });
         var active = await CreateActiveProjectAsync();
         await _projects.AssignMemberAsync(active.Id, employeeId, "عضو", 40);
-        var cycle = await _cycles.CreateCycleAsync(Cycle("CLS-1"));
+        var cycleDraft = Cycle("CLS-1");
+        cycleDraft.Status = EvaluationCycleStatuses.Planned;
+        var cycle = await _cycles.CreateCycleAsync(cycleDraft);
         await _cycles.CloseCycleAsync(cycle.Id);
 
         var inactiveProject = await Assert.ThrowsAsync<InvalidOperationException>(() =>
