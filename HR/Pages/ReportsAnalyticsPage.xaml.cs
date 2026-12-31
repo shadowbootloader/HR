@@ -83,7 +83,7 @@ namespace HR.Pages
             GapSnapshotNoticeText.Visibility = string.IsNullOrWhiteSpace(snapshot.GapSnapshotNotice)
                 ? Visibility.Collapsed
                 : Visibility.Visible;
-            GapEmptyText.Visibility = snapshot.Gaps.Count == 0 && string.IsNullOrWhiteSpace(snapshot.GapSnapshotNotice)
+            GapEmptyText.Visibility = snapshot.Gaps.Count == 0
                 ? Visibility.Visible
                 : Visibility.Collapsed;
             CoverageEmptyText.Visibility = snapshot.Coverage.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

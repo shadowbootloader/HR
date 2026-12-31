@@ -616,7 +616,7 @@ public class ReportsDepartmentScoreDifferenceTests : IAsyncLifetime
             Title = title,
             StartDate = new DateTime(2026, 1, 1),
             EndDate = new DateTime(2026, 3, 31),
-            Status = EvaluationCycleStatuses.Planned,
+            Status = EvaluationCycleStatuses.Active,
             IsActive = true
         });
         return cycle.Id;

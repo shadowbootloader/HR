@@ -244,6 +244,7 @@ public class ReportsStoredScoresAccessTests : IAsyncLifetime
         var lead = await SeedCompetencyAsync("leadership", "رهبری");
         var comm = await SeedCompetencyAsync("communication", "ارتباطات");
         var (assessmentId, qLead, qComm) = await SeedAssessmentAsync(lead, comm);
+        await AssignLevelThreeProfileAsync(managerId, empA, empB, lead, comm);
 
         var cycles = new EvaluationCycleService(_store.Factory());
         var cycleA = await cycles.CreateCycleAsync(new EvaluationCycleRecord
@@ -252,7 +253,7 @@ public class ReportsStoredScoresAccessTests : IAsyncLifetime
             Title = "دوره نمره ذخیره‌شده",
             StartDate = new DateTime(2026, 1, 1),
             EndDate = new DateTime(2026, 3, 31),
-            Status = EvaluationCycleStatuses.Planned,
+            Status = EvaluationCycleStatuses.Active,
             IsActive = true
         });
 
@@ -433,6 +434,40 @@ public class ReportsStoredScoresAccessTests : IAsyncLifetime
                 RawScore = commScore,
                 MaxScore = 100,
                 NormalizedScore = commScore
+            });
+        }
+
+        await db.SaveChangesAsync();
+    }
+
+    private async Task AssignLevelThreeProfileAsync(Guid managerId, Guid empA, Guid empB, Guid lead, Guid comm)
+    {
+        var profiles = new JobProfileService(_store.Factory());
+        var profile = await profiles.CreateJobProfileAsync(new JobProfileRecord
+        {
+            Code = "JP-STORED-" + (++_seq),
+            Title = "شناسنامه نمره ذخیره‌شده",
+            JobFamily = JobFamilies.Technical,
+            CareerTrack = CareerTracks.Specialist,
+            Level = 3,
+            IsActive = true
+        });
+        await profiles.SetCompetencyRequirementsAsync(profile.Id, new[]
+        {
+            new JobProfileCompetencyRecord { CompetencyId = lead, RequiredLevel = 3, IsCritical = false },
+            new JobProfileCompetencyRecord { CompetencyId = comm, RequiredLevel = 3, IsCritical = false }
+        });
+
+        await using var db = _store.Open();
+        foreach (var employeeId in new[] { managerId, empA, empB })
+        {
+            db.EmployeeJobAssignments.Add(new EmployeeJobAssignment
+            {
+                Id = Guid.NewGuid(),
+                EmployeeId = employeeId,
+                JobProfileId = profile.Id,
+                EffectiveFrom = new DateTime(2024, 1, 1),
+                IsPrimary = true
             });
         }
 

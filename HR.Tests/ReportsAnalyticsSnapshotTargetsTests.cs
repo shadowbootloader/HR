@@ -87,6 +87,11 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
         Assert.Equal(1, communication.BelowTargetCount);
         Assert.False(communication.IsCriticalRequirement);
         Assert.Equal(ReportsAnalyticsUiLabels.SeverityCovered, communication.Severity);
+        Assert.Equal(ReportsAnalyticsUiLabels.GapCaption, leadership.GapCaption);
+        Assert.Equal(ReportsAnalyticsUiLabels.GapCaption, communication.GapCaption);
+        Assert.Contains(": شکاف ۱۱ · شدت بحرانی", text);
+        Assert.DoesNotContain(ReportsAnalyticsUiLabels.TargetedGapCaption, text);
+        Assert.DoesNotContain(ReportsAnalyticsUiLabels.MixedGapNotice, text);
 
         Assert.Equal(PinnedCsv, csv);
         Assert.Equal(PinnedCsvBytesHex, Convert.ToHexString(bytes));
@@ -147,7 +152,11 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
         Assert.True(leadership.IsCriticalRequirement);
         Assert.Equal(10, leadership.Gap);
         var communication = Assert.Single(snapshot.Gaps, item => item.CompetencyCode == "communication");
-        Assert.Equal(ReportsAnalyticsWorkspaceService.DefaultTargetScore, communication.TargetScore);
+        Assert.Null(communication.TargetScore);
+        Assert.Null(communication.Gap);
+        Assert.Null(communication.BelowTargetCount);
+        Assert.Equal(ReportsAnalyticsUiLabels.SeverityNoTarget, communication.Severity);
+        Assert.Contains("شناسنامه دارد اما برای این شایستگی سطح تعیین نشده است", communication.SnapshotBasisLabel);
     }
 
     [Fact]
@@ -167,13 +176,16 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
 
         var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = cycle });
         var leadership = Assert.Single(snapshot.Gaps, item => item.CompetencyCode == "leadership");
-        Assert.Equal(1, leadership.AssessedCount);
-        Assert.Equal(90, leadership.AverageScore);
+        Assert.Equal(2, leadership.AssessedCount);
+        Assert.Equal(65, leadership.AverageScore);
         Assert.Equal(100, leadership.TargetScore);
         Assert.NotEqual(70, leadership.TargetScore);
         Assert.Equal(10, leadership.Gap);
+        Assert.NotEqual(leadership.TargetScore - leadership.AverageScore, leadership.Gap);
         Assert.Equal(1, leadership.BelowTargetCount);
-        Assert.Equal("۱ نفر شناسنامه شغلی در این دوره ندارند و از محاسبه شکاف کنار گذاشته شدند.", snapshot.GapSnapshotNoProfileNotice);
+        Assert.Equal(ReportsAnalyticsUiLabels.TargetedGapCaption, leadership.GapCaption);
+        Assert.Contains("۱ نفر شناسنامه شغلی در این دوره ندارد", leadership.SnapshotBasisLabel);
+        Assert.Equal("۱ نفر شناسنامه شغلی در این دوره ندارد.", snapshot.GapSnapshotNoProfileNotice);
         Assert.Contains(snapshot.GapSnapshotNoProfileNotice, snapshot.GapSnapshotNotice);
         Assert.DoesNotContain("رضایی", snapshot.GapSnapshotNotice);
         Assert.DoesNotContain("کریمی", snapshot.GapSnapshotNotice);
@@ -199,13 +211,23 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
         await SeedAttemptAsync(assessment, second, cycle, 52, 48, 55);
 
         var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = cycle });
-        Assert.Empty(snapshot.Gaps);
-        Assert.Equal("۲ نفر شناسنامه شغلی در این دوره ندارند و از محاسبه شکاف کنار گذاشته شدند.", snapshot.GapSnapshotNoProfileNotice);
+        Assert.NotEmpty(snapshot.Gaps);
+        Assert.All(snapshot.Gaps, item =>
+        {
+            Assert.Null(item.TargetScore);
+            Assert.Null(item.Gap);
+            Assert.Null(item.BelowTargetCount);
+            Assert.Equal(ReportsAnalyticsUiLabels.SeverityNoTarget, item.Severity);
+            Assert.Contains("شناسنامه شغلی در این دوره ندارد", item.SnapshotBasisLabel);
+        });
+        Assert.Equal("۲ نفر شناسنامه شغلی در این دوره ندارد.", snapshot.GapSnapshotNoProfileNotice);
         Assert.DoesNotContain(ReportsAnalyticsUiLabels.EmptyGaps, snapshot.TextSummary);
         Assert.Contains(snapshot.GapSnapshotNoProfileNotice, snapshot.TextSummary);
+        Assert.DoesNotContain("شکاف ۰", snapshot.TextSummary);
         Assert.Equal(2, snapshot.Headcount);
         Assert.Equal(69.75, snapshot.AverageCompetencyScore);
-        Assert.Equal(0, snapshot.CriticalGapCount);
+        Assert.Null(snapshot.CriticalGapCount);
+        Assert.Equal(ReportsAnalyticsUiLabels.CriticalGapsUnavailableHint, snapshot.CriticalGapHint);
         var csv = _workspace.BuildCsv(snapshot);
         Assert.Contains("شکاف,شایستگی,دپارتمان,میانگین,هدف,شکاف,شدت,تعداد ارزیابی‌شده,تعداد زیر هدف", csv);
         Assert.Contains(snapshot.GapSnapshotNoProfileNotice, csv);
@@ -238,7 +260,8 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
         Assert.Equal(70, leadership.TargetScore);
         Assert.Equal(0, leadership.Gap);
         Assert.Equal(1, leadership.BelowTargetCount);
-        Assert.Equal("۱ نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی", leadership.SnapshotBasisLabel);
+        Assert.Contains("۱ نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی", leadership.SnapshotBasisLabel);
+        Assert.Equal(ReportsAnalyticsUiLabels.GapCaption, leadership.GapCaption);
         Assert.True(leadership.HasSnapshotBasisLabel);
         Assert.Equal("۱ نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی.", snapshot.GapSnapshotLateJoinerNotice);
         Assert.Contains(snapshot.GapSnapshotLateJoinerNotice, snapshot.TextSummary);
@@ -267,14 +290,18 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
 
         var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = cycle });
         var leadership = Assert.Single(snapshot.Gaps, item => item.CompetencyCode == "leadership");
-        Assert.Equal(2, leadership.AssessedCount);
-        Assert.Equal(70, leadership.AverageScore);
+        Assert.Equal(3, leadership.AssessedCount);
+        Assert.Equal(60, leadership.AverageScore);
         Assert.Equal(70, leadership.TargetScore);
         Assert.Equal(0, leadership.Gap);
-        Assert.Equal(leadership.TargetScore - leadership.AverageScore, leadership.Gap);
+        Assert.NotEqual(leadership.TargetScore - leadership.AverageScore, leadership.Gap);
         Assert.Equal(1, leadership.BelowTargetCount);
-        Assert.Equal("۱ نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی", leadership.SnapshotBasisLabel);
-        Assert.Equal("۱ نفر شناسنامه شغلی در این دوره ندارند و از محاسبه شکاف کنار گذاشته شدند.", snapshot.GapSnapshotNoProfileNotice);
+        Assert.Equal(ReportsAnalyticsUiLabels.TargetedGapCaption, leadership.GapCaption);
+        Assert.Contains("۱ نفر شناسنامه شغلی در این دوره ندارد", leadership.SnapshotBasisLabel);
+        Assert.Contains("۱ نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی", leadership.SnapshotBasisLabel);
+        Assert.Equal("۱ نفر شناسنامه شغلی در این دوره ندارد.", snapshot.GapSnapshotNoProfileNotice);
+        Assert.Contains(ReportsAnalyticsUiLabels.MixedGapNotice, snapshot.GapSnapshotNotice);
+        Assert.Contains("شکاف افراد دارای هدف", snapshot.TextSummary);
         Assert.Equal("۱ نفر خارج از اسنپ‌شات دوره، بر اساس شغل فعلی.", snapshot.GapSnapshotLateJoinerNotice);
         Assert.Equal(3, snapshot.Headcount);
         Assert.Equal(60, snapshot.AverageCompetencyScore);
@@ -332,7 +359,7 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
 
         var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = cycle });
         Assert.Equal(2, snapshot.Headcount);
-        Assert.Equal("۲ نفر شناسنامه شغلی در این دوره ندارند و از محاسبه شکاف کنار گذاشته شدند.", snapshot.GapSnapshotNoProfileNotice);
+        Assert.Equal("۲ نفر شناسنامه شغلی در این دوره ندارد.", snapshot.GapSnapshotNoProfileNotice);
         Assert.DoesNotContain("۳ نفر", snapshot.GapSnapshotNotice);
         Assert.DoesNotContain("کریمی", snapshot.TextSummary);
         Assert.DoesNotContain("۱۲.۳۴", snapshot.TextSummary);
@@ -463,18 +490,175 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ProfileWithoutCompetencyLevel_IsNotDescribedAsMissingProfile()
+    {
+        var seeded = await SeedProfileCycleAsync(requiredLevel: 4, isCritical: true, leadScore: 70, commScore: 55);
+        var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = seeded.CycleId });
+        var communication = Assert.Single(snapshot.Gaps, item => item.CompetencyCode == "communication");
+        Assert.Null(communication.TargetScore);
+        Assert.Contains("شناسنامه دارد اما برای این شایستگی سطح تعیین نشده است", communication.SnapshotBasisLabel);
+        Assert.DoesNotContain("شناسنامه شغلی در این دوره ندارد", communication.SnapshotBasisLabel);
+        Assert.Equal(string.Empty, snapshot.GapSnapshotNoProfileNotice);
+    }
+
+    [Fact]
+    public async Task PartialCriticalFigure_ShowsCountAndLeftOutPeople()
+    {
+        var dept = await SeedDepartmentAsync("فناوری");
+        var withProfile = await SeedEmployeeAsync("علی", "رضایی", dept);
+        var withoutProfile = await SeedEmployeeAsync("سارا", "کریمی", dept);
+        var lead = await SeedCompetencyAsync("leadership", "رهبری");
+        var comm = await SeedCompetencyAsync("communication", "ارتباطات");
+        var assessment = await SeedAssessmentAsync(lead, comm);
+        var profile = await CreateProfileAsync("JP-PART", lead, 5, true);
+        await AssignAsync(withProfile, profile.Id);
+        var cycle = await ActivateCycleAsync("CYC-PART", "بخشی");
+        await SeedAttemptAsync(assessment, withProfile, cycle, 40, 40, 40);
+        await SeedAttemptAsync(assessment, withoutProfile, cycle, 90, 90, 90);
+
+        var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = cycle });
+        Assert.NotNull(snapshot.CriticalGapCount);
+        Assert.True(snapshot.CriticalGapCount > 0);
+        Assert.Contains("۲ نفر در شمارش شکاف بحرانی نیامده‌اند.", snapshot.CriticalGapHint);
+    }
+
+    [Fact]
+    public async Task PersonWithoutScoreOrProfile_CountsOnlyInNotice()
+    {
+        var dept = await SeedDepartmentAsync("فناوری");
+        var scored = await SeedEmployeeAsync("علی", "رضایی", dept);
+        var unscored = await SeedEmployeeAsync("سارا", "کریمی", dept);
+        var lead = await SeedCompetencyAsync("leadership", "رهبری");
+        var comm = await SeedCompetencyAsync("communication", "ارتباطات");
+        var assessment = await SeedAssessmentAsync(lead, comm);
+        var profile = await CreateProfileAsync("JP-NOTE", lead, 4, true);
+        await AssignAsync(scored, profile.Id);
+        var cycle = await ActivateCycleAsync("CYC-NOTE", "بدون نمره");
+        await SeedAttemptAsync(assessment, scored, cycle, 90, 90, 86);
+
+        var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = cycle });
+        Assert.Equal("۱ نفر شناسنامه شغلی در این دوره ندارد.", snapshot.GapSnapshotNoProfileNotice);
+        Assert.All(snapshot.Gaps, item => Assert.Equal(1, item.AssessedCount));
+        Assert.DoesNotContain("کریمی", snapshot.GapSnapshotNotice);
+        _ = unscored;
+    }
+
+    [Fact]
+    public async Task AccessLimitedUser_LearnsNothingAboutUnreadablePeople()
+    {
+        var dept = await SeedDepartmentAsync("فناوری");
+        var managerId = await SeedEmployeeAsync("مدیر", "فناوری", dept);
+        await SetDepartmentManagerAsync(dept, managerId);
+        var other = await SeedEmployeeAsync("علی", "رضایی", dept);
+        var lead = await SeedCompetencyAsync("leadership", "رهبری");
+        var comm = await SeedCompetencyAsync("communication", "ارتباطات");
+        var assessment = await SeedAssessmentAsync(lead, comm);
+        var cycle = await ActivateCycleAsync("CYC-HIDE", "پنهان");
+        await SeedAttemptAsync(assessment, managerId, cycle, 52, 48, 55);
+        await SeedAttemptAsync(assessment, other, cycle, 88, 90, 86);
+
+        PermissionRuntime.Clear();
+        var userId = Guid.NewGuid();
+        AuthSession.SignIn(new CurrentUser
+        {
+            UserId = userId,
+            Username = "limited-hide",
+            DisplayName = "محدود",
+            EmployeeId = managerId,
+            Roles = Array.Empty<string>()
+        });
+        PermissionRuntime.Replace(userId, new[] { PermissionKeys.ReportsRead, PermissionKeys.ReportsExport }, lastAdminSafety: false);
+
+        var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = cycle });
+        Assert.Equal(ReportsAnalyticsUiLabels.CompetencyAccessNotice, snapshot.CompetencyAccessNotice);
+        Assert.Equal("۱ نفر شناسنامه شغلی در این دوره ندارد.", snapshot.GapSnapshotNoProfileNotice);
+        Assert.DoesNotContain("۲ نفر", snapshot.GapSnapshotNotice);
+        Assert.DoesNotContain("رضایی", snapshot.GapSnapshotNotice);
+        Assert.DoesNotContain("رضایی", snapshot.TextSummary);
+        Assert.DoesNotContain("۹۰", _workspace.BuildCsv(snapshot));
+    }
+
+    [Fact]
+    public async Task Csv_LeavesTargetGapAndBelowEmptyWhenRowHasNoTarget()
+    {
+        var dept = await SeedDepartmentAsync("فناوری");
+        var employee = await SeedEmployeeAsync("علی", "رضایی", dept);
+        var lead = await SeedCompetencyAsync("leadership", "رهبری");
+        var comm = await SeedCompetencyAsync("communication", "ارتباطات");
+        var assessment = await SeedAssessmentAsync(lead, comm);
+        var cycle = await ActivateCycleAsync("CYC-EMPTY", "بدون هدف");
+        await SeedAttemptAsync(assessment, employee, cycle, 80, 80, 70);
+
+        var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = cycle });
+        var csv = _workspace.BuildCsv(snapshot);
+        Assert.Contains("شکاف,شایستگی,دپارتمان,میانگین,هدف,شکاف,شدت,تعداد ارزیابی‌شده,تعداد زیر هدف", csv);
+        var leadership = Assert.Single(snapshot.Gaps, item => item.CompetencyCode == "leadership");
+        Assert.Equal(string.Empty, leadership.TargetCsv);
+        Assert.Equal(string.Empty, leadership.GapCsv);
+        Assert.Equal(string.Empty, leadership.BelowTargetCsv);
+        Assert.Contains("شکاف,رهبری,فناوری,۸۰,,,بدون هدف,۱,", csv);
+    }
+
+    [Fact]
+    public async Task RowsWithoutTarget_SortAfterRowsWithTarget()
+    {
+        var seeded = await SeedProfileCycleAsync(requiredLevel: 4, isCritical: false, leadScore: 90, commScore: 40);
+        var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = seeded.CycleId });
+        Assert.Equal("leadership", snapshot.Gaps[0].CompetencyCode);
+        Assert.NotNull(snapshot.Gaps[0].TargetScore);
+        Assert.Equal("communication", snapshot.Gaps[^1].CompetencyCode);
+        Assert.Null(snapshot.Gaps[^1].TargetScore);
+    }
+
+    [Fact]
+    public async Task MixedRowWording_AndFullTargetRowKeepsPlainGapCaption()
+    {
+        var dept = await SeedDepartmentAsync("فناوری");
+        var withProfile = await SeedEmployeeAsync("علی", "رضایی", dept);
+        var withoutProfile = await SeedEmployeeAsync("سارا", "کریمی", dept);
+        var lead = await SeedCompetencyAsync("leadership", "رهبری");
+        var comm = await SeedCompetencyAsync("communication", "ارتباطات");
+        var assessment = await SeedAssessmentAsync(lead, comm);
+        var profile = await CreateProfileAsync("JP-WORD", lead, 4, false);
+        await AssignAsync(withProfile, profile.Id);
+        await using (var db = _store.Open())
+        {
+            // communication stays without a required level on this profile
+        }
+
+        var cycle = await ActivateCycleAsync("CYC-WORD", "واژه‌ها");
+        await SeedAttemptAsync(assessment, withProfile, cycle, 90, 90, 90);
+        await SeedAttemptAsync(assessment, withoutProfile, cycle, 40, 40, 40);
+
+        var snapshot = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = cycle });
+        var mixed = Assert.Single(snapshot.Gaps, item => item.CompetencyCode == "leadership");
+        Assert.Equal(ReportsAnalyticsUiLabels.TargetedGapCaption, mixed.GapCaption);
+        Assert.Contains("شکاف افراد دارای هدف", snapshot.TextSummary);
+        Assert.Contains(ReportsAnalyticsUiLabels.MixedGapNotice, snapshot.TextSummary);
+        Assert.Contains(ReportsAnalyticsUiLabels.MixedGapNotice, _workspace.BuildCsv(snapshot));
+
+        var onlyTargeted = await SeedProfileCycleAsync(requiredLevel: 4, isCritical: true, leadScore: 70, commScore: 70);
+        var full = await _workspace.LoadSnapshotAsync(new ReportsAnalyticsFilter { EvaluationCycleId = onlyTargeted.CycleId });
+        var leadership = Assert.Single(full.Gaps, item => item.CompetencyCode == "leadership");
+        Assert.Equal(ReportsAnalyticsUiLabels.GapCaption, leadership.GapCaption);
+        Assert.Contains(": شکاف ", full.TextSummary);
+        Assert.DoesNotContain(ReportsAnalyticsUiLabels.TargetedGapCaption, full.TextSummary);
+        Assert.Equal(string.Empty, full.GapSnapshotMixedNotice);
+    }
+
+    [Fact]
     public async Task QueryCount_SnapshotPathFixed_AndNoSnapshotAddsAtMostOne()
     {
         var old = await SeedPinnedOldCycleAsync();
         var noSnapshotCount = await CountLoadCommandsAsync(old.CycleId, departmentId: null);
-        Assert.Equal(21, noSnapshotCount);
+        Assert.Equal(23, noSnapshotCount);
 
         var few = await SeedEmployeesWithSnapshotAsync(2, "کم", "JP-Q2", "CYC-Q2");
         var many = await SeedEmployeesWithSnapshotAsync(50, "زیاد", "JP-Q50", "CYC-Q50");
         var fewCount = await CountLoadCommandsAsync(few.CycleId, few.DepartmentId);
         var manyCount = await CountLoadCommandsAsync(many.CycleId, many.DepartmentId);
         Assert.Equal(fewCount, manyCount);
-        Assert.Equal(21, fewCount);
+        Assert.Equal(25, fewCount);
     }
 
     [Fact]
@@ -489,6 +673,7 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
         Assert.Contains("HasSnapshotBasisLabel", pageXaml);
         Assert.Contains("GapSnapshotNoticeText.Text = snapshot.GapSnapshotNotice", pageCode);
         Assert.Contains("LoadForReadableEmployeesAsync", workspace);
+        Assert.Contains("GapCaption", pageXaml);
         Assert.DoesNotContain("RecommendationsWorkspaceService", workspace);
     }
 
@@ -559,14 +744,17 @@ public class ReportsAnalyticsSnapshotTargetsTests : IAsyncLifetime
         var assessment = await SeedAssessmentAsync(lead, comm, profileCode);
         var profile = await CreateProfileAsync(profileCode, lead, 3, true);
         var cycle = await _cycles.CreateCycleAsync(Sample(cycleCode, prefix));
+        var employeeIds = new List<Guid>();
         for (var i = 0; i < count; i++)
         {
             var employee = await SeedEmployeeAsync(prefix, prefix + i, dept);
             await AssignAsync(employee, profile.Id);
-            await SeedAttemptAsync(assessment, employee, cycle.Id, 80, 80, 80);
+            employeeIds.Add(employee);
         }
 
         await _cycleWorkspace.ActivateAsync(cycle.Id);
+        foreach (var employeeId in employeeIds)
+            await SeedAttemptAsync(assessment, employeeId, cycle.Id, 80, 80, 80);
         return new QuerySeed(cycle.Id, dept);
     }
 

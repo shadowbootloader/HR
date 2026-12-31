@@ -230,7 +230,9 @@
                                                         <Run Text="{Binding AverageScoreLabel}"/>
                                                         <Run Text=" · هدف "/>
                                                         <Run Text="{Binding TargetScoreLabel}"/>
-                                                        <Run Text=" · شکاف "/>
+                                                        <Run Text=" · "/>
+                                                        <Run Text="{Binding GapCaption}"/>
+                                                        <Run Text=" "/>
                                                         <Run Text="{Binding GapLabel}"/>
                                                         <Run Text=" · ارزیابی‌شده "/>
                                                         <Run Text="{Binding AssessedCountLabel}"/>
