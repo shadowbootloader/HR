@@ -76,77 +76,92 @@ namespace HR.Services.Data
             IdpListSnapshot? idps,
             AppealsCalibrationSnapshot? appeals)
         {
-            var boxes = nineBox == null
-                ? ""
-                : JoinRows(nineBox.Boxes.Select(box => Join(
-                    box.BoxNumber, box.Count, box.LabelFa, box.GuidanceFa, JoinRows(box.Employees.Select(CardKey)))));
-            var insufficient = nineBox == null
-                ? ""
-                : JoinRows(nineBox.InsufficientData.Select(CardKey));
-            var talent = nineBox == null
-                ? ""
-                : Join(
-                    nineBox.CanViewTalent,
-                    nineBox.CanManage,
-                    nineBox.AccessMessage,
-                    nineBox.GovernanceDisclaimerFa,
-                    nineBox.Metrics.PlacedCountLabel,
-                    nineBox.Metrics.InsufficientDataCountLabel,
-                    JoinRows(nineBox.Cycles.Select(item => Join(item.Id, item.Label))),
-                    JoinRows(nineBox.Departments.Select(item => Join(item.DepartmentId, item.Label))),
-                    JoinRows(nineBox.Employees.Select(item => Join(item.EmployeeId, item.Name))));
-            var plans = idps == null
-                ? ""
-                : Join(
-                    idps.CanManage,
-                    idps.CatalogIsEmpty,
-                    idps.Metrics.ActiveIdpCountLabel,
-                    JoinRows(idps.Plans.Select(plan => Join(
-                        plan.Id,
-                        plan.EmployeeName,
-                        plan.CycleLabel,
-                        plan.TargetRoleTitle,
-                        plan.CareerTrackLabel,
-                        plan.ReadinessLabel,
-                        plan.Status,
-                        plan.StatusLabel,
-                        plan.ActionSummary,
-                        plan.CanManage,
-                        plan.ReadinessBasisLabel,
-                        plan.UncountedAttemptsNotice,
-                        plan.SelfManagerDifferenceWarning,
-                        JoinRows(plan.ActionItems.Select(item => Join(item.Description, item.ActionType, item.Status)))))));
-            var appealRows = appeals == null
-                ? ""
-                : Join(
-                    appeals.CanManage,
-                    appeals.CanSubmitAppeal,
-                    appeals.Metrics.OpenAppealCountLabel,
-                    JoinRows(appeals.Appeals.Select(appeal => Join(
-                        appeal.Id,
-                        appeal.EmployeeName,
-                        appeal.ScoreLabel,
-                        appeal.ReasonPreview,
-                        appeal.Status,
-                        appeal.StatusLabel,
-                        appeal.SubmittedLabel,
-                        appeal.ReviewerLabel,
-                        appeal.ScorerStatusLabel,
-                        appeal.ReviewBlockedReason,
-                        appeal.SelfReviewHint,
-                        appeal.CanManage,
-                        appeal.CanAssignReviewer,
-                        appeal.CanResolve))),
-                    JoinRows(appeals.History.Select(row => Join(
-                        row.Id, row.KindLabel, row.ScoreChangeLabel, row.Reason, row.ChangedBy, row.ApprovedBy, row.ChangedAtLabel))),
-                    JoinRows(appeals.Attempts.Select(attempt => Join(
-                        attempt.AttemptId,
-                        attempt.EmployeeId,
-                        attempt.Label,
-                        attempt.AppealLastAllowedDay,
-                        attempt.AppealWindowPassed,
-                        attempt.AppealWindowLabel))));
-            return Join(tab, idpStatusFilter, appealStatusFilter, talent, boxes, insufficient, plans, appealRows);
+            return Join(
+                tab,
+                idpStatusFilter,
+                appealStatusFilter,
+                NineBoxKey(nineBox),
+                IdpKey(idps),
+                AppealKey(appeals));
+        }
+
+        public static string NineBoxKey(NineBoxGridSnapshot? nineBox)
+        {
+            if (nineBox == null)
+                return "";
+            var boxes = JoinRows(nineBox.Boxes.Select(box => Join(
+                box.BoxNumber, box.Count, box.LabelFa, box.GuidanceFa, JoinRows(box.Employees.Select(CardKey)))));
+            var insufficient = JoinRows(nineBox.InsufficientData.Select(CardKey));
+            var talent = Join(
+                nineBox.CanViewTalent,
+                nineBox.CanManage,
+                nineBox.AccessMessage,
+                nineBox.GovernanceDisclaimerFa,
+                nineBox.Metrics.PlacedCountLabel,
+                nineBox.Metrics.InsufficientDataCountLabel,
+                JoinRows(nineBox.Cycles.Select(item => Join(item.Id, item.Label))),
+                JoinRows(nineBox.Departments.Select(item => Join(item.DepartmentId, item.Label))),
+                JoinRows(nineBox.Employees.Select(item => Join(item.EmployeeId, item.Name))));
+            return Join(talent, boxes, insufficient);
+        }
+
+        public static string IdpKey(IdpListSnapshot? idps)
+        {
+            if (idps == null)
+                return "";
+            return Join(
+                idps.CanManage,
+                idps.CatalogIsEmpty,
+                idps.Metrics.ActiveIdpCountLabel,
+                JoinRows(idps.Plans.Select(plan => Join(
+                    plan.Id,
+                    plan.EmployeeName,
+                    plan.CycleLabel,
+                    plan.TargetRoleTitle,
+                    plan.CareerTrackLabel,
+                    plan.ReadinessLabel,
+                    plan.Status,
+                    plan.StatusLabel,
+                    plan.ActionSummary,
+                    plan.CanManage,
+                    plan.ReadinessBasisLabel,
+                    plan.UncountedAttemptsNotice,
+                    plan.SelfManagerDifferenceWarning,
+                    JoinRows(plan.ActionItems.Select(item => Join(item.Description, item.ActionType, item.Status)))))));
+        }
+
+        public static string AppealKey(AppealsCalibrationSnapshot? appeals)
+        {
+            if (appeals == null)
+                return "";
+            return Join(
+                appeals.CanManage,
+                appeals.CanSubmitAppeal,
+                appeals.Metrics.OpenAppealCountLabel,
+                JoinRows(appeals.Appeals.Select(appeal => Join(
+                    appeal.Id,
+                    appeal.EmployeeName,
+                    appeal.ScoreLabel,
+                    appeal.ReasonPreview,
+                    appeal.Status,
+                    appeal.StatusLabel,
+                    appeal.SubmittedLabel,
+                    appeal.ReviewerLabel,
+                    appeal.ScorerStatusLabel,
+                    appeal.ReviewBlockedReason,
+                    appeal.SelfReviewHint,
+                    appeal.CanManage,
+                    appeal.CanAssignReviewer,
+                    appeal.CanResolve))),
+                JoinRows(appeals.History.Select(row => Join(
+                    row.Id, row.KindLabel, row.ScoreChangeLabel, row.Reason, row.ChangedBy, row.ApprovedBy, row.ChangedAtLabel))),
+                JoinRows(appeals.Attempts.Select(attempt => Join(
+                    attempt.AttemptId,
+                    attempt.EmployeeId,
+                    attempt.Label,
+                    attempt.AppealLastAllowedDay,
+                    attempt.AppealWindowPassed,
+                    attempt.AppealWindowLabel))));
         }
 
         private static string CardKey(NineBoxEmployeeCard card)
