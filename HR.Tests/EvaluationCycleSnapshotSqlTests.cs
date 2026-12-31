@@ -171,7 +171,7 @@ public class EvaluationCycleSnapshotSqlTests
         }
         finally
         {
-            try { Directory.Delete(storageRoot, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(storageRoot, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -191,16 +191,23 @@ public class EvaluationCycleSnapshotSqlTests
         var cycle = await cycles.CreateCycleAsync(Cycle("SQL-EDC-" + Suffix(), EvaluationCycleStatuses.Planned));
 
         var activation = cycles.UpdateCycleAsync(Active(cycle));
-        await pause.WaitUntilPausedAsync(timeout.Token);
+        try
+        {
+            await pause.WaitUntilPausedAsync(timeout.Token);
 
-        var edit = EditProfileAsync(profile, "بعد", 70);
-        var finishedEarly = await Task.WhenAny(edit, Task.Delay(1500, timeout.Token)) == edit;
-        Assert.False(finishedEarly, "ویرایش نباید تا پایان فعال‌سازی تمام شود.");
-        pause.Resume();
-        await activation.WaitAsync(timeout.Token);
-        await edit.WaitAsync(timeout.Token);
+            var edit = EditProfileAsync(profile, "بعد", 70);
+            var finishedEarly = await Task.WhenAny(edit, Task.Delay(1500, timeout.Token)) == edit;
+            Assert.False(finishedEarly, "ویرایش نباید تا پایان فعال‌سازی تمام شود.");
+            pause.Resume();
+            await activation.WaitAsync(timeout.Token);
+            await edit.WaitAsync(timeout.Token);
 
-        await AssertVersionAndLiveAsync(employeeId, profile.Id, "قبل", 40m, "بعد", 70m);
+            await AssertVersionAndLiveAsync(employeeId, profile.Id, "قبل", 40m, "بعد", 70m);
+        }
+        finally
+        {
+            pause.Resume();
+        }
     }
 
     [SkippableFact]
@@ -219,12 +226,19 @@ public class EvaluationCycleSnapshotSqlTests
         var cycle = await cycles.CreateCycleAsync(Cycle("SQL-EDC2-" + Suffix(), EvaluationCycleStatuses.Planned));
 
         var activation = cycles.UpdateCycleAsync(Active(cycle));
-        await pause.WaitUntilPausedAsync(timeout.Token);
-        await EditProfileAsync(profile, "بعد", 70).WaitAsync(timeout.Token);
-        pause.Resume();
-        await activation.WaitAsync(timeout.Token);
+        try
+        {
+            await pause.WaitUntilPausedAsync(timeout.Token);
+            await EditProfileAsync(profile, "بعد", 70).WaitAsync(timeout.Token);
+            pause.Resume();
+            await activation.WaitAsync(timeout.Token);
 
-        await AssertVersionAndLiveAsync(employeeId, profile.Id, "بعد", 70m, "بعد", 70m);
+            await AssertVersionAndLiveAsync(employeeId, profile.Id, "بعد", 70m, "بعد", 70m);
+        }
+        finally
+        {
+            pause.Resume();
+        }
     }
 
     [SkippableFact]
@@ -244,20 +258,27 @@ public class EvaluationCycleSnapshotSqlTests
         var cycle = await cycles.CreateCycleAsync(Cycle("SQL-COLC-" + Suffix(), EvaluationCycleStatuses.Planned));
 
         var activation = cycles.UpdateCycleAsync(Active(cycle));
-        await pause.WaitUntilPausedAsync(timeout.Token);
-        var publish = new JobProfileVersionService(Factory(publishSession)).PublishAsync(profile.Id);
-        await WaitUntilPublishBlockedByActivationAsync(publish, publishSession, activationSession, timeout.Token);
-        pause.Resume();
-        await Task.WhenAll(activation, publish).WaitAsync(timeout.Token);
+        try
+        {
+            await pause.WaitUntilPausedAsync(timeout.Token);
+            var publish = new JobProfileVersionService(Factory(publishSession)).PublishAsync(profile.Id);
+            await WaitUntilPublishBlockedByActivationAsync(publish, publishSession, activationSession, timeout.Token);
+            pause.Resume();
+            await Task.WhenAll(activation, publish).WaitAsync(timeout.Token);
 
-        await using var db = Factory().CreateDbContext();
-        Assert.Equal(1, await db.JobProfileVersions.CountAsync(item => item.JobProfileId == profile.Id));
-        var versionId = (await db.JobProfileVersions.SingleAsync(item => item.JobProfileId == profile.Id)).Id;
-        var stored = await db.EvaluationCycles.SingleAsync(item => item.Id == cycle.Id);
-        Assert.Equal(EvaluationCycleStatuses.Active, stored.Status);
-        Assert.NotNull(stored.SnapshotId);
-        Assert.Equal(versionId, (await db.EvaluationCycleEmployeeSnapshots.SingleAsync(item =>
-            item.CycleSnapshotId == stored.SnapshotId && item.EmployeeId == employeeId)).JobProfileVersionId);
+            await using var db = Factory().CreateDbContext();
+            Assert.Equal(1, await db.JobProfileVersions.CountAsync(item => item.JobProfileId == profile.Id));
+            var versionId = (await db.JobProfileVersions.SingleAsync(item => item.JobProfileId == profile.Id)).Id;
+            var stored = await db.EvaluationCycles.SingleAsync(item => item.Id == cycle.Id);
+            Assert.Equal(EvaluationCycleStatuses.Active, stored.Status);
+            Assert.NotNull(stored.SnapshotId);
+            Assert.Equal(versionId, (await db.EvaluationCycleEmployeeSnapshots.SingleAsync(item =>
+                item.CycleSnapshotId == stored.SnapshotId && item.EmployeeId == employeeId)).JobProfileVersionId);
+        }
+        finally
+        {
+            pause.Resume();
+        }
     }
 
     [SkippableFact]
@@ -339,7 +360,7 @@ public class EvaluationCycleSnapshotSqlTests
         }
         finally
         {
-            try { Directory.Delete(storageRoot, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(storageRoot, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
