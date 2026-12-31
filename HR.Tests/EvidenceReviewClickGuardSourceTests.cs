@@ -29,7 +29,7 @@ public class EvidenceReviewClickGuardSourceTests
         "UpdateAssignmentStatusAsync",
         "RecordEvidenceAsync",
         "LinkEvidenceToCriterionAsync",
-        "ReplaceEvidenceRequirementsAsync",
+        "UpsertEvidenceRequirementAsync",
         "ReviewEvidenceAsync",
         "RecordBarrierFactorAsync",
         "ResolveBarrierFactorAsync",

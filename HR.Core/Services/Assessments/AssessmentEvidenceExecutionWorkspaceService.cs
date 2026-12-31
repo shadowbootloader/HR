@@ -587,6 +587,12 @@ namespace HR.Services.Assessments
             => new EvidenceRequirementService(_factory).ReplaceForProfileVersionAsync(
                 jobProfileVersionId, rows, CancellationToken.None);
 
+        public Task UpsertEvidenceRequirementAsync(
+            Guid jobProfileVersionId,
+            EvidenceRequirementDraft row)
+            => new EvidenceRequirementService(_factory).UpsertForCriterionAsync(
+                jobProfileVersionId, row, CancellationToken.None);
+
         public Task<CriterionEvidenceStatus> EvaluateCriterionAsync(
             Guid employeeId,
             Guid cycleId,

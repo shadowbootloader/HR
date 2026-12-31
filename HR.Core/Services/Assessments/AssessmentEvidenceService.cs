@@ -259,7 +259,9 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingEvidenceMessage);
             EmployeeReadAccess.RequireEmployeeRecord(evidence.EmployeeId);
             await EnsureCycleAsync(db, evaluationCycleId);
-            await EvidenceRequirementService.EnsureCycleOpenForEvidenceChangeAsync(db, evaluationCycleId, ct);
+            var relatedCycles = await LoadRelatedCycleIdsAsync(db, evidence);
+            relatedCycles.Add(evaluationCycleId);
+            await EvidenceRequirementService.EnsureCyclesOpenForEvidenceChangeAsync(db, relatedCycles, ct);
             if (evidence.EvaluationCycleId is Guid recordedCycle && recordedCycle != evaluationCycleId)
                 throw new InvalidOperationException(EvidenceCycleMismatchMessage);
 
@@ -963,32 +965,42 @@ namespace HR.Services.Assessments
 
         private static async Task EnsureEvidenceCycleOpenAsync(PersonnelDbContext db, AssessmentEvidence evidence)
         {
-            var cycleId = evidence.EvaluationCycleId;
-            if (cycleId == null && evidence.AttemptId is Guid attemptId)
-            {
-                cycleId = await db.AssessmentAttempts.AsNoTracking()
-                    .Where(item => item.AttemptId == attemptId)
-                    .Select(item => item.EvaluationCycleId)
-                    .FirstOrDefaultAsync();
-            }
-
-            if (cycleId == null)
-            {
-                cycleId = await db.AssessmentEvidenceCriterionLinks.AsNoTracking()
-                    .Where(item => item.EvidenceId == evidence.Id)
-                    .Select(item => (Guid?)item.EvaluationCycleId)
-                    .FirstOrDefaultAsync();
-            }
-
+            var cycleIds = await LoadRelatedCycleIdsAsync(db, evidence);
             try
             {
-                await EvidenceRequirementService.EnsureCycleOpenForEvidenceChangeAsync(
-                    db, cycleId, CancellationToken.None);
+                await EvidenceRequirementService.EnsureCyclesOpenForEvidenceChangeAsync(
+                    db, cycleIds, CancellationToken.None);
             }
             catch (InvalidOperationException ex) when (ex.Message == EvidenceRequirementService.FinalizedCycleMessage)
             {
                 throw new InvalidOperationException(FinalizedCycleStatusChangeMessage);
             }
+        }
+
+        private static async Task<List<Guid>> LoadRelatedCycleIdsAsync(
+            PersonnelDbContext db,
+            AssessmentEvidence evidence)
+        {
+            var cycleIds = new List<Guid>();
+            if (evidence.EvaluationCycleId is Guid evidenceCycle && evidenceCycle != Guid.Empty)
+                cycleIds.Add(evidenceCycle);
+
+            if (evidence.AttemptId is Guid attemptId)
+            {
+                var attemptCycle = await db.AssessmentAttempts.AsNoTracking()
+                    .Where(item => item.AttemptId == attemptId)
+                    .Select(item => item.EvaluationCycleId)
+                    .FirstOrDefaultAsync();
+                if (attemptCycle is Guid id && id != Guid.Empty)
+                    cycleIds.Add(id);
+            }
+
+            var linkCycles = await db.AssessmentEvidenceCriterionLinks.AsNoTracking()
+                .Where(item => item.EvidenceId == evidence.Id)
+                .Select(item => item.EvaluationCycleId)
+                .ToListAsync();
+            cycleIds.AddRange(linkCycles.Where(id => id != Guid.Empty));
+            return cycleIds.Distinct().ToList();
         }
 
         private static async Task<Guid?> ResolveSnapshotVersionAsync(

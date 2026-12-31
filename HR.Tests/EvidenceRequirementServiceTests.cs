@@ -209,6 +209,55 @@ public class EvidenceRequirementServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpsertSecondRequirement_KeepsTheFirst()
+    {
+        var ctx = await SeedCycleContextAsync();
+        await _requirements.UpsertForCriterionAsync(ctx.VersionId, new EvidenceRequirementDraft
+        {
+            CriterionCode = "LEAD",
+            MinimumCount = 1,
+            RequiresVerification = true
+        }, CancellationToken.None);
+        await _requirements.UpsertForCriterionAsync(ctx.VersionId, new EvidenceRequirementDraft
+        {
+            CriterionCode = "COMM",
+            MinimumCount = 2,
+            RequiresVerification = true
+        }, CancellationToken.None);
+
+        var rows = await _requirements.ListForProfileVersionAsync(ctx.VersionId);
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, item => item.CriterionCode == "LEAD" && item.MinimumCount == 1);
+        Assert.Contains(rows, item => item.CriterionCode == "COMM" && item.MinimumCount == 2);
+    }
+
+    [Fact]
+    public async Task StatusChange_ChecksEveryRelatedCycle_NotOnlyTheFirst()
+    {
+        var ctx = await SeedCycleContextAsync();
+        var closedCycleId = await SeedClosedCycleAsync();
+        var attemptId = await SeedAttemptAsync(ctx.EmployeeId, closedCycleId, totalScore: 70);
+        var recorded = await _evidence.RecordEvidenceAsync(
+            ctx.EmployeeId,
+            EvidenceTypes.WorkSample,
+            "چرخه دوم بسته",
+            attemptId: attemptId,
+            evaluationCycleId: ctx.CycleId,
+            criterionCode: "LEAD");
+
+        SignInReviewer();
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _evidence.VerifyEvidenceAsync(recorded.Id, EvidenceVerificationStatuses.Verified));
+        Assert.Equal(AssessmentEvidenceService.FinalizedCycleStatusChangeMessage, refused.Message);
+
+        await using var db = _store.Open();
+        var stored = await db.AssessmentEvidences.AsNoTracking().SingleAsync(item => item.Id == recorded.Id);
+        Assert.Equal(EvidenceVerificationStatuses.Pending, stored.VerificationStatus);
+        var openCycle = await db.EvaluationCycles.AsNoTracking().SingleAsync(item => item.Id == ctx.CycleId);
+        Assert.Equal(EvaluationCycleStatuses.Active, openCycle.Status);
+    }
+
+    [Fact]
     public async Task ReplaceRequirements_RequiresJobProfilesWrite()
     {
         var ctx = await SeedCycleContextAsync();
@@ -345,6 +394,26 @@ public class EvidenceRequirementServiceTests : IAsyncLifetime
         });
         await db.SaveChangesAsync();
         return new CycleContext(employeeId, cycleId, versionId);
+    }
+
+    private async Task<Guid> SeedClosedCycleAsync()
+    {
+        await using var db = _store.Open();
+        var cycleId = Guid.NewGuid();
+        db.EvaluationCycles.Add(new EvaluationCycle
+        {
+            Id = cycleId,
+            Code = "CY-L03-CL-" + (++_seq),
+            Title = "چرخه بسته الزام",
+            StartDate = new DateTime(2025, 1, 1),
+            EndDate = new DateTime(2025, 12, 31),
+            Status = EvaluationCycleStatuses.Closed,
+            LifecycleStatus = EvaluationCycleLifecycleStatuses.Finalized,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        return cycleId;
     }
 
     private async Task<Guid> SeedEmployeeAsync()

@@ -45,6 +45,20 @@ namespace HR.Services.Assessments
                 () => ReplaceForProfileVersionCoreAsync(jobProfileVersionId, rows, ct),
                 jobProfileVersionId.ToString());
 
+        /// <summary>
+        /// یک معیار را درج یا به‌روز می‌کند و بقیه الزام‌های همان نسخه را نگه می‌دارد.
+        /// </summary>
+        public Task UpsertForCriterionAsync(
+            Guid jobProfileVersionId,
+            EvidenceRequirementDraft row,
+            CancellationToken ct)
+            => EncryptedAudit.WatchAsync(
+                "Assessments.Evidence",
+                "UpsertRequirement",
+                "EvidenceRequirement",
+                () => UpsertForCriterionCoreAsync(jobProfileVersionId, row, ct),
+                jobProfileVersionId.ToString());
+
         public async Task<CriterionEvidenceStatus> EvaluateCriterionAsync(
             Guid employeeId,
             Guid cycleId,
@@ -166,20 +180,65 @@ namespace HR.Services.Assessments
             db.EvidenceRequirements.RemoveRange(existing);
 
             foreach (var draft in drafts)
+                db.EvidenceRequirements.Add(ToEntity(jobProfileVersionId, draft));
+
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+
+        private async Task UpsertForCriterionCoreAsync(
+            Guid jobProfileVersionId,
+            EvidenceRequirementDraft row,
+            CancellationToken ct)
+        {
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
+            if (jobProfileVersionId == Guid.Empty)
+                throw new InvalidOperationException(MissingVersionMessage);
+            if (row == null)
+                throw new InvalidOperationException(MissingCriterionMessage);
+
+            var drafts = NormalizeDrafts(new[] { row });
+            if (drafts.Count != 1)
+                throw new InvalidOperationException(MissingCriterionMessage);
+            var draft = drafts[0];
+
+            await using var db = await _factory.CreateDbContextAsync(ct);
+            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
+            AccessGuard.RequirePermission(PermissionKeys.JobProfilesWrite);
+
+            if (!await db.JobProfileVersions.AsNoTracking().AnyAsync(item => item.Id == jobProfileVersionId, ct))
+                throw new InvalidOperationException(MissingVersionMessage);
+
+            await EnsureVersionNotOnFinalizedCycleAsync(db, jobProfileVersionId, ct);
+
+            if (draft.CompetencyId is Guid competencyId
+                && !await db.Competencies.AsNoTracking().AnyAsync(item => item.Id == competencyId, ct))
             {
-                db.EvidenceRequirements.Add(new EvidenceRequirement
-                {
-                    Id = Guid.NewGuid(),
-                    JobProfileVersionId = jobProfileVersionId,
-                    CompetencyId = draft.CompetencyId,
-                    KpiCode = draft.KpiCode,
-                    CriterionCode = draft.CriterionCode,
-                    EvidenceType = draft.EvidenceType,
-                    MinimumCount = draft.MinimumCount,
-                    MaxAgeDays = draft.MaxAgeDays,
-                    RequiresVerification = draft.RequiresVerification,
-                    Sensitivity = draft.Sensitivity
-                });
+                throw new InvalidOperationException(MissingCompetencyMessage);
+            }
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var existing = await db.EvidenceRequirements
+                .Where(item => item.JobProfileVersionId == jobProfileVersionId
+                    && item.CriterionCode == draft.CriterionCode)
+                .ToListAsync(ct);
+
+            if (existing.Count == 0)
+            {
+                db.EvidenceRequirements.Add(ToEntity(jobProfileVersionId, draft));
+            }
+            else
+            {
+                var keep = existing[0];
+                keep.CompetencyId = draft.CompetencyId;
+                keep.KpiCode = draft.KpiCode;
+                keep.EvidenceType = draft.EvidenceType;
+                keep.MinimumCount = draft.MinimumCount;
+                keep.MaxAgeDays = draft.MaxAgeDays;
+                keep.RequiresVerification = draft.RequiresVerification;
+                keep.Sensitivity = draft.Sensitivity;
+                if (existing.Count > 1)
+                    db.EvidenceRequirements.RemoveRange(existing.Skip(1));
             }
 
             await db.SaveChangesAsync(ct);
@@ -199,13 +258,24 @@ namespace HR.Services.Assessments
             PersonnelDbContext db,
             Guid? cycleId,
             CancellationToken ct)
+            => await EnsureCyclesOpenForEvidenceChangeAsync(
+                db,
+                cycleId is Guid id ? new[] { id } : Array.Empty<Guid>(),
+                ct);
+
+        internal static async Task EnsureCyclesOpenForEvidenceChangeAsync(
+            PersonnelDbContext db,
+            IReadOnlyCollection<Guid> cycleIds,
+            CancellationToken ct)
         {
-            if (cycleId is not Guid id)
+            var ids = cycleIds.Where(id => id != Guid.Empty).Distinct().ToArray();
+            if (ids.Length == 0)
                 return;
 
-            var cycle = await db.EvaluationCycles.AsNoTracking()
-                .FirstOrDefaultAsync(item => item.Id == id, ct);
-            if (cycle != null && IsCycleFinalized(cycle))
+            var cycles = await db.EvaluationCycles.AsNoTracking()
+                .Where(item => ids.Contains(item.Id))
+                .ToListAsync(ct);
+            if (cycles.Any(IsCycleFinalized))
                 throw new InvalidOperationException(FinalizedCycleMessage);
         }
 
@@ -328,6 +398,21 @@ namespace HR.Services.Assessments
                 throw new InvalidOperationException(MissingCycleMessage);
             }
         }
+
+        private static EvidenceRequirement ToEntity(Guid jobProfileVersionId, EvidenceRequirementDraft draft)
+            => new()
+            {
+                Id = Guid.NewGuid(),
+                JobProfileVersionId = jobProfileVersionId,
+                CompetencyId = draft.CompetencyId,
+                KpiCode = draft.KpiCode,
+                CriterionCode = draft.CriterionCode,
+                EvidenceType = draft.EvidenceType,
+                MinimumCount = draft.MinimumCount,
+                MaxAgeDays = draft.MaxAgeDays,
+                RequiresVerification = draft.RequiresVerification,
+                Sensitivity = draft.Sensitivity
+            };
 
         private static EvidenceRequirementRecord ToRecord(EvidenceRequirement entity)
             => new()

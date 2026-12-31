@@ -705,14 +705,11 @@ namespace HR.Pages
                     return;
                 }
 
-                await _workspace.ReplaceEvidenceRequirementsAsync(versionId.Value, new[]
+                await _workspace.UpsertEvidenceRequirementAsync(versionId.Value, new EvidenceRequirementDraft
                 {
-                    new EvidenceRequirementDraft
-                    {
-                        CriterionCode = RequirementCriterionCodeBox.Text,
-                        MinimumCount = minimum,
-                        RequiresVerification = true
-                    }
+                    CriterionCode = RequirementCriterionCodeBox.Text,
+                    MinimumCount = minimum,
+                    RequiresVerification = true
                 });
                 await ReloadAsync("الزام مدرک ذخیره شد.");
             }
