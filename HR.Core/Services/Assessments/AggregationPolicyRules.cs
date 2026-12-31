@@ -3,7 +3,8 @@ using HR.Data.Entities;
 namespace HR.Services.Assessments
 {
     /// <summary>
-    /// اعتبارسنجی پیش‌نویس سیاست تجمیع. انتشار و ماشین‌حساب هر دو از همین قواعد استفاده می‌کنند.
+    /// اعتبارسنجی پیش‌نویس سیاست تجمیع. ماشین‌حساب قواعد مشترک را می‌پذیرد.
+    /// انتشار علاوه بر آن قواعد فقط‌انتشار را هم اعمال می‌کند.
     /// </summary>
     public static class AggregationPolicyRules
     {
@@ -31,6 +32,10 @@ namespace HR.Services.Assessments
         public const string InvalidLateResponsePolicyMessage = "سیاست پاسخ دیرهنگام معتبر نیست.";
         public const string PeerMinCountRequiredMessage = "اگر منبع همتا فهرست شده باشد، حداقل تعداد همتا باید دست‌کم ۱ باشد.";
         public const string PeerMinCountMustBeZeroMessage = "اگر منبع همتا فهرست نشده باشد، حداقل تعداد همتا باید صفر باشد.";
+        public const string SkipPublishRefusedMessage =
+            "سیاست «رد کردن منبع ناقص» برای نسخه تازه قابل انتشار نیست. از شکست یا توزیع دوباره وزن استفاده کنید.";
+        public const string LowPeerCountWarningMessage =
+            "با حداقل یک یا دو همتا، کارمند می‌تواند میانگین نمره همتایان را از نمره کل و بقیه نمره‌های خودش حساب کند. برای انتشار این نسخه باید این هشدار را تأیید کنید.";
 
         public static AggregationPolicyDraft Normalize(AggregationPolicyDraft draft)
         {
@@ -46,6 +51,7 @@ namespace HR.Services.Assessments
                 MissingSourcePolicy = TrimOrEmpty(draft.MissingSourcePolicy),
                 LateResponsePolicy = TrimOrEmpty(draft.LateResponsePolicy),
                 DisagreementThreshold = draft.DisagreementThreshold,
+                ConfirmLowPeerCount = draft.ConfirmLowPeerCount,
                 Sources = sources.Select(item => new AggregationPolicySourceWeightDraft
                 {
                     EvaluationType = item == null ? string.Empty : TrimOrEmpty(item.EvaluationType),
@@ -120,6 +126,42 @@ namespace HR.Services.Assessments
             {
                 throw new InvalidOperationException(PeerMinCountMustBeZeroMessage);
             }
+        }
+
+        /// <summary>
+        /// قواعد فقط انتشار. ماشین‌حساب همچنان نسخه‌های ذخیره‌شده با <c>Skip</c> را می‌پذیرد.
+        /// </summary>
+        public static void ValidateForPublish(AggregationPolicyDraft draft)
+        {
+            ArgumentNullException.ThrowIfNull(draft);
+            Validate(draft);
+            var prepared = Normalize(draft);
+            if (string.Equals(prepared.MissingSourcePolicy, AggregationMissingSourcePolicies.Skip, StringComparison.Ordinal))
+                throw new InvalidOperationException(SkipPublishRefusedMessage);
+
+            if (ListsPeer(prepared) && prepared.MinPeerCount is 1 or 2 && !draft.ConfirmLowPeerCount)
+                throw new LowPeerCountConfirmationRequiredException(LowPeerCountWarningMessage);
+        }
+
+        public static bool ListsPeer(AggregationPolicyDraft draft)
+        {
+            ArgumentNullException.ThrowIfNull(draft);
+            foreach (var source in draft.Sources ?? Array.Empty<AggregationPolicySourceWeightDraft>())
+            {
+                if (source != null && TryCanonicalSourceType(source.EvaluationType, out var canonical)
+                    && canonical == EvaluationTypes.Peer)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static string NormalizeCode(string? code)
+        {
+            var trimmed = TrimOrEmpty(code);
+            return trimmed.Length == 0 ? string.Empty : trimmed.ToUpperInvariant();
         }
 
         public static AggregationPolicyDraft ToDraft(AggregationPolicyVersionRecord version)

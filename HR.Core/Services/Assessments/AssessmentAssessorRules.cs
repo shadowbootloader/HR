@@ -16,7 +16,7 @@ namespace HR.Services.Assessments
         public const string ConfidentialAssessorLabel = "ارزیاب محرمانه است.";
         public const string SelfAssessorInvalidMessage = "در خودارزیابی، ارزیاب باید خود کارمند باشد یا ثبت نشود.";
         public const string CannotAssessSelfMessage = "کارمند نمی‌تواند ارزیاب خودش باشد.";
-        public const string ManagerAssessorInvalidMessage = "ارزیاب ارزیابی مدیر باید مدیر مستقیم کارمند باشد.";
+        public const string ManagerAssessorInvalidMessage = "ارزیاب ارزیابی مدیر باید مدیر مستقیم یا مدیر ماتریسی کارمند باشد.";
         public const string PeerAssessorInvalidMessage =
             "ارزیاب همتا باید هم‌دپارتمان کارمند باشد یا هر دو عضو فعال یک پروژه فعال باشند.";
         public const string EmptyAssessorDeniedMessage = "ثبت این ارزیابی بدون ارزیاب مجاز نیست.";
@@ -69,6 +69,7 @@ namespace HR.Services.Assessments
         public static void MaskAttempt(AssessmentAttempt attempt)
         {
             ArgumentNullException.ThrowIfNull(attempt);
+            attempt.RecordedByUserId = null;
             if (!ShouldHidePeerAssessor(attempt.EvaluationType, attempt.EmployeeId, attempt.EvaluatorEmployeeId))
             {
                 attempt.AssessorIdentityConfidential = false;
@@ -381,14 +382,14 @@ namespace HR.Services.Assessments
             evaluatorId = AssessorThatWouldBeStored(employeeId, evaluationType, evaluatorId);
 
             if (IsSelfRecordedHrResult(evaluationType, employeeId, actorEmployeeId, hrOrAdmin)
-                && await HasAnotherResultRecorderAsync(db, employeeId, evaluationType))
+                && await HasAnotherResultRecorderAsync(db, employeeId, evaluationType, context.ProjectId))
             {
                 throw new InvalidOperationException(SelfResultDeniedMessage);
             }
 
             if (evaluatorId is Guid named)
             {
-                if (!await IsEligibleAssessorAsync(db, employeeId, evaluationType, named))
+                if (!await IsEligibleAssessorAsync(db, employeeId, evaluationType, named, context.ProjectId))
                     throw new InvalidOperationException(IneligibleMessage(evaluationType, employeeId, named));
             }
             else if (evaluationType != EvaluationTypes.Self
@@ -416,7 +417,8 @@ namespace HR.Services.Assessments
         public static async Task<RecordingAssessorDecision> PrepareRecordingAssessorAsync(
             PersonnelDbContext db,
             Guid employeeId,
-            string? evaluationType)
+            string? evaluationType,
+            int? projectId = null)
         {
             ArgumentNullException.ThrowIfNull(db);
             var type = EvaluationTypes.Normalize(evaluationType);
@@ -452,7 +454,7 @@ namespace HR.Services.Assessments
                 throw new InvalidOperationException(UnlinkedAccountMessage);
             }
 
-            if (await IsEligibleAssessorAsync(db, employeeId, type, actorEmployeeId.Value))
+            if (await IsEligibleAssessorAsync(db, employeeId, type, actorEmployeeId.Value, projectId))
             {
                 return new RecordingAssessorDecision { EvaluatorEmployeeId = actorEmployeeId };
             }
@@ -461,7 +463,7 @@ namespace HR.Services.Assessments
             {
                 if (IsSelfRecordedHrResult(type, employeeId, actorEmployeeId, hrOrAdmin))
                 {
-                    if (await HasAnotherResultRecorderAsync(db, employeeId, type))
+                    if (await HasAnotherResultRecorderAsync(db, employeeId, type, projectId))
                         throw new InvalidOperationException(SelfResultDeniedMessage);
                     return new RecordingAssessorDecision
                     {
@@ -580,7 +582,8 @@ namespace HR.Services.Assessments
         private static async Task<bool> HasAnotherResultRecorderAsync(
             PersonnelDbContext db,
             Guid employeeId,
-            string evaluationType)
+            string evaluationType,
+            int? projectId = null)
         {
             var catalog = await AssessmentEvidenceService.LoadReviewerCatalogAsync(db);
             foreach (var candidate in catalog.OtherAccountsThatCanWrite(employeeId))
@@ -589,7 +592,7 @@ namespace HR.Services.Assessments
                     return true;
                 if (candidate.EmployeeId is Guid linked
                     && linked != Guid.Empty
-                    && await IsEligibleAssessorAsync(db, employeeId, evaluationType, linked))
+                    && await IsEligibleAssessorAsync(db, employeeId, evaluationType, linked, projectId))
                 {
                     return true;
                 }
@@ -652,7 +655,8 @@ namespace HR.Services.Assessments
         public static async Task<IReadOnlyList<RecordingAssessorOption>> ListRecordingAssessorOptionsAsync(
             PersonnelDbContext db,
             Guid employeeId,
-            string? evaluationType)
+            string? evaluationType,
+            int? projectId = null)
         {
             ArgumentNullException.ThrowIfNull(db);
             if (!IsHrOrAdmin(AuthSession.Current?.Roles))
@@ -695,13 +699,13 @@ namespace HR.Services.Assessments
             if (type == EvaluationTypes.Manager)
             {
                 suggestedManagerId = await ResolveManagerEmployeeIdAsync(db, employeeId);
-                eligibleIds = suggestedManagerId is Guid managerId
-                    ? new HashSet<Guid> { managerId }
-                    : new HashSet<Guid>();
+                eligibleIds = await LoadEligibleManagerIdsAsync(db, employeeId);
+                if (suggestedManagerId == null)
+                    suggestedManagerId = await ResolveLiveMatrixManagerEmployeeIdAsync(db, employeeId);
             }
             else if (type == EvaluationTypes.Peer)
             {
-                eligibleIds = await LoadPeerIdsAsync(db, employeeId);
+                eligibleIds = await LoadPeerIdsAsync(db, employeeId, projectId);
             }
 
             var options = new List<RecordingAssessorOption>
@@ -741,9 +745,11 @@ namespace HR.Services.Assessments
             PersonnelDbContext db,
             Guid employeeId,
             string? evaluationType,
-            Guid? evaluatorEmployeeId)
+            Guid? evaluatorEmployeeId,
+            int? projectId = null)
         {
-            var decision = await EvaluateAssignmentAssessorAsync(db, employeeId, evaluationType, evaluatorEmployeeId);
+            var decision = await EvaluateAssignmentAssessorAsync(
+                db, employeeId, evaluationType, evaluatorEmployeeId, projectId);
             if (decision.Outcome == AssignmentAssessorOutcome.Refused)
                 throw new InvalidOperationException(decision.RefusalMessage);
             return decision.EvaluatorEmployeeId;
@@ -757,7 +763,8 @@ namespace HR.Services.Assessments
             PersonnelDbContext db,
             Guid employeeId,
             string? evaluationType,
-            Guid? evaluatorEmployeeId)
+            Guid? evaluatorEmployeeId,
+            int? projectId = null)
         {
             ArgumentNullException.ThrowIfNull(db);
             var type = EvaluationTypes.Normalize(evaluationType);
@@ -807,7 +814,7 @@ namespace HR.Services.Assessments
                 };
             }
 
-            if (!await IsEligibleAssessorAsync(db, employeeId, type, named.Value))
+            if (!await IsEligibleAssessorAsync(db, employeeId, type, named.Value, projectId))
             {
                 return new AssignmentAssessorEligibility
                 {
@@ -823,14 +830,35 @@ namespace HR.Services.Assessments
             };
         }
 
-        private static async Task<HashSet<Guid>> LoadPeerIdsAsync(PersonnelDbContext db, Guid employeeId)
+        private static async Task<HashSet<Guid>> LoadPeerIdsAsync(
+            PersonnelDbContext db,
+            Guid employeeId,
+            int? projectId = null)
         {
+            var peers = new HashSet<Guid>();
+            if (projectId is int scopedProjectId)
+            {
+                if (!await IsActiveProjectMemberAsync(db, scopedProjectId, employeeId))
+                    return peers;
+
+                var scopedPeers = await db.ProjectMembers.AsNoTracking()
+                    .Where(item => item.ProjectId == scopedProjectId
+                        && item.EmployeeId != employeeId
+                        && item.IsActive
+                        && item.Project.Status == ProjectStatuses.Active
+                        && !item.Employee.IsDeleted)
+                    .Select(item => item.EmployeeId)
+                    .ToListAsync();
+                foreach (var id in scopedPeers)
+                    peers.Add(id);
+                return peers;
+            }
+
             var employeeDept = await db.EmployeeSupplements.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId)
                 .Select(item => item.DepartmentId)
                 .FirstOrDefaultAsync();
 
-            var peers = new HashSet<Guid>();
             if (employeeDept != null)
             {
                 var sameDepartment = await db.EmployeeSupplements.AsNoTracking()
@@ -887,7 +915,8 @@ namespace HR.Services.Assessments
             PersonnelDbContext db,
             Guid employeeId,
             string evaluationType,
-            Guid assessorEmployeeId)
+            Guid assessorEmployeeId,
+            int? projectId = null)
         {
             if (assessorEmployeeId == Guid.Empty)
                 return false;
@@ -899,14 +928,23 @@ namespace HR.Services.Assessments
             if (assessorEmployeeId == employeeId)
                 return false;
 
+            if (!await db.Employees.AsNoTracking()
+                    .AnyAsync(item => item.EmployeeId == assessorEmployeeId && !item.IsDeleted))
+            {
+                return false;
+            }
+
             if (type == EvaluationTypes.Manager)
             {
                 var managerId = await ResolveManagerEmployeeIdAsync(db, employeeId);
-                return managerId == assessorEmployeeId;
+                if (managerId == assessorEmployeeId)
+                    return true;
+                var matrixManagerId = await ResolveLiveMatrixManagerEmployeeIdAsync(db, employeeId);
+                return matrixManagerId == assessorEmployeeId;
             }
 
             if (type == EvaluationTypes.Peer)
-                return await ArePeersAsync(db, employeeId, assessorEmployeeId);
+                return await ArePeersAsync(db, employeeId, assessorEmployeeId, projectId);
 
             return type is EvaluationTypes.ThreeSixty or EvaluationTypes.TechnicalExam;
         }
@@ -951,11 +989,49 @@ namespace HR.Services.Assessments
             return null;
         }
 
+        public static async Task<Guid?> ResolveLiveMatrixManagerEmployeeIdAsync(PersonnelDbContext db, Guid employeeId)
+        {
+            var matrixManagerId = await db.EmployeeSupplements.AsNoTracking()
+                .Where(item => item.EmployeeId == employeeId)
+                .Select(item => item.MatrixManagerEmployeeId)
+                .FirstOrDefaultAsync();
+            if (matrixManagerId is not Guid matrix || matrix == Guid.Empty || matrix == employeeId)
+                return null;
+
+            var live = await db.Employees.AsNoTracking()
+                .AnyAsync(item => item.EmployeeId == matrix && !item.IsDeleted);
+            return live ? matrix : null;
+        }
+
+        private static async Task<HashSet<Guid>> LoadEligibleManagerIdsAsync(PersonnelDbContext db, Guid employeeId)
+        {
+            var eligible = new HashSet<Guid>();
+            var managerId = await ResolveManagerEmployeeIdAsync(db, employeeId);
+            if (managerId is Guid manager
+                && await db.Employees.AsNoTracking().AnyAsync(item => item.EmployeeId == manager && !item.IsDeleted))
+            {
+                eligible.Add(manager);
+            }
+
+            var matrixManagerId = await ResolveLiveMatrixManagerEmployeeIdAsync(db, employeeId);
+            if (matrixManagerId is Guid matrix)
+                eligible.Add(matrix);
+
+            return eligible;
+        }
+
         private static async Task<bool> ArePeersAsync(
             PersonnelDbContext db,
             Guid employeeId,
-            Guid assessorEmployeeId)
+            Guid assessorEmployeeId,
+            int? projectId = null)
         {
+            if (projectId is int scopedProjectId)
+            {
+                return await IsActiveProjectMemberAsync(db, scopedProjectId, employeeId)
+                    && await IsActiveProjectMemberAsync(db, scopedProjectId, assessorEmployeeId);
+            }
+
             var departments = await db.EmployeeSupplements.AsNoTracking()
                 .Where(item => item.EmployeeId == employeeId || item.EmployeeId == assessorEmployeeId)
                 .Select(item => new { item.EmployeeId, item.DepartmentId })
@@ -974,6 +1050,23 @@ namespace HR.Services.Assessments
                     && item.IsActive
                     && employeeProjects.Contains(item.ProjectId)
                     && item.Project.Status == ProjectStatuses.Active);
+        }
+
+        private static async Task<bool> IsActiveProjectMemberAsync(
+            PersonnelDbContext db,
+            int projectId,
+            Guid employeeId)
+        {
+            var projectActive = await db.Projects.AsNoTracking()
+                .AnyAsync(item => item.Id == projectId && item.Status == ProjectStatuses.Active);
+            if (!projectActive)
+                return false;
+
+            return await db.ProjectMembers.AsNoTracking()
+                .AnyAsync(item =>
+                    item.ProjectId == projectId
+                    && item.EmployeeId == employeeId
+                    && item.IsActive);
         }
 
         private static string IneligibleMessage(string evaluationType, Guid employeeId, Guid assessorEmployeeId)

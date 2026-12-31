@@ -10,6 +10,7 @@ namespace HR.Tests;
 /// </summary>
 public class EvaluationAggregationCalculatorTests
 {
+    private static readonly Guid[] OwnAccounts = Array.Empty<Guid>();
     private static readonly Guid EmployeeId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     private static readonly Guid PeerA = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
     private static readonly Guid PeerB = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
@@ -43,7 +44,7 @@ public class EvaluationAggregationCalculatorTests
                 Assignment(AssessmentManager, EvaluationTypes.Manager, ManagerId),
                 Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerA),
                 Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerB)
-            });
+            }, OwnAccounts);
 
         // Peer = (70 + 60) / 2 = 65
         // Total = 0.20*80 + 0.50*90 + 0.30*65 = 16 + 45 + 19.5 = 80.5
@@ -85,7 +86,7 @@ public class EvaluationAggregationCalculatorTests
                 Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerA),
                 Assignment(AssessmentPeerB, EvaluationTypes.Peer, PeerA),
                 Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerB)
-            });
+            }, OwnAccounts);
 
         // Peer A forms 70 and 90 -> 80; Peer B 60; source = (80 + 60) / 2 = 70
         // Flat average would be (70+90+60)/3 = 73.333...
@@ -115,7 +116,7 @@ public class EvaluationAggregationCalculatorTests
                 Assignment(AssessmentSelf, EvaluationTypes.Self, EmployeeId),
                 Assignment(AssessmentManager, EvaluationTypes.Manager, ManagerId),
                 Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerA)
-            });
+            }, OwnAccounts);
 
         var peer = Source(result, EvaluationTypes.Peer);
         Assert.True(peer.Missing);
@@ -178,7 +179,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("50000000-0000-0000-0000-000000000003", AssessmentPeer, EvaluationTypes.Peer, 70, PeerA),
                 Attempt("50000000-0000-0000-0000-000000000004", AssessmentPeer, EvaluationTypes.Peer, 60, PeerB)
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
 
         Assert.Equal(100m, Source(result, EvaluationTypes.Self).CoveragePercent);
         Assert.Equal(0, Source(result, EvaluationTypes.Self).ExpectedResponseCount);
@@ -202,7 +203,7 @@ public class EvaluationAggregationCalculatorTests
         };
 
         var fail = StartingPolicy();
-        var failResult = EvaluationAggregationCalculator.Compute(fail, CycleEnd, attempts, assignments);
+        var failResult = EvaluationAggregationCalculator.Compute(fail, CycleEnd, attempts, assignments, OwnAccounts);
         Assert.Null(failResult.TotalScore);
         Assert.False(failResult.IsPublishable);
         Assert.True(Source(failResult, EvaluationTypes.Peer).Missing);
@@ -213,13 +214,13 @@ public class EvaluationAggregationCalculatorTests
         // Total = (20/70)*80 + (50/70)*90 = 1600/70 + 4500/70 = 6100/70 = 87.142... -> 87.14
         var skip = StartingPolicy();
         skip.MissingSourcePolicy = AggregationMissingSourcePolicies.Skip;
-        var skipResult = EvaluationAggregationCalculator.Compute(skip, CycleEnd, attempts, assignments);
+        var skipResult = EvaluationAggregationCalculator.Compute(skip, CycleEnd, attempts, assignments, OwnAccounts);
         Assert.Equal(87.14m, skipResult.TotalScore);
         Assert.True(skipResult.IsPublishable);
 
         var redistribute = StartingPolicy();
         redistribute.MissingSourcePolicy = AggregationMissingSourcePolicies.Redistribute;
-        var redistributeResult = EvaluationAggregationCalculator.Compute(redistribute, CycleEnd, attempts, assignments);
+        var redistributeResult = EvaluationAggregationCalculator.Compute(redistribute, CycleEnd, attempts, assignments, OwnAccounts);
         Assert.Equal(87.14m, redistributeResult.TotalScore);
         Assert.Equal(skipResult.TotalScore, redistributeResult.TotalScore);
 
@@ -227,7 +228,7 @@ public class EvaluationAggregationCalculatorTests
             skip,
             CycleEnd,
             Array.Empty<AggregationAttemptInput>(),
-            assignments);
+            assignments, OwnAccounts);
         Assert.Null(allMissing.TotalScore);
         Assert.False(allMissing.IsPublishable);
     }
@@ -253,7 +254,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("70000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 70, EmployeeId),
                 Attempt("70000000-0000-0000-0000-000000000002", AssessmentManager, EvaluationTypes.Manager, 80, ManagerId)
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
         Assert.False(at.HasDisagreement);
         Assert.Equal(75m, at.TotalScore);
 
@@ -265,7 +266,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("70000000-0000-0000-0000-000000000003", AssessmentSelf, EvaluationTypes.Self, 70, EmployeeId),
                 Attempt("70000000-0000-0000-0000-000000000004", AssessmentManager, EvaluationTypes.Manager, 80.0001, ManagerId)
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
         Assert.True(above.HasDisagreement);
         Assert.True(above.IsPublishable);
     }
@@ -288,7 +289,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("80000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 100, EmployeeId),
                 Attempt("80000000-0000-0000-0000-000000000002", AssessmentManager, EvaluationTypes.Manager, 80.25, ManagerId)
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
 
         // 0.5*100 + 0.5*80.25 = 90.125 -> 90.13 away from zero
         Assert.Equal(90.13m, result.TotalScore);
@@ -314,7 +315,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("81000000-0000-0000-0000-000000000003", AssessmentPeer, EvaluationTypes.Peer, 66.68, PeerB),
                 Attempt("81000000-0000-0000-0000-000000000004", AssessmentPeer, EvaluationTypes.Peer, 66.69, ManagerId)
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
 
         // Peer = (66.68 + 66.68 + 66.69) / 3 = 200.05 / 3
         // Total = 0.70*0 + 0.30*(200.05/3) = 20.005 -> 20.01
@@ -330,7 +331,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("81000000-0000-0000-0000-000000000007", AssessmentPeer, EvaluationTypes.Peer, 7.98, PeerB),
                 Attempt("81000000-0000-0000-0000-000000000008", AssessmentPeer, EvaluationTypes.Peer, 7.99, ManagerId)
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
 
         // Peer = (7.98 + 7.98 + 7.99) / 3 = 23.95 / 3
         // Total = 0.30 * (23.95 / 3) = 2.395 -> 2.40
@@ -365,7 +366,7 @@ public class EvaluationAggregationCalculatorTests
                 Assignment(AssessmentManager, EvaluationTypes.Manager, ManagerId),
                 Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerA),
                 Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerB)
-            });
+            }, OwnAccounts);
 
         // Peer missing. Remaining Self 5 + Manager 85 = 90.
         // Total = (85/90)*1.89 = 160.65/90 = 1.785 -> 1.79
@@ -404,7 +405,7 @@ public class EvaluationAggregationCalculatorTests
         };
 
         var result = EvaluationAggregationCalculator.Compute(
-            policy, CycleEnd, attempts, Array.Empty<AggregationAssignmentInput>());
+            policy, CycleEnd, attempts, Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
 
         Assert.Equal(EvaluationAggregationCalculator.NotCompletedCode, Reason(result, "90000000-0000-0000-0000-000000000001"));
         Assert.Equal(EvaluationAggregationCalculator.NotSubmittedCode, Reason(result, "90000000-0000-0000-0000-000000000002"));
@@ -449,7 +450,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("a0000000-0000-0000-0000-000000000002", AssessmentSelf, EvaluationTypes.Self, 95, EmployeeId,
                     submittedAt: CycleEnd.AddDays(1))
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
         Assert.Equal(EvaluationAggregationCalculator.LateRejectedCode, Reason(lateRetake, "a0000000-0000-0000-0000-000000000002"));
         Assert.True(Component(lateRetake, "a0000000-0000-0000-0000-000000000001").Included);
         Assert.Equal(70m, lateRetake.TotalScore);
@@ -464,7 +465,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("a0000000-0000-0000-0000-000000000004", AssessmentSelf, EvaluationTypes.Self, 95, EmployeeId,
                     submittedAt: OnTime.AddDays(1), axis: EvaluationAxes.General)
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
         Assert.Equal(EvaluationAggregationCalculator.AxisNotPerformanceCode, Reason(invalidRetake, "a0000000-0000-0000-0000-000000000004"));
         Assert.True(Component(invalidRetake, "a0000000-0000-0000-0000-000000000003").Included);
         Assert.Equal(70m, invalidRetake.TotalScore);
@@ -476,7 +477,7 @@ public class EvaluationAggregationCalculatorTests
             {
                 Attempt("a0000000-0000-0000-0000-000000000005", AssessmentSelf, "", 88, EmployeeId)
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
         Assert.Equal(EvaluationAggregationCalculator.BlankTypeCode, Reason(blank, "a0000000-0000-0000-0000-000000000005"));
         Assert.Null(blank.TotalScore);
     }
@@ -497,7 +498,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("b0000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 77, EmployeeId,
                     submittedAt: CycleEnd.AddDays(1))
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
         Assert.Equal(77m, lateKept.TotalScore);
 
         policy.LateResponsePolicy = AggregationLateResponsePolicies.Reject;
@@ -509,7 +510,7 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("b0000000-0000-0000-0000-000000000002", AssessmentSelf, EvaluationTypes.Self, 77, EmployeeId,
                     submittedAt: CycleEnd.AddHours(23))
             },
-            Array.Empty<AggregationAssignmentInput>());
+            Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
         Assert.Equal(77m, onEndDate.TotalScore);
         Assert.False(EvaluationAggregationCalculator.IsLate(CycleEnd, CycleEnd));
         Assert.True(EvaluationAggregationCalculator.IsLate(CycleEnd.AddDays(1), CycleEnd));
@@ -524,7 +525,7 @@ public class EvaluationAggregationCalculatorTests
         var expired = Attempt("c0000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 66, EmployeeId);
         expired.ValidUntil = OnTime.AddDays(-30);
         var result = EvaluationAggregationCalculator.Compute(
-            policy, CycleEnd, new[] { expired }, Array.Empty<AggregationAssignmentInput>());
+            policy, CycleEnd, new[] { expired }, Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
         Assert.Equal(66m, result.TotalScore);
         Assert.True(Component(result, "c0000000-0000-0000-0000-000000000001").Included);
     }
@@ -549,7 +550,7 @@ public class EvaluationAggregationCalculatorTests
             {
                 Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerA),
                 cancelled
-            });
+            }, OwnAccounts);
         Assert.Equal(1, Source(result, EvaluationTypes.Peer).ExpectedResponseCount);
         Assert.Equal(100m, Source(result, EvaluationTypes.Peer).CoveragePercent);
         Assert.Equal(50m, result.TotalScore);
@@ -562,7 +563,7 @@ public class EvaluationAggregationCalculatorTests
         policy.Sources = Array.Empty<AggregationPolicySourceWeightRecord>();
         var error = Assert.Throws<InvalidOperationException>(() =>
             EvaluationAggregationCalculator.Compute(
-                policy, CycleEnd, Array.Empty<AggregationAttemptInput>(), Array.Empty<AggregationAssignmentInput>()));
+                policy, CycleEnd, Array.Empty<AggregationAttemptInput>(), Array.Empty<AggregationAssignmentInput>(), OwnAccounts));
         Assert.Equal(AggregationPolicyRules.MissingSourcesMessage, error.Message);
     }
 
@@ -590,13 +591,13 @@ public class EvaluationAggregationCalculatorTests
             Assignment(AssessmentPeer, EvaluationTypes.Peer, PeerB)
         };
 
-        var baseline = Snapshot(EvaluationAggregationCalculator.Compute(policy, CycleEnd, attempts, assignments));
+        var baseline = Snapshot(EvaluationAggregationCalculator.Compute(policy, CycleEnd, attempts, assignments, OwnAccounts));
         foreach (var seed in new[] { 1, 2, 3, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 97, 101, 997, 2026 })
         {
             var shuffledAttempts = Shuffle(attempts, seed);
             var shuffledAssignments = Shuffle(assignments, seed * 17 + 3);
             var again = Snapshot(EvaluationAggregationCalculator.Compute(
-                policy, CycleEnd, shuffledAttempts, shuffledAssignments));
+                policy, CycleEnd, shuffledAttempts, shuffledAssignments, OwnAccounts));
             Assert.Equal(baseline, again);
         }
     }
@@ -639,7 +640,7 @@ public class EvaluationAggregationCalculatorTests
         };
 
         // Peer averages: 31/3, 61/3, 91/3, 121/3. Source = (304/3)/4 = 76/3 = 25.333... -> 25.33
-        var baselineResult = EvaluationAggregationCalculator.Compute(policy, CycleEnd, attempts, assignments);
+        var baselineResult = EvaluationAggregationCalculator.Compute(policy, CycleEnd, attempts, assignments, OwnAccounts);
         Assert.Equal(25.33m, baselineResult.TotalScore);
         var baseline = Snapshot(baselineResult);
 
@@ -649,7 +650,7 @@ public class EvaluationAggregationCalculatorTests
                 policy,
                 CycleEnd,
                 Shuffle(attempts, seed),
-                Shuffle(assignments, seed * 17 + 3)));
+                Shuffle(assignments, seed * 17 + 3), OwnAccounts));
             Assert.Equal(baseline, again);
         }
     }
@@ -668,10 +669,90 @@ public class EvaluationAggregationCalculatorTests
                 Attempt("f0000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 0, EmployeeId,
                     disposition: AssessmentResponseDispositions.Declined)
             },
-            new[] { Assignment(AssessmentSelf, EvaluationTypes.Self, EmployeeId) });
+            new[] { Assignment(AssessmentSelf, EvaluationTypes.Self, EmployeeId) }, OwnAccounts);
         Assert.Null(result.TotalScore);
         Assert.Equal(EvaluationAggregationCalculator.NotCompletedCode, Reason(result, "f0000000-0000-0000-0000-000000000001"));
         Assert.Null(Source(result, EvaluationTypes.Self).Score);
+    }
+
+    [Fact]
+    public void GenuineSelf_RequiresOwnAssessorOrOwnRecorder()
+    {
+        var own = Guid.Parse("12121212-1212-1212-1212-121212121212");
+        var policy = StartingPolicy();
+        policy.MinPeerCount = 0;
+        policy.Sources = new[] { Weight(EvaluationTypes.Self, 100m) };
+
+        var genuine = Attempt("aa000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 80, EmployeeId);
+        var byOwnAccount = Attempt("aa000000-0000-0000-0000-000000000002", AssessmentSelf, EvaluationTypes.Self, 70, null);
+        byOwnAccount.RecordedByUserId = own;
+        var byHr = Attempt("aa000000-0000-0000-0000-000000000003", AssessmentSelf, EvaluationTypes.Self, 90, ManagerId);
+        var oldBlank = Attempt("aa000000-0000-0000-0000-000000000004", AssessmentSelf, EvaluationTypes.Self, 60, null);
+
+        var counted = EvaluationAggregationCalculator.Compute(
+            policy, CycleEnd, new[] { byOwnAccount }, Array.Empty<AggregationAssignmentInput>(), new[] { own });
+        Assert.Equal(70m, counted.TotalScore);
+
+        var rejectedHr = EvaluationAggregationCalculator.Compute(
+            policy, CycleEnd, new[] { byHr }, Array.Empty<AggregationAssignmentInput>(), new[] { own });
+        Assert.Equal(EvaluationAggregationCalculator.SelfEnteredBySomeoneElseCode,
+            Reason(rejectedHr, "aa000000-0000-0000-0000-000000000003"));
+        Assert.Null(rejectedHr.TotalScore);
+        Assert.Contains(EvaluationAggregationCalculator.SelfEnteredBySomeoneElseCode,
+            Source(rejectedHr, EvaluationTypes.Self).MissingReasonCodes);
+
+        var rejectedOld = EvaluationAggregationCalculator.Compute(
+            policy, CycleEnd, new[] { oldBlank }, Array.Empty<AggregationAssignmentInput>(), new[] { own });
+        Assert.Equal(EvaluationAggregationCalculator.SelfNoRecordedAssessorCode,
+            Reason(rejectedOld, "aa000000-0000-0000-0000-000000000004"));
+        Assert.Contains(EvaluationAggregationCalculator.SelfNoRecordedAssessorLabel,
+            Source(rejectedOld, EvaluationTypes.Self).MissingReasonLabels);
+
+        var newerBad = Attempt("aa000000-0000-0000-0000-000000000005", AssessmentSelf, EvaluationTypes.Self, 99, ManagerId,
+            submittedAt: OnTime.AddHours(2));
+        var kept = EvaluationAggregationCalculator.Compute(
+            policy, CycleEnd, new[] { genuine, newerBad }, Array.Empty<AggregationAssignmentInput>(), new[] { own });
+        Assert.True(Component(kept, "aa000000-0000-0000-0000-000000000001").Included);
+        Assert.Equal(EvaluationAggregationCalculator.SelfEnteredBySomeoneElseCode,
+            Reason(kept, "aa000000-0000-0000-0000-000000000005"));
+        Assert.Equal(80m, kept.TotalScore);
+        Assert.DoesNotContain(EvaluationAggregationCalculator.SelfEnteredBySomeoneElseCode, kept.WarningCodes);
+    }
+
+    [Fact]
+    public void SelfNoRecordedAssessor_WarnsWhenRedistributeStillHasATotal()
+    {
+        var policy = StartingPolicy();
+        policy.MinPeerCount = 0;
+        policy.MissingSourcePolicy = AggregationMissingSourcePolicies.Redistribute;
+        policy.Sources = new[]
+        {
+            Weight(EvaluationTypes.Self, 50m),
+            Weight(EvaluationTypes.Manager, 50m)
+        };
+        var oldSelf = Attempt("ab000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 80, null);
+        var manager = Attempt("ab000000-0000-0000-0000-000000000002", AssessmentManager, EvaluationTypes.Manager, 90, ManagerId);
+        var result = EvaluationAggregationCalculator.Compute(
+            policy, CycleEnd, new[] { oldSelf, manager }, Array.Empty<AggregationAssignmentInput>(), OwnAccounts);
+        Assert.Equal(90m, result.TotalScore);
+        Assert.Contains(EvaluationAggregationCalculator.SelfNoRecordedAssessorCode, result.WarningCodes);
+        Assert.Contains(EvaluationAggregationCalculator.SelfNoRecordedAssessorLabel, result.WarningLabels);
+    }
+
+    [Fact]
+    public void Calculator_StillAcceptsStoredSkip()
+    {
+        var policy = StartingPolicy();
+        policy.MissingSourcePolicy = AggregationMissingSourcePolicies.Skip;
+        policy.MinPeerCount = 0;
+        policy.Sources = new[] { Weight(EvaluationTypes.Self, 100m) };
+        var result = EvaluationAggregationCalculator.Compute(
+            policy,
+            CycleEnd,
+            new[] { Attempt("ac000000-0000-0000-0000-000000000001", AssessmentSelf, EvaluationTypes.Self, 55, EmployeeId) },
+            Array.Empty<AggregationAssignmentInput>(),
+            OwnAccounts);
+        Assert.Equal(55m, result.TotalScore);
     }
 
     private static EvaluationAggregationResult ComputePeerCoverage(
@@ -699,7 +780,7 @@ public class EvaluationAggregationCalculatorTests
                 assessors[i]));
         }
 
-        return EvaluationAggregationCalculator.Compute(policy, CycleEnd, attempts, assignments);
+        return EvaluationAggregationCalculator.Compute(policy, CycleEnd, attempts, assignments, OwnAccounts);
     }
 
     private static AggregationPolicyVersionRecord StartingPolicy()
@@ -714,7 +795,7 @@ public class EvaluationAggregationCalculatorTests
             IsActive = true,
             VersionNumber = 1,
             EvaluationTypeScope = draft.EvaluationTypeScope,
-            MinPeerCount = draft.MinPeerCount,
+            MinPeerCount = 2,
             MinCoveragePercent = draft.MinCoveragePercent,
             MissingSourcePolicy = draft.MissingSourcePolicy,
             LateResponsePolicy = draft.LateResponsePolicy,

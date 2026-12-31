@@ -68,25 +68,37 @@ namespace HR.Pages
             };
         }
 
-        private async Task ReloadAsync()
+        private Task ReloadAsync()
+            => ReloadAsync(successMessage: null);
+
+        private async Task ReloadAsync(string? successMessage)
         {
             var version = ++_reloadVersion;
             try
             {
-                StatusText.Text = string.Empty;
+                StatusText.Text = AssessmentEvidenceReloadStatus.AtStart(successMessage);
                 var execFilter = BuildExecutionFilter();
                 var evFilter = BuildEvidenceFilter();
                 var snapshot = await _workspace.LoadSnapshotAsync(execFilter, evFilter);
                 if (version != _reloadVersion)
                     return;
+                var status = AssessmentEvidenceReloadStatus.AfterLoad(
+                    version, _reloadVersion, successMessage, loadError: null);
+                if (status is null)
+                    return;
                 _snapshot = snapshot;
                 ApplySnapshot(_snapshot);
+                StatusText.Text = status;
             }
             catch (Exception ex)
             {
                 if (version != _reloadVersion)
                     return;
-                StatusText.Text = ex.Message;
+                var status = AssessmentEvidenceReloadStatus.AfterLoad(
+                    version, _reloadVersion, successMessage, ex.Message);
+                if (status is null)
+                    return;
+                StatusText.Text = status;
             }
         }
 
@@ -265,7 +277,10 @@ namespace HR.Pages
         }
 
         private async void Refresh_Click(object sender, RoutedEventArgs e)
-            => await ReloadAsync();
+        {
+            if (_reviewGuard.IsBusy) return;
+            await ReloadAsync();
+        }
 
         private async void ExpireOverdue_Click(object sender, RoutedEventArgs e)
         {
@@ -276,10 +291,10 @@ namespace HR.Pages
             try
             {
                 var expired = await _workspace.ExpireOverdueAssignmentsAsync();
-                StatusText.Text = expired > 0
+                var successMessage = expired > 0
                     ? $"{EvidenceExecutionUiLabels.ToPersianDigits(expired)} اختصاص معوق به وضعیت منقضی منتقل شد."
                     : "هیچ اختصاص منقضی‌شده جدیدی یافت نشد.";
-                await ReloadAsync();
+                await ReloadAsync(successMessage);
             }
             catch (Exception ex)
             {
@@ -358,8 +373,7 @@ namespace HR.Pages
             try
             {
                 await _workspace.AssignEvaluationAsync(draft);
-                StatusText.Text = "اختصاص ارزیابی با موفقیت ثبت شد.";
-                await ReloadAsync();
+                await ReloadAsync("اختصاص ارزیابی با موفقیت ثبت شد.");
             }
             catch (Exception ex)
             {
@@ -392,8 +406,7 @@ namespace HR.Pages
             try
             {
                 await _workspace.UpdateAssignmentStatusAsync(assignmentId, newStatus);
-                StatusText.Text = $"وضعیت اختصاص به «{EvidenceExecutionUiLabels.AssignmentStatus(newStatus)}» به‌روزرسانی شد.";
-                await ReloadAsync();
+                await ReloadAsync($"وضعیت اختصاص به «{EvidenceExecutionUiLabels.AssignmentStatus(newStatus)}» به‌روزرسانی شد.");
             }
             catch (Exception ex)
             {
@@ -462,8 +475,7 @@ namespace HR.Pages
                 EvidenceTitleBox.Text = string.Empty;
                 EvidenceDescBox.Text = string.Empty;
                 EvidenceRefBox.Text = string.Empty;
-                StatusText.Text = "شاهد ارزیابی با موفقیت ثبت شد.";
-                await ReloadAsync();
+                await ReloadAsync("شاهد ارزیابی با موفقیت ثبت شد.");
             }
             catch (Exception ex)
             {
@@ -631,9 +643,7 @@ namespace HR.Pages
                 {
                     statusMessage = statusChanged + " " + AssessmentEvidenceService.UnusedNoteMessage;
                 }
-                await ReloadAsync();
-                if (string.IsNullOrEmpty(StatusText.Text))
-                    StatusText.Text = statusMessage;
+                await ReloadAsync(statusMessage);
             }
             catch (Exception ex)
             {
@@ -680,8 +690,7 @@ namespace HR.Pages
                 await _workspace.RecordBarrierFactorAsync(draft);
                 BarrierDescBox.Text = string.Empty;
                 BarrierImpactBox.Text = string.Empty;
-                StatusText.Text = "مانع / عامل بیرونی عملکرد با موفقیت ثبت شد.";
-                await ReloadAsync();
+                await ReloadAsync("مانع / عامل بیرونی عملکرد با موفقیت ثبت شد.");
             }
             catch (Exception ex)
             {
@@ -705,8 +714,7 @@ namespace HR.Pages
             try
             {
                 await _workspace.ResolveBarrierFactorAsync(factorId);
-                StatusText.Text = "رفع مانع عملکردی ثبت شد.";
-                await ReloadAsync();
+                await ReloadAsync("رفع مانع عملکردی ثبت شد.");
             }
             catch (Exception ex)
             {
@@ -750,8 +758,7 @@ namespace HR.Pages
                 DocRefBox.Text = string.Empty;
                 DocDescBox.Text = string.Empty;
                 DocSyncFileCheck.IsChecked = false;
-                StatusText.Text = "پیوند مستند با موفقیت ثبت شد.";
-                await ReloadAsync();
+                await ReloadAsync("پیوند مستند با موفقیت ثبت شد.");
             }
             catch (Exception ex)
             {
@@ -781,8 +788,7 @@ namespace HR.Pages
             try
             {
                 var count = await _workspace.SyncEmployeeDocumentsAsync(emp.Id);
-                StatusText.Text = $"همگام‌سازی مستندات با DocumentLinkService انجام شد ({EvidenceExecutionUiLabels.ToPersianDigits(count)} سند فعال).";
-                await ReloadAsync();
+                await ReloadAsync($"همگام‌سازی مستندات انجام شد ({EvidenceExecutionUiLabels.ToPersianDigits(count)} سند فعال).");
             }
             catch (Exception ex)
             {
@@ -806,8 +812,7 @@ namespace HR.Pages
             try
             {
                 await _workspace.RemoveDocumentLinkAsync(row.DocumentId, row.EvidenceId);
-                StatusText.Text = "پیوند مستند حذف شد.";
-                await ReloadAsync();
+                await ReloadAsync("پیوند مستند حذف شد.");
             }
             catch (Exception ex)
             {

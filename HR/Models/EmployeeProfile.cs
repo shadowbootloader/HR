@@ -62,6 +62,7 @@ namespace HR.Models
         public Guid EmployeeKey { get; set; }
         public string? DepartmentName { get; set; }
         public Guid? DirectManagerEmployeeId { get; set; }
+        public Guid? MatrixManagerEmployeeId { get; set; }
         public string? Position { get; set; }
         public DateTime? HireDate { get; set; }
         public EmployeeStatus Status { get; set; } = EmployeeStatus.Active;

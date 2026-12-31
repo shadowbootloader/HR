@@ -162,7 +162,14 @@ public class AssessmentExecutionServiceTests : IAsyncLifetime
         await _projects.AssignMemberAsync(project.Id, first, "عضو", 50);
         await _projects.AssignMemberAsync(project.Id, second, "عضو", 50);
 
-        await _execution.AssignContextualAsync(Request(first, "prj-atomic", project.Id));
+        await _execution.AssignContextualAsync(new ContextualAssignmentRequest
+        {
+            EmployeeId = first,
+            AssessmentCode = "prj-atomic",
+            DueDate = DateTime.Today.AddDays(3),
+            ProjectId = project.Id,
+            EvaluationType = EvaluationTypes.Peer
+        });
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             _execution.AssignProjectEvaluationsAsync(new ProjectEvaluationAssignRequest
@@ -170,7 +177,7 @@ public class AssessmentExecutionServiceTests : IAsyncLifetime
                 ProjectId = project.Id,
                 AssessmentCode = "prj-atomic",
                 DueDate = DateTime.Today.AddDays(5),
-                EvaluationType = EvaluationTypes.Manager
+                EvaluationType = EvaluationTypes.Peer
             }));
         Assert.Equal(AssessmentExecutionService.DuplicateAssignmentMessage, error.Message);
 

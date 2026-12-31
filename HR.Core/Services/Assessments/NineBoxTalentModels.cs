@@ -53,6 +53,8 @@ namespace HR.Services.Assessments
         public TalentBand? Band { get; init; }
         public DateTime? LastAssessedAt { get; init; }
         public IReadOnlyList<Guid> AttemptIds { get; init; } = Array.Empty<Guid>();
+        public IReadOnlyList<TalentPublishedAggregateReference> PublishedAggregates { get; init; }
+            = Array.Empty<TalentPublishedAggregateReference>();
     }
 
     public sealed class PotentialView
