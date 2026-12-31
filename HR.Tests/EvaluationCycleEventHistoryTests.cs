@@ -62,16 +62,15 @@ public class EvaluationCycleEventHistoryTests : IAsyncLifetime
         Assert.Equal(EvaluationCycleStatuses.Planned, afterActivate[0].FromStatus);
         Assert.Equal(EvaluationCycleStatuses.Active, afterActivate[0].ToStatus);
 
-        await _workspace.UpdateAsync(Draft("EVT-1", "دوره رویداد", EvaluationCycleStatuses.Planned, created.Id));
-        var afterRevert = await EventsAsync(created.Id);
-        Assert.Equal(3, afterRevert.Count);
-        Assert.Equal(EvaluationCycleStatuses.Active, afterRevert[0].FromStatus);
-        Assert.Equal(EvaluationCycleStatuses.Planned, afterRevert[0].ToStatus);
+        var reopen = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _workspace.UpdateAsync(Draft("EVT-1", "دوره رویداد", EvaluationCycleStatuses.Planned, created.Id)));
+        Assert.Equal(EvaluationCycleLifecycleService.IllegalTransitionMessage, reopen.Message);
+        Assert.Equal(2, (await EventsAsync(created.Id)).Count);
 
         await _workspace.CloseAsync(created.Id);
         var afterClose = await EventsAsync(created.Id);
-        Assert.Equal(4, afterClose.Count);
-        Assert.Equal(EvaluationCycleStatuses.Planned, afterClose[0].FromStatus);
+        Assert.Equal(3, afterClose.Count);
+        Assert.Equal(EvaluationCycleStatuses.Active, afterClose[0].FromStatus);
         Assert.Equal(EvaluationCycleStatuses.Closed, afterClose[0].ToStatus);
         Assert.All(afterClose, item => Assert.Null(item.Reason));
     }
@@ -560,6 +559,7 @@ public class EvaluationCycleEventHistoryTests : IAsyncLifetime
         await _workspace.ActivateAsync(created.Id);
         await _reader.LoadHistoryAsync(created.Id);
         await _reader.LoadRecentChangesAsync();
+        await SeedInsufficientAggregatesAsync(created.Id);
         await _workspace.CloseAsync(created.Id);
 
         var afterPlacement = await _talent.EvaluateNineBoxAsync(employeeId);
@@ -675,6 +675,56 @@ public class EvaluationCycleEventHistoryTests : IAsyncLifetime
         db.UserRoles.Add(new UserRole { AppUserId = userId, RoleId = roleId });
         await db.SaveChangesAsync();
         return userId;
+    }
+
+    private async Task SeedInsufficientAggregatesAsync(Guid cycleId)
+    {
+        await using var db = _store.Open();
+        var snapshotId = await db.EvaluationCycleSnapshots
+            .Where(item => item.EvaluationCycleId == cycleId)
+            .Select(item => item.Id)
+            .SingleAsync();
+        var employeeIds = await db.EvaluationCycleEmployeeSnapshots
+            .Where(item => item.CycleSnapshotId == snapshotId)
+            .Select(item => item.EmployeeId)
+            .ToListAsync();
+        var policyId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        db.AggregationPolicies.Add(new AggregationPolicy
+        {
+            Id = policyId,
+            Code = "POL-EVT-" + cycleId.ToString("N")[..8],
+            Title = "سیاست رویداد",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        db.AggregationPolicyVersions.Add(new AggregationPolicyVersion
+        {
+            Id = versionId,
+            PolicyId = policyId,
+            VersionNumber = 1,
+            MissingSourcePolicy = AggregationMissingSourcePolicies.Skip,
+            LateResponsePolicy = AggregationLateResponsePolicies.Reject,
+            IsImmutable = true,
+            PublishedAt = DateTime.UtcNow
+        });
+        foreach (var employeeId in employeeIds)
+        {
+            db.EvaluationAggregates.Add(new EvaluationAggregate
+            {
+                Id = Guid.NewGuid(),
+                EmployeeId = employeeId,
+                EvaluationCycleId = cycleId,
+                PolicyVersionId = versionId,
+                Score = null,
+                ResultDecision = EvaluationAggregateResultDecisions.InsufficientData,
+                Status = EvaluationAggregateStatuses.Draft,
+                ComputedAt = DateTime.UtcNow,
+                ComputedBy = "test"
+            });
+        }
+
+        await db.SaveChangesAsync();
     }
 
     private async Task<Guid> SeedScoredEmployeeAsync()

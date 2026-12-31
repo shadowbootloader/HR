@@ -211,6 +211,13 @@
                         <TextBlock Text="تجمیع نتایج ارزیابی" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
+                <Button x:Name="WaiverButton" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
+                        Click="OpenWaiver_Click" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal">
+                        <materialDesign:PackIcon Kind="PlaylistCheck" Width="20" Height="20" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="چشم‌پوشی دروازه" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
                 <Button x:Name="CommitteeButton" Style="{StaticResource GhostButton}" Margin="0,0,8,0"
                         Click="OpenCommittee_Click" Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal">
@@ -382,6 +389,10 @@
                                                             CornerRadius="10" Padding="10,2" Margin="0,0,8,0">
                                                         <TextBlock Text="{Binding PeriodKindLabel}" Foreground="#67E8F9" FontSize="12"/>
                                                     </Border>
+                                                    <Border Background="#0B1428" BorderBrush="#334155" BorderThickness="1"
+                                                            CornerRadius="10" Padding="10,2" Margin="0,0,8,0">
+                                                        <TextBlock Text="{Binding LifecycleLabel}" Foreground="#C4B5FD" FontSize="12"/>
+                                                    </Border>
                                                     <Border Background="#0B1428" BorderBrush="#1E3A5F" BorderThickness="1"
                                                             CornerRadius="10" Padding="10,2">
                                                         <TextBlock Text="{Binding DateRangeLabel}" Foreground="#93C5FD" FontSize="12"/>
@@ -464,6 +475,11 @@
                                 Visibility="Collapsed" Click="ActivateForm_Click"/>
                         <Button x:Name="CloseButton" Content="بستن چرخه" Style="{StaticResource DangerButton}" Margin="0,0,0,8"
                                 Visibility="Collapsed" Click="CloseForm_Click"/>
+                        <Button x:Name="EvaluateGateButton" Content="بررسی دروازه نهایی‌سازی" Style="{StaticResource GhostButton}" Margin="0,0,0,8"
+                                Visibility="Collapsed" Click="EvaluateGate_Click"/>
+                        <Button x:Name="FinalizeButton" Content="نهایی‌سازی چرخه" Style="{StaticResource DangerButton}" Margin="0,0,0,8"
+                                Visibility="Collapsed" Click="FinalizeForm_Click"/>
+                        <TextBlock x:Name="GateResultText" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,10"/>
                         <Button Content="پاک کردن فرم" Style="{StaticResource GhostButton}" Click="NewCycle_Click"/>
                     </StackPanel>
                 </ScrollViewer>

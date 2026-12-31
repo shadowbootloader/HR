@@ -82,6 +82,7 @@ namespace HR.Services.Assessments
                 StartDate = prepared.StartDate,
                 EndDate = prepared.EndDate,
                 Status = prepared.Status,
+                LifecycleStatus = LifecycleFromLegacy(prepared.Status),
                 IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive,
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = AuthSession.ActorName
@@ -166,28 +167,33 @@ namespace HR.Services.Assessments
                 ?? throw new InvalidOperationException(MissingCycleMessage);
             if (TestHookAfterCycleLoad != null)
                 await TestHookAfterCycleLoad();
-            if (EvaluationCycleStatuses.IsClosed(entity.Status))
-                throw new InvalidOperationException(ClosedCycleMessage);
-            if (expectActivation
-                && string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
-                throw new InvalidOperationException(ConcurrentActivationMessage);
-            if (await CodeTakenAsync(db, prepared.Code, entity.Id))
-                throw new InvalidOperationException(DuplicateCodeMessage);
+            if (string.Equals(prepared.Status, EvaluationCycleStatuses.Closed, StringComparison.Ordinal))
+                return await CloseCycleCoreAsync(prepared.Id);
 
-            var fromStatus = entity.Status;
-            var activating = !string.Equals(fromStatus, EvaluationCycleStatuses.Active, StringComparison.Ordinal)
+            var activating = !string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal)
                 && string.Equals(prepared.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal);
             if (!activating)
             {
-                entity.Code = prepared.Code;
-                entity.Title = prepared.Title;
-                entity.StartDate = prepared.StartDate;
-                entity.EndDate = prepared.EndDate;
-                entity.Status = prepared.Status;
-                entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
-                if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
-                    EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
-                await db.SaveChangesAsync();
+                await EvaluationCycleAggregationCoordinator.ExecuteAsync(db, entity.Id, async () =>
+                {
+                    AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
+                    await db.Entry(entity).ReloadAsync();
+                    EnsureEditableInsideLock(entity, prepared, expectActivation);
+                    if (await CodeTakenAsync(db, prepared.Code, entity.Id))
+                        throw new InvalidOperationException(DuplicateCodeMessage);
+
+                    var fromStatus = entity.Status;
+                    entity.Code = prepared.Code;
+                    entity.Title = prepared.Title;
+                    entity.StartDate = prepared.StartDate;
+                    entity.EndDate = prepared.EndDate;
+                    entity.Status = prepared.Status;
+                    entity.LifecycleStatus = LifecycleFromLegacy(prepared.Status, entity.LifecycleStatus);
+                    entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
+                    if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
+                        EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
+                    await db.SaveChangesAsync();
+                });
                 return ToRecord(entity);
             }
 
@@ -198,20 +204,19 @@ namespace HR.Services.Assessments
                 // Exclusive lock first so a second activator waits instead of deadlocking on the later write.
                 await db.EvaluationCycles.Where(item => item.Id == entity.Id)
                     .ExecuteUpdateAsync(set => set.SetProperty(item => item.Status, item => item.Status));
+                AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
                 await db.Entry(entity).ReloadAsync();
-                if (EvaluationCycleStatuses.IsClosed(entity.Status))
-                    throw new InvalidOperationException(ClosedCycleMessage);
-                if (string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
-                    throw new InvalidOperationException(ConcurrentActivationMessage);
+                EnsureEditableInsideLock(entity, prepared, expectActivation);
                 if (await CodeTakenAsync(db, prepared.Code, entity.Id))
                     throw new InvalidOperationException(DuplicateCodeMessage);
 
-                fromStatus = entity.Status;
+                var fromStatus = entity.Status;
                 entity.Code = prepared.Code;
                 entity.Title = prepared.Title;
                 entity.StartDate = prepared.StartDate;
                 entity.EndDate = prepared.EndDate;
                 entity.Status = prepared.Status;
+                entity.LifecycleStatus = EvaluationCycleLifecycleStatuses.Open;
                 entity.IsActive = prepared.Status != EvaluationCycleStatuses.Closed && prepared.IsActive;
                 if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
                     EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
@@ -229,31 +234,31 @@ namespace HR.Services.Assessments
             return FillActivationResult(entity, snapshot, context);
         }
 
+        private static void EnsureEditableInsideLock(
+            EvaluationCycle entity,
+            EvaluationCycleRecord prepared,
+            bool expectActivation)
+        {
+            if (EvaluationCycleStatuses.IsClosed(entity.Status)
+                || EvaluationCycleLifecycle.IsTerminal(EvaluationCycleLifecycle.Resolve(entity)))
+                throw new InvalidOperationException(ClosedCycleMessage);
+            if (string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal)
+                && string.Equals(prepared.Status, EvaluationCycleStatuses.Planned, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(EvaluationCycleLifecycleService.IllegalTransitionMessage);
+            }
+            if (expectActivation
+                && string.Equals(entity.Status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+                throw new InvalidOperationException(ConcurrentActivationMessage);
+        }
+
         public Task<EvaluationCycleRecord> CloseCycleAsync(Guid cycleId)
             => EncryptedAudit.WatchAsync("Assessments.Cycle", "Close", "EvaluationCycle", () => CloseCycleCoreAsync(cycleId), cycleId.ToString());
 
         private async Task<EvaluationCycleRecord> CloseCycleCoreAsync(Guid cycleId)
         {
-            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
-            if (cycleId == Guid.Empty)
-                throw new InvalidOperationException(MissingCycleMessage);
-
-            await using var db = _factory.CreateDbContext();
-            await EmployeeReadAccess.EnsureLiveSessionAsync(db);
-            AccessGuard.RequirePermission(PermissionKeys.EvaluationCyclesWrite);
-
-            var entity = await db.EvaluationCycles.FirstOrDefaultAsync(item => item.Id == cycleId)
-                ?? throw new InvalidOperationException(MissingCycleMessage);
-            if (EvaluationCycleStatuses.IsClosed(entity.Status) && !entity.IsActive)
-                throw new InvalidOperationException(AlreadyClosedMessage);
-
-            var fromStatus = entity.Status;
-            entity.Status = EvaluationCycleStatuses.Closed;
-            entity.IsActive = false;
-            if (!string.Equals(fromStatus, entity.Status, StringComparison.Ordinal))
-                EvaluationCycleEventWriter.Append(db, entity.Id, fromStatus, entity.Status);
-            await db.SaveChangesAsync();
-            return ToRecord(entity);
+            var lifecycle = new EvaluationCycleLifecycleService(_factory);
+            return await lifecycle.CloseThroughGateAsync(cycleId, CancellationToken.None);
         }
 
         public async Task<EvaluationCycleMissingJobProfilePreview> PreviewMissingJobProfilesForActivationAsync(Guid cycleId)
@@ -350,6 +355,25 @@ namespace HR.Services.Assessments
             return rows.Select(item => ToRecord(item)).ToList();
         }
 
+        internal static string LifecycleFromLegacy(string status, string? currentLifecycle = null)
+        {
+            if (string.Equals(status, EvaluationCycleStatuses.Active, StringComparison.Ordinal))
+            {
+                if (EvaluationCycleLifecycle.IsActiveLifecycle(currentLifecycle))
+                    return currentLifecycle!;
+                return EvaluationCycleLifecycleStatuses.Open;
+            }
+
+            if (string.Equals(status, EvaluationCycleStatuses.Closed, StringComparison.Ordinal))
+            {
+                if (EvaluationCycleLifecycle.IsTerminal(currentLifecycle))
+                    return currentLifecycle!;
+                return EvaluationCycleLifecycleStatuses.Finalized;
+            }
+
+            return EvaluationCycleLifecycleStatuses.Draft;
+        }
+
         private static EvaluationCycleRecord Normalize(EvaluationCycleRecord draft)
         {
             var status = string.IsNullOrWhiteSpace(draft.Status)
@@ -400,6 +424,7 @@ namespace HR.Services.Assessments
                 StartDate = entity.StartDate,
                 EndDate = entity.EndDate,
                 Status = entity.Status,
+                LifecycleStatus = entity.LifecycleStatus,
                 IsActive = entity.IsActive,
                 CreatedAt = entity.CreatedAt,
                 CreatedBy = entity.CreatedBy,

@@ -33,6 +33,7 @@ public class EvidenceRequirementServiceTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        AssessmentEvidenceService.TestHookAfterRelatedCycleLoad = null;
         EncryptedAudit.ResetForTests();
         PermissionRuntime.Clear();
         AuthSession.ResetForTests();
@@ -180,6 +181,109 @@ public class EvidenceRequirementServiceTests : IAsyncLifetime
         var attempt = await db.AssessmentAttempts.AsNoTracking().SingleAsync(item => item.AttemptId == attemptId);
         Assert.Equal(81.5, attempt.TotalScore);
         Assert.NotEqual(0, attempt.TotalScore);
+    }
+
+    [Fact]
+    public async Task Reject_RetriesWhenRelatedCycleAppears_AndRefusesIfThatCycleIsFinalized()
+    {
+        var ctx = await SeedCycleContextAsync();
+        var recorded = await _evidence.RecordEvidenceAsync(
+            ctx.EmployeeId,
+            EvidenceTypes.Document,
+            "مدرک بدون چرخه");
+        var hooked = 0;
+        AssessmentEvidenceService.TestHookAfterRelatedCycleLoad = async () =>
+        {
+            if (Interlocked.Increment(ref hooked) != 1)
+                return;
+            await using var db = _store.Open();
+            var evidence = await db.AssessmentEvidences.SingleAsync(item => item.Id == recorded.Id);
+            evidence.EvaluationCycleId = ctx.CycleId;
+            db.AssessmentEvidenceCriterionLinks.Add(new AssessmentEvidenceCriterionLink
+            {
+                Id = Guid.NewGuid(),
+                EvidenceId = evidence.Id,
+                CriterionCode = "LEAD",
+                EvaluationCycleId = ctx.CycleId,
+                EmployeeId = evidence.EmployeeId
+            });
+            var cycle = await db.EvaluationCycles.SingleAsync(item => item.Id == ctx.CycleId);
+            cycle.Status = EvaluationCycleStatuses.Closed;
+            cycle.LifecycleStatus = EvaluationCycleLifecycleStatuses.Finalized;
+            cycle.IsActive = false;
+            await db.SaveChangesAsync();
+        };
+        try
+        {
+            SignInReviewer();
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                _evidence.VerifyEvidenceAsync(recorded.Id, EvidenceVerificationStatuses.Rejected, rejectReason: "رد پس از پیوند"));
+            Assert.Equal(AssessmentEvidenceService.FinalizedCycleStatusChangeMessage, refused.Message);
+        }
+        finally
+        {
+            AssessmentEvidenceService.TestHookAfterRelatedCycleLoad = null;
+        }
+
+        await using var check = _store.Open();
+        Assert.Equal(EvidenceVerificationStatuses.Pending,
+            (await check.AssessmentEvidences.AsNoTracking().SingleAsync(item => item.Id == recorded.Id)).VerificationStatus);
+        Assert.True(hooked >= 2);
+    }
+
+    [Fact]
+    public async Task Link_RetriesWhenRelatedCycleSetChanges_AndRefusesIfNewCycleIsFinalized()
+    {
+        var ctx = await SeedCycleContextAsync();
+        var otherCycleId = await SeedClosedCycleAsync();
+        await using (var db = _store.Open())
+        {
+            var other = await db.EvaluationCycles.SingleAsync(item => item.Id == otherCycleId);
+            other.Status = EvaluationCycleStatuses.Active;
+            other.LifecycleStatus = EvaluationCycleLifecycleStatuses.Open;
+            other.IsActive = true;
+            await db.SaveChangesAsync();
+        }
+
+        var recorded = await _evidence.RecordEvidenceAsync(
+            ctx.EmployeeId,
+            EvidenceTypes.Document,
+            "مدرک برای پیوند دوباره");
+        var hooked = 0;
+        AssessmentEvidenceService.TestHookAfterRelatedCycleLoad = async () =>
+        {
+            if (Interlocked.Increment(ref hooked) != 1)
+                return;
+            await using var db = _store.Open();
+            db.AssessmentEvidenceCriterionLinks.Add(new AssessmentEvidenceCriterionLink
+            {
+                Id = Guid.NewGuid(),
+                EvidenceId = recorded.Id,
+                CriterionCode = "COMM",
+                EvaluationCycleId = otherCycleId,
+                EmployeeId = recorded.EmployeeId
+            });
+            var other = await db.EvaluationCycles.SingleAsync(item => item.Id == otherCycleId);
+            other.Status = EvaluationCycleStatuses.Closed;
+            other.LifecycleStatus = EvaluationCycleLifecycleStatuses.Finalized;
+            other.IsActive = false;
+            await db.SaveChangesAsync();
+        };
+        try
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                _evidence.LinkEvidenceToCriterionAsync(recorded.Id, "LEAD", ctx.CycleId));
+            Assert.Equal(AssessmentEvidenceService.FinalizedCycleStatusChangeMessage, refused.Message);
+        }
+        finally
+        {
+            AssessmentEvidenceService.TestHookAfterRelatedCycleLoad = null;
+        }
+
+        await using var check = _store.Open();
+        Assert.False(await check.AssessmentEvidenceCriterionLinks.AsNoTracking()
+            .AnyAsync(item => item.EvidenceId == recorded.Id && item.CriterionCode == "LEAD"));
+        Assert.True(hooked >= 2);
     }
 
     [Fact]
@@ -357,22 +461,18 @@ public class EvidenceRequirementServiceTests : IAsyncLifetime
         var ctx = await SeedCycleContextAsync();
         var closedCycleId = await SeedClosedCycleAsync();
         var attemptId = await SeedAttemptAsync(ctx.EmployeeId, closedCycleId, totalScore: 70);
-        var recorded = await _evidence.RecordEvidenceAsync(
-            ctx.EmployeeId,
-            EvidenceTypes.WorkSample,
-            "چرخه دوم بسته",
-            attemptId: attemptId,
-            evaluationCycleId: ctx.CycleId,
-            criterionCode: "LEAD");
-
-        SignInReviewer();
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => _evidence.VerifyEvidenceAsync(recorded.Id, EvidenceVerificationStatuses.Verified));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _evidence.RecordEvidenceAsync(
+                ctx.EmployeeId,
+                EvidenceTypes.WorkSample,
+                "چرخه دوم بسته",
+                attemptId: attemptId,
+                evaluationCycleId: ctx.CycleId,
+                criterionCode: "LEAD"));
         Assert.Equal(AssessmentEvidenceService.FinalizedCycleStatusChangeMessage, refused.Message);
 
         await using var db = _store.Open();
-        var stored = await db.AssessmentEvidences.AsNoTracking().SingleAsync(item => item.Id == recorded.Id);
-        Assert.Equal(EvidenceVerificationStatuses.Pending, stored.VerificationStatus);
+        Assert.False(await db.AssessmentEvidences.AsNoTracking().AnyAsync(item => item.Title == "چرخه دوم بسته"));
         var openCycle = await db.EvaluationCycles.AsNoTracking().SingleAsync(item => item.Id == ctx.CycleId);
         Assert.Equal(EvaluationCycleStatuses.Active, openCycle.Status);
     }

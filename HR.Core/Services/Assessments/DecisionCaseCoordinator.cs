@@ -57,10 +57,14 @@ namespace HR.Services.Assessments
             }
 
             IDbContextTransaction? transaction = null;
+            var ownsTransaction = false;
             try
             {
-                if (db.Database.IsRelational())
+                if (db.Database.IsRelational() && db.Database.CurrentTransaction == null)
+                {
                     transaction = await db.Database.BeginTransactionAsync();
+                    ownsTransaction = true;
+                }
 
                 foreach (var caseId in ids)
                 {
@@ -70,13 +74,13 @@ namespace HR.Services.Assessments
                 }
 
                 var result = await action();
-                if (transaction != null)
+                if (ownsTransaction && transaction != null)
                     await transaction.CommitAsync();
                 return result;
             }
             finally
             {
-                if (transaction != null)
+                if (ownsTransaction && transaction != null)
                     await transaction.DisposeAsync();
                 for (var i = gates.Count - 1; i >= 0; i--)
                     gates[i].Release();

@@ -4662,6 +4662,95 @@ BEGIN
 END
 ';
 
+
+    -- WP-L06 table dbo.EvidenceRequirementWaiver
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirementWaiver'', N''U'') IS NULL
+BEGIN
+	CREATE TABLE [dbo].[EvidenceRequirementWaiver](
+		[Id] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[CriterionCode] [nvarchar](64) NOT NULL,
+		[Reason] [nvarchar](1000) NOT NULL,
+		[WaivedAt] [datetime2] NOT NULL,
+		[WaivedBy] [nvarchar](100) NULL,
+	 CONSTRAINT [PK_EvidenceRequirementWaiver] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [UX_EvidenceRequirementWaiver_CycleEmployeeCriterion] UNIQUE NONCLUSTERED ([EvaluationCycleId] ASC, [EmployeeId] ASC, [CriterionCode] ASC),
+	 CONSTRAINT [FK_EvidenceRequirementWaiver_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_EvidenceRequirementWaiver_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-L06 index IX_EvidenceRequirementWaiver_EmployeeId
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.EvidenceRequirementWaiver'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_EvidenceRequirementWaiver_EmployeeId'' AND object_id = OBJECT_ID(N''dbo.EvidenceRequirementWaiver''))
+	CREATE NONCLUSTERED INDEX [IX_EvidenceRequirementWaiver_EmployeeId] ON [dbo].[EvidenceRequirementWaiver] ([EmployeeId] ASC);
+';
+
+
+    -- WP-L06 column dbo.EvaluationAggregate.ResultDecision
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.EvaluationAggregate'', N''ResultDecision'') IS NULL
+BEGIN
+	ALTER TABLE [dbo].[EvaluationAggregate]
+		ADD [ResultDecision] [nvarchar](20) NULL;
+END
+';
+
+    -- WP-L06 table dbo.CycleGateWaiverEvent
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.CycleGateWaiverEvent'', N''U'') IS NULL
+BEGIN
+	CREATE TABLE [dbo].[CycleGateWaiverEvent](
+		[Id] [uniqueidentifier] NOT NULL,
+		[EvaluationCycleId] [uniqueidentifier] NOT NULL,
+		[EmployeeId] [uniqueidentifier] NOT NULL,
+		[Kind] [nvarchar](20) NOT NULL,
+		[Code] [nvarchar](64) NOT NULL,
+		[Decision] [nvarchar](20) NOT NULL,
+		[Reason] [nvarchar](1000) NOT NULL,
+		[RecordedAt] [datetime2] NOT NULL,
+		[RecordedBy] [nvarchar](100) NULL,
+	 CONSTRAINT [PK_CycleGateWaiverEvent] PRIMARY KEY CLUSTERED ([Id] ASC),
+	 CONSTRAINT [CK_CycleGateWaiverEvent_Kind] CHECK ([Kind] IN (N''Evidence'', N''Kpi'', N''InsufficientData'')),
+	 CONSTRAINT [CK_CycleGateWaiverEvent_Decision] CHECK ([Decision] IN (N''Waived'', N''Missing'', N''InsufficientData'')),
+	 CONSTRAINT [FK_CycleGateWaiverEvent_EvaluationCycle_EvaluationCycleId] FOREIGN KEY ([EvaluationCycleId]) REFERENCES [dbo].[EvaluationCycle] ([Id]) ON DELETE NO ACTION,
+	 CONSTRAINT [FK_CycleGateWaiverEvent_Employee_EmployeeId] FOREIGN KEY ([EmployeeId]) REFERENCES [dbo].[Employee] ([EmployeeId]) ON DELETE NO ACTION
+	);
+END
+';
+
+    -- WP-L06 indexes dbo.CycleGateWaiverEvent
+    EXEC sp_executesql N'
+IF OBJECT_ID(N''dbo.CycleGateWaiverEvent'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_CycleGateWaiverEvent_EmployeeId'' AND object_id = OBJECT_ID(N''dbo.CycleGateWaiverEvent''))
+	CREATE NONCLUSTERED INDEX [IX_CycleGateWaiverEvent_EmployeeId] ON [dbo].[CycleGateWaiverEvent] ([EmployeeId] ASC);
+IF OBJECT_ID(N''dbo.CycleGateWaiverEvent'', N''U'') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N''IX_CycleGateWaiverEvent_CycleEmployeeKindCode'' AND object_id = OBJECT_ID(N''dbo.CycleGateWaiverEvent''))
+	CREATE NONCLUSTERED INDEX [IX_CycleGateWaiverEvent_CycleEmployeeKindCode] ON [dbo].[CycleGateWaiverEvent] ([EvaluationCycleId] ASC, [EmployeeId] ASC, [Kind] ASC, [Code] ASC);
+';
+
+    -- WP-L06 idempotent LifecycleStatus backfill. Safe to run twice.
+    -- Planned->Draft, Active->Open, Closed->Finalized. Only NULL rows change.
+    -- Legacy Active cycles with no snapshot stay Active/Open; the gate treats them as having no in-scope employees.
+    EXEC sp_executesql N'
+IF COL_LENGTH(N''dbo.EvaluationCycle'', N''LifecycleStatus'') IS NOT NULL
+BEGIN
+	UPDATE [dbo].[EvaluationCycle]
+		SET [LifecycleStatus] = N''Draft''
+		WHERE [LifecycleStatus] IS NULL AND [Status] = N''Planned'';
+	UPDATE [dbo].[EvaluationCycle]
+		SET [LifecycleStatus] = N''Open''
+		WHERE [LifecycleStatus] IS NULL AND [Status] = N''Active'';
+	UPDATE [dbo].[EvaluationCycle]
+		SET [LifecycleStatus] = N''Finalized''
+		WHERE [LifecycleStatus] IS NULL AND [Status] = N''Closed'';
+END
+';
+
     COMMIT TRANSACTION;
     PRINT N'HR database upgrade completed successfully on [' + @TargetDb + N'].';
 END TRY

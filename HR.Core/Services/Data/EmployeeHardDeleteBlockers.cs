@@ -148,6 +148,16 @@ namespace HR.Services.Data
                 (db, employeeId, cancellationToken) => db.KpiObservations.AnyAsync(
                     row => row.EmployeeId == employeeId, cancellationToken)),
             new(
+                "چشم‌پوشی الزام مدرک",
+                ["EvidenceRequirementWaiver.EmployeeId"],
+                (db, employeeId, cancellationToken) => db.EvidenceRequirementWaivers.AnyAsync(
+                    row => row.EmployeeId == employeeId, cancellationToken)),
+            new(
+                "تصمیم دروازه نهایی‌سازی",
+                ["CycleGateWaiverEvent.EmployeeId"],
+                (db, employeeId, cancellationToken) => db.CycleGateWaiverEvents.AnyAsync(
+                    row => row.EmployeeId == employeeId, cancellationToken)),
+            new(
                 "نتیجه منابع ارزیابی",
                 ["EvaluationSourceResult.EmployeeId"],
                 (db, employeeId, cancellationToken) => db.EvaluationSourceResults.AnyAsync(

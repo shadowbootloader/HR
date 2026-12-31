@@ -27,6 +27,8 @@ public class AssessmentSchemaSqlParityTests
         "EvaluationCycleSnapshot",
         "EvaluationCycleEmployeeSnapshot",
         "EvidenceRequirement",
+        "EvidenceRequirementWaiver",
+        "CycleGateWaiverEvent",
         "AssessmentEvidenceCriterionLink",
         "AssessmentEvidenceVerificationEvent",
         "KpiObservation",
@@ -57,7 +59,8 @@ public class AssessmentSchemaSqlParityTests
         ("AssessmentEvidence", "ContentVersion"),
         ("EmployeeSupplement", "MatrixManagerEmployeeId"),
         ("AssessmentAppeal", "DeadlineAt"),
-        ("JobProfileKpi", "Unit")
+        ("JobProfileKpi", "Unit"),
+        ("EvaluationAggregate", "ResultDecision")
     ];
 
     [Fact]
@@ -121,7 +124,7 @@ public class AssessmentSchemaSqlParityTests
 
         foreach (var table in new[]
                  {
-                     "AssessmentAttempt", "EmployeeSupplement", "JobProfileKpi", "EvaluationCycle",
+                     "AssessmentAttempt", "EmployeeSupplement", "JobProfileKpi",
                      "AssessmentEvidence", "AssessmentAppeal", "DocumentStorageControl"
                  })
         {
@@ -135,6 +138,13 @@ public class AssessmentSchemaSqlParityTests
                 new Regex(@"\bMERGE\s+\[?dbo\]?\.?\[?" + table + @"\]?", RegexOptions.IgnoreCase),
                 stripped);
         }
+
+        Assert.DoesNotMatch(
+            new Regex(@"\bDELETE\s+FROM\s+\[?dbo\]?\.?\[?EvaluationCycle\]?", RegexOptions.IgnoreCase),
+            stripped);
+        Assert.DoesNotMatch(
+            new Regex(@"\bMERGE\s+\[?dbo\]?\.?\[?EvaluationCycle\]?", RegexOptions.IgnoreCase),
+            stripped);
 
         Assert.DoesNotContain("FeatureEnabled] = 1", addition, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("FeatureEnabled = 1", addition, StringComparison.OrdinalIgnoreCase);

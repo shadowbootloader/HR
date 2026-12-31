@@ -501,6 +501,47 @@ public class DecisionCommitteeServiceTests : IAsyncLifetime
         Assert.Contains("RecordMinutesCoreAsync", coordinator);
         Assert.Contains("DecisionCaseCoordinator.ExecuteAsync(db, caseId", coordinator);
         Assert.Contains("DecisionCaseCoordinator.ExecuteManyAsync(db, pendingCaseIds", coordinator);
+        Assert.Contains("EvaluationCycleAggregationCoordinator.ExecuteAsync", coordinator);
+        Assert.Contains("ExecuteCycleThenCaseAsync", coordinator);
+    }
+
+    [Fact]
+    public async Task CommitteeWriters_LockCycleBeforeCase()
+    {
+        var world = await SeedCommitteeAsync();
+        var order = new List<string>();
+        EvaluationCycleAggregationCoordinator.AfterLockProbe = id =>
+        {
+            order.Add("cycle:" + id);
+            return Task.CompletedTask;
+        };
+        DecisionCaseCoordinator.AfterLockProbe = id =>
+        {
+            order.Add("case:" + id);
+            return Task.CompletedTask;
+        };
+        try
+        {
+            var opened = await OpenCaseAsync(world);
+            Assert.Contains(order, item => item.StartsWith("cycle:", StringComparison.Ordinal));
+            order.Clear();
+
+            await VoteAsAsync(world.Members[0], opened.Id, DecisionCaseVotes.Approve);
+            Assert.Equal("cycle:" + world.CycleId, order[0]);
+            Assert.Equal("case:" + opened.Id, order[1]);
+            order.Clear();
+
+            SignIn(AppRoles.Hr);
+            await _committee.RecordMinutesAsync(opened.Id, "صورتجلسه ترتیب قفل");
+            Assert.Equal("cycle:" + world.CycleId, order[0]);
+            Assert.Equal("case:" + opened.Id, order[1]);
+        }
+        finally
+        {
+            EvaluationCycleAggregationCoordinator.AfterLockProbe = null;
+            DecisionCaseCoordinator.AfterLockProbe = null;
+            SignIn(AppRoles.Hr);
+        }
     }
 
     [Fact]

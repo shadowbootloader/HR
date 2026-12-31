@@ -166,6 +166,8 @@ namespace HR.Data
         public DbSet<EvaluationCycleSnapshot> EvaluationCycleSnapshots => Set<EvaluationCycleSnapshot>();
         public DbSet<EvaluationCycleEmployeeSnapshot> EvaluationCycleEmployeeSnapshots => Set<EvaluationCycleEmployeeSnapshot>();
         public DbSet<EvidenceRequirement> EvidenceRequirements => Set<EvidenceRequirement>();
+        public DbSet<EvidenceRequirementWaiver> EvidenceRequirementWaivers => Set<EvidenceRequirementWaiver>();
+        public DbSet<CycleGateWaiverEvent> CycleGateWaiverEvents => Set<CycleGateWaiverEvent>();
         public DbSet<AssessmentEvidenceCriterionLink> AssessmentEvidenceCriterionLinks => Set<AssessmentEvidenceCriterionLink>();
         public DbSet<AssessmentEvidenceVerificationEvent> AssessmentEvidenceVerificationEvents => Set<AssessmentEvidenceVerificationEvent>();
         public DbSet<KpiObservation> KpiObservations => Set<KpiObservation>();
@@ -1994,6 +1996,7 @@ namespace HR.Data
                 entity.HasIndex(e => new { e.EmployeeId, e.EvaluationCycleId })
                     .HasDatabaseName("IX_EvaluationAggregate_EmployeeCycle");
                 entity.HasIndex(e => e.Status).HasDatabaseName("IX_EvaluationAggregate_Status");
+                entity.Property(e => e.ResultDecision).HasMaxLength(20);
                 entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
                 entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
                 entity.HasOne<AggregationPolicyVersion>().WithMany().HasForeignKey(e => e.PolicyVersionId).OnDelete(DeleteBehavior.NoAction);
@@ -2150,6 +2153,47 @@ namespace HR.Data
                 entity.HasIndex(e => e.CompetencyId).HasDatabaseName("IX_EvidenceRequirement_CompetencyId");
                 entity.HasOne<JobProfileVersion>().WithMany().HasForeignKey(e => e.JobProfileVersionId).OnDelete(DeleteBehavior.NoAction);
                 entity.HasOne<Competency>().WithMany().HasForeignKey(e => e.CompetencyId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<EvidenceRequirementWaiver>(entity =>
+            {
+                entity.ToTable("EvidenceRequirementWaiver");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.CriterionCode).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Reason).HasMaxLength(1000).IsRequired();
+                entity.Property(e => e.WaivedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.WaivedBy).HasMaxLength(100);
+                entity.HasIndex(e => new { e.EvaluationCycleId, e.EmployeeId, e.CriterionCode })
+                    .IsUnique()
+                    .HasDatabaseName("UX_EvidenceRequirementWaiver_CycleEmployeeCriterion");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_EvidenceRequirementWaiver_EmployeeId");
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<CycleGateWaiverEvent>(entity =>
+            {
+                entity.ToTable("CycleGateWaiverEvent", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_CycleGateWaiverEvent_Kind",
+                        "[Kind] IN (N'Evidence', N'Kpi', N'InsufficientData')");
+                    table.HasCheckConstraint(
+                        "CK_CycleGateWaiverEvent_Decision",
+                        "[Decision] IN (N'Waived', N'Missing', N'InsufficientData')");
+                });
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Kind).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.Code).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.Decision).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.Reason).HasMaxLength(1000).IsRequired();
+                entity.Property(e => e.RecordedAt).HasColumnType("datetime2").IsRequired();
+                entity.Property(e => e.RecordedBy).HasMaxLength(100);
+                entity.HasIndex(e => new { e.EvaluationCycleId, e.EmployeeId, e.Kind, e.Code })
+                    .HasDatabaseName("IX_CycleGateWaiverEvent_CycleEmployeeKindCode");
+                entity.HasIndex(e => e.EmployeeId).HasDatabaseName("IX_CycleGateWaiverEvent_EmployeeId");
+                entity.HasOne<EvaluationCycle>().WithMany().HasForeignKey(e => e.EvaluationCycleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
             });
 
             modelBuilder.Entity<AssessmentEvidenceCriterionLink>(entity =>

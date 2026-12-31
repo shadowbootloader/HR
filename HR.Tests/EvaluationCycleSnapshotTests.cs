@@ -85,8 +85,9 @@ public class EvaluationCycleSnapshotTests : IAsyncLifetime
             takenAt = (await db.EvaluationCycleSnapshots.SingleAsync(item => item.Id == snapshotId)).TakenAt;
         }
 
-        await _cycles.UpdateCycleAsync(Sample("SNAP-KEEP", "ماندگار", created.Id));
-        await _workspace.ActivateAsync(created.Id);
+        var reopen = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _cycles.UpdateCycleAsync(Sample("SNAP-KEEP", "ماندگار", created.Id)));
+        Assert.Equal(EvaluationCycleLifecycleService.IllegalTransitionMessage, reopen.Message);
 
         await using (var db = _store.Open())
         {
@@ -414,6 +415,8 @@ public class EvaluationCycleSnapshotTests : IAsyncLifetime
         var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Assessments", "EvaluationCycleService.cs"));
         Assert.DoesNotContain("JobProfileVersionService.PublishAsync", source);
         Assert.Contains("JobProfileVersionWriter.PublishAsync", File.ReadAllText(Path.Combine(FindRepoRoot(), "HR.Core", "Services", "Assessments", "EvaluationCycleSnapshotWriter.cs")));
+        Assert.Contains("BeginTransactionAsync(IsolationLevel.Serializable)", source);
+        Assert.Contains("ExecuteUpdateAsync(set => set.SetProperty(item => item.Status, item => item.Status))", source);
     }
 
     [Fact]

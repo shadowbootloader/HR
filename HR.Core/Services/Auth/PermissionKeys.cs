@@ -25,6 +25,8 @@ namespace HR.Services.Auth
 
         public const string EvaluationCyclesRead = "EvaluationCycles.Read";
         public const string EvaluationCyclesWrite = "EvaluationCycles.Write";
+        public const string EvaluationCyclesFinalize = "EvaluationCycles.Finalize";
+        public const string EvaluationCyclesWaive = "EvaluationCycles.Waive";
 
         public const string CompetenciesRead = "Competencies.Read";
         public const string CompetenciesWrite = "Competencies.Write";
@@ -64,7 +66,7 @@ namespace HR.Services.Auth
             DepartmentsRead, DepartmentsWrite, DepartmentsApproveChart,
             ProjectsRead, ProjectsWrite,
             AssessmentsRead, AssessmentsWrite, AssessmentsVerifyEvidence,
-            EvaluationCyclesRead, EvaluationCyclesWrite,
+            EvaluationCyclesRead, EvaluationCyclesWrite, EvaluationCyclesFinalize, EvaluationCyclesWaive,
             CompetenciesRead, CompetenciesWrite,
             JobProfilesRead, JobProfilesWrite,
             KpiRecord, KpiVerify, KpiReadSelf, KpiReadUnit,
@@ -97,6 +99,8 @@ namespace HR.Services.Auth
             AssessmentsVerifyEvidence => "تأیید یا رد شواهد ارزیابی",
             EvaluationCyclesRead => "مشاهده چرخه‌های ارزیابی",
             EvaluationCyclesWrite => "ویرایش / مدیریت چرخه‌های ارزیابی",
+            EvaluationCyclesFinalize => "نهایی‌سازی چرخه ارزیابی",
+            EvaluationCyclesWaive => "چشم‌پوشی دروازه نهایی‌سازی چرخه",
             CompetenciesRead => "مشاهده شایستگی‌ها",
             CompetenciesWrite => "ویرایش / مدیریت شایستگی‌ها",
             JobProfilesRead => "مشاهده شناسنامه شغل",

@@ -140,8 +140,10 @@ namespace HR.Services.Assessments
         public DateTime StartDate { get; init; }
         public DateTime EndDate { get; init; }
         public string Status { get; init; } = EvaluationCycleStatuses.Planned;
+        public string LifecycleStatus { get; init; } = EvaluationCycleLifecycleStatuses.Draft;
         public bool IsActive { get; init; }
         public string StatusLabel { get; init; } = EvaluationCycleUiLabels.PlannedFilter;
+        public string LifecycleLabel { get; init; } = "پیش‌نویس";
         public string StatusForeground { get; init; } = "#FDE68A";
         public string StatusBackground { get; init; } = "#422006";
         public string StatusBorder { get; init; } = "#FBBF24";

@@ -14,6 +14,8 @@ public class EvaluationCyclesUiAuditTests
         Assert.Contains("x:Name=\"EvaluationCyclesBtn\"", xaml);
         Assert.Contains("چرخه‌های ارزیابی", xaml);
         Assert.Contains("new EvaluationCyclesPage(_dbContextFactory)", code);
+        Assert.Contains("case EvaluationCycleWaiverPage waiver:", code);
+        Assert.Contains("waiver.NavigationRequested += OnChildNavigation;", code);
         Assert.Contains("EvaluationCyclesPage => \"مدیریت چرخه‌های ارزیابی\"", code);
         Assert.Contains("ReferenceEquals(target, EvaluationCyclesBtn)", code);
         Assert.Contains("x:Name=\"SettingsBtn\"", xaml);

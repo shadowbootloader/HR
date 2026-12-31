@@ -131,6 +131,8 @@ namespace HR.Services.Auth
                    or PermissionKeys.AssessmentsVerifyEvidence
                    or PermissionKeys.KpiRecord
                    or PermissionKeys.KpiVerify
+                   or PermissionKeys.EvaluationCyclesFinalize
+                   or PermissionKeys.EvaluationCyclesWaive
                    or PermissionKeys.CommitteeDecide
                    or PermissionKeys.CommitteeVote;
 

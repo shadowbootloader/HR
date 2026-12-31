@@ -19,9 +19,14 @@ namespace HR.Services.Assessments
 
         public static string StatusOrUnknown(string? status)
         {
-            if (string.IsNullOrWhiteSpace(status) || !EvaluationCycleStatuses.IsDefined(status.Trim()))
+            if (string.IsNullOrWhiteSpace(status))
                 return Unknown;
-            return EvaluationCycleUiLabels.Status(status.Trim());
+            var value = status.Trim();
+            if (EvaluationCycleStatuses.IsDefined(value))
+                return EvaluationCycleUiLabels.Status(value);
+            if (EvaluationCycleLifecycle.IsDefined(value))
+                return EvaluationCycleLifecycle.Persian(value);
+            return Unknown;
         }
 
         public static string ActorOrNotRecorded(string? actor)
