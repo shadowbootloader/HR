@@ -1,3 +1,5 @@
+using System.Data.Common;
+using System.Diagnostics;
 using HR.Data;
 using HR.Data.Entities;
 using HR.Services.Assessments;
@@ -6,6 +8,7 @@ using HR.Services.Compensation;
 using HR.Services.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace HR.Tests;
 
@@ -178,6 +181,135 @@ public class AssignmentProfileDeadlockSqlTests
         return employeeId;
     }
 
+    [SkippableFact]
+    public async Task ProfileLock_UsesAFixedNumberOfLockCommands_ForTwoOrTwoThousandEmployees()
+    {
+        Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
+        AssertSafeCatalog(_sql.PersonnelConnection);
+        SignInHr();
+        try
+        {
+            var small = await CountLockCommandsAsync(2);
+            var large = await CountLockCommandsAsync(2000);
+            Assert.Equal(small, large);
+            Assert.InRange(small, 1, 8);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
+    }
+
+    [SkippableFact]
+    public async Task ProfileLock_Timing_AtFiveHundredAndTwoThousandEmployees()
+    {
+        Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
+        AssertSafeCatalog(_sql.PersonnelConnection);
+        SignInHr();
+        try
+        {
+            var at500 = await TimeProfileLockAsync(500);
+            var at2000 = await TimeProfileLockAsync(2000);
+            Console.WriteLine("profile-lock-ms 500=" + at500.ToString("0.0") + " 2000=" + at2000.ToString("0.0"));
+            Assert.True(at500 > 0 && at2000 > 0);
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
+    }
+
+    [SkippableFact]
+    public async Task ProfileLock_WhenAffectedEmployeesGrow_ThrowsLockSetChanged()
+    {
+        Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
+        AssertSafeCatalog(_sql.PersonnelConnection);
+        SignInHr();
+        try
+        {
+            var factory = new SqlFactory(_sql.PersonnelConnection);
+            var profile = await CreateProfileAsync(factory, "ASN-GROW-" + Suffix(), "رشد");
+            var first = await SeedEmployeeAsync(factory);
+            var second = await SeedEmployeeAsync(factory);
+            await new JobProfileService(factory).AssignEmployeeJobProfileAsync(
+                first, profile.Id, new DateTime(2025, 1, 1), true);
+
+            var pause = new PauseBeforeLockInterceptor();
+            await using var db = factory.CreateDbContext(pause);
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var lockTask = CompensationAutoRecalc.LockForJobProfileChangeAsync(db, profile.Id);
+            await pause.Reached.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            await new JobProfileService(factory).AssignEmployeeJobProfileAsync(
+                second, profile.Id, new DateTime(2025, 1, 2), true);
+            pause.Resume.TrySetResult();
+            var error = await Record.ExceptionAsync(() => lockTask);
+            Assert.True(CompensationAutoRecalc.IsLockSetChanged(error));
+            await tx.RollbackAsync();
+        }
+        finally
+        {
+            AuthSession.SignOut();
+        }
+    }
+
+    private async Task<int> CountLockCommandsAsync(int employeeCount)
+    {
+        var factory = new SqlFactory(_sql.PersonnelConnection);
+        var profile = await CreateProfileAsync(factory, "ASN-CNT-" + employeeCount + "-" + Suffix(), "شمارش");
+        for (var i = 0; i < employeeCount; i++)
+        {
+            var employeeId = await SeedEmployeeAsync(factory);
+            await new JobProfileService(factory).AssignEmployeeJobProfileAsync(
+                employeeId, profile.Id, new DateTime(2025, 1, 1), true);
+        }
+
+        var commands = new List<string>();
+        await using var db = factory.CreateDbContext(new CaptureSqlInterceptor(commands));
+        await using var tx = await db.Database.BeginTransactionAsync();
+        await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, profile.Id);
+        await tx.RollbackAsync();
+        return commands.Count(sql => sql.Contains("UPDLOCK", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task<double> TimeProfileLockAsync(int employeeCount)
+    {
+        var factory = new SqlFactory(_sql.PersonnelConnection);
+        var profile = await CreateProfileAsync(factory, "ASN-TM-" + employeeCount + "-" + Suffix(), "زمان");
+        for (var i = 0; i < employeeCount; i++)
+        {
+            var employeeId = await SeedEmployeeAsync(factory);
+            await new JobProfileService(factory).AssignEmployeeJobProfileAsync(
+                employeeId, profile.Id, new DateTime(2025, 1, 1), true);
+        }
+
+        await using var db = factory.CreateDbContext();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var watch = Stopwatch.StartNew();
+        await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, profile.Id);
+        watch.Stop();
+        await tx.RollbackAsync();
+
+        var ids = await db.EmployeeJobAssignments.AsNoTracking()
+            .Where(item => item.JobProfileId == profile.Id)
+            .Select(item => item.EmployeeId)
+            .ToListAsync();
+        var json = System.Text.Json.JsonSerializer.Serialize(ids);
+        await using var lockTx = await db.Database.BeginTransactionAsync();
+        var lockWatch = Stopwatch.StartNew();
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+SELECT [EmployeeId]
+FROM [Employee] WITH (UPDLOCK, HOLDLOCK, ROWLOCK, INDEX(PK_Employee))
+WHERE [EmployeeId] IN (
+    SELECT TRY_CONVERT(uniqueidentifier, [value])
+    FROM OPENJSON({json})
+)
+ORDER BY [EmployeeId]");
+        lockWatch.Stop();
+        await lockTx.RollbackAsync();
+        Console.WriteLine("employee-lock-sql-ms " + employeeCount + "=" + lockWatch.Elapsed.TotalMilliseconds.ToString("0.0"));
+        return watch.Elapsed.TotalMilliseconds;
+    }
+
     private static async Task<HashSet<Guid>> ReadUpdateLockedProfileIdsAsync(string connectionString)
     {
         var ids = new HashSet<Guid>();
@@ -192,7 +324,7 @@ INNER JOIN dbo.JobProfile AS p
     ON l.resource_description = p.%%lockres%%
 WHERE l.resource_database_id = DB_ID()
   AND l.request_status = 'GRANT'
-  AND l.request_mode IN ('U', 'X')
+  AND l.request_mode IN ('U', 'X', 'RangeS-U')
   AND l.resource_type IN ('KEY', 'RID');";
         await using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -225,12 +357,62 @@ WHERE l.resource_database_id = DB_ID()
 
         public string ConnectionString { get; }
 
-        public PersonnelDbContext CreateDbContext()
+        public PersonnelDbContext CreateDbContext() => CreateDbContext(null);
+
+        public PersonnelDbContext CreateDbContext(DbCommandInterceptor? interceptor)
         {
-            var options = new DbContextOptionsBuilder<PersonnelDbContext>()
-                .UseSqlServer(ConnectionString, sql => sql.UseHierarchyId())
-                .Options;
-            return new PersonnelDbContext(options);
+            var builder = new DbContextOptionsBuilder<PersonnelDbContext>()
+                .UseSqlServer(ConnectionString, sql => sql.UseHierarchyId());
+            if (interceptor != null)
+                builder.AddInterceptors(interceptor);
+            return new PersonnelDbContext(builder.Options);
+        }
+    }
+
+    private sealed class CaptureSqlInterceptor : DbCommandInterceptor
+    {
+        private readonly List<string> _commands;
+
+        public CaptureSqlInterceptor(List<string> commands) => _commands = commands;
+
+        public override InterceptionResult<int> NonQueryExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result)
+        {
+            _commands.Add(command.CommandText);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            _commands.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private sealed class PauseBeforeLockInterceptor : DbCommandInterceptor
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("UPDLOCK", StringComparison.OrdinalIgnoreCase))
+            {
+                Reached.TrySetResult();
+                await Resume.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
         }
     }
 }

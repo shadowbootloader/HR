@@ -43,6 +43,7 @@ public class AssignmentProfileDeadlockTests
                 await using var tx = await db.Database.BeginTransactionAsync();
                 await CompensationAutoRecalc.LockJobProfilesForAssignmentSaveAsync(db, employeeId, destination.Id);
                 await CompensationAutoRecalc.LockCurrentJobProfileForEmployeeSaveAsync(db, employeeId);
+                await CompensationAutoRecalc.LockForJobProfileChangeAsync(db, destination.Id);
                 await tx.CommitAsync();
             }
 
@@ -95,6 +96,8 @@ public class AssignmentProfileDeadlockTests
         Assert.Contains("IsSqlServer()", helper, StringComparison.Ordinal);
         Assert.Contains("CurrentTransaction == null", helper, StringComparison.Ordinal);
         Assert.Contains("UPDLOCK, HOLDLOCK, ROWLOCK", helper, StringComparison.Ordinal);
+        Assert.Contains("OPENJSON", helper, StringComparison.Ordinal);
+        Assert.Contains("INDEX(PK_JobProfile)", helper, StringComparison.Ordinal);
         Assert.Contains("ids.Sort()", helper, StringComparison.Ordinal);
     }
 

@@ -44,28 +44,11 @@ namespace HR.Services.Assessments
                 };
             }
 
-            var employees = await db.Employees.AsNoTracking()
-                .Where(item => !item.IsDeleted)
-                .Select(item => new { item.EmployeeId, item.FirstName, item.LastName })
-                .ToListAsync(ct);
-            var employeeIds = employees.Select(item => item.EmployeeId).ToList();
-
-            var supplements = await db.EmployeeSupplements.AsNoTracking()
-                .Where(item => employeeIds.Contains(item.EmployeeId))
-                .Select(item => new SupplementRow
-                {
-                    EmployeeId = item.EmployeeId,
-                    DirectManagerEmployeeId = item.DirectManagerEmployeeId,
-                    DepartmentId = item.DepartmentId
-                })
-                .ToListAsync(ct);
-            var supplementByEmployee = supplements
-                .GroupBy(item => item.EmployeeId)
-                .ToDictionary(group => group.Key, group => group.First());
-
+            // Read assignments and profiles without referencing Employee, then read
+            // Employee rows and drop deleted employees in memory. A join to Employee
+            // lets the plan scan Employee first under Serializable.
             var assignments = await db.EmployeeJobAssignments.AsNoTracking()
-                .Where(item => employeeIds.Contains(item.EmployeeId)
-                    && item.IsPrimary
+                .Where(item => item.IsPrimary
                     && item.EffectiveFrom <= utcNow
                     && (item.EffectiveTo == null || item.EffectiveTo > utcNow)
                     && item.JobProfile.IsActive)
@@ -80,6 +63,27 @@ namespace HR.Services.Assessments
                     ProfileCode = item.JobProfile.Code
                 })
                 .ToListAsync(ct);
+
+            var employees = await db.Employees.AsNoTracking()
+                .Where(item => !item.IsDeleted)
+                .Select(item => new { item.EmployeeId, item.FirstName, item.LastName })
+                .ToListAsync(ct);
+            var employeeIds = employees.Select(item => item.EmployeeId).ToList();
+            var liveEmployees = employeeIds.ToHashSet();
+            assignments = assignments.Where(item => liveEmployees.Contains(item.EmployeeId)).ToList();
+
+            var supplements = await db.EmployeeSupplements.AsNoTracking()
+                .Where(item => employeeIds.Contains(item.EmployeeId))
+                .Select(item => new SupplementRow
+                {
+                    EmployeeId = item.EmployeeId,
+                    DirectManagerEmployeeId = item.DirectManagerEmployeeId,
+                    DepartmentId = item.DepartmentId
+                })
+                .ToListAsync(ct);
+            var supplementByEmployee = supplements
+                .GroupBy(item => item.EmployeeId)
+                .ToDictionary(group => group.Key, group => group.First());
 
             var chosen = new Dictionary<Guid, AssignmentRow>();
             var overlapping = new List<Guid>();
