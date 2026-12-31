@@ -4,6 +4,7 @@ using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Data;
+using HR.Services.Files;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -143,26 +144,35 @@ public class EvaluationCycleSnapshotSqlTests
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
         SignInHr();
-        await using var db = Factory().CreateDbContext();
-        var departments = new DepartmentService(db);
-        var dept = await departments.CreateAsync(new Department { Title = "حذف SQL " + Suffix(), IsActive = true });
-        db.JobProfiles.Add(new JobProfile
+        var storageRoot = Path.Combine(Path.GetTempPath(), "hr-sql-dept-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(storageRoot);
+        try
         {
-            Id = Guid.NewGuid(),
-            Code = "SQL-DEPT-" + Suffix(),
-            Title = "وابسته",
-            JobFamily = JobFamilies.Technical,
-            CareerTrack = CareerTracks.Specialist,
-            Level = 1,
-            DepartmentId = dept.DepartmentId,
-            IsActive = true,
-            CreatedAt = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync();
+            await using var db = Factory().CreateDbContext();
+            var departments = new DepartmentService(db, storage: new FileStorageService(storageRoot));
+            var dept = await departments.CreateAsync(new Department { Title = "حذف SQL " + Suffix(), IsActive = true });
+            db.JobProfiles.Add(new JobProfile
+            {
+                Id = Guid.NewGuid(),
+                Code = "SQL-DEPT-" + Suffix(),
+                Title = "وابسته",
+                JobFamily = JobFamilies.Technical,
+                CareerTrack = CareerTracks.Specialist,
+                Level = 1,
+                DepartmentId = dept.DepartmentId,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => departments.DeleteAsync(dept.DepartmentId));
-        Assert.Contains("شناسنامه شغل", error.Message);
-        Assert.True(await db.Departments.AnyAsync(item => item.DepartmentId == dept.DepartmentId));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => departments.DeleteAsync(dept.DepartmentId));
+            Assert.Contains("شناسنامه شغل", error.Message);
+            Assert.True(await db.Departments.AnyAsync(item => item.DepartmentId == dept.DepartmentId));
+        }
+        finally
+        {
+            try { Directory.Delete(storageRoot, recursive: true); } catch (IOException) { }
+        }
     }
 
     [SkippableFact]
@@ -224,7 +234,9 @@ public class EvaluationCycleSnapshotSqlTests
         SignInHr();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var pause = new PauseAfterVersionReadInterceptor();
-        var factory = Factory(pause);
+        var activationSession = new CaptureSessionInterceptor();
+        var publishSession = new CaptureSessionInterceptor();
+        var factory = Factory(pause, activationSession);
         var profiles = new JobProfileService(Factory());
         var cycles = new EvaluationCycleService(factory);
         var profile = await profiles.CreateJobProfileAsync(Profile("SQL-COL-" + Suffix(), "برخورد"));
@@ -233,7 +245,8 @@ public class EvaluationCycleSnapshotSqlTests
 
         var activation = cycles.UpdateCycleAsync(Active(cycle));
         await pause.WaitUntilPausedAsync(timeout.Token);
-        var publish = new JobProfileVersionService(Factory()).PublishAsync(profile.Id);
+        var publish = new JobProfileVersionService(Factory(publishSession)).PublishAsync(profile.Id);
+        await WaitUntilPublishBlockedByActivationAsync(publish, publishSession, activationSession, timeout.Token);
         pause.Resume();
         await Task.WhenAll(activation, publish).WaitAsync(timeout.Token);
 
@@ -298,27 +311,36 @@ public class EvaluationCycleSnapshotSqlTests
     {
         Skip.IfNot(_sql.IsAvailable, _sql.SkipReason ?? "SQL Server آماده نیست.");
         SignInHr();
-        await using var db = Factory().CreateDbContext();
-        var departments = new DepartmentService(db);
-        var dept = await departments.CreateAsync(new Department { Title = "حذف خام " + Suffix(), IsActive = true });
-        db.JobProfiles.Add(new JobProfile
+        var storageRoot = Path.Combine(Path.GetTempPath(), "hr-sql-raw-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(storageRoot);
+        try
         {
-            Id = Guid.NewGuid(),
-            Code = "SQL-RAW-" + Suffix(),
-            Title = "وابسته",
-            JobFamily = JobFamilies.Technical,
-            CareerTrack = CareerTracks.Specialist,
-            Level = 1,
-            DepartmentId = dept.DepartmentId,
-            IsActive = true,
-            CreatedAt = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync();
+            await using var db = Factory().CreateDbContext();
+            var departments = new DepartmentService(db, storage: new FileStorageService(storageRoot));
+            var dept = await departments.CreateAsync(new Department { Title = "حذف خام " + Suffix(), IsActive = true });
+            db.JobProfiles.Add(new JobProfile
+            {
+                Id = Guid.NewGuid(),
+                Code = "SQL-RAW-" + Suffix(),
+                Title = "وابسته",
+                JobFamily = JobFamilies.Technical,
+                CareerTrack = CareerTracks.Specialist,
+                Level = 1,
+                DepartmentId = dept.DepartmentId,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
 
-        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
-            db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM Department WHERE DepartmentId = {dept.DepartmentId}"));
-        Assert.True(DepartmentDeleteBlockers.IsForeignKeyFailure(error), error.ToString());
-        Assert.True(await db.Departments.AnyAsync(item => item.DepartmentId == dept.DepartmentId));
+            var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+                db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM Department WHERE DepartmentId = {dept.DepartmentId}"));
+            Assert.True(DepartmentDeleteBlockers.IsForeignKeyFailure(error), error.ToString());
+            Assert.True(await db.Departments.AnyAsync(item => item.DepartmentId == dept.DepartmentId));
+        }
+        finally
+        {
+            try { Directory.Delete(storageRoot, recursive: true); } catch (IOException) { }
+        }
     }
 
     private async Task EditProfileAsync(JobProfileRecord profile, string title, decimal quantity)
@@ -425,6 +447,52 @@ public class EvaluationCycleSnapshotSqlTests
                 Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.InSnapshotWithoutJobProfile, result.Employees[id].Kind));
             Assert.Equal(EvaluationCycleEmployeeSnapshotReadKind.NotInSnapshot, result.Employees[missing].Kind);
         }
+    }
+
+    private async Task WaitUntilPublishBlockedByActivationAsync(
+        Task publish,
+        CaptureSessionInterceptor publishSession,
+        CaptureSessionInterceptor activationSession,
+        CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (publish.IsCompleted)
+            {
+                throw new InvalidOperationException(
+                    "Publish finished before it was blocked by the paused activation.");
+            }
+
+            if (publishSession.SessionId is int publishSpid
+                && activationSession.SessionId is int activationSpid
+                && await IsBlockedByAsync(publishSpid, activationSpid))
+                return;
+
+            await Task.Delay(100, ct);
+        }
+
+        throw new TimeoutException(
+            "Publish session was not blocked by the activation session before the timeout.");
+    }
+
+    private async Task<bool> IsBlockedByAsync(int publishSpid, int activationSpid)
+    {
+        await using var connection = new SqlConnection(_sql.PersonnelConnection);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*)
+            FROM sys.dm_exec_requests
+            WHERE session_id = @publishSpid
+              AND blocking_session_id = @activationSpid
+              AND database_id = DB_ID();
+            """;
+        command.Parameters.Add(new SqlParameter("@publishSpid", publishSpid));
+        command.Parameters.Add(new SqlParameter("@activationSpid", activationSpid));
+        var count = Convert.ToInt32(await command.ExecuteScalarAsync());
+        return count > 0;
     }
 
     private SqlDbContextFactory Factory(params IInterceptor[] interceptors)
@@ -615,6 +683,31 @@ public class EvaluationCycleSnapshotSqlTests
             }
 
             return result;
+        }
+    }
+
+    private sealed class CaptureSessionInterceptor : DbConnectionInterceptor
+    {
+        public int? SessionId { get; private set; }
+
+        public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
+            => Capture(connection);
+
+        public override async Task ConnectionOpenedAsync(
+            DbConnection connection,
+            ConnectionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT @@SPID";
+            SessionId = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+        }
+
+        private void Capture(DbConnection connection)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT @@SPID";
+            SessionId = Convert.ToInt32(command.ExecuteScalar());
         }
     }
 

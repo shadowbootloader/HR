@@ -3,6 +3,7 @@ using HR.Data.Entities;
 using HR.Services.Assessments;
 using HR.Services.Auth;
 using HR.Services.Data;
+using HR.Services.Files;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 
@@ -46,7 +47,7 @@ public class DepartmentDeleteBlockerTests : IAsyncLifetime
         }
 
         await using var db = _store.Open();
-        var childError = await Assert.ThrowsAsync<InvalidOperationException>(() => new DepartmentService(db).DeleteAsync(parentId));
+        var childError = await Assert.ThrowsAsync<InvalidOperationException>(() => DeleteAsync(db, parentId));
         Assert.Equal("این دپارتمان زیرمجموعه دارد و قابل حذف نیست. ابتدا دپارتمان‌های فرزند را جابه‌جا یا حذف کنید.", childError.Message);
     }
 
@@ -73,7 +74,7 @@ public class DepartmentDeleteBlockerTests : IAsyncLifetime
 
         await using (var db = _store.Open())
         {
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new DepartmentService(db).DeleteAsync(departmentId));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => DeleteAsync(db, departmentId));
             Assert.Contains("شناسنامه شغل", error.Message);
             Assert.DoesNotContain("FOREIGN KEY", error.Message, StringComparison.OrdinalIgnoreCase);
         }
@@ -197,7 +198,7 @@ public class DepartmentDeleteBlockerTests : IAsyncLifetime
 
         await using (var db = _store.Open())
         {
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new DepartmentService(db).DeleteAsync(departmentId));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => DeleteAsync(db, departmentId));
             Assert.Contains("سابقه کارکنان در تصویر چرخه ارزیابی", error.Message);
         }
 
@@ -246,12 +247,26 @@ public class DepartmentDeleteBlockerTests : IAsyncLifetime
 
         await using (var db = _store.Open())
         {
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new DepartmentService(db).DeleteAsync(departmentId));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => DeleteAsync(db, departmentId));
             Assert.Contains(kind, error.Message);
         }
 
         await using (var db = _store.Open())
             Assert.True(await db.Departments.AnyAsync(item => item.DepartmentId == departmentId));
+    }
+
+    private static async Task<bool> DeleteAsync(PersonnelDbContext db, short departmentId)
+    {
+        var storageRoot = Path.Combine(Path.GetTempPath(), "hr-dept-del-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(storageRoot);
+        try
+        {
+            return await new DepartmentService(db, storage: new FileStorageService(storageRoot)).DeleteAsync(departmentId);
+        }
+        finally
+        {
+            try { Directory.Delete(storageRoot, recursive: true); } catch (IOException) { }
+        }
     }
 
     private async Task<short> SeedDepartmentAsync(string title)
